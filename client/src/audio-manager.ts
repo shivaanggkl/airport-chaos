@@ -83,6 +83,7 @@ class AudioManager {
   private enginePresentation: EnginePresentationState | null = null;
   private confirmActiveUntil = 0;
   private uiClickActiveUntil = 0;
+  private cardSelectActiveUntil = 0;
   private hitActiveUntil = 0;
   private rewardActiveUntil = 0;
   private purchaseActiveUntil = 0;
@@ -160,7 +161,7 @@ class AudioManager {
   }
 
   private async prepareUiAudio(): Promise<void> {
-    for(const key of ['click','toggle','confirm','back','error','minorError','select'] as const)await this.loadClip(key);
+    for(const key of ['cardSelect','click','toggle','confirm','back','error','minorError','select'] as const)await this.loadClip(key);
     for(const key of Object.keys(audioClips) as AudioClip[])if(audioClips[key].category==='ui')await this.loadClip(key);
   }
 
@@ -259,11 +260,18 @@ class AudioManager {
         void this.unlock();
       }
     }, { capture: true });
+    // Capture card taps even when a card's own handler stops propagation.
+    document.addEventListener('click', (event) => {
+      const card=event.target instanceof Element?event.target.closest('.home-hangar-mode, .city-journey-card, .city-time-option, .mission-journey-node'):null;
+      const control=event.target instanceof Element?event.target.closest('button, [aria-disabled="true"]'):null;
+      if(card&&!isDisabledControl(card)&&(!control||!isDisabledControl(control)))this.playCardSelect();
+    },{capture:true});
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element
         ? event.target.closest('button, [role="button"], [role="tab"], [role="switch"], input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"]')
         : null;
       if (!target || isDisabledControl(target)) return;
+      if(target.closest('.home-hangar-mode, .city-journey-card, .city-time-option, .mission-journey-node'))return;
       const label = `${target.getAttribute('aria-label') ?? ''} ${target.textContent ?? ''}`.trim();
       if (/\b(back|close|cancel|return)\b/i.test(label)) {
         this.playBack();
@@ -382,6 +390,18 @@ class AudioManager {
     source.connect(filter);filter.connect(gain);gain.connect(output);source.start();
     let stopped=false;
     return ()=>{if(stopped)return;stopped=true;source.stop();source.disconnect();filter.disconnect();gain.disconnect();};
+  }
+
+  playCardSelect():void {
+    const context=this.context;
+    if(!context||context.state!=='running'||this.muted||this.scenePaused||this.backgrounded||this.adActive)return;
+    const now=context.currentTime;
+    if(now<this.cardSelectActiveUntil)return;
+    this.cardSelectActiveUntil=now+.14;
+    if(this.playEffect('cardSelect',{gain:.65,cooldown:.14}))return;
+    // A quiet tonal fallback never reintroduces the old mechanical click.
+    this.playTone(220,.18,'sine',.06,165);
+    this.playTone(830.609,.28,'sine',.025,1108.73,.025);
   }
 
   playUiClick() {

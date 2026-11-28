@@ -815,6 +815,7 @@ function createCityJourneyCards(): void {
     if (entry.id === 'dallas' || entry.id === 'milwaukee') card.addEventListener('keydown', event => {
       if (event.target !== card || (event.key !== 'Enter' && event.key !== ' ')) return;
       event.preventDefault();
+      audioManager.playCardSelect();
       activateCityJourneyCard(index);
     });
     cityJourneyTrack.append(card);
