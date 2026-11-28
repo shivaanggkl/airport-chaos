@@ -17,11 +17,11 @@ function fixture(response={ok:true,status:200},location={protocol:'http:',hostna
  const code=ts.transpileModule(source.replace(/^import .*\n/,'').replace('export const audioManager = new AudioManager();','globalThis.manager = new AudioManager();'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText.replace(/export \{\};?/g,'');
  vm.runInContext(code,ctx);const manager:any=ctx.manager;
  manager.context=context;manager.menuMusicDesired=false;manager.categoryGains=new Map(['ui','engine','weapons','impacts','music'].map(key=>[key,gain()]));manager.masterGain=gain();
- return {manager,context,counts:()=>({fetches,decoded,maximum,created})};
+ return {manager,context,ctx,counts:()=>({fetches,decoded,maximum,created})};
 }
 
-test('38 selected AAC assets are bounded, production-only, and have exact source attribution',()=>{
- assert.equal(Object.keys(audioClips).length,38);
+test('39 selected AAC assets are bounded, production-only, and have exact source attribution',()=>{
+ assert.equal(Object.keys(audioClips).length,39);
  let bytes=0;
  for(const clip of Object.values(audioClips)){
   const file=new URL(`../../client/public${clip.file}`,import.meta.url);
@@ -33,7 +33,7 @@ test('38 selected AAC assets are bounded, production-only, and have exact source
 test('preparation deduplicates fetch/decode; hit and warning playback never fetch or decode',async()=>{
  const f=fixture();assert.equal(f.manager.playEffect('hit'),false);assert.equal(f.counts().fetches,0);
  await Promise.all([f.manager.prepareGameplay(),f.manager.prepareGameplay()]);
- assert.equal(f.counts().fetches,38);assert.equal(f.counts().decoded,38);assert(f.counts().maximum<=2);
+ assert.equal(f.counts().fetches,39);assert.equal(f.counts().decoded,39);assert(f.counts().maximum<=2);
  const before=f.counts();for(const key of ['click','toggle','confirm','back','error','credits','count','select','purchase','checkpoint','victory','hit','heavyHit','damage','thunder'])assert.equal(f.manager.playEffect(key),true);
  f.manager.playWarning();f.manager.playExplosion('giant');f.manager.playMonster('roar');
  assert.equal(f.counts().fetches,before.fetches);assert.equal(f.counts().decoded,before.decoded);assert(f.manager.voices.size<=16);
@@ -61,8 +61,38 @@ test('loops stop on pause and background, resume from logical state, and unload 
 
 test('Capacitor bundled media status 0 decodes; web failures and empty media never do',async()=>{
  const native={protocol:'capacitor:',hostname:'localhost'};
- const local=fixture({ok:false,status:0},native);await local.manager.prepareGameplay();assert.equal(local.counts().decoded,38);assert.equal(local.manager.clipBuffers.size,38);
+ const local=fixture({ok:false,status:0},native);await local.manager.prepareGameplay();assert.equal(local.counts().decoded,39);assert.equal(local.manager.clipBuffers.size,39);
  for(const f of [fixture({ok:false,status:0}),fixture({ok:false,status:500},native),fixture({ok:false,status:0},native,true),fixture({ok:false,status:0},{protocol:'capacitor:',hostname:'untrusted'})]){
   await f.manager.prepareGameplay();assert.equal(f.counts().decoded,0);assert.equal(f.manager.clipBuffers.size,0);
  }
+});
+
+
+test('card selection uses the new cue once, respects silence states, and never fetches at tap time',async()=>{
+ const f=fixture();await f.manager.prepareGameplay();const before=f.counts();
+ f.manager.playCardSelect();assert.equal(f.counts().created,before.created+1);
+ f.manager.playCardSelect();assert.equal(f.counts().created,before.created+1);
+ for(const flag of ['muted','scenePaused','backgrounded','adActive']){
+  f.context.currentTime+=1;f.manager[flag]=true;f.manager.playCardSelect();f.manager[flag]=false;
+ }
+ assert.equal(f.counts().created,before.created+1);assert.equal(f.counts().fetches,before.fetches);
+ f.context.currentTime+=1;f.manager.playCardSelect();assert.equal(f.counts().created,before.created+2);
+});
+
+test('card clicks get one new cue while ordinary buttons retain their existing sounds',()=>{
+ const f=fixture(),listeners=[],played=[];
+ class Element{
+  constructor(card=false,label='SELECT'){this.card=card;this.label=label;this.disabled=false;this.textContent=label;this.classList={contains:()=>false};}
+  closest(selector){if(selector.includes('.home-hangar-mode'))return this.card?this:null;if(selector.startsWith('button,'))return this;return null;}
+  getAttribute(name){return name==='aria-label'?this.label:null;}matches(){return false;}
+ }
+ Object.assign(f.ctx,{Element,HTMLButtonElement:Element,HTMLInputElement:Element,
+  document:{addEventListener:(type,fn,options)=>{if(type==='click')listeners.push({fn,capture:options?.capture===true});}},window:{addEventListener(){}}});
+ f.manager.installLifecycleHandling=()=>{};f.manager.playCardSelect=()=>played.push('card');f.manager.playUiClick=()=>played.push('click');f.manager.playConfirm=()=>played.push('confirm');
+ f.manager.install();
+ const tap=target=>{for(const handler of listeners.sort((a,b)=>Number(b.capture)-Number(a.capture)))handler.fn({target});};
+ tap(new Element(true,'PLAY DALLAS'));assert.deepEqual(played,['card']);
+ tap(new Element(false,'SETTINGS'));assert.deepEqual(played,['card','click']);
+ tap(new Element(false,'PLAY MISSION'));assert.deepEqual(played,['card','click','confirm']);
+ const disabled=new Element(true);disabled.disabled=true;tap(disabled);assert.equal(played.length,3);
 });
