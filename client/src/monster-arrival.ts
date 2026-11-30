@@ -420,7 +420,7 @@ export class MonsterArrivalView {
     const f=state.titan!,a=f.ability,active=a?.stage==='ACTIVE',warning=a&&['WARNING','WINDUP'].includes(a.stage);
     if(this.environmentDamage&&!this.rubble.length)for(const offset of monsterDebrisOffsets){const source=this.pool[0]!.group.children[2] as THREE.Mesh,rock=new THREE.Mesh(source.geometry,source.material);rock.name='mission-owned-titan-rubble';const x=journeyDallas19.monster.x+offset.x,z=journeyDallas19.monster.z+offset.z;rock.position.set(x,(this.creature.groundAt?.(x,z)??state.y)+22,z);this.rubble.push(rock);this.scene.add(rock);}
     for(let i=0;i<this.rubble.length;i++)this.rubble[i]!.visible=!(f.claimedDebris??[]).some(id=>id.endsWith(`:debris:${i}`));
-    if((this.environmentDamage||this.downtownDefender)&&f.destroyedSites?.length&&!this.damagedDowntown){this.damagedDowntown=true;setDowntownMonsterDamage(true);this.onDestruction?.();}
+    if((this.environmentDamage||this.pursuit)&&f.destroyedSites?.length&&!this.damagedDowntown){this.damagedDowntown=true;setDowntownMonsterDamage(true);this.onDestruction?.();}
     const held=a?.heldObject;if(held){let v=this.pool.find(p=>p.id===held.id)??this.pool.find(p=>p.id===null);if(v){v.id=held.id;v.group.visible=true;v.group.position.set(held.position.x,held.position.y,held.position.z);v.group.children[0]!.visible=false;v.group.children[1]!.visible=false;v.group.children[2]!.visible=true;v.speed=0;v.target.copy(v.group.position);}}
     this.beam.visible=Boolean(a?.id==='energy-beam'&&active);
     if(a?.id==='energy-beam'){
@@ -441,7 +441,7 @@ export class MonsterArrivalView {
     for(const event of f.events??[]){if(this.titanEvents.has(event.id))continue;this.titanEvents.add(event.id);if(this.titanEvents.size>128)this.titanEvents.delete(this.titanEvents.values().next().value!);
       if(this.striking&&event.kind==='animation'&&event.type==='roar')this.onRoar?.();
       if(this.striking&&event.kind==='animation'&&event.type==='land'){const p=event.position;this.particles.emit(p.x,p.y,p.z,true,14,95,1.5);this.onFootfall?.();}
-      if(this.downtownDefender&&event.type==='city-fireball-impact'){
+      if(this.pursuit&&event.type==='city-fireball-impact'){
         const {x,y,z}=event.position;
         this.particles.emit(x,y,z,false,5,520,1);
         this.particles.emit(x,y,z,true,11,380,.6);

@@ -101,33 +101,48 @@ test('M1 roars during gameplay, stays still through the roar, and resumes shooti
  }finally{disposeM19(e);}
 });
 
-test('M1 stays inside the invisible 18 km downtown area, brakes naturally, and reengages when the pilot returns',()=>{
+test('M1 resumes attacking downtown beyond 18 km and reengages when the pilot returns',()=>{
  const area=pursuitWarlord.downtown;
  for(const side of [-1,1]){
-  const e=create(`downtown-${side}`,'pilot',0,()=>135,[]),origin={...e.frame.position};let maxRadius=0,settled=0;
+  const e=create(`downtown-${side}`,'pilot',0,()=>135,[]);
+  const origin={x:area.x+side*16000,y:135,z:area.z};
+  e.engine.restoreCheckpoint({...e.engine.checkpoint(),position:origin});
+  e.frame=e.engine.snapshot();
+  let cityImpacts=0,cityRoars=0,airDamage=0,closest=16000;
   try{
-   for(let ms=50;ms<=210000;ms+=50){
-    const target=ms<150000?{x:area.x+side*80000,y:3000,z:area.z+side*60000}:{x:area.x,y:2000,z:area.z};
+   for(let ms=50;ms<=50000;ms+=50){
+    const outside=ms>5000&&ms<=35000;
+    const target=ms<=5000?{x:area.x+side*area.radius,y:1800,z:area.z}
+      :outside?{x:area.x+side*(area.radius+1),y:1800,z:area.z}
+        :{x:e.frame.position.x+side*3000,y:1800,z:e.frame.position.z};
     const before={...e.frame.position};stepM19(e,target,zero,100,ms);const f=e.frame;
-    const radius=Math.hypot(f.position.x-area.x,f.position.z-area.z);maxRadius=Math.max(maxRadius,radius);
+    const radius=Math.hypot(f.position.x-area.x,f.position.z-area.z);
     assert(radius<area.radius-species.radius,'entire monster remains inside its area');
     assert(Math.hypot(f.position.x-before.x,f.position.z-before.z)<=species.movement.run*.051,'movement never teleports');
-    if(ms>120000&&ms<150000&&Math.hypot(f.velocity.x,f.velocity.z)<.1){settled++;assert.notEqual(f.animation.clip,model.clips.walk.name,'stopped monster must not walk in place');}
+    if(outside)closest=Math.min(closest,radius);
+    for(const event of e.events){
+     if(event.type==='city-fireball-impact'&&outside)cityImpacts++;
+     if(event.type==='roar'&&outside)cityRoars++;
+     if(event.kind==='damage'){
+      assert(!outside,'the pilot cannot be the target outside the boundary');
+      if(ms>35000)airDamage++;
+     }
+    }
    }
-   assert(maxRadius>14500);assert(settled>30);assert(Math.hypot(e.frame.position.x-area.x,e.frame.position.z-area.z)<maxRadius-3000,'returns toward downtown');
-   assert(Math.hypot(e.frame.position.x-origin.x,e.frame.position.z-origin.z)>1000);
+   assert(closest<12500,'walks back toward downtown instead of waiting at the boundary');
+   assert(cityImpacts>0&&cityRoars>0&&airDamage>0,JSON.stringify({side,cityImpacts,cityRoars,airDamage}));
   }finally{disposeM19(e);}
  }
 });
 
-test('Only M1 switches to city targeting while grounded; countdown and pause still gate the encounter',()=>{
+test('Both Dr. Boss chapters switch to city targeting while grounded; countdown and pause still gate the encounter',()=>{
  const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
  const fn=source.slice(source.indexOf('function updateMonsterEncounters('),source.indexOf('function applyTransportHit('));
  const code=ts.transpileModule(fn,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  for(const [mission,status,paused,expected] of [[missions.journeyDallas23,'RACING',false,1],[missions.journeyDallas23,'APPROACH',false,0],[missions.journeyDallas23,'RACING',true,0],[missions.journeyDallas19,'RACING',false,1],[missions.journeyDallas19,'APPROACH',false,0],[missions.journeyDallas19,'RACING',true,0],[missions.journeyDallas21,'RACING',false,0]]){
   let steps=0,airborne;const encounter={attemptId:'a',playerId:'pilot',projectileIds:new Set(),events:[],lastBroadcastAt:1000};
   const context=vm.createContext({...missions,monsterEncounters:new Map([['a',encounter]]),pausedJourneyAttempts:new Set(paused?['a']:[]),players:new Map([['pilot',{pilotId:'p',position:{x:0,y:0,z:0},velocity:zero,aircraftType:'trainer'}]]),journeyStore:{activeSnapshot:()=>({missionId:mission.id,status,deadlineAt:2000})},playerJourneyRunwayPrep:new Set(['pilot']),aircraftHitRadii:{trainer:10},landingFlightState:new Map([['pilot',{airborne:false}]]),runwayCombatProtected:()=>true,stepM19:(...args)=>{steps++;airborne=args[6];}});
-  vm.runInContext(code+';updateMonsterEncounters(1000)',context);assert.equal(steps,expected);if(expected)assert.equal(airborne,mission!==missions.journeyDallas23);
+  vm.runInContext(code+';updateMonsterEncounters(1000)',context);assert.equal(steps,expected);if(expected)assert.equal(airborne,false);
  }
 });
 
@@ -168,25 +183,62 @@ test('M1 turns to a pilot circling inside 12 km and fights in place near 3 km',(
  }finally{disposeM19(e);}
 });
 
-test('M2 runs, turns and roars with M1 shooting, never rushes, punches or flinches even under fire',()=>{
+test('M2 fires twelve at downtown while grounded or beyond 18 km, then targets the pilot in range',()=>{
+ const area=pursuitWarlord.downtown;
+ const e=createFinal('m2-city','pilot',0,()=>135,[]);
+ assert.equal(e.frame.health,10000);
+ const runway={x:e.frame.position.x-2200,y:135,z:e.frame.position.z};
+ const outside={x:area.x+area.radius+1,y:1800,z:area.z};
+ const hits=[0,0],releases=[new Map(),new Map()];
+ let airDamage=0;
+ try{
+  for(let ms=50;ms<=55000;ms+=50){
+   const grounded=ms<=17000, inCityPhase=ms<=36000;
+   const position=grounded?runway:inCityPhase?outside:{x:area.x-1000,y:2500,z:area.z-1000};
+   stepM19(e,position,zero,250,ms,[],!grounded);
+   assert(Math.hypot(e.frame.position.x-area.x,e.frame.position.z-area.z)<area.radius);
+   for(const event of e.events){
+    if(inCityPhase){
+     const stage=grounded?0:1;
+     if(event.type==='city-fireball-impact')hits[stage]++;
+     if(event.type==='release')releases[stage].set(event.attackId,(releases[stage].get(event.attackId)??0)+1);
+     assert.notEqual(event.kind,'damage');
+    }else if(event.kind==='damage')airDamage++;
+   }
+  }
+  assert(hits.every(count=>count>0),JSON.stringify(hits));
+  assert(releases.every(stage=>stage.size>0&&[...stage.values()].every(count=>count===12)));
+  assert(e.destroyedSites.size>0);
+  assert(airDamage>0,'resumes firing at the pilot after reentry');
+ }finally{disposeM19(e);}
+});
+
+test('M2 runs, turns and blends into a roar without rushing, punching or flinching under fire',()=>{
  const m2=finalWarlordSpecies;
  assert.deepEqual(m2.animations,['idle','run','turn','roar','shoot','defeat']);
  assert.equal(m2.movement.chargeSpeed,0);assert(m2.movement.runOnly);
  assert.equal(m2.movement.turnRate,species.movement.turnRate);assert.equal(m2.movement.turnAcceleration,species.movement.turnAcceleration);
  assert.deepEqual(m2.abilities,species.abilities.map(a=>({...a,count:12})));assert.equal(m2.director.roarDuration,species.director.roarDuration);
  const e=createFinal('m2-six-motions','pilot',0,()=>135,[]),origin={...e.frame.position};
- let roars=0,releases=0,running=0,damaged=0;
+ let roars=0,releases=0,running=0,damaged=0,roarStarted=-Infinity,movingRoar=false;
  try{
   for(let ms=50;ms<=65000;ms+=50){
-   const target={x:origin.x+14000,y:2500,z:origin.z+Math.sin(ms/15000)*3000};
+   // Move the pilot farther out before the first roar so it starts during a run.
+   const target={x:origin.x+(ms>=16000&&ms<=23500?21000:14000),y:2500,z:origin.z+Math.sin(ms/15000)*3000};
    if(ms%3000===0){const p=e.frame.limbs.body;damaged+=e.engine.damage({encounterId:e.attemptId,source:'pilot',sequence:ms,from:{x:p.x-4000,y:p.y,z:p.z},to:{x:p.x+4000,y:p.y,z:p.z},amount:25,radius:1,delta:0});}
    const before={...e.frame.position};stepM19(e,target,zero,20,ms);const f=e.frame;
    assert(['idle','run','turn','roar','shoot'].some(key=>model.clips[key].name===f.animation.clip));
    assert(Math.hypot(f.position.x-before.x,f.position.z-before.z)<=m2.movement.run*.051);
    if(f.animation.clip===model.clips.run.name)running++;
-   for(const event of e.events){if(event.type==='roar')roars++;if(event.type==='release')releases++;}
-   if(f.animation.clip===model.clips.roar.name)assert(Math.hypot(f.velocity.x,f.velocity.z)<.5);
+   for(const event of e.events){
+    if(event.type==='roar'){
+     roars++;roarStarted=f.time;
+     if(Math.hypot(f.velocity.x,f.velocity.z)>1)movingRoar=true;
+    }
+    if(event.type==='release')releases++;
+   }
+   if(f.animation.clip===model.clips.roar.name&&f.time-roarStarted>.55)assert(Math.hypot(f.velocity.x,f.velocity.z)<.5);
   }
-  assert(damaged>0);assert(running>50);assert(roars>=2);assert(releases>=12);
+  assert(damaged>0);assert(running>50);assert(roars>=2);assert(releases>=12);assert(movingRoar);
  }finally{disposeM19(e);}
 });

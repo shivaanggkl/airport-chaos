@@ -433,7 +433,7 @@ export class TitanEncounter {
         if(roar?.roarDuration){
             if(!this.#active&&(this.#time<this.#roarStarted+roar.roarDuration||this.#time>=this.#roarAt)){
                 this.#goal={...this.#position};this.#stopForAction=true;
-                if(this.#time>=this.#roarAt&&(roar.engagementRange||Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&Math.abs(this.#yawVelocity)<.015)){
+                if(this.#time>=this.#roarAt&&(roar.roarBrakeScale||Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&Math.abs(this.#yawVelocity)<.015)){
                     this.#roarStarted=this.#time;this.#roarAt=this.#time+roar.roarInterval!;
                     this.#emit('animation','roar',this.#position,{ability:'visual-roar'});
                 }
@@ -806,7 +806,7 @@ export class TitanEncounter {
             this.#tactic = 'attack';
             return;
         }
-        const spacing = profile.combatDistance!;
+        const spacing = t.scenery ? 3000 : profile.combatDistance!;
         const cooldown = (this.#cooldowns.get(weapon.id) ?? 0) - this.#time;
         const tooClose = !t.scenery && horizontal < spacing - 500;
         const canSeeShot = this.#eligible(weapon, t, true, true);
@@ -816,15 +816,14 @@ export class TitanEncounter {
             : canSeeShot ? cooldown > .60 : this.#time % 3.2 < 1.35);
         this.#tactic = tooClose || reposition ? 'reposition' : 'observe';
         if (tooClose || reposition) {
-            const goal = this.#combatGoal(t);
+            const goal = this.#combatGoal(t, spacing);
             // Small moves once engaged, with a full approach only while outside city firing range.
             const dx = goal.x - this.#position.x, dz = goal.z - this.#position.z;
             const span = Math.min(1, (t.scenery && horizontal > 7500 ? 3200 : 1150) / Math.max(1, Math.hypot(dx, dz)));
             this.#goal = this.#boundedGoal({ x: this.#position.x + dx * span, y: this.#position.y, z: this.#position.z + dz * span });
         }
     }
-    #combatGoal(t: Target): Vec {
-        const spacing=this.species.director?.combatDistance??0;
+    #combatGoal(t: Target, spacing = this.species.director?.combatDistance ?? 0): Vec {
         const dx=t.position.x-this.#position.x,dz=t.position.z-this.#position.z;
         const range=Math.hypot(dx,dz);
         const lead=spacing?Math.min(1.5,400/Math.max(1,Math.hypot(t.velocity.x,t.velocity.z))):1.5;
@@ -867,7 +866,7 @@ export class TitanEncounter {
             const aim = intercept(this.#anchor(a.requires[0]), t.position, t.velocity, speed, a.maxRange / speed) ?? t.position;
             const heading = Math.atan2(aim.x - this.#position.x, aim.z - this.#position.z);
             this.#navYaw = heading;
-            const withinEngagement = director.engagementRange !== undefined &&
+            const withinEngagement = t.scenery || director.engagementRange !== undefined &&
                 Math.hypot(t.position.x - this.#position.x, t.position.z - this.#position.z) <= director.engagementRange;
             if (!withinEngagement) {
                 this.#goal = director.maintainCombatDistance && a.moving ? this.#combatGoal(t) :
@@ -977,8 +976,11 @@ export class TitanEncounter {
             wantedYaw = this.#yaw;
         if(this.species.hunting&&this.#huntFocus&&!this.#active&&Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&(!this.species.hunting.flankDistance||d<=this.species.radius+1))wantedYaw=Math.atan2(this.#huntFocus.x-this.#position.x,this.#huntFocus.z-this.#position.z);
         if(this.species.hunting&&this.#active)wantedYaw=this.#yaw;
-        const engagementRange = this.species.director?.engagementRange;
-        if (engagementRange && facing && Math.hypot(facing.position.x - this.#position.x, facing.position.z - this.#position.z) <= engagementRange) {
+        const director = this.species.director;
+        const facingRange = director?.engagementRange ?? (director?.maintainCombatDistance ? director.combatDistance : undefined);
+        const trackingTarget = facing && (facing.scenery || a?.scenery || facingRange !== undefined &&
+            Math.hypot(facing.position.x - this.#position.x, facing.position.z - this.#position.z) <= facingRange);
+        if (trackingTarget) {
             const aim = a?.scenery ? a.aim : facing.position;
             const bearing = Math.atan2(aim.x - this.#position.x, aim.z - this.#position.z);
             const travelBearing = Math.atan2(goal.x - this.#position.x, goal.z - this.#position.z);
@@ -1029,13 +1031,14 @@ export class TitanEncounter {
         if(this.species.hunting&&Math.abs(error)>.25)speed=0;
         speed *= Math.max(0, Math.cos(error));
         if (reverse)
-            speed = engagementRange ? -Math.min(speed, m.walk * .5) : -m.walk * .5;
+            speed = director?.engagementRange || trackingTarget ? -Math.min(speed, m.walk * .5) : -m.walk * .5;
         if (escaping)
             speed = (this.#escapeDirection.x * Math.sin(this.#yaw) + this.#escapeDirection.z * Math.cos(this.#yaw)) * m.walk * .6;
         if (this.#leapGoal)
             speed = 0;
-        const settlingIntoRoar = engagementRange && this.#time - this.#roarStarted < .5;
-        this.#speed = move(this.#speed, speed, (speed > this.#speed ? m.acceleration : m.deceleration * (settlingIntoRoar ? 2.5 : 1)) * dt);
+        const roarBrake = this.#time - this.#roarStarted < .5 ? this.species.director?.roarBrakeScale : undefined;
+        const speedChange = roarBrake ? m.deceleration * roarBrake : speed > this.#speed ? m.acceleration : m.deceleration;
+        this.#speed = move(this.#speed, speed, speedChange * dt);
         const before = { ...this.#position }, next = { x: before.x + (this.#airborne ? this.#jumpVelocity.x : Math.sin(this.#yaw) * this.#speed + Math.cos(this.#yaw) * this.#lateralSpeed) * dt, y: before.y, z: before.z + (this.#airborne ? this.#jumpVelocity.z : Math.cos(this.#yaw) * this.#speed - Math.sin(this.#yaw) * this.#lateralSpeed) * dt };
         if(this.species.director && this.#airborne && a?.definition.mechanism==='leap') {
             const remaining=Math.hypot(a.aim.x-before.x,a.aim.z-before.z),stride=Math.hypot(next.x-before.x,next.z-before.z);
@@ -1233,7 +1236,7 @@ export class TitanEncounter {
         if (def.mechanism === 'projectile') {
             const count = def.count ?? 1, burst = def.burstSize ?? 1, waves = Math.ceil(count / burst), due = def.simultaneous ? count : Math.min(count, burst * (1 + Math.floor(t.progress * waves)));
             const range = this.species.director?.engagementRange;
-            if (range && def.simultaneous && a.released === 0 && this.#shots.filter(v => v.live).length + count > 32) return;
+            if ((range || a.scenery) && def.simultaneous && a.released === 0 && this.#shots.filter(v => v.live).length + count > 32) return;
             while (a.released < due) {
                 const index = a.released, debris = a.debris;
                 if (def.debris && !debris)

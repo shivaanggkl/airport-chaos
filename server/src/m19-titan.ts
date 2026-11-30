@@ -5,6 +5,7 @@ import { SpeciesRegistry, standardAbilities, type Species, type Vec } from './ti
 import { TitanEncounter, type Snapshot, type Environment, type Threat } from './titan/engine.js';
 import { m19Model, m19ModelPoint, m19LegacyYaw } from '../../shared/m19-titan-model.mjs';
 import { monsterGeometry } from '../../shared/monster-arrival-geometry.mjs';
+import { pursuitWarlord } from '../../shared/pursuit-warlord.mjs';
 import { journeyDallas19 } from '../../shared/journey-mission.mjs';
 import { nearbyMotionBuildings, monsterMotionClear, segmentBlockedByBuildings, type MonsterEncounter as Legacy } from './monster-arrival.js';
 const h = journeyDallas19.monster.height;
@@ -219,7 +220,10 @@ export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: n
     e.lastTickAt = now;
     if (!dt || e.disposed)
         return;
-    const attackingCity = e.engine.species.id === 'pursuit-warlord' && !pilotAirborne;
+    const downtown = pursuitWarlord.downtown;
+    const drBoss = e.engine.species.id === 'pursuit-warlord' || e.engine.species.id === 'final-warlord';
+    const attackingCity = drBoss &&
+        (!pilotAirborne || Math.hypot(position.x - downtown.x, position.z - downtown.z) > downtown.radius);
     const site = monsterDamageSites[e.cityStrikeIndex % monsterDamageSites.length]!;
     const target = { id: attackingCity ? 'downtown' : e.pilotId, encounterId: e.attemptId, authorized: true, alive: true,
         position: attackingCity ? { x: site.x, y: site.y + 30, z: site.z } : position, velocity: attackingCity ? {x:0,y:0,z:0} : velocity,
@@ -228,7 +232,7 @@ export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: n
     if (attackingCity && e.frame.events.some(event => event.type === 'release')) e.cityStrikeIndex++;
     const events = [...e.frame.events];
     for (const event of e.frame.events)
-        if (e.environmentDamage&&event.kind === 'environment' && (e.engine.species.id === 'pursuit-warlord' ? event.type === 'city-fireball-impact' : ['projectile-impact', 'landing'].includes(event.type)))
+        if (e.environmentDamage&&event.kind === 'environment' && (drBoss ? event.type === 'city-fireball-impact' : ['projectile-impact', 'landing'].includes(event.type)))
             for (let i = 0; i < monsterDamageSites.length; i++) {
                 const site = monsterDamageSites[i];
                 if (!e.destroyedSites.has(i) && Math.abs(event.position.x - site.x) <= site.width / 2 + 40 && Math.abs(event.position.z - site.z) <= site.depth / 2 + 40) {
