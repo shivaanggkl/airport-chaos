@@ -1,8 +1,14 @@
-export type ImageStoryScene = Readonly<{src:string;durationSeconds:number;narration:string}>;
+import { ShotEffects, shotTransform, type ShotDirection } from './image-story-cinematic';
+export type ImageStoryScene = Readonly<{src:string;durationSeconds:number;narration:string;direction?: ShotDirection}>;
 export const IMAGE_STORY_FADE_MS=250;
+const BLACK_HOLD_FADE_MS=450;
+function sceneDurationMs(scene: ImageStoryScene): number {
+  const hold=scene.direction?.blackHoldSeconds??0;
+  return scene.durationSeconds*1000+(hold>0?BLACK_HOLD_FADE_MS+hold*1000:0);
+}
 export function imageStorySceneAt(scenes:readonly ImageStoryScene[],elapsedMs:number):number {
   let end=0;
-  for(let index=0;index<scenes.length;index++){end+=scenes[index]!.durationSeconds*1000;if(elapsedMs<end)return index;}
+  for(let index=0;index<scenes.length;index++){end+=sceneDurationMs(scenes[index]!);if(elapsedMs<end)return index;}
   return -1;
 }
 type Slot={image:HTMLImageElement;index:number;ready:boolean};
@@ -13,6 +19,7 @@ export class ImageStorySequence {
   private readonly element=document.createElement('div');
   private readonly frame=document.createElement('div');
   private readonly caption=document.createElement('p');
+  private readonly effects?: ShotEffects;
   private readonly slots:Slot[]=[];
   private readonly pending=new Set<()=>void>();
   private readonly starts:number[]=[];
@@ -22,7 +29,7 @@ export class ImageStorySequence {
   private leaving=false;
   failed=false;
   constructor(parent:HTMLElement,private readonly scenes:readonly ImageStoryScene[]){
-    let duration=0;for(const scene of scenes){this.starts.push(duration);duration+=scene.durationSeconds*1000;}this.durationMs=duration;
+    let duration=0;for(const scene of scenes){this.starts.push(duration);duration+=sceneDurationMs(scene);}this.durationMs=duration;
     this.element.className='image-story-sequence';this.element.hidden=true;
     this.frame.className='image-story-frame';this.caption.className='image-story-caption';
     this.caption.setAttribute('aria-live','polite');this.caption.setAttribute('aria-atomic','true');
@@ -30,11 +37,17 @@ export class ImageStorySequence {
       const image=new Image();image.className='image-story-image';image.alt='';image.decoding='async';
       this.slots.push({image,index:-1,ready:false});this.frame.append(image);
     }
+    if (scenes.some(scene => scene.direction)) {
+      this.element.classList.add('is-directed');
+      this.effects = new ShotEffects();
+      this.frame.append(this.effects.canvas);
+    }
     this.frame.append(this.caption);this.element.append(this.frame);parent.append(this.element);
   }
   private load(slot:Slot,index:number):Promise<boolean>{
     if(this.disposed||!this.scenes[index])return Promise.resolve(false);
     slot.image.classList.remove('is-current','is-active');slot.index=index;slot.ready=false;
+    slot.image.classList.toggle('is-contained', this.scenes[index]!.direction?.fit === 'contain');
     return new Promise(resolve=>{
       let finished=false;
       const finish=(ready:boolean)=>{
@@ -61,13 +74,40 @@ export class ImageStorySequence {
       if(slotIndex<0){this.failed=true;return false;}
       const previous=this.currentSlot;
       this.current=index;this.currentSlot=slotIndex;
-      this.caption.textContent=this.scenes[index]!.narration;
+      const scene = this.scenes[index]!;
+      if (!scene.direction) this.caption.textContent = scene.narration;
+      this.effects?.reset();
+      this.effects?.canvas.classList.toggle('is-contained', scene.direction?.fit === 'contain');
+      this.element.classList.toggle('is-hard-cut', scene.direction?.cut === 'hard');
       const image=this.slots[slotIndex]!.image;
       image.style.setProperty('--story-scene-duration',`${this.scenes[index]!.durationSeconds}s`);
       image.style.zIndex='1';image.classList.add('is-active','is-current');
-      if(previous>=0)this.slots[previous]!.image.style.zIndex='0';
+      if (previous >= 0) {
+        const outgoing = this.slots[previous]!.image;
+        outgoing.style.zIndex = '0';
+        if (scene.direction?.fit === 'contain' && scene.direction.cut === 'hard')
+          outgoing.classList.remove('is-current', 'is-active');
+      }
     }
     const start=this.starts[index]!;
+    const scene = this.scenes[index]!;
+    const direction = scene.direction;
+    if (direction && this.effects) {
+      const shotElapsed = elapsedMs - start;
+      const seconds = Math.min(scene.durationSeconds, shotElapsed / 1000);
+      const frame = shotTransform(direction, seconds / scene.durationSeconds);
+      this.slots[this.currentSlot]!.image.style.transform = frame;
+      this.effects.canvas.style.transform = frame;
+      const holdFade = direction.blackHoldSeconds ? Math.min(1, Math.max(0, (shotElapsed - scene.durationSeconds * 1000) / BLACK_HOLD_FADE_MS)) : 0;
+      const exitFade = index === this.scenes.length - 1 ? Math.max(0, (elapsedMs - this.durationMs + 350) / 350) : 0;
+      this.frame.style.setProperty('--story-blackout', String(Math.max(holdFade, exitFade)));
+      this.element.classList.toggle('is-black-hold', holdFade === 1);
+      if (holdFade < 1) this.effects.draw(direction.details ?? [], seconds);
+      const range = direction.subtitle;
+      const subtitle = !range || seconds >= range[0] && seconds < range[1] ? scene.narration : '';
+      if (this.caption.textContent !== subtitle) this.caption.textContent = subtitle;
+      this.caption.hidden = !subtitle || holdFade > 0;
+    }
     // Reuse the outgoing layer only after its crossfade has completely finished.
     if(elapsedMs-start>=IMAGE_STORY_FADE_MS&&index+1<this.scenes.length&&!this.slots.some(slot=>slot.index===index+1))
       void this.load(this.slots[1-this.currentSlot]!,index+1);

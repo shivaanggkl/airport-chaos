@@ -1,0 +1,22 @@
+Airport Chaos / Vaden Software
+Dr. Boss Mission 1 image cinematic
+
+Artwork by Airport Chaos. The opening follows the twelve supplied storyboard views.
+
+Character dialogue synthesized offline with the rhasspy Piper
+en_US-libritts_r-medium model, reader 2816. Dialogue was edited, equalized and mixed.
+https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD
+
+Training corpus attribution:
+Yuma Koizumi, Heiga Zen, Shigeki Karita, Yifan Ding, Kohei Yatabe, Nobuyuki Morioka,
+Michiel Bacchiani, Yu Zhang, Wei Han and Ankur Bapna.
+LibriTTS-R: A Restored Multi-Speaker Text-to-Speech Corpus (2023).
+https://www.openslr.org/141/
+Corpus license: Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+
+Music: Unsolved Investigation by isaiah658, edited and mixed (CC0).
+https://opengameart.org/content/unsolved-investigation
+
+Sound effects: Airport Chaos Phase 04 approved masters, edited and mixed.
+Original source and license evidence: Phase 03 acquisition manifest.

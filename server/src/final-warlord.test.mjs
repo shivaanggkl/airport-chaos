@@ -80,7 +80,7 @@ test('M24 requires 60 confirmed Bluejay hits, rejects replays and foreign hits, 
  let released=0,impacts=0;timeout.onProjectile=()=>released++;timeout.onDestruction=()=>impacts++;
  timeout.onEndingComplete=()=>ended++;timeout.finish('timeout');for(let i=0;i<100;i++)timeout.update(.05);
  assert.equal(released,1);assert.equal(impacts,12);assert.equal(ended,1,'failure waits for the city destruction');assert(timeout.timeoutCinematicActive);assert(scene.getObjectByName('m19-downtown-timeout-blast'));
- for(let i=0;i<95;i++)timeout.update(.05);assert.equal(timeout.timeoutBlackoutOpacity,1);
+ for(let i=0;i<95;i++)timeout.update(.05);assert.equal(timeout.timeoutBlackoutOpacity,0);
  assert.equal(ended,2);timeout.dispose();assert.equal(scene.children.length,0);
 });
 

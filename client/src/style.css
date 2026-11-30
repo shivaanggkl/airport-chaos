@@ -7561,3 +7561,26 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
   text-align: center;
   font: 700 clamp(11px, 1vw, 13px)/1.2 var(--font-body);
 }
+
+.image-story-effects { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+.image-story-sequence.is-directed .image-story-image { animation: none; }
+.image-story-sequence.is-directed.is-hard-cut .image-story-image { transition: none; }
+.image-story-sequence.is-directed .image-story-caption { z-index: 3; padding-inline: max(24px, env(safe-area-inset-right), env(safe-area-inset-left)); }
+.image-story-sequence.is-directed .image-story-frame::after { content: ''; position: absolute; inset: 0; z-index: 2; background: #000; opacity: var(--story-blackout, 0); pointer-events: none; }
+.launch-cinematic-active:has(.image-story-sequence.is-black-hold) .mission-intro-skip { visibility: hidden; }
+
+@media (orientation: landscape) {
+  .image-story-sequence.is-directed .image-story-frame { width: 100%; height: 100%; aspect-ratio: auto; }
+  .image-story-sequence.is-directed :is(.image-story-image, .image-story-effects) {
+    inset: auto;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    width: max(100vw, 177.7778dvh);
+    height: max(56.25vw, 100dvh);
+  }
+  .image-story-sequence.is-directed :is(.image-story-image, .image-story-effects).is-contained {
+    width: min(100vw, 177.7778dvh);
+    height: min(56.25vw, 100dvh);
+  }
+}

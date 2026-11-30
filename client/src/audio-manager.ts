@@ -4,6 +4,12 @@ export type AudioLevelKey = 'master' | 'music' | 'engine' | 'combat' | 'ui';
 
 export type AudioLevels = Record<AudioLevelKey, number>;
 
+export interface StorySoundtrack {
+  play(offsetMs: number): boolean;
+  position(): number | undefined;
+  stop(): void;
+}
+
 type AudioCategory = 'music' | 'ui' | 'engine' | 'weapons' | 'impacts';
 type ExtendedAudioContextState = AudioContextState | 'interrupted';
 type EnginePresentationState = {
@@ -218,6 +224,62 @@ class AudioManager {
     const clip:AudioClip=kind==='footstep'?'heavyHit':kind==='landing'||kind==='smash'?'heavyExplosion':kind==='charge'?'activation':kind==='fireball'?'boost':kind==='beam'?'transit':kind==='clap'?'cut':kind==='shockwave'?'giantExplosion':'attack';
     if(!this.playEffect(clip,{gain:kind==='footstep' ? 0.3:.55,cooldown:kind==='footstep' ? 0.4:.8}))this.playTone(80,.25,'triangle',.06,35,0,'impacts');
     if(kind==='attack'||kind==='smash'||kind==='clap')this.playEffect('heavyHit',{gain:.3,cooldown:.8});
+  }
+
+  /** Decode one on-demand stereo stem asset. The score and dialogue/effects share one source clock. */
+  async prepareStorySoundtrack(url: string, durationSeconds: number, signal: AbortSignal): Promise<StorySoundtrack | undefined> {
+    const initial = this.context;
+    if (!initial || initial.state === 'closed') return undefined;
+    try {
+      const response = await fetch(url, { signal });
+      if (!response.ok && !(location.protocol === 'capacitor:' && response.status === 0)) return undefined;
+      const encoded = await response.arrayBuffer();
+      if (signal.aborted || encoded.byteLength > 2 * 1024 * 1024) return undefined;
+      const buffer = await initial.decodeAudioData(encoded);
+      if (signal.aborted || buffer.numberOfChannels !== 2 || Math.abs(buffer.duration - durationSeconds) > .08) return undefined;
+      let voice: AudioBufferSourceNode | undefined;
+      let splitter: ChannelSplitterNode | undefined;
+      let activeContext: AudioContext | undefined;
+      let anchor = 0;
+      let offset = 0;
+      const stop = () => {
+        if (voice) {
+          voice.onended = null;
+          voice.stop();
+          voice.disconnect();
+          splitter?.disconnect();
+        }
+        voice = undefined;
+        splitter = undefined;
+        activeContext = undefined;
+      };
+      return {
+        play: (offsetMs) => {
+          const context = this.context;
+          const effects = this.categoryGains.get('impacts');
+          const score = this.categoryGains.get('music');
+          if (!context || context.state !== 'running' || this.adActive || !effects || !score
+              || offsetMs / 1000 >= buffer.duration) return false;
+          voice = context.createBufferSource();
+          splitter = context.createChannelSplitter(2);
+          voice.buffer = buffer;
+          voice.connect(splitter);
+          splitter.connect(effects, 0);
+          splitter.connect(score, 1);
+          activeContext = context;
+          anchor = context.currentTime;
+          offset = offsetMs;
+          voice.start(anchor, offset / 1000);
+          return true;
+        },
+        position: () => activeContext && activeContext === this.context && activeContext.state !== 'closed'
+          ? offset + (activeContext.currentTime - anchor) * 1000
+          : undefined,
+        stop,
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   getLevels() {

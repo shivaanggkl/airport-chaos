@@ -17,6 +17,7 @@ export type Target = {
     position: Vec;
     velocity: Vec;
     radius: number;
+    scenery?: true;
 };
 export type Threat = {
     id: string;
@@ -78,6 +79,7 @@ type Active = {
     start: number;
     serial: number;
     targetId: string;
+    scenery?: true;
     aim: Vec;
     direction: Vec;
     released: number;
@@ -103,6 +105,7 @@ type Shot = {
     life: number;
     ability: string;
     attack: number;
+    scenery?: true;
     live: boolean;
 };
 type Observation = {
@@ -252,7 +255,13 @@ export class TitanEncounter {
     restoreCheckpoint(state: ReturnType<TitanEncounter['checkpoint']>): void {
         if (!Object.values(state.position).every(Number.isFinite) || !Number.isFinite(state.yaw) ||
             !(state.health > 0 && state.health <= this.species.health) || !(state.time >= 0)) throw Error('Invalid monster checkpoint');
-        this.#position = { ...state.position }; this.#goal = { ...state.position };
+        this.#position = { ...state.position };
+        const area = this.#env.roamBoundary;
+        if (area && Math.hypot(state.position.x - area.x, state.position.z - area.z) > area.radius - this.species.radius) {
+            this.#position = this.#boundedGoal(state.position);
+            this.#position.y = this.#env.ground(this.#position.x, this.#position.z);
+        }
+        this.#goal = { ...this.#position };
         this.#yaw = state.yaw; this.#health = state.health; this.#time = state.time;
         this.#cooldowns = new Map(state.cooldowns); this.#roarAt = state.roarAt; this.#anchorJumpAt = state.anchorJumpAt;
         this.#pursuitRunAt = state.pursuitRunAt; this.#serial = state.serial; this.#eventSerial = state.eventSerial;
@@ -365,7 +374,7 @@ export class TitanEncounter {
             return distance(p, t.position) <= Math.min(j.reach ?? Infinity, Math.hypot(a.reach ?? 0, a.lift ?? 0)) + radius && t.position.y >= p.y - radius && t.position.y <= p.y + (a.lift ?? 0) + radius;
         }))
             return false;
-        return (a.unlockBelow === undefined || this.#health / this.species.health <= a.unlockBelow) && (ignoreCooldown||this.#time >= (this.#cooldowns.get(a.id) ?? 0)) && d >= a.minRange && d <= a.maxRange && alt <= a.maxAltitude && (ignoreFacing||((a.contactBounds||a.horizontalCone)?Math.abs(wrap(Math.atan2(t.position.x-this.#position.x,t.position.z-this.#position.z)-this.#yaw))<=a.cone:this.#withinCone(origin,t.position,a.cone))) && this.#env.lineOfSight(origin, t.position);
+        return (a.unlockBelow === undefined || this.#health / this.species.health <= a.unlockBelow) && (ignoreCooldown||this.#time >= (this.#cooldowns.get(a.id) ?? 0)) && d >= a.minRange && d <= a.maxRange && alt <= a.maxAltitude && (ignoreFacing||((a.contactBounds||a.horizontalCone)?Math.abs(wrap(Math.atan2(t.position.x-this.#position.x,t.position.z-this.#position.z)-this.#yaw))<=a.cone:this.#withinCone(origin,t.position,a.cone))) && (t.scenery || this.#env.lineOfSight(origin, t.position));
     }
     #leapDestination(goal: Vec, a: Ability): Vec | null {
         const m = this.species.movement, nominalFlight = 2 * m.jumpSpeed / m.gravity, d = Math.hypot(goal.x - this.#position.x, goal.z - this.#position.z), travel = Math.min(a.maxRange, m.run * nominalFlight, d);
@@ -424,7 +433,7 @@ export class TitanEncounter {
         if(roar?.roarDuration){
             if(!this.#active&&(this.#time<this.#roarStarted+roar.roarDuration||this.#time>=this.#roarAt)){
                 this.#goal={...this.#position};this.#stopForAction=true;
-                if(this.#time>=this.#roarAt&&Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&Math.abs(this.#yawVelocity)<.015){
+                if(this.#time>=this.#roarAt&&(roar.engagementRange||Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&Math.abs(this.#yawVelocity)<.015)){
                     this.#roarStarted=this.#time;this.#roarAt=this.#time+roar.roarInterval!;
                     this.#emit('animation','roar',this.#position,{ability:'visual-roar'});
                 }
@@ -656,6 +665,7 @@ export class TitanEncounter {
         this.#pressure *= Math.exp(-(this.#time - this.#pressureAt) / 3);
         this.#pressureAt = this.#time;
         const active = this.#active;
+        const engaging = d.engagementRange !== undefined && horizontal <= d.engagementRange;
         if (active) {
             const stage = titanTimeline(active.definition, this.#time - active.start).stage;
             if (danger && active.definition.interruptible && ['WARNING', 'WINDUP'].includes(stage)) {
@@ -666,11 +676,15 @@ export class TitanEncounter {
             else {
                 // Mobile ranged attacks must not hold a stale movement destination
                 // while the aircraft flies away during the authored attack.
-                if(active.definition.moving && (d.maintainCombatDistance || horizontal>4000)){
+                if(active.definition.moving && !active.scenery && !engaging && (d.maintainCombatDistance || horizontal>4000)){
                     this.#goal=this.#combatGoal(t);
                 }
                 return;
             }
+        }
+        if (t.scenery) {
+            this.#engageWithinRange(t, available, horizontal);
+            return;
         }
         if (this.#leapGoal) {
             if (danger || this.#time > this.#leapPrepareUntil)
@@ -737,6 +751,10 @@ export class TitanEncounter {
             if (this.#directorRoute[0])
                 this.#goal = this.#directorRoute[0];
         }
+        if (engaging) {
+            this.#engageWithinRange(t, available, horizontal);
+            return;
+        }
         const predicted = this.#combatGoal(t);
         const close = available.filter(a => a.mechanism === 'sweep');
         const ranged = available.filter(a => a.mechanism === 'projectile' || a.mechanism === 'beam');
@@ -777,6 +795,34 @@ export class TitanEncounter {
             }
         }
     }
+    #engageWithinRange(t: Target, available: readonly Ability[], horizontal: number): void {
+        const profile = this.species.director!;
+        const weapon = this.species.abilities.find(a => a.mechanism === 'projectile');
+        if (!weapon) return;
+        this.#goal = { ...this.#position };
+        if (available.includes(weapon) && this.#time >= this.#directorAttackAt
+            && (!t.scenery || horizontal <= 7500) && this.#start(weapon, t)) {
+            this.#goal = { ...this.#position };
+            this.#tactic = 'attack';
+            return;
+        }
+        const spacing = profile.combatDistance!;
+        const cooldown = (this.#cooldowns.get(weapon.id) ?? 0) - this.#time;
+        const tooClose = !t.scenery && horizontal < spacing - 500;
+        const canSeeShot = this.#eligible(weapon, t, true, true);
+        // Take a short step between volleys, keeping the rest of the cycle for turning and aiming.
+        const reposition = horizontal > spacing + 700 && (t.scenery
+            ? horizontal > 7500 || cooldown > .65
+            : canSeeShot ? cooldown > .60 : this.#time % 3.2 < 1.35);
+        this.#tactic = tooClose || reposition ? 'reposition' : 'observe';
+        if (tooClose || reposition) {
+            const goal = this.#combatGoal(t);
+            // Small moves once engaged, with a full approach only while outside city firing range.
+            const dx = goal.x - this.#position.x, dz = goal.z - this.#position.z;
+            const span = Math.min(1, (t.scenery && horizontal > 7500 ? 3200 : 1150) / Math.max(1, Math.hypot(dx, dz)));
+            this.#goal = this.#boundedGoal({ x: this.#position.x + dx * span, y: this.#position.y, z: this.#position.z + dz * span });
+        }
+    }
     #combatGoal(t: Target): Vec {
         const spacing=this.species.director?.combatDistance??0;
         const dx=t.position.x-this.#position.x,dz=t.position.z-this.#position.z;
@@ -815,7 +861,21 @@ export class TitanEncounter {
         return null;
     }
     #start(a: Ability, t: Target, landing?: Vec) {
-        if(this.species.director&&!landing){const aim=intercept(this.#anchor(a.requires[0]),t.position,t.velocity,a.projectileSpeed??1600,a.maxRange/(a.projectileSpeed??1600))??t.position;const heading=Math.atan2(aim.x-this.#position.x,aim.z-this.#position.z);this.#navYaw=heading;this.#goal=this.species.director.maintainCombatDistance&&a.moving?this.#combatGoal(t):this.#boundedGoal(a.moving?{x:aim.x+Math.sin(heading)*1800,y:this.#position.y,z:aim.z+Math.cos(heading)*1800}:aim);if(Math.abs(wrap(heading-this.#yaw))>this.species.director.facing||(!a.moving&&Math.hypot(this.#velocity.x,this.#velocity.z)>20))return false;}
+        const director = this.species.director;
+        if (director && !landing) {
+            const speed = a.projectileSpeed ?? 1600;
+            const aim = intercept(this.#anchor(a.requires[0]), t.position, t.velocity, speed, a.maxRange / speed) ?? t.position;
+            const heading = Math.atan2(aim.x - this.#position.x, aim.z - this.#position.z);
+            this.#navYaw = heading;
+            const withinEngagement = director.engagementRange !== undefined &&
+                Math.hypot(t.position.x - this.#position.x, t.position.z - this.#position.z) <= director.engagementRange;
+            if (!withinEngagement) {
+                this.#goal = director.maintainCombatDistance && a.moving ? this.#combatGoal(t) :
+                    this.#boundedGoal(a.moving ? { x: aim.x + Math.sin(heading) * 1800, y: this.#position.y, z: aim.z + Math.cos(heading) * 1800 } : aim);
+            }
+            if (Math.abs(wrap(heading - this.#yaw)) > director.facing ||
+                (!a.moving && Math.hypot(this.#velocity.x, this.#velocity.z) > 20)) return false;
+        }
         if (this.#active || (!landing && !this.#eligible(a, t)))
             return false;
         if(this.species.movement.idleBetweenActions&&!this.#idleCompleted&&(Math.hypot(this.#velocity.x,this.#velocity.z)>.5||this.#time-this.#lastTravelAt<this.species.movement.idleBetweenActions)){this.#stopForAction=true;return false;}
@@ -831,13 +891,13 @@ export class TitanEncounter {
         if (depth > difficulties[this.species.level].combo)
             return false;
         this.#idleCompleted=false;
-        this.#active = { definition: a, start: this.#time, serial: ++this.#serial, targetId: t.id, aim: { ...(landing ?? t.position) }, direction: unit(this.#anchor(a.requires[0]), t.position), released: 0, hit: new Set(), lastStage: 'SELECT', combo: depth, previousLimbs: new Map(), landed: false, debris: debris ?? undefined };
+        this.#active = { definition: a, start: this.#time, serial: ++this.#serial, targetId: t.id, scenery: t.scenery, aim: { ...(landing ?? t.position) }, direction: unit(this.#anchor(a.requires[0]), t.position), released: 0, hit: new Set(), lastStage: 'SELECT', combo: depth, previousLimbs: new Map(), landed: false, debris: debris ?? undefined };
         this.#cooldowns.set(a.id, this.#time + a.warning + a.windup + a.active + a.recovery + a.cooldown+(this.species.hunting?.restVariation??0)*(this.#serial*7%11)/10);
         this.#emit('animation', a.event, this.#position, { ability: a.id, stage: 'SELECT', progress: 0 });
         this.#lastAbility = a.id;
         return true;
     }
-    #move(dt: number) {
+    #move(dt: number, facing?: Target) {
         if(this.species.anchored){
             const p=this.species.anchored,elapsed=this.#time-this.#anchorJumpStarted;
             const jumping=elapsed<p.jumpSeconds+p.landSeconds,roaring=this.#time<this.#roarStarted+p.roarSeconds;
@@ -917,6 +977,14 @@ export class TitanEncounter {
             wantedYaw = this.#yaw;
         if(this.species.hunting&&this.#huntFocus&&!this.#active&&Math.hypot(this.#velocity.x,this.#velocity.z)<.5&&(!this.species.hunting.flankDistance||d<=this.species.radius+1))wantedYaw=Math.atan2(this.#huntFocus.x-this.#position.x,this.#huntFocus.z-this.#position.z);
         if(this.species.hunting&&this.#active)wantedYaw=this.#yaw;
+        const engagementRange = this.species.director?.engagementRange;
+        if (engagementRange && facing && Math.hypot(facing.position.x - this.#position.x, facing.position.z - this.#position.z) <= engagementRange) {
+            const aim = a?.scenery ? a.aim : facing.position;
+            const bearing = Math.atan2(aim.x - this.#position.x, aim.z - this.#position.z);
+            const travelBearing = Math.atan2(goal.x - this.#position.x, goal.z - this.#position.z);
+            reverse = speed > 0 && Math.abs(wrap(travelBearing - bearing)) > Math.PI / 2;
+            wantedYaw = bearing;
+        }
         const error = wrap(wantedYaw - this.#yaw), rate = (this.#stopForAction||this.#idleCompleted||this.#leapGoal || a?.definition.mechanism === 'leap' && (stage === 'WARNING' || stage === 'WINDUP')) ? 0 : Math.sign(error) * Math.min(m.turnRate, Math.sqrt(2 * m.turnAcceleration * Math.abs(error)));
         this.#yawVelocity = move(this.#yawVelocity, rate, m.turnAcceleration * dt);
         const step = this.#yawVelocity * dt, previousYaw = this.#yaw;
@@ -961,12 +1029,13 @@ export class TitanEncounter {
         if(this.species.hunting&&Math.abs(error)>.25)speed=0;
         speed *= Math.max(0, Math.cos(error));
         if (reverse)
-            speed = -m.walk * .5;
+            speed = engagementRange ? -Math.min(speed, m.walk * .5) : -m.walk * .5;
         if (escaping)
             speed = (this.#escapeDirection.x * Math.sin(this.#yaw) + this.#escapeDirection.z * Math.cos(this.#yaw)) * m.walk * .6;
         if (this.#leapGoal)
             speed = 0;
-        this.#speed = move(this.#speed, speed, (speed > this.#speed ? m.acceleration : m.deceleration) * dt);
+        const settlingIntoRoar = engagementRange && this.#time - this.#roarStarted < .5;
+        this.#speed = move(this.#speed, speed, (speed > this.#speed ? m.acceleration : m.deceleration * (settlingIntoRoar ? 2.5 : 1)) * dt);
         const before = { ...this.#position }, next = { x: before.x + (this.#airborne ? this.#jumpVelocity.x : Math.sin(this.#yaw) * this.#speed + Math.cos(this.#yaw) * this.#lateralSpeed) * dt, y: before.y, z: before.z + (this.#airborne ? this.#jumpVelocity.z : Math.cos(this.#yaw) * this.#speed - Math.sin(this.#yaw) * this.#lateralSpeed) * dt };
         if(this.species.director && this.#airborne && a?.definition.mechanism==='leap') {
             const remaining=Math.hypot(a.aim.x-before.x,a.aim.z-before.z),stride=Math.hypot(next.x-before.x,next.z-before.z);
@@ -1125,7 +1194,7 @@ export class TitanEncounter {
         if (t.stage === 'COOLDOWN' || t.stage === 'DONE'||this.species.director&&a.landedAt!==undefined&&this.#time-a.landedAt>=def.recovery) {
             this.#comboDepth = a.combo;
             this.#comboUntil = this.#time + .8;
-            if(!this.species.director||def.mechanism!=='projectile'||!this.#directorShots.has(a.serial))this.#misses = a.hit.size ? 0 : Math.min(8, this.#misses + 1);
+            if(!a.scenery&&(!this.species.director||def.mechanism!=='projectile'||!this.#directorShots.has(a.serial)))this.#misses = a.hit.size ? 0 : Math.min(8, this.#misses + 1);
             this.#active = null;
             if(this.species.hunting){const p=this.species.hunting;this.#huntRestUntil=this.#time+(p.restSeconds??1)+(p.restVariation??0)*(this.#serial*7%11)/10;}
             if(this.species.anchored)this.#anchorRestUntil=this.#time+1;
@@ -1163,12 +1232,14 @@ export class TitanEncounter {
         const validTargets = targets.slice(0, 16).filter(v => v.authorized && v.alive && v.encounterId === this.id);
         if (def.mechanism === 'projectile') {
             const count = def.count ?? 1, burst = def.burstSize ?? 1, waves = Math.ceil(count / burst), due = def.simultaneous ? count : Math.min(count, burst * (1 + Math.floor(t.progress * waves)));
+            const range = this.species.director?.engagementRange;
+            if (range && def.simultaneous && a.released === 0 && this.#shots.filter(v => v.live).length + count > 32) return;
             while (a.released < due) {
                 const index = a.released, debris = a.debris;
                 if (def.debris && !debris)
                     break;
-                const from = origin, speed = def.projectileSpeed!, point = visible?.id === a.targetId ? intercept(from, visible.position, this.#shotVelocity(visible), speed, def.maxRange / speed) : a.aim;
-                if(point&&def.groundClearanceAim&&visible?.id===a.targetId){
+                const from = origin, speed = def.projectileSpeed!, point = !a.scenery && visible?.id === a.targetId ? intercept(from, visible.position, this.#shotVelocity(visible), speed, def.maxRange / speed) : a.aim;
+                if(point&&!a.scenery&&def.groundClearanceAim&&visible?.id===a.targetId){
                     const floor=this.#env.ground(point.x,point.z);
                     // The sphere's lower edge must clear the runway. The raised aim still intersects the aircraft sphere.
                     if(point.y-floor<def.radius+visible.radius)point.y=Math.max(point.y,floor+def.radius+visible.radius*.25);
@@ -1181,9 +1252,9 @@ export class TitanEncounter {
                 // explicitly simultaneous volleys release together instead.
                 if(!def.simultaneous&&index%burst===0&&this.species.director&&a.lastReleaseAt!==undefined&&this.#time-a.lastReleaseAt+1e-9<def.active/waves)break;
                 a.released++;if(index%burst===0)a.lastReleaseAt=this.#time;
-                const dir=titanProjectileDirection(unit(from,point),def.burstSize?index%burst:index,def.burstSize?burst:count,def.spread,def.spreadPattern);
-                const shot: Shot = { id: `${this.id}:shot:${a.serial}:${index}`, position: { ...from }, velocity: { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed }, radius: debris?.radius ?? def.radius, damage: def.damage, life: def.maxRange / speed, ability: def.id, attack: a.serial, live: true };
-                if(this.species.director&&!this.#directorShots.has(a.serial))this.#directorShots.set(a.serial,false);
+                const dir=titanProjectileDirection(unit(from,point),def.burstSize?index%burst:index,def.burstSize?burst:count,a.scenery ? .055 : def.spread,def.spreadPattern);
+                const shot: Shot = { id: `${this.id}:shot:${a.serial}:${index}`, position: { ...from }, velocity: { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed }, radius: debris?.radius ?? def.radius, damage: def.damage, life: (a.scenery ? distance(from, point) : range ? Math.min(def.maxRange,range*1.35) : def.maxRange) / speed, ability: def.id, attack: a.serial, scenery: a.scenery, live: true };
+                if(this.species.director&&!a.scenery&&!this.#directorShots.has(a.serial))this.#directorShots.set(a.serial,false);
                 const slot = this.#shots.findIndex(v => !v.live);
                 if (slot < 0)
                     this.#shots.push(shot);
@@ -1249,8 +1320,8 @@ export class TitanEncounter {
             const step = Math.min(dt, p.life);
             const end = { x: p.position.x + p.velocity.x * step, y: p.position.y + p.velocity.y * step, z: p.position.z + p.velocity.z * step };
             let first = this.#env.obstruction(p.position, end, p.radius) ?? Infinity, target: Target | undefined;
-            for (const t of targets.slice(0, 16)) {
-                if (!t.authorized || !t.alive || t.encounterId !== this.id)
+            for (const t of p.scenery ? [] : targets) {
+                if (t.scenery || !t.authorized || !t.alive || t.encounterId !== this.id)
                     continue;
                 const hit = projectileImpactFraction(p.position, end, { x: t.position.x - t.velocity.x * (dt - step), y: t.position.y - t.velocity.y * (dt - step), z: t.position.z - t.velocity.z * (dt - step) }, t.velocity, step, p.radius + t.radius);
                 if (hit !== null && hit < first) {
@@ -1267,7 +1338,14 @@ export class TitanEncounter {
                     this.#emit('damage', 'projectile', { x: p.position.x + (end.x - p.position.x) * first, y: p.position.y + (end.y - p.position.y) * first, z: p.position.z + (end.z - p.position.z) * first }, { ability: p.ability, attackId: `${this.id}:attack:${p.attack}`, targetId: target.id, amount: p.damage });
                 }
                 else
-                    this.#emit('environment', 'projectile-impact', end, { ability: p.ability });
+                    this.#emit('environment', p.scenery ? 'city-fireball-impact' : 'projectile-impact', p.scenery ? {
+                        x:p.position.x+(end.x-p.position.x)*first,
+                        y:p.position.y+(end.y-p.position.y)*first,
+                        z:p.position.z+(end.z-p.position.z)*first,
+                    } : end, { ability: p.ability });
+            }
+            if (p.scenery && p.live && p.life <= step) {
+                this.#emit('environment', 'city-fireball-impact', { ...end, y: this.#env.ground(end.x, end.z) + 20 }, { ability: p.ability });
             }
             p.position = end;
             p.life -= step;
@@ -1313,7 +1391,7 @@ export class TitanEncounter {
         for (let i = 0; i < count; i++) {
             this.#time += delta;
             const remaining = end - this.#time, local = targets.map(t => ({ ...t, position: { x: t.position.x - t.velocity.x * remaining, y: t.position.y - t.velocity.y * remaining, z: t.position.z - t.velocity.z * remaining } }));
-            this.#move(delta);
+            this.#move(delta, visible);
             this.#updatePose(delta);
             this.#combat(delta, local, local.find(t => t.id === visible?.id));
             this.#projectiles(delta, local);
@@ -1323,7 +1401,7 @@ export class TitanEncounter {
                 this.#lastContacts.delete(id);
         if (this.species.contactDamage)
             for (const target of targets) {
-                if (!target.authorized || !target.alive || target.encounterId !== this.id || this.#time - (this.#lastContacts.get(target.id) ?? -Infinity) < 1)
+                if (target.scenery || !target.authorized || !target.alive || target.encounterId !== this.id || this.#time - (this.#lastContacts.get(target.id) ?? -Infinity) < 1)
                     continue;
                 const from = { x: target.position.x - target.velocity.x * dt, y: target.position.y - target.velocity.y * dt, z: target.position.z - target.velocity.z * dt };
                 if (this.species.regions.some(r => !r.weakDuring && this.#regionFraction(r, from, target.position, target.radius, dt) !== null)) {

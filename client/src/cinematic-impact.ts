@@ -34,23 +34,27 @@ export class CinematicImpactBlast {
     this.ring=new THREE.Mesh(new THREE.RingGeometry(.8,1,48),new THREE.MeshBasicMaterial({color:0xc5aa7f,transparent:true,opacity:0,fog,depthWrite:false,side:THREE.DoubleSide}));
     this.ring.rotation.x=-Math.PI/2;this.root.add(this.ring);this.root.visible=false;
   }
-  update(age:number,contact:THREE.Vector3):void{
-    this.root.visible=age>=0&&age<CINEMATIC_IMPACT_SECONDS;if(!this.root.visible)return;
+  update(age:number,contact:THREE.Vector3,cityStrike?:{flameScale:number}):void{
+    const duration=cityStrike?4.25:CINEMATIC_IMPACT_SECONDS;
+    this.root.visible=age>=0&&age<duration;if(!this.root.visible)return;
     this.root.position.copy(contact);
     this.flash.position.set(0,45*this.scale,0);this.flash.scale.setScalar((160+Math.min(age/.35,1)*740)*this.scale);
-    this.flash.material.opacity=Math.max(0,1-age/1.1);this.flash.visible=age<1.1;
+    this.flash.material.opacity=Math.max(0,1-age/1.1)*(cityStrike?.32:1);this.flash.visible=age<1.1;
     this.ring.position.set(0,2*this.scale,0);this.ring.scale.setScalar((60+age*320)*this.scale);
-    this.ring.material.opacity=Math.max(0,.55-age*.18);this.ring.visible=age<3.1;
+    const ringDuration=cityStrike?.8:3.1;
+    this.ring.material.opacity=Math.max(0,1-age/ringDuration)*(cityStrike?.24:.55);this.ring.visible=age<ringDuration;
     const rise=1-Math.exp(-age*.8);
     for(let i=0;i<this.billows.length;i++){
       const billow=this.billows[i]!,cap=i>=6,angle=(i-6)*Math.PI/6;
       const radius=(cap?90+rise*210:Math.sin(i*2.4)*35)*this.scale;
       billow.position.set(Math.cos(angle)*radius,(cap?110+rise*430+Math.sin(angle*3)*35:45+i*(35+rise*35))*this.scale,Math.sin(angle)*radius);
-      const size=(cap?100+rise*240:80+rise*95)*this.scale;billow.scale.set(size,size*(cap?.85:1.35),1);
-      const smoke=age>1.25+i*.025,map=smoke?this.smoke:this.fire;
+      const smokeAt=1.25+i*.025;
+      const flame=1+((cityStrike?.flameScale??1)-1)*(1-THREE.MathUtils.smoothstep(age,.9,smokeAt));
+      const size=(cap?100+rise*240:80+rise*95)*this.scale*flame;billow.scale.set(size,size*(cap?.85:1.35),1);
+      const smoke=age>smokeAt,map=smoke?this.smoke:this.fire;
       if(billow.material.map!==map){billow.material.map=map;billow.material.needsUpdate=true;}
       billow.material.color.setHex(smoke?0x665951:0xffbb62);
-      billow.material.opacity=Math.min(1,age*5)*Math.min(1,(5.8-age)/1.6)*.88;
+      billow.material.opacity=Math.min(1,age*5)*Math.min(1,(duration-age)/1.6)*(cityStrike?(smoke?.27:.72):.88);
     }
   }
   dispose():void{

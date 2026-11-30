@@ -9,7 +9,7 @@ import {cityRegistry} from '../../shared/city-registry.mjs';
 import {journeyDallas23} from '../../shared/journey-mission.mjs';
 const base=structuredClone(ashenWarlordSpecies),stride=model.height*model.clips.walk!.stride!,walk=stride/model.clips.walk!.duration*.32*6;
 export const pursuitWarlordSpecies=new SpeciesRegistry().register({...base,
- id:'pursuit-warlord',health:journeyDallas23.bossHealth,level:'EASY',contactDamage:25,director:{...base.director!,attackSpacing:base.director!.attackSpacing/6,roarInterval:20,roarDuration:model.clips.roar!.duration},hunting:undefined,animations:['idle','walk','turn','roar','shoot','defeat'],
+ id:'pursuit-warlord',health:journeyDallas23.bossHealth,level:'EASY',contactDamage:25,director:{...base.director!,attackSpacing:base.director!.attackSpacing/6,roarInterval:20,combatDistance:pursuitWarlord.combatDistance,engagementRange:pursuitWarlord.engagementRange,roarDuration:model.clips.roar!.duration},hunting:undefined,animations:['idle','walk','turn','roar','shoot','defeat'],
  movement:{...base.movement,runOnly:false,walk,run:walk,chargeSpeed:0,acceleration:walk/1.5,deceleration:walk/1.2,
   stride,runStride:stride,idleBetweenActions:undefined,turnRate:.45*6,turnAcceleration:.6*6,independentAim:true,traversalLeap:false},
  regions:base.regions.map(r=>({...r,multiplier:1})),
@@ -20,5 +20,5 @@ export const pursuitWarlordSpecies=new SpeciesRegistry().register({...base,
 export function createPursuitWarlordEncounter(id:string,playerId:string,started:number,ground:(x:number,z:number)=>number,buildings:DistrictBuildings,health:number=journeyDallas23.bossHealth){
  const halfSize=Number(cityRegistry.dallas.worldSize)/2;
  return createM19Encounter(id,playerId,started,ground,buildings,health,pursuitWarlordSpecies,
- {geometry,spawn:journeyDallas23.monster,environmentDamage:false,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,true,false)});
+ {geometry,spawn:journeyDallas23.monster,environmentDamage:true,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,true,false)});
 }
