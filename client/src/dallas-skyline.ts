@@ -3,6 +3,8 @@ import { dallasFacadePalette, generateDallasSkyline } from '../../shared/dallas-
 import type { AirportDefinition, ObstacleBounds } from './dallas-world';
 import { monsterDamageSites, setMappedMonsterDamage } from './osm-city';
 
+export const DALLAS_DOWNTOWN_GROUP = 'dallas-downtown-buildings';
+
 let monsterDamageScene: THREE.Scene | undefined;
 let monsterDamageDebris: THREE.Group | undefined;
 
@@ -68,7 +70,7 @@ export function createDallasFacadeMaterial(index:number,windowGlow=.09):THREE.Me
   return material;
 }
 
-export function addDowntownDistrict(scene:THREE.Scene, obstacles:ObstacleBounds[], airports:ReadonlyArray<AirportDefinition>, heightAt:(x:number,z:number)=>number):void {
+export function addDowntownDistrict(scene:THREE.Scene, downtown:THREE.Group, obstacles:ObstacleBounds[], airports:ReadonlyArray<AirportDefinition>, heightAt:(x:number,z:number)=>number):void {
   setDowntownMonsterDamage(false);
   monsterDamageScene = scene;
   const buildings=generateDallasSkyline(airports,obstacles);
@@ -100,6 +102,6 @@ export function addDowntownDistrict(scene:THREE.Scene, obstacles:ObstacleBounds[
     const material=createDallasFacadeMaterial(index);
     const mesh=new THREE.InstancedMesh(geometry,material,entries.length);mesh.name=`dallas-downtown-facade-${index}`;
     entries.forEach((p,i)=>{matrix.position.set(p.x,p.y,p.z);matrix.scale.set(p.w,p.h,p.d);matrix.rotation.set(0,0,p.tilt??0);matrix.updateMatrix();mesh.setMatrixAt(i,matrix.matrix);});
-    mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);
+    mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();downtown.add(mesh);
   });
 }

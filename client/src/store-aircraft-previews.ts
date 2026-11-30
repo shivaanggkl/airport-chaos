@@ -209,13 +209,10 @@ export class StoreAircraftPreviews {
       this.renderer.setScissor(left - railRect.left, railRect.bottom - bottom, right - left, bottom - top);
       const aspect = rect.width / rect.height;
       const pitch = this.detail ? detailCameraPitch : cameraPitch;
+      // Fit the full rotation so the lens stays fixed as the aircraft turns.
       const aircraftRadius = Math.hypot(preview.size.x, preview.size.z) * 0.5;
-      const yaw = this.detail ? this.detailYaw : this.listingYaw;
-      const cosYaw = Math.abs(Math.cos(yaw)), sinYaw = Math.abs(Math.sin(yaw));
-      const horizontalRadius = this.detail ? aircraftRadius : (preview.size.x * cosYaw + preview.size.z * sinYaw) * .5;
-      const depthRadius = this.detail ? aircraftRadius : (preview.size.x * sinYaw + preview.size.z * cosYaw) * .5;
-      const verticalRadius = preview.size.y * 0.5 * Math.cos(pitch) + depthRadius * Math.sin(pitch);
-      const halfHeight = Math.max(horizontalRadius / aspect, verticalRadius) / (this.detail ? .92 : .84);
+      const verticalRadius = preview.size.y * 0.5 * Math.cos(pitch) + aircraftRadius * Math.sin(pitch);
+      const halfHeight = Math.max(aircraftRadius / aspect, verticalRadius) / (this.detail ? .92 : .84);
       this.camera.left = -halfHeight * aspect;
       this.camera.right = halfHeight * aspect;
       this.camera.top = halfHeight;

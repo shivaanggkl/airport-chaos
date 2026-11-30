@@ -1,6 +1,6 @@
 import { dallasLandmarks, landmarkBounds } from '../../shared/dallas-landmarks.mjs';
 import { cityDiscoveries } from '../../shared/city-discoveries.mjs';
-import { addDowntownDistrict } from './dallas-skyline';
+import { addDowntownDistrict, DALLAS_DOWNTOWN_GROUP } from './dallas-skyline';
 import { inDallasCore } from '../../shared/dallas-skyline.mjs';
 import * as THREE from 'three';
 import { dallasElevation, createDallasTerrain, createDallasExclusion } from './dallas-terrain';
@@ -1066,7 +1066,7 @@ function enhanceWaterMaterial(material: THREE.MeshStandardMaterial): THREE.MeshS
 }
 
 function addCityBox(
-  scene: THREE.Scene,
+  scene: THREE.Object3D,
   obstacles: ObstacleBounds[],
   x: number,
   z: number,
@@ -1088,7 +1088,7 @@ function addCityBox(
 }
 
 const towerFacadeStrip = new THREE.PlaneGeometry(1, 1);
-function addSteppedTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0): void {
+function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0): void {
   const podiumHeight = Math.min(28, height * 0.14);
   const shaftHeight = (height - podiumHeight) * 0.8;
   const crownHeight = height - podiumHeight - shaftHeight;
@@ -1123,7 +1123,7 @@ function addSteppedTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: num
 const signaturePrism = new THREE.CylinderGeometry(1, 1, 1, 6);
 const signatureTaper = new THREE.CylinderGeometry(0.58, 1, 1, 5);
 const signatureNeedle = new THREE.CylinderGeometry(0.25, 0.45, 1, 6);
-function addSignatureTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, style: number): void {
+function addSignatureTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, style: number): void {
   const material = [landmarkMaterials.glassDark, landmarkMaterials.glassBlue, landmarkMaterials.glassGreen, landmarkMaterials.steel][style % 4];
   const baseY = getTerrainHeight(x, z);
   const plinth = addCityBox(scene, obstacles, x, z, width * 1.08, 15, depth * 1.08, landmarkMaterials.concrete, style * 0.09, false);
@@ -1159,7 +1159,7 @@ function addSignatureTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: n
   void plinth;
 }
 
-function addReunionTower(scene: THREE.Scene, obstacles: ObstacleBounds[]): void {
+function addReunionTower(scene: THREE.Object3D, obstacles: ObstacleBounds[]): void {
   // Reunion Tower's real downtown location, represented with original primitive geometry.
   const {x,z} = dallasLandmarks.find(b=>b.kind==='reunion')!;
   const baseY = getTerrainHeight(x, z);
@@ -1174,9 +1174,10 @@ function addReunionTower(scene: THREE.Scene, obstacles: ObstacleBounds[]): void 
   obstacles.push(...landmarkBounds(dallasLandmarks.find(b=>b.kind==='reunion')!,getTerrainHeight));
 }
 
-function addDallasSkyline(scene: THREE.Scene, obstacles: ObstacleBounds[]): void {
+function addDallasSkyline(world: THREE.Scene, downtown: THREE.Group, obstacles: ObstacleBounds[]): void {
   const materials = [landmarkMaterials.glassDark, landmarkMaterials.glassBlue, landmarkMaterials.glassGreen, landmarkMaterials.steel];
   for (const b of dallasLandmarks) {
+    const scene = inDallasCore(b.x, b.z) ? downtown : world;
     if (b.kind === 'reunion') addReunionTower(scene, obstacles);
     else if (b.kind === 'stepped') addSteppedTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, materials[b.material!], b.rotation);
     else if (b.kind === 'signature') addSignatureTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, b.style!);
@@ -1296,8 +1297,11 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { ob
   scene.add(horizon, makeTerrain());
 
   for (const airport of airports) addAirport(scene, airport, obstacleBounds);
-  addDallasSkyline(scene, obstacleBounds);
-  addDowntownDistrict(scene, obstacleBounds, airports, getTerrainHeight);
+  const downtown = new THREE.Group();
+  downtown.name = DALLAS_DOWNTOWN_GROUP;
+  scene.add(downtown);
+  addDallasSkyline(scene, downtown, obstacleBounds);
+  addDowntownDistrict(scene, downtown, obstacleBounds, airports, getTerrainHeight);
   addTrinityRiver(scene, waterBounds);
   dallasScenery?.dispose();
   dallasScenery = new DallasScenery(scene, waterBounds, getTerrainHeight, visualQuality);

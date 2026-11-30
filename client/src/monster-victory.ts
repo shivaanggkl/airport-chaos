@@ -5,6 +5,13 @@ import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 // Begin dissolution just after the initial flash peaks, without waiting for the defeat clip.
 export const MONSTER_VICTORY=Object.freeze({blastSeconds:.6,dissolveSeconds:5,holdSeconds:1.5});
 export const MONSTER_VICTORY_SECONDS=MONSTER_VICTORY.blastSeconds+MONSTER_VICTORY.dissolveSeconds+MONSTER_VICTORY.holdSeconds;
+// The granular edge shared by the monster and the downtown collapse.
+export const GRANULAR_GRAIN_GLSL = `
+float granularGrain(vec3 cell) {
+  return fract(sin(dot(floor(cell), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+`;
+
 /** Victory-only presentation. One shared blast and a bounded surface-sampled ash buffer. */
 export class MonsterVictory {
   readonly blast=new CinematicImpactBlast(model.height*3/900,undefined,false);
@@ -47,8 +54,8 @@ export class MonsterVictory {
     material.onBeforeCompile=shader=>{
       shader.uniforms.monsterDissolve=this.progress;
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vMonsterSurface;').replace('#include <project_vertex>','#include <project_vertex>\nvMonsterSurface=transformed;');
-      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform float monsterDissolve; varying vec3 vMonsterSurface;').replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
-        float grain=fract(sin(dot(floor(vMonsterSurface*140.0),vec3(12.9898,78.233,37.719)))*43758.5453);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nuniform float monsterDissolve; varying vec3 vMonsterSurface;${GRANULAR_GRAIN_GLSL}`).replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+        float grain=granularGrain(vMonsterSurface*140.0);
         if(monsterDissolve>0.0 && (grain<monsterDissolve || monsterDissolve>=1.0))discard;`);
     };
     material.customProgramCacheKey=()=> 'm19-victory-granular-dissolve';material.needsUpdate=true;

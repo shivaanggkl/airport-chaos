@@ -74,7 +74,7 @@ export type Species = {
     stationary?: {roarDuration:number;roarInterval:number;firstRoarAfter?:number;idlePunchDuration?:number;actionRestSeconds?:number};
     hunting?: {roarInterval:number;roarSeconds:number;combatDistance:number;roamRadius:number;decisionInterval?:number;restSeconds?:number;restVariation?:number;flankDistance?:number;repositionSeconds?:number;runSeconds?:number;runCooldown?:number;runDistance?:number;approachBeforeShot?:boolean};
     anchored?: {jumpInterval:number;jumpBend:number;jumpSeconds:number;landSeconds:number;jumpHeight:number;roarInterval:number;roarSeconds:number};
-    director?: { roarInterval?: number; roarDuration?: number; combatDistance?: number; maintainCombatDistance?: boolean; commitment: number; retreatMin: number; retreatMax: number; retreatDuration: number; reengageDuration: number; attackSpacing: number; pressureThreshold: number; facing: number };
+    director?: { roarInterval?: number; roarDuration?: number; combatDistance?: number; engagementRange?: number; maintainCombatDistance?: boolean; commitment: number; retreatMin: number; retreatMax: number; retreatDuration: number; reengageDuration: number; attackSpacing: number; pressureThreshold: number; facing: number };
     animations: readonly string[];
     movement: {
         walk: number;

@@ -106,6 +106,7 @@ export type M19Encounter = {
     events: Snapshot['events'];
     disposed: boolean;
     environmentDamage:boolean;
+    cityStrikeIndex: number;
     debris: Set<string>;
     projectileIds: Set<string>;
     destroyedSites: Set<number>;
@@ -211,17 +212,23 @@ export function createM19Encounter(attemptId: string, playerId: string, startedA
     const pos = { x: probe.x, y: ground(probe.x, probe.z), z: probe.z };
     const yaw = Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
     const engine = new TitanEncounter(attemptId, species, pos, env, { health, yaw });
-    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], disposed: false, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
+    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], disposed: false, cityStrikeIndex: 0, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
 }
-export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = []) {
+export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = [], pilotAirborne = true) {
     const dt = Math.min(.1, Math.max(0, (now - e.lastTickAt) / 1000));
     e.lastTickAt = now;
     if (!dt || e.disposed)
         return;
-    e.frame = e.engine.step(dt, [{ id: e.pilotId, encounterId: e.attemptId, authorized: true, alive: true, position, velocity, radius }], threats.slice(0, 32));
+    const attackingCity = e.engine.species.id === 'pursuit-warlord' && !pilotAirborne;
+    const site = monsterDamageSites[e.cityStrikeIndex % monsterDamageSites.length]!;
+    const target = { id: attackingCity ? 'downtown' : e.pilotId, encounterId: e.attemptId, authorized: true, alive: true,
+        position: attackingCity ? { x: site.x, y: site.y + 30, z: site.z } : position, velocity: attackingCity ? {x:0,y:0,z:0} : velocity,
+        radius, scenery: attackingCity ? true as const : undefined };
+    e.frame = e.engine.step(dt, [target], attackingCity ? [] : threats.slice(0, 32));
+    if (attackingCity && e.frame.events.some(event => event.type === 'release')) e.cityStrikeIndex++;
     const events = [...e.frame.events];
     for (const event of e.frame.events)
-        if (e.environmentDamage&&event.kind === 'environment' && ['projectile-impact', 'landing'].includes(event.type))
+        if (e.environmentDamage&&event.kind === 'environment' && (e.engine.species.id === 'pursuit-warlord' ? event.type === 'city-fireball-impact' : ['projectile-impact', 'landing'].includes(event.type)))
             for (let i = 0; i < monsterDamageSites.length; i++) {
                 const site = monsterDamageSites[i];
                 if (!e.destroyedSites.has(i) && Math.abs(event.position.x - site.x) <= site.width / 2 + 40 && Math.abs(event.position.z - site.z) <= site.depth / 2 + 40) {
