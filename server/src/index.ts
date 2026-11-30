@@ -6724,11 +6724,11 @@ function updateMonsterEncounters(now:number):void {
   if((attempt.missionId===journeyDallas21.id||attempt.missionId===journeyDallas22.id)&&playerJourneyRunwayPrep.has(encounter.playerId))continue;
   const threats=[];
   for(const id of encounter.projectileIds){const shot=projectiles.get(id);if(shot&&threats.length<32)threats.push({id:shot.projectileId,encounterId:encounter.attemptId,position:shot.position,velocity:{x:shot.direction.x*shot.speed,y:shot.direction.y*shot.speed,z:shot.direction.z*shot.speed},radius:1});}
-  const pursuit = attempt.missionId === journeyDallas23.id;
-  const pilotAirborne = !pursuit || landingFlightState.get(encounter.playerId)?.airborne === true && !runwayCombatProtected(encounter.playerId,pilot);
+  const drBoss = attempt.missionId === journeyDallas23.id || attempt.missionId === journeyDallas19.id;
+  const pilotAirborne = !drBoss || landingFlightState.get(encounter.playerId)?.airborne === true && !runwayCombatProtected(encounter.playerId,pilot);
   stepM19(encounter,pilot.position,pilot.velocity,aircraftHitRadii[pilot.aircraftType],now,threats,pilotAirborne);
   for(const event of encounter.events){const amount=permittedM19Damage(encounter,event,now);if(amount>0)damageMonsterPilot(encounter,pilot,amount,now);}
-  const cityImpact = pursuit && encounter.events.some(event => event.type === 'city-fireball-impact' || event.type === 'roar');
+  const cityImpact = drBoss && encounter.events.some(event => event.type === 'city-fireball-impact' || event.type === 'roar');
   if((now-encounter.lastBroadcastAt>=100||cityImpact)&&pilot.lifeState==='alive'){
    encounter.lastBroadcastAt=now;const f=encounter.frame,a=f.ability;
    sendToPlayer(encounter.playerId,{type:'monsterState',attemptId:encounter.attemptId,x:f.position.x,y:f.position.y,z:f.position.z,yaw:f.yaw,

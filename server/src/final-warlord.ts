@@ -25,13 +25,13 @@ export const finalWarlordSpecies=new SpeciesRegistry().register({
  health:journeyDallas19.bossHealth,contactDamage:25,
  animations:['idle','run','turn','roar','shoot','defeat'],
  movement:{...ashenWarlordSpecies.movement,stride:base.movement.stride*size,runStride:base.movement.runStride===undefined?undefined:base.movement.runStride*size,chargeSpeed:0,turnRate:pursuitWarlordSpecies.movement.turnRate,turnAcceleration:pursuitWarlordSpecies.movement.turnAcceleration},
- director:{...ashenWarlordSpecies.director!,combatDistance:9600,maintainCombatDistance:true,
+ director:{...ashenWarlordSpecies.director!,combatDistance:9600,maintainCombatDistance:true,roarBrakeScale:5,
   attackSpacing:pursuitWarlordSpecies.director!.attackSpacing,roarInterval:pursuitWarlordSpecies.director!.roarInterval,roarDuration:pursuitWarlordSpecies.director!.roarDuration},
  abilities:pursuitWarlordSpecies.abilities.map(a=>({...structuredClone(a),count:pursuitWarlord.fireball.finalCount})),
 });
 export function createFinalWarlordEncounter(id:string,playerId:string,started:number,ground:(x:number,z:number)=>number,buildings:DistrictBuildings,health:number=journeyDallas19.bossHealth){
  const halfSize=Number(cityRegistry.dallas.worldSize)/2;
  return createM19Encounter(id,playerId,started,ground,buildings,health,finalWarlordSpecies,
- {geometry,spawn:journeyDallas19.monster,environmentDamage:false,navigation:'city-bounds',
+ {geometry,spawn:journeyDallas19.monster,environmentDamage:true,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,
   bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,false,false,finalWarlordSpecies.height)});
 }
