@@ -8,7 +8,7 @@ const smooth=(x:number)=>{x=clamp(x);return x*x*(3-2*x);};
 /** Integral of smoothstep: smooth acceleration without speeding up authored clips. */
 const ramp=(t:number,start:number,end:number)=>{const x=clamp((t-start)/(end-start));return(end-start)*(x*x*x-.5*x*x*x*x)+Math.max(0,t-end);};
 const walkRate=.65;
-const m1WalkScale=.125;
+const m1WalkScale=.15;
 export function m23GaitTimes(t:number,phase=0,running=false,walkScale=1):{walk:number;run:number}{
   if(!running)return {walk:phase+walkRate*walkScale*ramp(Math.min(t,7),.35,1.1),run:0};
   const runStartRate=walkRate*(model.clips.walk!.stride!/model.clips.walk!.duration)/(model.clips.run!.stride!/model.clips.run!.duration);

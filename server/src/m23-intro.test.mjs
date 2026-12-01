@@ -34,7 +34,7 @@ test('M23 walk/roar/shoot scene boundaries and authored motions',()=>{
  for(const [start,end,key] of [[8,8+model.clips.roar.duration,'roar'],[timing.shoot,timing.shoot+model.clips.shoot.duration,'shoot']])for(const t of [start+.01,(start+end)/2,end-.01]){
    assert.equal(m23IntroMotion(t).key,key);assert(Math.abs(m23IntroMotion(t).time-(t-start))<1e-9);
  }
- assert(Math.abs(m23IntroMotion(3).time-m23IntroMotion(2).time-.65*.125)<1e-9,'M1 walk plays at the configured rate');
+ assert(Math.abs(m23IntroMotion(3).time-m23IntroMotion(2).time-.65*.15)<1e-9,'M1 walk plays at the configured rate');
  assert.equal(m23IntroMotion(5).key,'walk');assert.equal(m23IntroMotion(7.5).key,'idle');assert.equal(m23IntroMotion(9.4).yawOffset,0);
  for(let t=.4;t<7;t+=.01){const a=m23GaitTimes(t),b=m23GaitTimes(t+.001);assert((b.walk-a.walk)/.001<=1.001);assert((b.run-a.run)/.001<=1.001);assert(b.run>=a.run-1e-9);}
  assert(m23IntroMotion(5.5).lookUp>.9);assert.equal(m23IntroMotion(24).key,'idle');assert.equal(timing.duration,28);
@@ -179,7 +179,7 @@ test('both Dr. Boss missions use body-sized hit smoke and the pool stays bounded
 
 test('M1 failure fires six visual rounds directly into downtown and cleans up',async()=>{
  const view=create(true);await view.ready;let releases=0,impacts=0,completed=0;
- view.onProjectile=()=>releases++;view.onDestruction=()=>impacts++;view.onEndingComplete=()=>completed++;
+ view.onProjectile=()=>releases++;view.onTimeoutVolleyImpact=()=>impacts++;view.onEndingComplete=()=>completed++;
  view.finish('timeout');assert.equal(view.timeoutVolley.length,6);
  assert.equal(view.timeoutStreamingPosition.x,M2_TIMEOUT.downtown.x);
  assert.equal(view.timeoutStreamingPosition.z,M2_TIMEOUT.downtown.z);
@@ -203,7 +203,7 @@ test('M1 failure fires six visual rounds directly into downtown and cleans up',a
   }
   assert(camera.position.toArray().every(Number.isFinite));
  }
- assert(sawVolley&&sawBlasts);assert.equal(releases,1);assert.equal(impacts,6);assert.equal(completed,1);
+ assert(sawVolley&&sawBlasts);assert.equal(releases,1);assert.equal(impacts,1);assert.equal(completed,1);
  assert.equal(view.timeoutBlackoutOpacity,0);assert(view.damagedDowntown);view.dispose();assert.equal(view.scene.children.length,0);
 });
 
@@ -214,7 +214,9 @@ test('Both Dr. Boss failures keep Dallas in view from the volley through the res
   const camera=new THREE.PerspectiveCamera(48,1280/589,1,15000);
   const fog=new THREE.Fog(0x94bbcd,7000,15000);
   const strikeTimes=[];
-  view.onDestruction=()=>strikeTimes.push(view.endingElapsed);
+  let blastSoundAt;
+  view.onTimeoutVolleyImpact=()=>{assert.equal(blastSoundAt,undefined);blastSoundAt=view.endingElapsed;};
+  view.onDestruction=()=>assert.fail('the downtown volley has its own sound');
   view.finish('timeout');
   let previous,cityCamera;
   try{
@@ -223,6 +225,7 @@ test('Both Dr. Boss failures keep Dallas in view from the volley through the res
     fog.near=7000;fog.far=15000;
     view.updateTimeoutCamera(camera,fog);camera.updateMatrixWorld();
     const t=view.endingElapsed;
+    while(view.timeoutVolley[strikeTimes.length]?.played)strikeTimes.push(t);
     assert.equal(view.timeoutBlackoutOpacity,0);
     if(previous&&Math.abs(t-M19_TIMEOUT.releaseAt)<.1)assert(camera.position.distanceTo(previous)<200);
     previous=camera.position.clone();
@@ -242,6 +245,7 @@ test('Both Dr. Boss failures keep Dallas in view from the volley through the res
     }
    }
    assert.equal(strikeTimes.length,defender?6:12);
+   assert.equal(blastSoundAt,strikeTimes[0]);
    for(let i=1;i<strikeTimes.length;i++)assert(strikeTimes[i]-strikeTimes[i-1]>=.099,'impacts remain distinct beats');
    assert.equal(view.timeoutCinematicActive,false);
    assert.equal(view.holdsTimeoutCityView,true);

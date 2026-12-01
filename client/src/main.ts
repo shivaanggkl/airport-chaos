@@ -13801,6 +13801,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         monsterView.onFireballImpact = (eventKey, position) => {
           if (liveMonster()) audioManager.playCue('11', { ...positionedCue(position), eventKey }, 'heavyHit');
         };
+        monsterView.onTimeoutVolleyImpact = () => audioManager.playCue('11', { scope: 'cinematic', rate: 1 }, 'heavyExplosion');
         monsterView.onHit = position => {
           showHitMarker();
           if (!audioManager.playRegisteredEvent('12', positionedCue(position))) audioManager.playHitConfirm();

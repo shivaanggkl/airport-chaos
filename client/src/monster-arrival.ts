@@ -349,6 +349,7 @@ export class MonsterArrivalView {
   onLandingSound?:()=>void;
   onDefeatSound?:()=>void;
   onFireballImpact?:(id: string, position: {x: number; y: number; z: number})=>void;
+  onTimeoutVolleyImpact?:()=>void;
   onRoar?:()=>void;onFootfall?:()=>void;onWarning?:()=>void;onProjectile?:(position?: { x: number; y: number; z: number })=>void;onHit?:(position?: { x: number; y: number; z: number })=>void;onDestruction?:()=>void;
 
   constructor(scene:THREE.Scene,terrainY:number,targetGroundY:number,camera?:THREE.Camera,
@@ -654,7 +655,8 @@ export class MonsterArrivalView {
             round.shot.group.quaternion.setFromUnitVectors(forward,round.shot.direction);
             round.blast.update(this.endingElapsed-impactAt,round.impact,this.downtownDefender?M1_TIMEOUT:M2_TIMEOUT);
             if(this.endingElapsed>=impactAt&&!round.played){
-              round.played=true;this.onDestruction?.();
+              round.played=true;
+              if(round.delay===0)this.onTimeoutVolleyImpact?.();
             }
           }
         }
