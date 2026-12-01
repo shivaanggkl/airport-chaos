@@ -4,11 +4,11 @@ Phase 07 uses the approved production manifest. The IDs below refer to that mani
 
 | ID | Event | Playback trigger |
 | --- | --- | --- |
-| 01 | Player fire | Accepted local projectile emission, including training |
+| 01 | Player fire | Uses the same preloaded cue on local projectile emission in all modes, including Free Fly and training. |
 | 02 | Aircraft or target hit | Confirmed contact from the local shot, including Giant and shooting targets. Rotates three impacts. |
 | 03 | Player damage | Confirmed damage on contact, or on the existing delayed hit presentation |
 | 04 | Enemy or target destroyed | Confirmed enemy destruction, target break, or Giant crash impact |
-| 05 | Target lock | A newly locked target from the existing aiming state. Rotates five cues. |
+| 05 | Target lock | Plays unfa’s UI Confirm once when the confirmed target locks. [CC0 source](https://freesound.org/people/unfa/sounds/584184/) |
 | 06 | Incoming attack | Existing lock, incoming fire, Giant warning, or territory danger. Shared three-second minimum interval and ducking. |
 | 07 | Aircraft engine | Bluejay, Nightowl, Mammoth, or Firehawk loop. Speed, throttle, and boost drive the ramps. |
 | 08 | Boost | Accepted activation edge |
@@ -33,7 +33,7 @@ Phase 07 uses the approved production manifest. The IDs below refer to that mani
 | 21A | Sky Duel match found | Confirmed matchmaking, once per match, excluding reconnect hydration |
 | 21B | Sky Duel round scored | Confirmed local nonfinal point |
 | 21C | Sky Duel respawn | Same-match active spawn confirmation |
-| 22A | Takeoff | Existing runway wheel release |
+| 22A | Takeoff | Dedicated cue removed. Normal engine and airflow audio continue through takeoff. |
 | 22B | Normal touchdown | Accepted normal landing |
 | 22C | Hard touchdown | Accepted rough landing |
 | 22D | Stall warning | Inactive. Flight has stall physics, but no existing stall-warning state. |
@@ -57,8 +57,8 @@ Phase 07 uses the approved production manifest. The IDs below refer to that mani
 | 28B | Friend notification | Inactive. Friends has no notification flow. |
 | 28C | Sign-in successful | Confirmed native account response or verified OAuth return |
 | 28D | Sign-in failed | Confirmed provider completion rejection or failure callback |
-| 29A | Menu music | Unlocked active menu |
-| 29B | Free Fly music | Active solo or multiplayer Free Fly |
+| 29A | Airport Hub music | Streams Outside The Box, Benjamin, and Epidemic in order, with three seconds of silence between tracks. |
+| 29B | Free Fly music | Continues the #29A playlist at its current position in solo and multiplayer Free Fly. |
 | 29C | Flight atmosphere | In-flight airflow, scaled by speed |
 | 29D | App opening | First permitted audio unlock per session, with a short deadline to keep it tied to opening |
 

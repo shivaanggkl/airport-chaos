@@ -2,6 +2,10 @@ export type LaunchMode = 'missions' | 'free-fly' | 'sky-duel' | 'air-assault' | 
 
 export const LAUNCH_MODE_PARAM = 'launchMode';
 
+export function isFreeFlyLaunchMode(mode: string): boolean {
+  return mode === 'free-fly' || mode === 'solo-free-fly';
+}
+
 export function launchModeFromUrl(search: string): LaunchMode {
   const params = new URLSearchParams(search);
   const mode = params.get(LAUNCH_MODE_PARAM);

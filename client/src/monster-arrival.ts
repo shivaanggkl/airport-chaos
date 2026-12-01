@@ -8,7 +8,7 @@ import {M21_INTRO} from './m21-intro';
 import {M20_INTRO} from './m20-intro';
 import {M19_INTRO} from './m19-intro';
 import type {ObstacleBounds} from './world';
-import {MONSTER_VICTORY_SECONDS} from './monster-victory';
+import {M1_VICTORY,M1_VICTORY_SECONDS,MONSTER_VICTORY_SECONDS} from './monster-victory';
 import {MonsterCityBlast,M19_TIMEOUT,M1_TIMEOUT,M2_TIMEOUT,downtownStrikeSites,M19_CITY_BLAST_SCALE} from './monster-timeout';
 import{AshenWarlordModel,mixAshenClipTime}from'./ashen-warlord-model';
 import {ashenWarlordModel} from '../../shared/ashen-warlord-model.mjs';
@@ -44,6 +44,8 @@ const flameGeometry = new THREE.LatheGeometry([
   new THREE.Vector2(30,-8),new THREE.Vector2(22,16),new THREE.Vector2(0,28),
 ],16).rotateX(Math.PI/2);
 const coreMaterial = new THREE.MeshBasicMaterial({color:0xffdf69,toneMapped:false});
+const drBossFireballColor = new THREE.Color(0xca1113);
+const drBossCoreMaterial = new THREE.MeshBasicMaterial({color:drBossFireballColor,toneMapped:false});
 const forward = new THREE.Vector3(0,0,1);
 
 type Particle = { x:number;y:number;z:number;vx:number;vy:number;vz:number;life:number;total:number;radius:number;dust:boolean };
@@ -102,17 +104,23 @@ class MonsterParticles {
   dispose(): void {this.geometry.dispose();this.material.dispose();}
 }
 
-type Fireball = { group:THREE.Group; material:THREE.ShaderMaterial; target:THREE.Vector3;
+type Fireball = { group:THREE.Group; core:THREE.Mesh; material:THREE.ShaderMaterial; target:THREE.Vector3;
   direction:THREE.Vector3; id:number|string|null; smokeTime:number; speed:number; spawnPending:boolean };
+function setDrBossFireballColor(shot: Fireball, enabled: boolean): void {
+  shot.core.material = enabled ? drBossCoreMaterial : coreMaterial;
+  shot.material.uniforms.useDrBossColor!.value = enabled;
+  shot.material.blending = enabled ? THREE.NormalBlending : THREE.AdditiveBlending;
+}
 function createFireball(): Fireball {
   const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,
-    uniforms:{time:{value:0},nearFade:{value:1}},
+    uniforms:{time:{value:0},nearFade:{value:1},useDrBossColor:{value:false},drBossColor:{value:drBossFireballColor}},
     vertexShader:`varying float vTrail; varying vec3 vNormal;varying vec3 vView;uniform float time;
       void main(){vec3 p=position;float ripple=1.+.035*sin(p.z*.11+time*5.+p.x*.13);
       p.xy*=ripple;vTrail=clamp((p.z+120.)/148.,0.,1.);vNormal=normalMatrix*normal;vView=-(modelViewMatrix*vec4(p,1.)).xyz;
       gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
     fragmentShader:`varying float vTrail;varying vec3 vNormal;varying vec3 vView;uniform float nearFade;
-      void main(){vec3 c=mix(vec3(.8,.055,.008),vec3(1.,.48,.055),vTrail);
+      uniform bool useDrBossColor;uniform vec3 drBossColor;
+      void main(){vec3 c=useDrBossColor?drBossColor:mix(vec3(.8,.055,.008),vec3(1.,.48,.055),vTrail);
       float edge=pow(abs(dot(normalize(vNormal),normalize(vView))),.65);float pulse=.94+.06*sin(vTrail*18.);float a=(.14+.48*vTrail)*edge*pulse*nearFade;gl_FragColor=vec4(c,a);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -121,7 +129,7 @@ function createFireball(): Fireball {
   const core=new THREE.Mesh(coreGeometry,coreMaterial);core.name='monster-fireball-damaging-core';core.scale.setScalar(22);
   const flame=new THREE.Mesh(flameGeometry,material);flame.name='monster-fireball-flame-trail';
   const rock=new THREE.Mesh(new THREE.BoxGeometry(32,28,36),new THREE.MeshStandardMaterial({color:0x68635a,roughness:1}));rock.name='mission-owned-thrown-debris';rock.visible=false;
-  group.add(core,flame,rock);return {group,material,target:new THREE.Vector3(),direction:new THREE.Vector3(),id:null,smokeTime:0,speed:0,spawnPending:false};
+  group.add(core,flame,rock);return {group,core,material,target:new THREE.Vector3(),direction:new THREE.Vector3(),id:null,smokeTime:0,speed:0,spawnPending:false};
 }
 
 export class MonsterArrivalView {
@@ -290,8 +298,11 @@ export class MonsterArrivalView {
   private readonly endingLook=new THREE.Vector3();
   private readonly endingCamera=new THREE.Vector3();
   private readonly endingDestination=new THREE.Vector3();
+  private victoryCameraStart?:{position:THREE.Vector3;rotation:THREE.Quaternion};
   static readonly timeoutCinematicMs=M19_TIMEOUT.durationMs;
-  get timeoutCinematicActive():boolean{if(this.stationary||this.striking)return this.ending!==null&&this.endingElapsed<(this.ending==='defeat'?MONSTER_VICTORY_SECONDS:M19_TIMEOUT.durationMs/1000);return this.crimsonCore&&this.ending==='timeout'&&this.endingElapsed<M19_TIMEOUT.durationMs/1000;}
+  private get timeoutTiming(){return this.downtownDefender?M1_TIMEOUT:this.pursuit?M2_TIMEOUT:M19_TIMEOUT;}
+  private get endingDuration():number{return this.ending==='defeat'?(this.downtownDefender?M1_VICTORY_SECONDS:MONSTER_VICTORY_SECONDS):this.timeoutTiming.durationMs/1000;}
+  get timeoutCinematicActive():boolean{return this.ending!==null&&(this.stationary||this.striking||this.crimsonCore&&this.ending==='timeout')&&this.endingElapsed<this.endingDuration;}
   get holdsTimeoutCityView():boolean{return this.pursuit&&this.crimsonCore&&this.ending==='timeout';}
   get timeoutBlackoutOpacity():number{
     if(!this.crimsonCore||this.ending!=='timeout'||this.holdsTimeoutCityView)return 0;
@@ -304,16 +315,24 @@ export class MonsterArrivalView {
   updateTimeoutCamera(camera:THREE.PerspectiveCamera,fog?:THREE.Fog):void {
     if((this.stationary||this.striking)&&this.ending==='defeat'){
       const root=this.creature.root;
+      if(this.downtownDefender)this.victoryCameraStart??={position:camera.position.clone(),rotation:camera.quaternion.clone()};
       // The supplied model faces local +Z; keep the close shot in front at any combat yaw.
       camera.position.set(0,this.ashenHeight*.62,this.ashenHeight*.85).applyQuaternion(root.quaternion).add(root.position);
-      camera.lookAt(root.position.x,root.position.y+this.ashenHeight*.55,root.position.z);return;
+      camera.lookAt(root.position.x,root.position.y+this.ashenHeight*.55,root.position.z);
+      if(this.victoryCameraStart){
+        const approach=THREE.MathUtils.smoothstep(this.endingElapsed,0,M1_VICTORY.blastAt);
+        camera.position.lerp(this.victoryCameraStart.position,1-approach);
+        camera.quaternion.slerp(this.victoryCameraStart.rotation,1-approach);
+      }
+      return;
     }
     if(!this.crimsonCore||this.ending!=='timeout')return;
     const root=this.creature.root,height=this.ashenHeight;
     if(this.holdsTimeoutCityView){
       const t=this.endingElapsed;
-      const reveal=THREE.MathUtils.smoothstep(t,M19_TIMEOUT.releaseAt,M19_TIMEOUT.impactAt-.25);
-      const pullback=THREE.MathUtils.smoothstep(t,M19_TIMEOUT.impactAt,M19_TIMEOUT.impactAt+2.15);
+      const {releaseAt,impactAt}=this.timeoutTiming;
+      const reveal=THREE.MathUtils.smoothstep(t,releaseAt,impactAt-.25);
+      const pullback=THREE.MathUtils.smoothstep(t,impactAt,impactAt+2.15);
       const {x,z}=this.endingDestination;
       const y=this.endingDestination.y;
       this.endingLook.copy(root.position);this.endingLook.y+=height*.6;
@@ -348,12 +367,13 @@ export class MonsterArrivalView {
   onAbilitySound?:(id:string)=>void;
   onLandingSound?:()=>void;
   onDefeatSound?:()=>void;
+  onVictoryBlast?:()=>void;
   onFireballImpact?:(id: string, position: {x: number; y: number; z: number})=>void;
   onTimeoutVolleyImpact?:()=>void;
   onRoar?:()=>void;onFootfall?:()=>void;onWarning?:()=>void;onProjectile?:(position?: { x: number; y: number; z: number })=>void;onHit?:(position?: { x: number; y: number; z: number })=>void;onDestruction?:()=>void;
 
   constructor(scene:THREE.Scene,terrainY:number,targetGroundY:number,camera?:THREE.Camera,
-    source?:Promise<GLTF>,groundAt?:(x:number,z:number)=>number,pixelHeight=()=>720,binding?:TitanModelBinding,private readonly stationary=false,private readonly striking=false,private readonly hunting=false,private readonly pursuit=false,originalCombat=false,private readonly downtownDefender=false,private readonly cityBuildings:readonly ObstacleBounds[]=[]) {
+    source?:Promise<GLTF>,groundAt?:(x:number,z:number)=>number,pixelHeight=()=>720,binding?:TitanModelBinding,private readonly stationary=false,private readonly striking=false,private readonly hunting=false,private readonly pursuit=false,private readonly originalCombat=false,private readonly downtownDefender=false,private readonly cityBuildings:readonly ObstacleBounds[]=[]) {
     this.crimsonCore=Boolean(binding?.url.includes('ashen-warlord'));this.particles=new MonsterParticles(this.crimsonCore?384:96);this.pool=Array.from({length:this.crimsonCore?32:8},()=>createFireball());this.creature=this.crimsonCore?new AshenWarlordModel(source,this.stationary,this.striking,this.hunting,this.pursuit,originalCombat,this.ashenHeight):new MonsterArrivalModel(source,binding);this.environmentDamage=!this.stationary&&!this.striking&&(!binding||!binding.url.includes('armored-apex'));this.ready=this.creature.ready;
     this.scene=scene;this.camera=camera;this.targetGroundY=targetGroundY;this.pixelHeight=pixelHeight;
     this.creature.groundAt=groundAt;
@@ -407,6 +427,7 @@ export class MonsterArrivalView {
       if(!visual) {
         visual=this.pool.find(p=>p.id===null);if(!visual)continue;
         visual.id=shot.id;visual.group.visible=true;visual.group.position.set(shot.x,shot.y,shot.z);
+        if(this.originalCombat)setDrBossFireballColor(visual,true);
         visual.spawnPending=!state.titan;
         if (!state.fireballAudio && state.titan?.projectiles.find(projectile => projectile.id === shot.id)?.ability !== 'debris-throw')
           this.onProjectile?.(shot);
@@ -535,17 +556,24 @@ export class MonsterArrivalView {
   finish(kind:'defeat'|'timeout'):void {
     if(this.ending)return;
     // Give the final confirmed round time to reach the monster before the blast.
-    if (this.stationary && kind === 'defeat' && this.elapsed < (this.victoryAt ??= this.elapsed + .16)) return;
+    if (kind === 'defeat' && (this.stationary || this.downtownDefender) &&
+        this.elapsed < (this.victoryAt ??= this.elapsed + (this.downtownDefender ? .85 : .16))) return;
     this.beam.visible=false;this.wave.visible=false;this.roar.visible=false;
     this.ending=kind;this.endingElapsed=0;
     if(kind==='defeat')this.onDefeatSound?.();
     if(this.state?.titan?.locomotion==='jump'||this.state?.jumpProgress!==null && this.state?.jumpProgress!==undefined){
       this.endingDrop={from:this.creature.root.position.y,ground:this.creature.groundAt?.(this.creature.root.position.x,this.creature.root.position.z)??this.target.y};
     }
-    if((this.stationary||this.striking)&&kind==='defeat'){(this.creature as AshenWarlordModel).beginVictory(this.scene);this.onDestruction?.();}
+    if((this.stationary||this.striking)&&kind==='defeat'){
+      (this.creature as AshenWarlordModel).beginVictory(this.scene,this.downtownDefender);
+      if(!this.downtownDefender)this.onDestruction?.();
+    }
     this.creature.finish(kind);
     if((this.stationary||this.striking)&&kind==='timeout')this.onRoar?.();
-    for(const visual of this.pool){visual.id=null;visual.group.visible=false;visual.spawnPending=false;}
+    for(const visual of this.pool){
+      visual.id=null;visual.group.visible=false;visual.spawnPending=false;
+      if(this.originalCombat)setDrBossFireballColor(visual,false);
+    }
     if(kind==='timeout'&&(this.crimsonCore||this.environmentDamage)){
       this.timeoutShot=this.pool[0];this.timeoutShot!.group.visible=!this.crimsonCore;
       this.timeoutShot!.group.children.forEach((part,index)=>{part.visible=index<2;});
@@ -555,6 +583,7 @@ export class MonsterArrivalView {
       if(this.pursuit){const center=M2_TIMEOUT.downtown;this.endingDestination.set(center.x,(this.creature.groundAt?.(center.x,center.z)??this.targetGroundY)+30,center.z);}
       if(this.crimsonCore)this.creature.root.rotation.y=Math.atan2(this.endingDestination.x-this.creature.root.position.x,this.endingDestination.z-this.creature.root.position.z);
       if(this.pursuit){
+        const timing=this.downtownDefender?M1_TIMEOUT:M2_TIMEOUT;
         this.timeoutShot=undefined;this.timeoutBlast?.dispose();this.timeoutBlast=undefined;
         this.timeoutTextures={fire:cinematicImpactTexture(true),smoke:cinematicImpactTexture(false)};
         const count=this.downtownDefender?6:pursuitWarlord.fireball.finalCount;
@@ -564,15 +593,15 @@ export class MonsterArrivalView {
         sites.sort((a,b)=>distanceSquared(a)-distanceSquared(b));
         for (const [i,site] of sites.entries()) {
           const impact=new THREE.Vector3(site.x,site.y,site.z);
-          const blast=new CinematicImpactBlast(this.downtownDefender?M1_TIMEOUT.blastScale:M2_TIMEOUT.blastScale,this.timeoutTextures,false);
+          const blast=new CinematicImpactBlast(timing.blastScale,this.timeoutTextures,false);
           blast.root.name=this.downtownDefender?'m1-downtown-failure-blast':'m19-downtown-timeout-blast';blast.root.rotation.y=i*.41;this.scene.add(blast.root);
           const shot=this.pool[i]!;shot.group.scale.setScalar(pursuitWarlord.fireball.scale);
           shot.group.children.forEach((part,index)=>{part.visible=index<2;});
-          this.timeoutVolley.push({shot,impact,blast,delay:i*M1_TIMEOUT.impactSpacing,played:false});
+          this.timeoutVolley.push({shot,impact,blast,delay:i*timing.impactSpacing,played:false});
         }
         const district=this.scene.getObjectByName(DALLAS_DOWNTOWN_GROUP);
         if(district instanceof THREE.Group){
-          const strikes=this.timeoutVolley.map(({impact,delay})=>({impact,at:M1_TIMEOUT.impactAt+delay}));
+          const strikes=this.timeoutVolley.map(({impact,delay})=>({impact,at:timing.impactAt+delay}));
           const buildings=this.cityBuildings.filter(({x,z})=>inDallasCore(x/DALLAS_WORLD_SCALE,z/DALLAS_WORLD_SCALE));
           this.downtownCollapse=new DowntownCollapse(this.scene,district,strikes,buildings);
         }
@@ -639,21 +668,25 @@ export class MonsterArrivalView {
     this.mouthFire.scale.setScalar((this.striking?25+50*(this.renderedTitan?.ability?.progress??0):this.state?.attackKind==='fan'?19:16)*(1+.025*Math.sin(this.elapsed*6)));
     if(this.strikingIntroEnabled&&this.introTime!==null&&!this.state&&!this.ending)this.updateStrikingIntro();
     if(this.ending) {
+      const previousEndingElapsed=this.endingElapsed;
       this.endingElapsed+=delta;
-      if((this.stationary||this.striking)&&this.endingElapsed>=(this.ending==='defeat'?MONSTER_VICTORY_SECONDS:M19_TIMEOUT.durationMs/1000)&&this.onEndingComplete){const complete=this.onEndingComplete;this.onEndingComplete=undefined;complete();}
+      if(this.downtownDefender&&this.ending==='defeat'&&previousEndingElapsed<M1_VICTORY.blastAt&&this.endingElapsed>=M1_VICTORY.blastAt)this.onVictoryBlast?.();
+      if((this.stationary||this.striking)&&this.endingElapsed>=this.endingDuration&&this.onEndingComplete){const complete=this.onEndingComplete;this.onEndingComplete=undefined;complete();}
       if(this.ending==='timeout'&&(this.crimsonCore||this.environmentDamage)) {
-        const release=this.crimsonCore?M19_TIMEOUT.releaseAt:0,travel=this.crimsonCore?M19_TIMEOUT.impactAt-M19_TIMEOUT.releaseAt:1.15;
+        const timing=this.timeoutTiming;
+        const release=this.crimsonCore?timing.releaseAt:0,travel=this.crimsonCore?timing.impactAt-timing.releaseAt:1.15;
         if(this.pursuit&&this.endingElapsed>=release){
+          const volleyTiming=this.downtownDefender?M1_TIMEOUT:M2_TIMEOUT;
           this.downtownCollapse?.update(this.endingElapsed);
           if(!this.timeoutReleased){this.timeoutReleased=true;(c as AshenWarlordModel).handPosition('right',this.endingOrigin);this.onProjectile?.();}
           for(const round of this.timeoutVolley){
-            const impactAt=M1_TIMEOUT.impactAt+round.delay;
+            const impactAt=volleyTiming.impactAt+round.delay;
             const progress=THREE.MathUtils.clamp((this.endingElapsed-release)/(impactAt-release),0,1);
             round.shot.group.visible=progress<1;
             round.shot.group.position.lerpVectors(this.endingOrigin,round.impact,progress);
             round.shot.direction.copy(round.impact).sub(this.endingOrigin).normalize();
             round.shot.group.quaternion.setFromUnitVectors(forward,round.shot.direction);
-            round.blast.update(this.endingElapsed-impactAt,round.impact,this.downtownDefender?M1_TIMEOUT:M2_TIMEOUT);
+            round.blast.update(this.endingElapsed-impactAt,round.impact,volleyTiming);
             if(this.endingElapsed>=impactAt&&!round.played){
               round.played=true;
               if(round.delay===0)this.onTimeoutVolleyImpact?.();
@@ -676,7 +709,7 @@ export class MonsterArrivalView {
           this.timeoutShot.group.quaternion.setFromUnitVectors(forward,this.timeoutShot.direction);
           if(t===1){this.timeoutShot.group.visible=false;this.timeoutShot=undefined;}
         }
-        const damageAt=release+travel+(this.pursuit?(this.timeoutVolley.length-1)*M1_TIMEOUT.impactSpacing:0);
+        const damageAt=release+travel+(this.timeoutVolley.at(-1)?.delay??0);
         if((!this.damagedDowntown||this.crimsonCore&&!this.timeoutImpactPlayed)&&this.endingElapsed>=damageAt) {
           this.timeoutImpactPlayed=true;this.damagedDowntown=true;
           if(!this.pursuit){

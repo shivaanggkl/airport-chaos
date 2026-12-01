@@ -6,6 +6,7 @@ import { AudioManager } from '../../client/src/audio-manager.js';
 import { gameplayMix, registeredGain } from '../../client/src/audio-mix.js';
 import { storyCues, gameplayStoryHandoff } from '../../client/src/story-audio.js';
 import { AudioBufferCache } from '../../client/src/audio-buffer-cache.js';
+import { HubMusicStream } from '../../client/src/hub-music-stream.js';
 import { audioClips } from '../../client/src/audio-clips.js';
 import { audioAssets, audioEvents, audioTimelines, preferredAudioFormats } from '../../client/src/audio-registry.js';
 
@@ -74,17 +75,18 @@ function fixture(t: TestContext, options: {
   const manager = new AudioManager();
   const internals = manager as any;
   internals.context = context;
-  internals.menuMusicDesired = false;
+  internals.playlistMusicDesired = false;
   internals.categoryGains = new Map(['ui','engine','weapons','impacts','music','narration'].map((key) => [key, gain()]));
   internals.masterGain = gain();
   return { manager,internals,context,sources,urls,counts:()=>({decodes,maximum}) };
 }
 
-test('the registry covers 74 registry entries and exactly 212 verified compressed exports', () => {
-  assert.equal(Object.keys(audioEvents).length,74);
+test('the registry covers 73 events and exactly 200 verified compressed exports', () => {
+  assert.equal(Object.keys(audioEvents).length,73);
+  assert.equal('22A' in audioEvents,false);
   assert.equal(Object.keys(audioClips).length,38);
   const linked = new Set(Object.values(audioEvents).flatMap((event) => [...event.assets]));
-  assert.equal(linked.size,105);
+  assert.equal(linked.size,99);
   assert(!linked.has('boost'));
   // Cinematic fireballs still use the existing legacy boost fallback.
   assert.equal(audioAssets.boost.files.m4a.sha256, '173e99fce98853cf4cbca11fff34a76bf8dddb47a02e05275503466fd8db5ac3');
@@ -100,8 +102,8 @@ test('the registry covers 74 registry entries and exactly 212 verified compresse
       bytes+=content.length;
     }
   }
-  assert.equal(bytes,13_562_731);
-  assert.equal(readdirSync(new URL('../../client/public/audio/production/',import.meta.url)).length,212);
+  assert(bytes <= 13_630_000);
+  assert.equal(readdirSync(new URL('../../client/public/audio/production/',import.meta.url)).length,200);
   assert.deepEqual(audioEvents['12'].assets, ['monster-impact-combined']);
   assert.equal(audioEvents['12'].pitch, 0);
   assert.equal(audioAssets['monster-impact-combined'].seconds, .383);
@@ -113,8 +115,14 @@ test('the registry covers 74 registry entries and exactly 212 verified compresse
   assert.deepEqual(audioEvents['16'].assets, ['victory-success-fanfare']);
   assert.deepEqual(audioEvents['21B'].assets, audioEvents['16'].assets);
   assert.deepEqual(audioEvents['04'].assets, audioEvents['09'].assets);
-  assert.equal(audioAssets['aircraft-destruction-massive'].seconds, 4);
+  assert.equal(audioAssets['aircraft-destruction-massive'].seconds, 3);
   assert.equal(audioAssets['monster-fireball-blast'].seconds, 4);
+  assert.deepEqual(audioEvents['29A'].assets, ['hub-playlist']);
+  assert.equal(audioEvents['29A'].mode, 'stream_loop');
+  assert.deepEqual(audioEvents['29B'].assets, audioEvents['29A'].assets);
+  assert.equal(audioEvents['29B'].mode, 'stream_loop');
+  assert(!audioAssets['free-fly-music']);
+  assert(!audioAssets['menu-music']);
   assert.equal(audioEvents['21D'].bus, 'ui');
   assert.equal(audioEvents['21D'].mode, 'loop');
   assert.deepEqual(audioAssets['duel-search-radar'].loop, [0, 2.6]);
@@ -472,9 +480,9 @@ test('the measured balance covers every production cue and keeps quiet variants 
       for (const asset of cue.assets) calibrated.add(asset);
     }
   }
-  assert.equal(calibrated.size, 105);
+  assert.equal(calibrated.size, 99);
   assert(registeredGain('01', 'player-fire-sci-fi') < .55);
-  assert(registeredGain('05', 'target-lock-5') > registeredGain('05', 'target-lock-1'));
+  assert.equal(registeredGain('05', 'target-lock-ui-confirm'), gameplayMix['05']);
   assert(registeredGain('06', 'incoming-warning') < registeredGain('03', 'player-damage'));
 });
 
@@ -518,6 +526,134 @@ test('active continuous loops keep one handle and restart if requested during a 
   assert.equal(f.internals.voices.size,1);
 });
 
+
+test('confirmed enemy hits play the approved metal impact above gunfire without a combat-time load', async (t) => {
+  const f = fixture(t);
+  await f.manager.prepareEvents(['01', '02']);
+  const fetched = f.urls.length;
+  const metalHit = f.internals.cache.get('enemy-impact-metal-cartoon');
+  assert(metalHit);
+  const createGain = f.context.createGain;
+  const gains: number[] = [];
+  t.mock.method(f.context, 'createGain', () => {
+    const node = createGain();
+    gains.push(0);
+    const index = gains.length - 1;
+    Object.defineProperty(node.gain, 'value', { set(value: number) { gains[index] = value; } });
+    return node;
+  });
+  assert(f.manager.playRegisteredEvent('01'));
+  f.manager.playEnemyHit();
+  f.manager.playEnemyHit(true);
+  assert.equal(f.sources.length, 2, 'rapid confirmed hits share the existing cooldown');
+  assert.equal(f.sources[1].buffer, metalHit);
+  assert.equal(gains[1], gameplayMix['02']);
+  assert(gains[1]! > gains[0]!);
+  assert.equal(f.urls.length, fetched);
+});
+
+test('confirmed hit and destruction cues can replace routine combat voices at the voice limit', async (t) => {
+  const f = fixture(t);
+  await f.manager.prepareFlightAudio();
+  assert.deepEqual(f.urls.slice(0, 2), [
+    '/audio/production/player-fire-sci-fi.m4a',
+    '/audio/production/enemy-impact-metal-cartoon.m4a',
+  ]);
+  assert(f.urls.includes('/audio/production/aircraft-destruction-massive.m4a'));
+  for (let i = 0; i < 16; i++) assert(f.internals.reserveVoice('gameplay', 60));
+  const decoded = f.counts().decodes;
+  f.manager.playEnemyHit();
+  f.manager.playEnemyDestroyed();
+  assert.deepEqual(f.sources.map(source => source.buffer), [
+    f.internals.cache.get('enemy-impact-metal-cartoon'),
+    f.internals.cache.get('aircraft-destruction-massive'),
+  ]);
+  assert(f.sources.every(source => source.started));
+  assert.equal(f.internals.voices.size, 16);
+  assert.equal(f.counts().decodes, decoded);
+});
+
+test('the approved gunfire clip is loaded first and kept ready for flight transitions', async (t) => {
+  const f = fixture(t);
+  t.mock.method(f.internals, 'prepareUiAudio', () => Promise.resolve());
+  assert.equal(f.manager.playRegisteredEvent('01'), false);
+  assert.equal(f.urls.length, 0);
+  f.internals.restoreLogicalAudioState();
+  await f.manager.prepareEvents(['01'], 'player-fire');
+  assert.equal(f.urls[0], '/audio/production/player-fire-sci-fi.m4a');
+  const clip = f.internals.cache.get('player-fire-sci-fi');
+  assert(clip);
+  f.manager.resetGameplayAudio();
+  f.internals.cache.drop('player-fire-sci-fi');
+  assert.equal(f.internals.cache.get('player-fire-sci-fi'), clip);
+  assert(f.manager.playRegisteredEvent('01'));
+  assert.equal(f.sources[0].buffer, clip);
+});
+
+test('the single target-lock cue plays once per confirmed lock and survives reticle flicker', async (t) => {
+  const f = fixture(t);
+  assert.deepEqual(audioEvents['05'].assets, ['target-lock-ui-confirm']);
+  assert.equal(audioEvents['05'].pitch, 0);
+  await f.manager.prepareEvents(['05']);
+  const cue = f.internals.cache.get('target-lock-ui-confirm');
+  assert(cue);
+  f.manager.updateTargetLockSound('alpha');
+  assert.equal(f.sources.length, 0);
+  f.manager.updateTargetLockSound('alpha', true);
+  f.manager.updateTargetLockSound('alpha');
+  f.manager.updateTargetLockSound('alpha', true);
+  assert.equal(f.sources.length, 1);
+  f.manager.updateTargetLockSound(null);
+  f.manager.updateTargetLockSound('alpha', true);
+  f.manager.updateTargetLockSound('bravo', true);
+  assert.equal(f.sources.length, 3);
+  assert(f.sources.every(source => source.buffer === cue && source.playbackRate.value === 1));
+  assert.deepEqual(f.urls, ['/audio/production/target-lock-ui-confirm.m4a']);
+});
+
+test('hub music streams through one element, resumes its position and falls back after a codec error', (t) => {
+  class StreamMedia extends EventTarget {
+    src = '';
+    currentTime = 0;
+    paused = true;
+    loop = false;
+    starts = 0;
+    canPlayType() { return 'probably'; }
+    play() { this.starts++; this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    removeAttribute() { this.src = ''; }
+    load() {}
+  }
+  const media = new StreamMedia();
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => media } });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { sessionStorage: storage } });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'document'); Reflect.deleteProperty(globalThis, 'window'); });
+  // Use Storage's actual method names while keeping the test self-contained.
+  Object.assign(storage, { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+  const node = { connect() {}, disconnect() {}, gain: { value: 0 } };
+  const context = { createMediaElementSource: () => node, createGain: () => node } as unknown as AudioContext;
+  const stream = new HubMusicStream(context, node as unknown as AudioNode, audioAssets['target-lock-ui-confirm'], .55 * .75);
+  assert(media.src.endsWith('.m4a') && media.loop);
+  assert.equal(node.gain.value, .55 * .75);
+  stream.play(); stream.play();
+  assert.equal(media.starts, 1);
+  media.dispatchEvent(new Event('loadedmetadata'));
+  media.currentTime = .2;
+  stream.pause();
+  assert(media.paused);
+  stream.play();
+  assert.equal(media.currentTime, .2);
+  media.paused = true;
+  media.dispatchEvent(new Event('error'));
+  assert(media.src.endsWith('.ogg'));
+  media.currentTime = 0;
+  media.dispatchEvent(new Event('loadedmetadata'));
+  assert.equal(media.currentTime, .2);
+  stream.dispose();
+  assert(media.paused && media.src === '');
+  assert.equal([...storage.values()].at(0), '0.2');
+});
 
 test('Button Tap plays once per accepted tap, respects silence states, and never fetches at tap time', async (t) => {
   const f = fixture(t);

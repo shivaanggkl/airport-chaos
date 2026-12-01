@@ -11,7 +11,7 @@ import { HomeHangar, homeMultiplayerModes, type HomeMultiplayerMode, type HomeHa
 import { getSponsorCatalog, type PublicSponsor } from './sponsorship-catalog';
 import { setSponsorMeasurementCatalog, flushSponsorMeasurements } from './sponsorship-measurement';
 import type { BusinessRoute } from './advertise-page';
-import { LAUNCH_MODE_PARAM, type LaunchMode } from './launch-mode';
+import { isFreeFlyLaunchMode, LAUNCH_MODE_PARAM, type LaunchMode } from './launch-mode';
 import { AppShellHeader, type AppShellActive } from './app-shell';
 import { showPendingRankHelmetUnlock } from './rank-helmet-unlock';
 import { createLockIcon } from './lock-icon';
@@ -2291,6 +2291,8 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   } : null);
   missionJourneyReturnPending = false;
 
+  const resolvedLaunchMode = modeOverride ?? cityJourneyMode;
+  const continuePlaylist = !trainingSession && isFreeFlyLaunchMode(resolvedLaunchMode);
   if (!gameRoot.hidden) {
     missionJourney.hide();
     appHeader.hide();
@@ -2303,13 +2305,13 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
     window.history.replaceState(null, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
     citySelector.hidden = true;
     entryState = 'FLIGHT';
-    audioManager.setMenuMusicDesired(false);
+    audioManager.setPlaylistMusicDesired(continuePlaylist);
     window.dispatchEvent(new CustomEvent('airport-chaos-time-change', { detail: timePreset }));
     return;
   }
 
   entryState = 'FLIGHT';
-  audioManager.setMenuMusicDesired(false);
+  audioManager.setPlaylistMusicDesired(continuePlaylist);
   garage.close();
   garage.hideShowcase();
   homeHangar.hide();
@@ -2317,9 +2319,8 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   const url = new URL(window.location.href);
   url.searchParams.set(CITY_QUERY_PARAM, city.id);
   url.searchParams.set('time', timePreset);
-  const resolvedLaunchMode=modeOverride??cityJourneyMode;
   url.searchParams.set(LAUNCH_MODE_PARAM,resolvedLaunchMode);
-  if(resolvedLaunchMode==='solo-free-fly'||resolvedLaunchMode==='free-fly'){if(!resumeExistingFlight)url.searchParams.set('newFreeFly','1');}
+  if(isFreeFlyLaunchMode(resolvedLaunchMode)){if(!resumeExistingFlight)url.searchParams.set('newFreeFly','1');}
   else url.searchParams.delete('newFreeFly');
   if (trainingSession) url.searchParams.set('training', '1');
   else url.searchParams.delete('training');

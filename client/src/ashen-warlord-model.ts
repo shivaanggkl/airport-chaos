@@ -8,7 +8,7 @@ import type {ObstacleBounds} from './world';
 import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 import {huntingWarlord} from '../../shared/hunting-warlord.mjs';
 import {strikingWarlord} from '../../shared/striking-warlord.mjs';
-import {MonsterVictory,MONSTER_VICTORY,MONSTER_VICTORY_SECONDS} from './monster-victory';
+import {MonsterVictory,M1_VICTORY,M1_VICTORY_SECONDS,MONSTER_VICTORY_SECONDS} from './monster-victory';
 import * as THREE from 'three';
 import {M19_TIMEOUT,M2_TIMEOUT} from './monster-timeout';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -234,9 +234,9 @@ export class AshenWarlordModel {
     hit(): void { this.flash = .2; }
     finish(kind: 'defeat' | 'timeout'): void { if (this.ending)
         return; this.endingFrom=this.frame?.animation?{...this.frame.animation}:undefined; this.ending = kind; this.endingTime = 0; if(kind==='defeat'&&!this.stationary&&!this.striking)this.root.visible=false; }
-    beginVictory(scene:THREE.Scene):void{
+    beginVictory(scene:THREE.Scene,m1=false):void{
         if(this.victory)return;
-        this.victory=new MonsterVictory(scene);for(const material of this.materials)this.victory.attach(material);
+        this.victory=new MonsterVictory(scene,m1?M1_VICTORY:undefined);for(const material of this.materials)this.victory.attach(material);
     }
     mouthPosition(out: THREE.Vector3): boolean { const p = this.frame?.limbs.mouth; if (p) {
         out.set(p.x, p.y, p.z);
@@ -283,7 +283,8 @@ export class AshenWarlordModel {
             this.endingTime += dt;
             if((this.stationary||this.striking)&&this.ending==='defeat'){
                 const clip=model.clips.defeat!;
-                const t=Math.min(this.endingTime,this.victory?MONSTER_VICTORY.blastSeconds:clip.duration);
+                const timing=this.victory?.timing;
+                const t=Math.min(this.endingTime,timing?timing.blastAt+timing.blastSeconds:clip.duration);
                 this.apply({clip:clip.name,time:t,previousClip:this.endingFrom?.clip??model.clips.idle!.name,previousTime:this.endingFrom?.time??this.clock%model.clips.idle!.duration,blend:Math.min(1,this.endingTime/.2),offsetY:0});
                 if(this.mesh){
                     let low=Infinity;
@@ -293,7 +294,7 @@ export class AshenWarlordModel {
                 if(this.ending==='defeat'){
                     if(this.victory&&this.mesh){
                         this.victory.update(this.endingTime,this.mesh,this.root);
-                        if(this.endingTime>=MONSTER_VICTORY_SECONDS)this.root.visible=false;
+                        if(this.endingTime>=(timing===M1_VICTORY?M1_VICTORY_SECONDS:MONSTER_VICTORY_SECONDS))this.root.visible=false;
                     }else{
                         const opacity=1-Math.max(0,Math.min(1,(this.endingTime-clip.duration)/.7));
                         for(const material of this.materials){material.transparent=opacity<1;material.opacity=opacity;}

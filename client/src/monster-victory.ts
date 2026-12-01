@@ -3,8 +3,11 @@ import {CinematicImpactBlast,cinematicImpactTexture} from './cinematic-impact';
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 
 // Begin dissolution just after the initial flash peaks, without waiting for the defeat clip.
-export const MONSTER_VICTORY=Object.freeze({blastSeconds:.6,dissolveSeconds:5,holdSeconds:1.5});
+export const MONSTER_VICTORY=Object.freeze({blastAt:0,blastSeconds:.6,dissolveSeconds:5,holdSeconds:1.5});
 export const MONSTER_VICTORY_SECONDS=MONSTER_VICTORY.blastSeconds+MONSTER_VICTORY.dissolveSeconds+MONSTER_VICTORY.holdSeconds;
+// The main transient in both shipped encodings of event 15 starts at 2.05s.
+export const M1_VICTORY=Object.freeze({blastAt:2.05,blastSeconds:.6,dissolveSeconds:6,holdSeconds:1.6});
+export const M1_VICTORY_SECONDS=M1_VICTORY.blastAt+M1_VICTORY.blastSeconds+M1_VICTORY.dissolveSeconds+M1_VICTORY.holdSeconds;
 // The granular edge shared by the monster and the downtown collapse.
 export const GRANULAR_GRAIN_GLSL = `
 float granularGrain(vec3 cell) {
@@ -31,7 +34,7 @@ export class MonsterVictory {
   private readonly contact=new THREE.Vector3();
   private sampled=false;
   private disposed=false;
-  constructor(private readonly scene:THREE.Scene){
+  constructor(private readonly scene:THREE.Scene,readonly timing:Readonly<{blastAt:number;blastSeconds:number;dissolveSeconds:number;holdSeconds:number}>=MONSTER_VICTORY){
     const colors=new Float32Array(this.count*3),color=new THREE.Color();
     for(let i=0;i<this.count;i++){color.setHex(i%7===0?0xd7ba8f:i%3===0?0x9b7160:0x6c4c4a);color.toArray(colors,i*3);}
     this.geometry.setAttribute('position',new THREE.BufferAttribute(this.positions,3).setUsage(THREE.DynamicDrawUsage));
@@ -46,7 +49,7 @@ export class MonsterVictory {
         gl_Position=projectionMatrix*smokeCenter;`);
     };
     this.smokeMaterial.customProgramCacheKey=()=> 'm19-victory-smoke';
-    this.smoke.name='m19-victory-smoke';this.smoke.frustumCulled=false;
+    this.smoke.name='m19-victory-smoke';this.smoke.frustumCulled=false;this.smoke.visible=false;
     this.smoke.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.blast.root,this.ash,this.smoke);
   }
@@ -61,11 +64,13 @@ export class MonsterVictory {
     material.customProgramCacheKey=()=> 'm19-victory-granular-dissolve';material.needsUpdate=true;
   }
   update(age:number,mesh:THREE.SkinnedMesh,root:THREE.Object3D):void{
-    if(this.disposed)return;
+    if(this.disposed||age<this.timing.blastAt)return;
+    age-=this.timing.blastAt;
+    const {blastSeconds,dissolveSeconds,holdSeconds}=this.timing;
     this.contact.copy(root.position);this.contact.y+=model.height*.45;
     this.blast.update(age,this.contact);
-    const smokeAge=Math.max(0,age-MONSTER_VICTORY.blastSeconds);
-    this.smoke.visible=age<MONSTER_VICTORY_SECONDS;
+    const smokeAge=Math.max(0,age-blastSeconds);
+    this.smoke.visible=age<blastSeconds+dissolveSeconds+holdSeconds;
     this.smokeMaterial.opacity=Math.min(.19,age*.4);
     for(let i=0;i<this.smoke.count;i++){
       const angle=i*2.399963,phase=(i*.618034)%1;
@@ -77,8 +82,8 @@ export class MonsterVictory {
       this.smoke.setMatrixAt(i,this.smokeMatrix);
     }
     this.smoke.instanceMatrix.needsUpdate=true;
-    const t=age-MONSTER_VICTORY.blastSeconds;
-    this.progress.value=THREE.MathUtils.clamp(t/MONSTER_VICTORY.dissolveSeconds,0,1);
+    const t=age-blastSeconds;
+    this.progress.value=THREE.MathUtils.clamp(t/dissolveSeconds,0,1);
     if(t<0)return;
     if(!this.sampled){
       const vertices=mesh.geometry.getAttribute('position').count;
@@ -86,12 +91,12 @@ export class MonsterVictory {
         mesh.getVertexPosition(Math.floor(i*vertices/this.count),this.point);
         const x=Math.floor(this.point.x*140),y=Math.floor(this.point.y*140),z=Math.floor(this.point.z*140);
         const seed=Math.sin(x*12.9898+y*78.233+z*37.719)*43758.5453;
-        this.release[i]=(seed-Math.floor(seed))*MONSTER_VICTORY.dissolveSeconds;
+        this.release[i]=(seed-Math.floor(seed))*dissolveSeconds;
         mesh.localToWorld(this.point);this.point.toArray(this.origins,i*3);
       }
       this.sampled=true;
     }
-    this.ash.visible=t<MONSTER_VICTORY.dissolveSeconds+MONSTER_VICTORY.holdSeconds;
+    this.ash.visible=t<dissolveSeconds+holdSeconds;
     for(let i=0;i<this.count;i++){
       const flight=Math.max(0,t-this.release[i]!),j=i*3;
       this.positions[j]=this.origins[j]!+Math.sin(i*2.4)*flight*55;
@@ -99,7 +104,7 @@ export class MonsterVictory {
       this.positions[j+2]=this.origins[j+2]!+Math.cos(i*1.7)*flight*55;
     }
     this.geometry.getAttribute('position').needsUpdate=true;
-    this.material.opacity=Math.min(1,t*3)*THREE.MathUtils.clamp((MONSTER_VICTORY.dissolveSeconds+MONSTER_VICTORY.holdSeconds-t)/1.5,0,1);
+    this.material.opacity=Math.min(1,t*3)*THREE.MathUtils.clamp((dissolveSeconds+holdSeconds-t)/1.5,0,1);
   }
   dispose():void{if(this.disposed)return;this.disposed=true;this.blast.dispose();this.smoke.removeFromParent();this.smoke.geometry.dispose();this.smokeMaterial.dispose();this.smokeTexture.dispose();this.ash.removeFromParent();this.geometry.dispose();this.material.dispose();}
 }

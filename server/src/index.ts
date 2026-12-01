@@ -1264,6 +1264,32 @@ async function serveFile(filePath: string, response: ServerResponse, headOnly: b
   try {
     const file = await stat(filePath);
     if (!file.isFile()) return false;
+    const hubPlaylist = filePath.endsWith(`${sep}audio${sep}production${sep}hub-playlist.m4a`)
+      || filePath.endsWith(`${sep}audio${sep}production${sep}hub-playlist.ogg`);
+    if (hubPlaylist) {
+      const headers = {
+        'Content-Type': extname(filePath) === '.m4a' ? 'audio/mp4' : 'audio/ogg',
+        'Cache-Control': cacheControlFor(filePath),
+        'Accept-Ranges': 'bytes',
+      };
+      const range = response.req.headers.range;
+      if (!headOnly && range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        const start = match?.[1] ? Number(match[1]) : Math.max(0, file.size - Number(match?.[2]));
+        const end = match?.[1] && match[2] ? Math.min(Number(match[2]), file.size - 1) : file.size - 1;
+        if (!match || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) {
+          response.writeHead(416, { ...headers, 'Content-Range': `bytes */${file.size}` }).end();
+          return true;
+        }
+        response.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${file.size}`, 'Content-Length': end - start + 1 });
+        createReadStream(filePath, { start, end }).pipe(response);
+      } else {
+        response.writeHead(200, { ...headers, 'Content-Length': file.size });
+        if (headOnly) response.end();
+        else createReadStream(filePath).pipe(response);
+      }
+      return true;
+    }
     response.writeHead(200, {
       'Content-Type': contentTypes[extname(filePath)] ?? 'application/octet-stream',
       'Cache-Control': cacheControlFor(filePath),

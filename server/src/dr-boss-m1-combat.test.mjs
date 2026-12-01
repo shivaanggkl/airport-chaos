@@ -21,8 +21,8 @@ test('M1 walks at the reduced speed and preserves turning and fireball tuning',(
  const oldWalk=model.height*model.clips.walk.stride/model.clips.walk.duration*.32;
  assert.equal(species.movement.walk,oldWalk*3);assert.equal(species.movement.run,oldWalk*3);
  assert.equal(species.movement.acceleration,oldWalk*3/1.5);assert.equal(species.movement.turnRate,.45*6);assert.equal(species.movement.turnAcceleration,.6*6);
- const shot=species.abilities.find(a=>a.mechanism==='projectile');assert(Math.abs(cycle(shot)-(0.9+0.4+1+0.8+9)/6)<1e-9);
- assert.equal(shot.radius,144);assert.equal(shot.spread,.24);assert.equal(shot.projectileSpeed,1800);assert.equal(shot.count,6);assert.equal(shot.damage,25);assert.equal(shot.cooldown,1.5);
+ const shot=species.abilities.find(a=>a.mechanism==='projectile');assert(Math.abs(cycle(shot)-6)<1e-9);
+ assert.equal(shot.radius,144);assert.equal(shot.spread,.24);assert.equal(shot.projectileSpeed,1800);assert.equal(shot.count,6);assert.equal(shot.damage,25);
  assert.equal(species.movement.chargeSpeed,0);assert(species.abilities.every(a=>a.mechanism==='projectile'));
  assert.deepEqual(species.animations,['idle','walk','turn','roar','shoot','defeat']);assert.equal(shot.spreadPattern,'cluster');assert(species.abilities.every(a=>!a.interruptible));
  assert(finalWarlordSpecies.abilities.every(a=>a.mechanism==='projectile'));
@@ -39,8 +39,8 @@ test('M1 damage never selects a flinch animation; other monsters retain their da
  }
 });
 
-test('M1 repeatedly releases fast six-ball volleys while moving; hit damage does not stop shooting',()=>{
- const e=create('fast-m1','pilot',100000,()=>135,[]),origin={...e.frame.position},yaw=e.frame.yaw;
+test('M1 repeatedly releases six-ball volleys while moving; hit damage does not stop shooting',()=>{
+ const e=create('moving-m1','pilot',100000,()=>135,[]),origin={...e.frame.position},yaw=e.frame.yaw;
  const target=titanAnchor(origin,yaw,{x:0,y:1800,z:6000}),volleys=[],counts=new Map();let maxSpeed=0;
  try{
   for(let i=1;i<=600;i++){
@@ -60,25 +60,31 @@ test('M1 repeatedly releases fast six-ball volleys while moving; hit damage does
     assert.equal(e.engine.snapshot().ability?.eventId,oldId);
    }
   }
-  assert(maxSpeed>species.movement.walk*.6&&maxSpeed<=species.movement.walk);assert(volleys.length>=6,`Only ${volleys.length} volleys in 30 seconds: ${JSON.stringify(volleys)} ${JSON.stringify([...counts])}`);
+  assert(maxSpeed>species.movement.walk*.6&&maxSpeed<=species.movement.walk);assert(volleys.length>=4,`Only ${volleys.length} volleys in 30 seconds: ${JSON.stringify(volleys)} ${JSON.stringify([...counts])}`);
   assert([...counts.values()].every(count=>count===6),JSON.stringify([...counts]));
  }finally{disposeM19(e);}
 });
 
 
-test('a continuously eligible M1 target receives a new volley about every two seconds',()=>{
- const cfg=structuredClone(species);
+for(const [mission, combatSpecies, volleySize] of [['M1',species,6],['M2',finalWarlordSpecies,12]])
+test(`a continuously eligible ${mission} target receives a new volley about every six seconds`,()=>{
+ const cfg=structuredClone(combatSpecies);
  // Hold movement nearly still to measure firing cadence without target-facing changes.
  cfg.movement.walk=.01;cfg.movement.run=.01;cfg.movement.acceleration=.01;cfg.movement.deceleration=.01;
  const e=createM19Encounter('cadence','pilot',0,()=>135,[],2000,new SpeciesRegistry().register(cfg),{geometry,spawn:journeyDallas23.monster,environmentDamage:false,articulate:createAshenPose(2000,false,false,false,true,false)});
- const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1800,z:6000}),times=[];
+ const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1800,z:combatSpecies.director.combatDistance+3000}),volleys=new Map();
  try{
-  for(let ms=50;ms<=12000;ms+=50){
+  for(let ms=50;ms<=18000;ms+=50){
    stepM19(e,target,zero,500,ms);
-   if(e.events.some(v=>v.type==='release'))times.push(ms);
+   for(const event of e.events.filter(v=>v.type==='release')){
+    if(!volleys.has(event.attackId))volleys.set(event.attackId,{at:ms,count:0});
+    volleys.get(event.attackId).count++;
+   }
   }
-  assert(times.length>=5,JSON.stringify(times));
-  for(let i=1;i<times.length;i++)assert(times[i]-times[i-1]>=2000&&times[i]-times[i-1]<=2250,JSON.stringify(times));
+  const times=[...volleys.values()].map(volley=>volley.at);
+  assert.equal(times.length,3,JSON.stringify(times));
+  assert([...volleys.values()].every(volley=>volley.count===volleySize),JSON.stringify([...volleys.values()]));
+  for(let i=1;i<times.length;i++)assert(times[i]-times[i-1]>=6000&&times[i]-times[i-1]<=6250,JSON.stringify(times));
  }finally{disposeM19(e);}
 });
 
@@ -180,7 +186,7 @@ test('M1 turns to a pilot circling inside 12 km and fights in place near 3 km',(
    if(Math.abs(e.frame.yawVelocity)>.02)turns++;
    if(e.events.some(event=>event.type==='release'))volleys++;
   }
-  assert(held>300&&turns>80&&volleys>5,JSON.stringify({held,turns,volleys}));
+  assert(held>300&&turns>80&&volleys>=3,JSON.stringify({held,turns,volleys}));
  }finally{disposeM19(e);}
 });
 

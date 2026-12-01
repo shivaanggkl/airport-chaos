@@ -14,6 +14,13 @@ for (const surface of ['transport', 'ground', 'obstacle', 'runway']) {
   });
 }
 
+test('M1 monster knockout holds the aircraft explosion before the cutscene', () => {
+  const sequence = new CrashSequence('m1', 'monster');
+  assert.equal(sequence.update(0).blast, true);
+  assert.deepEqual(sequence.update(1.1), { blast: false, complete: false, flash: 0 });
+  assert.deepEqual(sequence.update(.2), { blast: false, complete: true, flash: 0 });
+});
+
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
@@ -26,7 +33,7 @@ for(const ended of [false,true])test(`transport breakup uses the visible aircraf
   const airplane=new THREE.Group();airplane.position.set(100,200,300);
   const group=new THREE.Group(),piece=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());group.add(piece);
   const effects=[];const c={THREE,CrashSequence,airplane,aircraftType:'fighter',crashed:ended,journeyPreflightActive:()=>false,crashSequence:null,crashPresentationStarted:false,crashPlayerWasVisible:true,journeyAttemptId:'m13',transportCrashFlash:{style:{}},
-    createDestructionEffect:(position,type,scale)=>{effects.push({position:position.clone(),type,scale});return group;},playDestructionSound(){},audioManager:{playTone(){}},hapticsManager:{emit(){}}};
+    createDestructionEffect:(position,type,scale)=>{effects.push({position:position.clone(),type,scale});return group;},playCrashSound(){},hapticsManager:{emit(){}}};
   runInNewContext(`${code('showCrashBlast')};${code('beginCrashPresentation')};beginCrashPresentation('transport');beginCrashPresentation('transport');`,c);
   assert.equal(effects.length,1);assert.deepEqual(effects[0].position.toArray(),[100,201,300]);assert.equal(effects[0].scale,3);
   assert.equal(c.crashSequence.surface,'transport');assert.equal(airplane.visible,false);assert.equal(piece.material.depthTest,false);assert.equal(piece.renderOrder,40);

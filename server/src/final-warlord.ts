@@ -20,7 +20,7 @@ for(const region of base.regions){
  region.radius*=size;
  if(region.radii)region.radii={x:region.radii.x*size,y:region.radii.y*size,z:region.radii.z*size};
 }
-// M2 runs; its turning, roars and ranged combat match M1.
+// M2 runs and fires twelve fireballs per volley at the M1 cadence.
 export const finalWarlordSpecies=new SpeciesRegistry().register({
  ...base,scale:base.scale*size,height:base.height*size,radius:base.radius*size,id:'final-warlord',level:'LEGENDARY',
  health:journeyDallas19.bossHealth,contactDamage:25,

@@ -5,10 +5,10 @@ import {CinematicImpactBlast,TRANSPORT_IMPACT_SCALE} from './cinematic-impact';
 
 export const M19_TIMEOUT = Object.freeze({ shootAt: .35, releaseAt: 1.65, impactAt: 3.65, durationMs: 9500 });
 
-export const M1_TIMEOUT=Object.freeze({...M19_TIMEOUT,impactSpacing:.12,blastScale:8,flameScale:3});
+export const M1_TIMEOUT=Object.freeze({...M19_TIMEOUT,impactAt:5.25,durationMs:13500,impactSpacing:.24,blastScale:8,flameScale:3});
 
 /** Twelve rooftop strikes across downtown, with individually readable impacts. */
-export const M2_TIMEOUT=Object.freeze({...M1_TIMEOUT,blastScale:7,flameScale:1,downtown:Object.freeze(scaleDallasPoint(dallasDowntownCenter))});
+export const M2_TIMEOUT=Object.freeze({...M19_TIMEOUT,impactSpacing:.12,blastScale:7,flameScale:1,downtown:Object.freeze(scaleDallasPoint(dallasDowntownCenter))});
 
 export function downtownStrikeSites(buildings:readonly ObstacleBounds[],count:number,groundAt:(x:number,z:number)=>number):Array<{x:number;y:number;z:number}>{
   const scale=DALLAS_WORLD_SCALE;

@@ -1,4 +1,5 @@
 import {M19_TIMEOUT,M1_TIMEOUT,M2_TIMEOUT,downtownStrikeSites} from '../../client/src/monster-timeout.ts';
+import {M1_VICTORY,M1_VICTORY_SECONDS} from '../../client/src/monster-victory.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -81,7 +82,10 @@ test('M23 camera hands off to the actual Love Field plane at 28s and preserves M
 });
 test('M23 remains EASY without punching, Love Field selection, and existing post-cinematic countdown',()=>{
  assert.equal(journeyDallas23.startAirportId,'love');assert.equal(journeyDallas23.bossHealth,3000);assert.equal(journeyDallas23.firstClearCredits,3150);assert.equal(huntingWarlordSpecies.level,'EASY');
- assert(!huntingWarlordSpecies.abilities.some(a=>a.id==='hand-strike'));assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='fireball-barrage').damage,25);assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='fireball-barrage').cooldown,1.5);
+ assert(!huntingWarlordSpecies.abilities.some(a=>a.id==='hand-strike'));
+ const fireball=huntingWarlordSpecies.abilities.find(a=>a.id==='fireball-barrage');
+ assert.equal(fireball.damage,25);
+ assert.equal(fireball.warning+fireball.windup+fireball.active+fireball.recovery+fireball.cooldown,6);
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');assert(main.includes('const pursuitIntro=journeyAttempt.missionId===journeyDallas23.id'));assert(main.includes('if(pursuitIntro)view.prepareHuntingIntro(obstacleBounds,false,true)'));assert(main.includes('clearFlightLaunchPresentation();'));
  const complete=main.slice(main.indexOf('function completeFlightLaunchCinematic'),main.indexOf('function abortFlightLaunchCinematic'));assert(complete.includes('clearFlightLaunchPresentation()'));assert(complete.includes('beginMissionStartCountdown()'));
  const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');const spawn=server.slice(server.indexOf('const spawnAirportId ='),server.indexOf('const airborneSpawn = authorizedJourneyAirborneSpawn'));
@@ -177,6 +181,42 @@ test('both Dr. Boss missions use body-sized hit smoke and the pool stays bounded
  }
 });
 
+test('M1 victory gives the last hit room, matches the blast cue, and holds the dissolve before results',async()=>{
+ const view=create();await view.ready;
+ const cues=[];
+ view.onHit=()=>cues.push('hit');
+ view.onDefeatSound=()=>cues.push('defeat');
+ view.onVictoryBlast=()=>cues.push('blast');
+ view.onDestruction=()=>assert.fail('the generic smash would overlap the mastered defeat cue');
+ view.onEndingComplete=()=>cues.push('result');
+ const camera=new THREE.PerspectiveCamera();
+ const gameplayCamera=new THREE.Vector3(12000,3000,9000);
+ camera.position.copy(gameplayCamera);
+ try{
+  view.finish('defeat');
+  view.showBulletImpact({sequence:1,position:view.introRoot.position});
+  for(let i=0;i<16;i++)view.update(.05);
+  assert.deepEqual(cues,['hit']);
+  assert.equal(view.timeoutCinematicActive,false);
+  view.update(.05);view.updateTimeoutCamera(camera);
+  assert.deepEqual(cues,['hit','defeat']);
+  assert(camera.position.distanceTo(gameplayCamera)<100);
+  const blast=view.scene.getObjectByName('m19-victory-blast');
+  while(view.endingElapsed+.05<M1_VICTORY.blastAt)view.update(.05);
+  assert.equal(blast.visible,false);
+  assert.deepEqual(cues,['hit','defeat']);
+  view.update(.05);
+  assert.equal(blast.visible,true);
+  assert.deepEqual(cues,['hit','defeat','blast']);
+  while(view.endingElapsed+.05<M1_VICTORY_SECONDS)view.update(.05);
+  assert.equal(view.timeoutCinematicActive,true);
+  assert(view.creature.victory.progress.value===1);
+  view.update(.05);view.update(.05);
+  assert.deepEqual(cues,['hit','defeat','blast','result']);
+  assert.equal(view.timeoutCinematicActive,false);
+ }finally{view.dispose();}
+});
+
 test('M1 failure fires six visual rounds directly into downtown and cleans up',async()=>{
  const view=create(true);await view.ready;let releases=0,impacts=0,completed=0;
  view.onProjectile=()=>releases++;view.onTimeoutVolleyImpact=()=>impacts++;view.onEndingComplete=()=>completed++;
@@ -185,30 +225,36 @@ test('M1 failure fires six visual rounds directly into downtown and cleans up',a
  assert.equal(view.timeoutStreamingPosition.z,M2_TIMEOUT.downtown.z);
  const camera=new THREE.PerspectiveCamera(48,16/9,1,1000);
  let sawVolley=false,sawBlasts=false;
- for(let i=0;i<195;i++){
+ const checkedFlames=new Set();
+ for(let i=0;i<=M1_TIMEOUT.durationMs/50;i++){
   view.update(.05);view.updateTimeoutCamera(camera);
   const t=view.endingElapsed;
-  if(t>M19_TIMEOUT.releaseAt+.05&&t<M19_TIMEOUT.impactAt-.05){
+  if(t>M1_TIMEOUT.releaseAt+.05&&t<M1_TIMEOUT.impactAt-.05){
    sawVolley=true;assert.equal(view.pool.filter(shot=>shot.group.visible).length,6);
    for(const round of view.timeoutVolley){assert.equal(round.shot.id,null);assert.equal(round.shot.group.scale.x,6);assert(round.shot.group.position.distanceTo(view.endingOrigin)>0);}
   }
-  if(t>M19_TIMEOUT.impactAt+5*M1_TIMEOUT.impactSpacing+.1&&t<M19_TIMEOUT.impactAt+.9){
+  if(t>M1_TIMEOUT.impactAt+5*M1_TIMEOUT.impactSpacing+.1&&t<M1_TIMEOUT.impactAt+5*M1_TIMEOUT.impactSpacing+.9){
    sawBlasts=true;assert(view.timeoutVolley.every(round=>round.blast.root.visible&&!round.shot.group.visible));
-   for(const round of view.timeoutVolley){
-    const age=t-M19_TIMEOUT.impactAt-round.delay;
+  }
+  for(const round of view.timeoutVolley){
+   const age=t-M1_TIMEOUT.impactAt-round.delay;
+   if(age>.1&&age<.9){
     const baseSize=(80+(1-Math.exp(-age*.8))*95)*M1_TIMEOUT.blastScale;
     assert(Math.abs(round.blast.root.children[1].scale.x-baseSize*3)<1e-8);
     assert(round.blast.root.position.equals(round.impact));
+    checkedFlames.add(round);
    }
   }
+  if(t<M1_TIMEOUT.durationMs/1000)assert.equal(completed,0,'hold the wide shot before showing the result');
   assert(camera.position.toArray().every(Number.isFinite));
  }
- assert(sawVolley&&sawBlasts);assert.equal(releases,1);assert.equal(impacts,1);assert.equal(completed,1);
+ assert(sawVolley&&sawBlasts);assert.equal(checkedFlames.size,6);assert.equal(releases,1);assert.equal(impacts,1);assert.equal(completed,1);
  assert.equal(view.timeoutBlackoutOpacity,0);assert(view.damagedDowntown);view.dispose();assert.equal(view.scene.children.length,0);
 });
 
 test('Both Dr. Boss failures keep Dallas in view from the volley through the result',async()=>{
  for(const defender of [true,false]){
+  const timing=defender?M1_TIMEOUT:M2_TIMEOUT;
   const view=create(defender);
   await view.ready;
   const camera=new THREE.PerspectiveCamera(48,1280/589,1,15000);
@@ -220,16 +266,16 @@ test('Both Dr. Boss failures keep Dallas in view from the volley through the res
   view.finish('timeout');
   let previous,cityCamera;
   try{
-   for(let i=0;i<195;i++){
+   for(let i=0;i<=timing.durationMs/50;i++){
     view.update(.05);
     fog.near=7000;fog.far=15000;
     view.updateTimeoutCamera(camera,fog);camera.updateMatrixWorld();
     const t=view.endingElapsed;
     while(view.timeoutVolley[strikeTimes.length]?.played)strikeTimes.push(t);
     assert.equal(view.timeoutBlackoutOpacity,0);
-    if(previous&&Math.abs(t-M19_TIMEOUT.releaseAt)<.1)assert(camera.position.distanceTo(previous)<200);
+    if(previous&&Math.abs(t-timing.releaseAt)<.1)assert(camera.position.distanceTo(previous)<200);
     previous=camera.position.clone();
-    if(t>=M19_TIMEOUT.impactAt){
+    if(t>=timing.impactAt){
      const center=M2_TIMEOUT.downtown;
      for(const point of [{x:center.x-4100,z:center.z+4100},{x:center.x+4100,z:center.z-4100},...view.timeoutVolley.map(round=>round.impact)]){
       const position=new THREE.Vector3(point.x,ground(point.x,point.z),point.z);
@@ -238,7 +284,7 @@ test('Both Dr. Boss failures keep Dallas in view from the volley through the res
       assert(Math.abs(screen.x)<.92&&Math.abs(screen.y)<.92&&Math.abs(screen.z)<1,'fit Dallas and its impacts with room around them');
      }
     }
-    if(t>5.8){
+    if(t>Math.max(timing.impactAt+2.15,timing.impactAt+(view.timeoutVolley.length-1)*timing.impactSpacing+.8)){
      if(cityCamera)assert(camera.position.equals(cityCamera),'hold the wide shot through the result');
      cityCamera=camera.position.clone();
      assert(view.timeoutVolley.every(round=>!round.blast.root.children.at(-1).visible),'shock rings clear before the aftermath');
@@ -266,7 +312,7 @@ test('M2 failure hits twelve downtown roofs and keeps the surrounding city visib
 
  for(let i=0;i<120;i++){
   view.update(.05);fog.near=7000;fog.far=15000;view.updateTimeoutCamera(camera,fog);camera.updateMatrixWorld();const t=view.endingElapsed;
-  if(t>M19_TIMEOUT.impactAt&&t<M19_TIMEOUT.impactAt+11*M1_TIMEOUT.impactSpacing)assert(!view.damagedDowntown,'city remains intact until the last strike');
+  if(t>M2_TIMEOUT.impactAt&&t<M2_TIMEOUT.impactAt+11*M2_TIMEOUT.impactSpacing)assert(!view.damagedDowntown,'city remains intact until the last strike');
   if(t>3.3){
    assert(camera.position.distanceTo(downtown)<(t<M19_TIMEOUT.impactAt?20000:50000),'camera frames the city before revealing the larger blasts');
    assert(fog.near>camera.position.distanceTo(downtown)+5000,'city is not hidden by gameplay fog');
@@ -284,6 +330,7 @@ test('M2 failure hits twelve downtown roofs and keeps the surrounding city visib
 
 test('Both failure cinematics dissolve and restore downtown without changing surrounding scenery',async()=>{
  for(const defender of [true,false]){
+  const timing=defender?M1_TIMEOUT:M2_TIMEOUT;
   const world=new THREE.Scene(), district=new THREE.Group(), outside=new THREE.Group(), rawBuildings=[];
   district.name=DALLAS_DOWNTOWN_GROUP;
   world.scale.setScalar(DALLAS_WORLD_SCALE);
@@ -302,11 +349,11 @@ test('Both failure cinematics dissolve and restore downtown without changing sur
   assert(ash);
   const releases=ash.geometry.getAttribute('ashRelease').array;
   assert(releases.length>0&&releases.length<=12000);
-  assert(Math.min(...releases)>M19_TIMEOUT.impactAt);
-  assert(Math.max(...releases)<8);
+  assert(Math.min(...releases)>timing.impactAt);
+  assert(Math.max(...releases)<timing.durationMs/1000);
   assert.equal(facade.material,original);
   assert.equal(ash.visible,false);
-  for(let i=0;i<106;i++)view.update(.05);
+  while(view.endingElapsed<timing.impactAt+1.65)view.update(.05);
   const shader={
    uniforms:{},
    vertexShader:'#include <common>\n#include <project_vertex>',
@@ -318,7 +365,7 @@ test('Both failure cinematics dissolve and restore downtown without changing sur
   assert.equal(shader.uniforms.collapseTime.value,view.endingElapsed);
   assert.notEqual(facade.material,original);
   assert(district.visible&&outside.visible&&ash.visible);
-  for(let i=0;i<85;i++)view.update(.05);
+  while(view.endingElapsed<timing.durationMs/1000)view.update(.05);
   assert.equal(district.visible,false);
   assert.equal(ash.visible,false);
   assert.equal(outside.visible,true);
