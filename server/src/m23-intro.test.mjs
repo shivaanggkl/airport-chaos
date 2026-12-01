@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {MonsterArrivalView} from '../../client/src/monster-arrival.js';
 import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.js';
-import {M23_INTRO as timing,m23IntroText,m23IntroMotion,m23Travel,m23GaitTimes} from '../../client/src/m23-intro.js';
+import {M23_INTRO as timing,m23IntroMotion,m23Travel,m23GaitTimes} from '../../client/src/m23-intro.js';
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {M19_DOWNTOWN} from '../../client/src/m19-intro.js';
 import {M24_INTRO,m24IntroMotion,m24Travel} from '../../client/src/m24-intro.js';
@@ -30,11 +30,11 @@ const ground=(wx,wz)=>{
 const buildings=[];loadMonsterDistrictBuildings().query(-8500*DALLAS_WORLD_SCALE,-2500*DALLAS_WORLD_SCALE,-5000*DALLAS_WORLD_SCALE,500*DALLAS_WORLD_SCALE,b=>{buildings.push({x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2,halfX:(b.maxX-b.minX)/2,halfZ:(b.maxZ-b.minZ)/2,height:b.top});return false;});
 
 const create=(defender=true,cityBuildings=[])=>new MonsterArrivalView(new THREE.Scene(),ground(journeyDallas23.monster.x,journeyDallas23.monster.z),0,undefined,source,ground,()=>390,model,false,true,true,true,false,defender,cityBuildings);
-test('M23 short captions and walk/roar/shoot scene boundaries and unsped authored motions',()=>{
- for(const [t,text] of [[0,'Dr. Boss marches toward downtown.'],[8,'His roar shakes Dallas.'],[12,'Fireballs race toward the city!'],[19,'Downtown is next. Stop him!'],[24,'Dallas needs a hero.'],[26.5,'Pilot, defeat Dr. Boss. Save Dallas!'],[28,'']])assert.equal(m23IntroText(t),text);
+test('M23 walk/roar/shoot scene boundaries and authored motions',()=>{
  for(const [start,end,key] of [[8,8+model.clips.roar.duration,'roar'],[timing.shoot,timing.shoot+model.clips.shoot.duration,'shoot']])for(const t of [start+.01,(start+end)/2,end-.01]){
    assert.equal(m23IntroMotion(t).key,key);assert(Math.abs(m23IntroMotion(t).time-(t-start))<1e-9);
  }
+ assert(Math.abs(m23IntroMotion(3).time-m23IntroMotion(2).time-.65*.125)<1e-9,'M1 walk plays at the configured rate');
  assert.equal(m23IntroMotion(5).key,'walk');assert.equal(m23IntroMotion(7.5).key,'idle');assert.equal(m23IntroMotion(9.4).yawOffset,0);
  for(let t=.4;t<7;t+=.01){const a=m23GaitTimes(t),b=m23GaitTimes(t+.001);assert((b.walk-a.walk)/.001<=1.001);assert((b.run-a.run)/.001<=1.001);assert(b.run>=a.run-1e-9);}
  assert(m23IntroMotion(5.5).lookUp>.9);assert.equal(m23IntroMotion(24).key,'idle');assert.equal(timing.duration,28);
@@ -56,7 +56,7 @@ test('M23 uses a real collision-checked Dallas walk/roar/shoot, stays grounded, 
    assert.equal(actor.frame,null);assert.equal(view.damagedDowntown,false);
  }
  assert.deepEqual([...clips].sort(),['idle','walk','roar','shoot'].sort());assert.equal(roars,1);assert.equal(punches,0);assert.equal(casts,1);assert.equal(impacts.filter(t=>t>=7).length,0);assert.equal(shots,1);assert(sawShot);assert(steps>0);
- assert(impacts.some(t=>t>=4&&t<7),'authored walking footfalls produce audio/dust cues');
+ assert(impacts.some(t=>t>=1.1&&t<7),'the slower walk still produces a planted footfall after accelerating');
  const player=new THREE.Group();player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));
  const path=new CombatMissionIntroPath(actor.root,player,19,false,false,view.introFistPosition,view.introProjectilePosition,true,false,true,()=>view.introFootstepTime),camera=new THREE.PerspectiveCamera(48,1280/589,1,20000),position=new THREE.Vector3(),target=new THREE.Vector3();
  for(const t of [2,5,6.5]){view.setIntroTime(t);view.update(.025);path.sample(t*1000,position,target,new THREE.Vector3(),new THREE.Vector3());camera.position.copy(position);camera.lookAt(target);camera.updateMatrixWorld();const box=new THREE.Box3().setFromObject(actor.root,true);for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){const screen=new THREE.Vector3(x,y,z).project(camera);assert(Math.abs(screen.x)<1&&Math.abs(screen.y)<1,'full walking monster stays framed');}}

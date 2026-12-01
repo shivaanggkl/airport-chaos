@@ -5,7 +5,6 @@ import { SpeciesRegistry, standardAbilities, type Species, type Vec } from './ti
 import { TitanEncounter, type Snapshot, type Environment, type Threat } from './titan/engine.js';
 import { m19Model, m19ModelPoint, m19LegacyYaw } from '../../shared/m19-titan-model.mjs';
 import { monsterGeometry } from '../../shared/monster-arrival-geometry.mjs';
-import { pursuitWarlord } from '../../shared/pursuit-warlord.mjs';
 import { journeyDallas19 } from '../../shared/journey-mission.mjs';
 import { nearbyMotionBuildings, monsterMotionClear, segmentBlockedByBuildings, type MonsterEncounter as Legacy } from './monster-arrival.js';
 const h = journeyDallas19.monster.height;
@@ -107,6 +106,7 @@ export type M19Encounter = {
     events: Snapshot['events'];
     disposed: boolean;
     environmentDamage:boolean;
+    readonly roamBoundary?: Environment['roamBoundary'];
     cityStrikeIndex: number;
     debris: Set<string>;
     projectileIds: Set<string>;
@@ -213,16 +213,16 @@ export function createM19Encounter(attemptId: string, playerId: string, startedA
     const pos = { x: probe.x, y: ground(probe.x, probe.z), z: probe.z };
     const yaw = Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
     const engine = new TitanEncounter(attemptId, species, pos, env, { health, yaw });
-    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], disposed: false, cityStrikeIndex: 0, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
+    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
 }
 export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = [], pilotAirborne = true) {
     const dt = Math.min(.1, Math.max(0, (now - e.lastTickAt) / 1000));
     e.lastTickAt = now;
     if (!dt || e.disposed)
         return;
-    const downtown = pursuitWarlord.downtown;
+    const downtown = e.roamBoundary;
     const drBoss = e.engine.species.id === 'pursuit-warlord' || e.engine.species.id === 'final-warlord';
-    const attackingCity = drBoss &&
+    const attackingCity = drBoss && downtown !== undefined &&
         (!pilotAirborne || Math.hypot(position.x - downtown.x, position.z - downtown.z) > downtown.radius);
     const site = monsterDamageSites[e.cityStrikeIndex % monsterDamageSites.length]!;
     const target = { id: attackingCity ? 'downtown' : e.pilotId, encounterId: e.attemptId, authorized: true, alive: true,

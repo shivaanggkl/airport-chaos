@@ -9,6 +9,7 @@ import {journeyDallas19} from '../../shared/journey-mission.mjs';
 import {cityRegistry} from '../../shared/city-registry.mjs';
 
 const size=pursuitWarlord.finalSizeScale;
+const downtown={...pursuitWarlord.downtown,radius:30_000};
 const base=structuredClone(ashenWarlordSpecies);
 // Scale physical dimensions and authoritative anchors together; keep combat tuning unchanged.
 for(const joint of Object.values(base.joints)){
@@ -32,6 +33,6 @@ export const finalWarlordSpecies=new SpeciesRegistry().register({
 export function createFinalWarlordEncounter(id:string,playerId:string,started:number,ground:(x:number,z:number)=>number,buildings:DistrictBuildings,health:number=journeyDallas19.bossHealth){
  const halfSize=Number(cityRegistry.dallas.worldSize)/2;
  return createM19Encounter(id,playerId,started,ground,buildings,health,finalWarlordSpecies,
- {geometry,spawn:journeyDallas19.monster,environmentDamage:true,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,
+ {geometry,spawn:journeyDallas19.monster,environmentDamage:true,navigation:'city-bounds',roamBoundary:downtown,
   bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,false,false,finalWarlordSpecies.height)});
 }

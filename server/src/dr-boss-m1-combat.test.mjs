@@ -17,10 +17,10 @@ import {titanAnchor} from '../../shared/titan-pose.mjs';
 const zero={x:0,y:0,z:0};
 const cycle=a=>a.warning+a.windup+a.active+a.recovery+a.cooldown;
 
-test('M1 walks and turns six times faster, shoots six times more often, with larger, slower, wider fireballs without punches',()=>{
+test('M1 walks at the reduced speed and preserves turning and fireball tuning',()=>{
  const oldWalk=model.height*model.clips.walk.stride/model.clips.walk.duration*.32;
- assert.equal(species.movement.walk,oldWalk*6);assert.equal(species.movement.run,oldWalk*6);
- assert.equal(species.movement.acceleration,oldWalk*6/1.5);assert.equal(species.movement.turnRate,.45*6);assert.equal(species.movement.turnAcceleration,.6*6);
+ assert.equal(species.movement.walk,oldWalk*3);assert.equal(species.movement.run,oldWalk*3);
+ assert.equal(species.movement.acceleration,oldWalk*3/1.5);assert.equal(species.movement.turnRate,.45*6);assert.equal(species.movement.turnAcceleration,.6*6);
  const shot=species.abilities.find(a=>a.mechanism==='projectile');assert(Math.abs(cycle(shot)-(0.9+0.4+1+0.8+9)/6)<1e-9);
  assert.equal(shot.radius,144);assert.equal(shot.spread,.24);assert.equal(shot.projectileSpeed,1800);assert.equal(shot.count,6);assert.equal(shot.damage,25);assert.equal(shot.cooldown,1.5);
  assert.equal(species.movement.chargeSpeed,0);assert(species.abilities.every(a=>a.mechanism==='projectile'));
@@ -60,7 +60,7 @@ test('M1 repeatedly releases fast six-ball volleys while moving; hit damage does
     assert.equal(e.engine.snapshot().ability?.eventId,oldId);
    }
   }
-  assert(maxSpeed>1000);assert(volleys.length>=6,`Only ${volleys.length} volleys in 30 seconds: ${JSON.stringify(volleys)} ${JSON.stringify([...counts])}`);
+  assert(maxSpeed>species.movement.walk*.6&&maxSpeed<=species.movement.walk);assert(volleys.length>=6,`Only ${volleys.length} volleys in 30 seconds: ${JSON.stringify(volleys)} ${JSON.stringify([...counts])}`);
   assert([...counts.values()].every(count=>count===6),JSON.stringify([...counts]));
  }finally{disposeM19(e);}
 });
@@ -103,6 +103,7 @@ test('M1 roars during gameplay, stays still through the roar, and resumes shooti
 
 test('M1 resumes attacking downtown beyond 18 km and reengages when the pilot returns',()=>{
  const area=pursuitWarlord.downtown;
+ assert.equal(area.radius,18_000);
  for(const side of [-1,1]){
   const e=create(`downtown-${side}`,'pilot',0,()=>135,[]);
   const origin={x:area.x+side*16000,y:135,z:area.z};
@@ -183,18 +184,20 @@ test('M1 turns to a pilot circling inside 12 km and fights in place near 3 km',(
  }finally{disposeM19(e);}
 });
 
-test('M2 fires twelve at downtown while grounded or beyond 18 km, then targets the pilot in range',()=>{
- const area=pursuitWarlord.downtown;
+test('M2 fires twelve at downtown while grounded or beyond 30 km, then targets the pilot in range',()=>{
  const e=createFinal('m2-city','pilot',0,()=>135,[]);
+ const area=e.roamBoundary;
+ assert.deepEqual(area,{...pursuitWarlord.downtown,radius:30_000});
  assert.equal(e.frame.health,10000);
  const runway={x:e.frame.position.x-2200,y:135,z:e.frame.position.z};
  const outside={x:area.x+area.radius+1,y:1800,z:area.z};
+ const inside={x:area.x+20_000,y:2500,z:area.z};
  const hits=[0,0],releases=[new Map(),new Map()];
  let airDamage=0;
  try{
-  for(let ms=50;ms<=55000;ms+=50){
+  for(let ms=50;ms<=85000;ms+=50){
    const grounded=ms<=17000, inCityPhase=ms<=36000;
-   const position=grounded?runway:inCityPhase?outside:{x:area.x-1000,y:2500,z:area.z-1000};
+   const position=grounded?runway:inCityPhase?outside:inside;
    stepM19(e,position,zero,250,ms,[],!grounded);
    assert(Math.hypot(e.frame.position.x-area.x,e.frame.position.z-area.z)<area.radius);
    for(const event of e.events){
@@ -209,7 +212,7 @@ test('M2 fires twelve at downtown while grounded or beyond 18 km, then targets t
   assert(hits.every(count=>count>0),JSON.stringify(hits));
   assert(releases.every(stage=>stage.size>0&&[...stage.values()].every(count=>count===12)));
   assert(e.destroyedSites.size>0);
-  assert(airDamage>0,'resumes firing at the pilot after reentry');
+  assert(airDamage>0,'hits the pilot 20 km from downtown after reentry');
  }finally{disposeM19(e);}
 });
 

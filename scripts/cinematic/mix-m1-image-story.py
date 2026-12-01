@@ -1,4 +1,4 @@
-"""Build the phase-approved music/effects and the five local character takes into one timed mix."""
+"""Build the phase-approved music/effects and the four local character takes into one timed mix."""
 from array import array
 from pathlib import Path
 from subprocess import check_output, run
@@ -32,15 +32,14 @@ def insert(destination, source, start, length, gain, attack=.014, release=.13, s
 # Extend the score with a soft overlap, keeping the established tempo.
 insert(score, masters / 'm1-score.wav', 0, seconds, .86, .32, .73,
        filters='atempo=.76,asplit[a][b];[a][b]acrossfade=d=3')
-for index, (start, end, speed) in enumerate([
-    (at(4, 4.12), at(5, 2.96), 1.075),
-    (at(8, .16), at(8, 1.83), 1),
-    (at(9, .18), at(9, 2.58), 1),
-    (at(11, .17), at(11, 2.94), 1),
-    (at(13, .72), at(13, 3.25), 1),
+for index, (start, end) in enumerate([
+    (at(4, .90), at(4, 2.75)),
+    (at(8, .16), at(8, 1.87)),
+    (at(9, .18), at(9, 1.62)),
+    (at(13, .72), at(13, 2.19)),
 ]):
     insert(dialogue, takes / f'line{index}.wav', start, end-start, .83, .007, .058,
-           filters=f'atempo={speed},highpass=f=82,equalizer=f=290:t=q:w=1.2:g=-1.7,acompressor=threshold=.17:ratio=2')
+           filters='highpass=f=82,equalizer=f=290:t=q:w=1.2:g=-1.7,acompressor=threshold=.17:ratio=2')
     for i in range(round((start-.13)*rate),round((end+.19)*rate)):
         score[i] *= 1-.73*min(1,(i/rate-start+.13)/.13,(end+.19-i/rate)/.19)
 for i in range(round(at(12)*rate),round(at(13)*rate)):

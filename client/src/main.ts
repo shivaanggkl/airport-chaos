@@ -18,7 +18,6 @@ import { AircraftVictory } from './aircraft-victory';
 import { createProjectileCore, fitProjectileRound as fitRound, projectileForwardStep, projectileMaterial, projectileMaterialForOpponent, projectileRoundDiameter as roundDiameter } from './projectile-visual';
 import { MissionOneAircraftPreview } from './mission-one-aircraft-preview';
 import {M24_INTRO,m24IntroText} from './m24-intro';
-import {m23IntroText} from './m23-intro';
 import {m22IntroText} from './m22-intro';
 import {M21_INTRO,m21IntroText} from './m21-intro';
 import {M20_INTRO,m20IntroText} from './m20-intro';
@@ -5797,10 +5796,11 @@ function beginFlightLaunchCinematic(): void {
     flightLaunchTitle.classList.toggle('is-monster-arrival',Boolean(missionCombatIntroPath?.arrivalIntro||missionCombatIntroPath?.strikingIntro||missionCombatIntroPath?.huntingIntro));
     if(missionCombatIntroPath?.arrivalIntro)flightLaunchTitle.textContent=m19IntroText(0);
     if(missionCombatIntroPath?.strikingIntro)flightLaunchTitle.textContent=m20IntroText(0);
-    if(missionCombatIntroPath?.huntingIntro)flightLaunchTitle.textContent=missionCombatIntroPath.finalIntro?m24IntroText(0):missionCombatIntroPath.pursuitIntro?m23IntroText(0):missionCombatIntroPath.showdownIntro?m22IntroText(0):m21IntroText(0);
     if(missionCombatIntroPath?.pursuitIntro || missionCombatIntroPath?.finalIntro){
       flightLaunchTitle.classList.remove('is-monster-arrival');
-      flightLaunchTitle.textContent=missionCombatIntroPath.finalIntro?m24IntroText(0):m23IntroText(0);
+      flightLaunchTitle.textContent=missionCombatIntroPath.finalIntro?m24IntroText(0):'';
+    }else if(missionCombatIntroPath?.huntingIntro){
+      flightLaunchTitle.textContent=missionCombatIntroPath.showdownIntro?m22IntroText(0):m21IntroText(0);
     }
     flightGameRoot.classList.add('golden-gates-intro');
   }
@@ -5943,12 +5943,20 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
   if (missionDirectedStory) {
     const story = missionImageStory;
     const elapsed = story && !story.failed ? missionDirectedStory.advance(now) : m19StoryOffsetMs;
-    if (!story || elapsed >= m19StoryOffsetMs || !story.update(elapsed)) {
-      requestFlightLaunchSkip();
-    } else {
+    if (story && elapsed < m19StoryOffsetMs && story.update(elapsed)) {
       flightLaunchTitle.classList.remove('is-visible');
       setFlightLaunchChrome(0);
       return true;
+    }
+    if (missionCombatIntroPath?.pursuitIntro) {
+      // The soundtrack clocks the photos. Start the city sequence at its own zero.
+      missionDirectedStory.dispose();
+      missionDirectedStory = undefined;
+      if (!story || story.failed) clearMissionStory();
+      flightLaunchStartedAt = now - m19StoryOffsetMs;
+      audioManager.setScenePaused(journeyPaused || trainingPaused || document.hidden);
+    } else {
+      requestFlightLaunchSkip();
     }
   }
   if(missionCoinHuntIntro && journeyAttempt?.coinHunt){
@@ -6058,10 +6066,11 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
     } else if(missionCombatIntroPath?.missionNumber===19){
       if(!skipped||!(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro))monsterView?.setIntroTime(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro?elapsed/1000:elapsed<6000?elapsed/1000:null);
       if(missionCombatIntroPath.pursuitIntro || missionCombatIntroPath.finalIntro){
-        flightLaunchTitle.textContent=missionCombatIntroPath.finalIntro?m24IntroText(elapsed/1000):m23IntroText(elapsed/1000);
-        if(flightLaunchSkipStartedAt===undefined)flightLaunchTitle.classList.add('is-visible');
+        const text=missionCombatIntroPath.finalIntro?m24IntroText(elapsed/1000):'';
+        flightLaunchTitle.textContent=text;
+        flightLaunchTitle.classList.toggle('is-visible',!skipped&&Boolean(text));
       } else if(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro){
-        const text=missionCombatIntroPath.huntingIntro?(missionCombatIntroPath.finalIntro?m24IntroText(elapsed/1000):missionCombatIntroPath.pursuitIntro?m23IntroText(elapsed/1000):missionCombatIntroPath.showdownIntro?m22IntroText(elapsed/1000):m21IntroText(elapsed/1000)):missionCombatIntroPath.strikingIntro?m20IntroText(elapsed/1000):m19IntroText(elapsed/1000);
+        const text=missionCombatIntroPath.huntingIntro?(missionCombatIntroPath.showdownIntro?m22IntroText(elapsed/1000):m21IntroText(elapsed/1000)):missionCombatIntroPath.strikingIntro?m20IntroText(elapsed/1000):m19IntroText(elapsed/1000);
         if(flightLaunchTitle.textContent!==text){
           flightLaunchTitle.textContent=text;
           if(elapsed>=(missionCombatIntroPath.huntingIntro?M21_INTRO.runway:missionCombatIntroPath.strikingIntro?M20_INTRO.runway:M19_INTRO.monsterEnd)*1000&&text)audioManager.playTone(440,.4,'triangle',.07,220,0,'impacts');
@@ -12102,7 +12111,7 @@ function animate(): void {
   updateFlashEffects(impactFlashes, impactFlashPool, delta);
   updateDestructionEffects(delta);
   const monsterEndingView = monsterView?.timeoutCinematicActive || monsterView?.holdsTimeoutCityView ? monsterView : undefined;
-  const streamingPosition = missionDirectedStory ? airplane.position
+  const streamingPosition = missionDirectedStory && !missionCombatIntroPath?.pursuitIntro ? airplane.position
     : missionAirportHopPresentation && flightLaunchState === 'active' && flightLaunchSkipStartedAt === undefined && performance.now() - flightLaunchStartedAt < 10_500
     ? missionAirportHopPresentation.focus
     : missionCaptureIntroPath && flightLaunchState === 'active' && flightLaunchSkipStartedAt === undefined && performance.now() - flightLaunchStartedAt < missionCaptureIntroPath.sweepMs - 1_000

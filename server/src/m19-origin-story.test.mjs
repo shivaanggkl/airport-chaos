@@ -29,13 +29,13 @@ test('M1 gives all 19 storyboard shots five seconds in their established order',
  const lengths=Array(19).fill(5);
  assert.deepEqual(scenes.map(scene=>scene.durationSeconds),lengths);
  const expected=[
-  "Today, I will create the world's most powerful energy source!",
-  "What is this new formula?",
-  "Finally! My greatest invention!",
-  "What is that smell? I... I can't resist!",
-  "AAAAHHH! What's happening to me?!",
+  [4, 'If I got this right, it’ll turn green.', [.90,2.75]],
+  [8, 'Wait… red? Where did I go wrong?', [.16,1.87]],
+  [9, 'Where’s all that energy coming from?', [.18,1.62]],
+  [13, 'Aah! What’s happening to me?', [.72,2.19]],
  ];
- assert.deepEqual([...new Set(scenes.filter(scene=>scene.narration).map(scene=>scene.narration))],expected);
+ const dialogue=scenes.flatMap((scene,index)=>scene.narration?[[index+1,scene.narration,scene.direction.subtitle]]:[]);
+ assert.deepEqual(dialogue,expected);
  let start=0;
  for(const [index,scene] of scenes.entries()){
    assert.equal(scene.src,`/media/stories/m19-dr-boss/${ids[index]}.jpg`);
@@ -51,9 +51,6 @@ test('M1 gives all 19 storyboard shots five seconds in their established order',
    assert.equal(imageStorySceneAt(scenes,start-1),index);
    assert.equal(readFileSync(new URL('../../client/public'+scene.src,import.meta.url)).readUInt16BE(0),0xffd8);
  }
- assert.equal(scenes[3].narration,scenes[4].narration);
- assert.equal(scenes[3].direction.subtitle[1],5);
- assert.equal(scenes[4].direction.subtitle[0],0);
  assert.equal(imageStorySceneAt(scenes,55000),11);
  assert.equal(imageStorySceneAt(scenes,60000),12);
  const finalShot = scenes[17];
@@ -125,7 +122,7 @@ test('story precedes the first Dr. Boss mission, shares the launch clock, keeps 
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const prepare=main.slice(main.indexOf('async function prepareMonsterMissionIntro'),main.indexOf('function beginFlightLaunchCinematic'));
  assert(prepare.includes('const arrivalIntro=journeyAttempt.missionId===journeyDallas25.id'));assert(prepare.includes('if(arrivalIntro||pursuitIntro||finalIntro){'));assert(prepare.includes('if(!prepared){story.dispose();missionImageStory=undefined;}'));
- const render=main.slice(main.indexOf('function applyFlightLaunchCamera'),main.indexOf('function applyFlightLaunchCamera')+7500);
+ const render=main.slice(main.indexOf('function applyFlightLaunchCamera'),main.indexOf('function applyEscortPaint'));
  assert(render.includes('elapsed=Math.max(0,elapsed-m19StoryOffsetMs)'));assert(render.includes('missionImageStory.fadeOut()'));assert(render.includes('missionImageStory.failed'));assert(render.includes('flightLaunchStartedAt=now-m19StoryOffsetMs-cut'));
  assert(render.includes('if(missionImageStory&&!skipped){'),'current Mission 1 must play its prepared story without the obsolete arrival-only gate');
  assert(!render.includes('beginFlightLaunchCinematic()'),'image-to-3D handoff does not restart the cinematic');
@@ -133,6 +130,35 @@ test('story precedes the first Dr. Boss mission, shares the launch clock, keeps 
  assert(cleanup.includes('clearMissionStory()'));assert(cleanup.includes('beginMissionStartCountdown()'));assert(main.includes('flightLaunchSkipStartedAt = now'));assert(main.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
  const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
  assert(css.includes('aspect-ratio: 16 / 9'));assert(css.includes('object-fit: contain'));assert(css.includes('scale(.975)'));assert(css.includes('scale(1)'));assert(css.includes('transition: opacity 250ms'));assert(css.includes('.image-story-caption'));assert(css.includes('color: #fff'));assert(css.includes('prefers-reduced-motion: reduce'));
+});
+
+test('M1 directed story hands off to the live scene at zero without skipping, including a missing shot',()=>{
+ const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
+ const start=main.indexOf('function applyFlightLaunchCamera');
+ const body=main.slice(start,main.indexOf('  if(missionCoinHuntIntro',start));
+ const sample=ts.transpile(body+"  return 'city';\n}",{target:ts.ScriptTarget.ES2022});
+ for(const failed of [false,true]){
+   const now=120000,duration=98450;
+   let stopped=false,pause,cleared=false;
+   const context=vm.createContext({
+     flightLaunchState:'active', missionCombatIntroPath:{pursuitIntro:true},
+     missionOneIntroPath:undefined,missionTwoIntroPath:undefined,missionThreeIntroPath:undefined,
+     missionFourIntroPath:undefined,missionFiveIntroPath:undefined,missionSixIntroPath:undefined,missionSharpshooterIntro:false,
+     performance:{now:()=>now},document:{hidden:false},journeyPaused:false,trainingPaused:false,
+     missionDirectedStory:{advance:()=>failed?duration-500:duration,dispose:()=>{stopped=true;}},
+     missionImageStory:{failed:false,update(){if(failed)this.failed=true;return !failed;}},
+     m19StoryOffsetMs:duration,flightLaunchStartedAt:1000,
+     audioManager:{setScenePaused(value){pause=value;}},
+     requestFlightLaunchSkip:()=>assert.fail('the city scene must play on natural completion'),
+     clearMissionStory(){cleared=true;context.m19StoryOffsetMs=0;}
+   });
+   assert.equal(vm.runInContext(sample+'\napplyFlightLaunchCamera(null,null,58)',context),'city');
+   assert.equal(context.missionDirectedStory,undefined);
+   assert.equal(now-context.flightLaunchStartedAt-context.m19StoryOffsetMs,0);
+   assert(stopped);
+   assert.equal(cleared,failed);
+   assert.equal(pause,false);
+ }
 });
 
 test('both Dr. Boss missions prepare their own photo stories before the existing cinematics',async()=>{
