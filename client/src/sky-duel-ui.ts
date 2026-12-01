@@ -29,6 +29,7 @@ const prizeCredits = competitiveModes.skyDuel.prizeCredits;
 const creditCollectionDurationMs = 1_900;
 const creditCollectionStaggerMs = 100;
 const skyDuelHeaderTitle = 'DALLAS·SKYDUEL';
+const roundWinAudioScope = 'duel-round-win';
 const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class SkyDuelUi {
@@ -68,6 +69,7 @@ export class SkyDuelUi {
   private practiceMatch = false;
   private paidReservationConfirmed = false;
   private queuedAt = 0;
+  private matchmakingAudioConfirmed = false;
   private fairWait = false;
   private matchId = '';
   private resultMatchId = '';
@@ -75,6 +77,7 @@ export class SkyDuelUi {
   private pilotAId = '';
   private playerAId = '';
   private playerBId = '';
+  private scoringSnapshotMatch = '';
   private scoreA = 0;
   private scoreB = 0;
   private endsAt = 0;
@@ -149,7 +152,10 @@ export class SkyDuelUi {
     this.runwayCountdown.hidden = !visible || !countdown;
     if (!this.runwayCountdown.hidden) {
       const number = String(Math.max(1, Math.ceil(remaining / 1_000)));
-      if (this.runwayCountdown.textContent !== number) this.runwayCountdown.textContent = number;
+      if (this.runwayCountdown.textContent !== number) {
+        this.runwayCountdown.textContent = number;
+        if (Number(number) <= 3) audioManager.playCountdown(Number(number), `duel-launch:${this.matchId}:${number}`);
+      }
     }
     this.runwayIntro.classList.toggle('is-countdown', visible && countdown);
     if (this.runwayIntro.hidden === !visible) return;
@@ -305,6 +311,7 @@ export class SkyDuelUi {
   }
 
   showServerUnavailable(): void {
+    this.stopMatchmakingAudio();
     this.clearPresentationTimers();
     this.stopHelmetRotation();
     this.phase = 'unavailable';
@@ -329,6 +336,12 @@ export class SkyDuelUi {
 
   combatProtected(): boolean { return Date.now() < this.protectedUntil; }
 
+  stopMatchmakingAudio(): void {
+    if (!this.matchmakingAudioConfirmed) return;
+    this.matchmakingAudioConfirmed = false;
+    audioManager.updateDuelSearchAudio(false);
+  }
+
   handle(message: DuelMessage): void {
     if (message.type === 'skyDuelSpawn' || message.type === 'skyDuelFound' && message.recovered) this.protectedUntil = message.protectedUntil ?? 0;
     if (message.type === 'skyDuelLoading' || message.type === 'skyDuelResult') this.protectedUntil = 0;
@@ -343,6 +356,10 @@ export class SkyDuelUi {
       if (this.matchId || this.phase === 'active' || this.phase === 'result') return;
       if (!this.queuedAt) this.queuedAt = Date.now() - (message.elapsedMs ?? 0);
       this.fairWait = message.fairWait === true;
+      if (!document.hidden) {
+        this.matchmakingAudioConfirmed = true;
+        audioManager.updateDuelSearchAudio(true);
+      }
       this.phase = 'searching';
       this.renderSearching();
     } else if (message.type === 'skyDuelCancelled') {
@@ -351,6 +368,8 @@ export class SkyDuelUi {
       this.showEntry();
     } else if (message.type === 'skyDuelError') {
       if (this.matchId) return;
+      this.stopMatchmakingAudio();
+      audioManager.playCue('26E', { scope: 'ui' }, 'minorError');
       if (this.phase === 'result') { this.copy.textContent = this.errorText(message.reason); return; }
       this.queuedAt = 0;
       this.showEntry(this.errorText(message.reason));
@@ -363,6 +382,9 @@ export class SkyDuelUi {
       if (message.type === 'skyDuelLoading' && this.seenMatches.has(message.matchId) && !message.recovered) return;
       if (message.type === 'skyDuelFound' && !message.recovered &&
         (this.phase === 'countdown' || this.phase === 'launch' || this.phase === 'active')) return;
+      this.stopMatchmakingAudio();
+      if (!message.recovered)
+        audioManager.playCue('21A', { eventKey: message.matchId }, 'confirm');
       this.queuedAt = 0;
       this.autoQueue = false;
       this.matchId = message.matchId;
@@ -427,6 +449,15 @@ export class SkyDuelUi {
       if (message.matchId && this.matchId && message.matchId !== this.matchId || this.phase === 'result') return;
       this.phase = message.phase ?? this.phase;
       if (!this.canGuideOpponent()) this.statsHeader.setOpponentGuidance('');
+      const isA = this.localPilotId === this.pilotAId;
+      const previousScore = isA ? this.scoreA : this.scoreB;
+      const nextScore = isA ? message.scoreA : message.scoreB;
+      if (this.scoringSnapshotMatch === this.matchId && nextScore !== undefined
+        && nextScore > previousScore && nextScore < competitiveModes.skyDuel.winningScore && this.phase === 'active') {
+        audioManager.cancelAudioScope(roundWinAudioScope);
+        audioManager.playCue('21B', { eventKey: this.matchId + ':' + nextScore, scope: roundWinAudioScope }, 'checkpoint');
+      }
+      this.scoringSnapshotMatch = this.matchId;
       this.scoreA = message.scoreA ?? this.scoreA;
       this.scoreB = message.scoreB ?? this.scoreB;
       this.endsAt = message.endsAt ?? this.endsAt;
@@ -444,6 +475,7 @@ export class SkyDuelUi {
       else if (this.phase === 'launch') this.enterLaunch(message);
       else this.clearPresentationTimers();
     } else if (message.type === 'skyDuelOpponentDisconnected') {
+      audioManager.playCue('26E', { scope: 'ui' }, 'minorError');
       this.notify(`OPPONENT RECONNECTING · ${message.reconnectSeconds ?? 15} SEC`);
       this.opponentDisconnected = true;
       this.statsHeader.setOpponentGuidance('');
@@ -463,6 +495,7 @@ export class SkyDuelUi {
       else if (this.phase === 'found' || this.phase === 'collecting' || this.phase === 'loading') this.finishCollection();
     } else if (message.type === 'skyDuelResult') {
       if (this.matchId && message.matchId && message.matchId !== this.matchId || this.phase === 'result') return;
+      this.stopMatchmakingAudio();
       this.clearPresentationTimers();
       this.stopHelmetRotation();
       this.matchId = '';
@@ -491,6 +524,9 @@ export class SkyDuelUi {
       const settledBalance = isA ? message.balanceA : message.balanceB;
       this.balance = settledBalance ?? this.balance;
       const won = isA ? message.outcome === 'WIN_A' : message.outcome === 'WIN_B';
+      audioManager.cancelAudioScope(roundWinAudioScope);
+      if (!message.recovered && message.outcome !== 'CANCELLED')
+        audioManager.playResult(won, 'duel:' + this.resultMatchId);
       this.heading.textContent = 'SKY DUEL';
       this.copy.textContent = message.outcome === 'DRAW' ? 'DRAW' : message.outcome === 'CANCELLED' ? 'MATCH CANCELLED' : won ? 'VICTORY!' : 'DEFEAT';
       this.copy.classList.add('is-result');
@@ -708,6 +744,7 @@ export class SkyDuelUi {
   }
 
   private showEntry(error = ''): void {
+    this.stopMatchmakingAudio();
     this.clearPresentationTimers();
     this.stopHelmetRotation();
     this.phase = 'entry';
@@ -741,6 +778,7 @@ export class SkyDuelUi {
   }
 
   private leaveBackgroundedSearch(): void {
+    this.stopMatchmakingAudio();
     this.stopHelmetRotation();
     if (this.matchId && ['found', 'collecting', 'loading', 'countdown', 'launch'].includes(this.phase)) {
       this.send('skyDuelBackgrounded');
@@ -765,7 +803,8 @@ export class SkyDuelUi {
     const number = remaining <= 0 ? 'GO!' : String(Math.min(5, Math.ceil(remaining / 1_000)));
     if (this.countdownNumber.textContent !== number) {
       this.countdownNumber.textContent = number;
-      audioManager.playOnce(`duel-countdown:${this.matchId}:${this.countdownEndsAt}:${number}`,'checkpoint',{gain:.5,cooldown:.3});
+      if (number === 'GO!' || Number(number) <= 3)
+        audioManager.playCountdown(number === 'GO!' ? 0 : Number(number), `duel-countdown:${this.matchId}:${number}`);
       if (!reducedMotion()) this.countdownNumber.animate([
         { transform: 'scale(.93)', opacity: .7 }, { transform: 'scale(1)', opacity: 1 },
       ], { duration: 420, easing: 'ease-out' });
@@ -775,6 +814,7 @@ export class SkyDuelUi {
 
   private onBack(): void {
     if (this.matchId && this.phase !== 'result' && this.phase !== 'practice') return;
+    this.stopMatchmakingAudio();
     if (this.phase === 'result' && this.resultMatchId) this.send('skyDuelRematchLeave', this.resultMatchId);
     this.autoQueue = false;
     window.clearTimeout(this.queueTimer);
@@ -960,13 +1000,18 @@ export class SkyDuelUi {
   }
 
   private tick(): void {
+    if (this.phase === 'searching' && this.matchmakingAudioConfirmed) audioManager.updateDuelSearchAudio(true);
     if (this.phase === 'countdown') this.renderCountdown();
     else if (this.phase === 'active') {
-      this.clock.textContent = this.endsAt > 0 ? formatTime(Math.max(0, Math.ceil((this.endsAt - Date.now()) / 1_000))) : '—';
+      const seconds = Math.max(0, Math.ceil((this.endsAt - Date.now()) / 1_000));
+      if (!this.opponentDisconnected && this.endsAt > 0) audioManager.playFinalTime(seconds, 'duel:' + this.matchId);
+      this.clock.textContent = this.endsAt > 0 ? formatTime(seconds) : '—';
     }
   }
 
   dispose(): void {
+    this.stopMatchmakingAudio();
+    audioManager.cancelAudioScope(roundWinAudioScope);
     window.clearTimeout(this.queueTimer);
     window.clearInterval(this.tickId);
     this.stopHelmetRotation();

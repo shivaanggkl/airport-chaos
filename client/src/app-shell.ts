@@ -312,7 +312,10 @@ export class AppShellHeader {
         coin.style.opacity = String(elapsed < index * 55 ? 0 : Math.min(1, progress * 5, (1 - progress) * 6));
       });
       if (elapsed >= flightDuration) {
-        if (!landed) { landed = true; this.creditMark.classList.add('is-credit-landing'); }
+        if (!landed) {
+          landed = true;
+          this.creditMark.classList.add('is-credit-landing');
+        }
         const countProgress = Math.min(1, (elapsed - flightDuration) / countDuration);
         const easedCount = 1 - (1 - countProgress) ** 3;
         this.credits.textContent = Math.round(previousBalance + (newBalance - previousBalance) * easedCount).toLocaleString();

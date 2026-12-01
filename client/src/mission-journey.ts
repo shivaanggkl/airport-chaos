@@ -1,3 +1,4 @@
+import { audioManager } from './audio-manager';
 import {showDallasJourneyCelebration} from './dallas-journey-celebration';
 import {journeyDallas19} from '../../shared/journey-mission.mjs';
 import { bonusRibbonMarkup } from './bonus-badge';
@@ -183,6 +184,7 @@ export class MissionJourney {
       lock.setAttribute('aria-hidden', 'true');
       lock.append(createLockIcon());
       button.append(lock);
+      button.dataset.audioManual = '';
       button.addEventListener('click', () => this.select(stage.number, true));
       button.addEventListener('keydown', event => this.handleNodeKeydown(event, stage.number));
       row.append(button);
@@ -287,6 +289,7 @@ export class MissionJourney {
       return;
     this.selectedStage = number;
     if (userSelected) {
+      audioManager.playUiClick();
       this.userSelected = true;
       hapticsManager.emit('selection');
     }

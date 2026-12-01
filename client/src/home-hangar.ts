@@ -1,4 +1,5 @@
 import {SkyDuelPresenceBadge} from './sky-duel-presence';
+import { audioManager } from './audio-manager';
 import { createMenuCarouselCard, createMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
 import { sponsorshipApi, type PublicSponsor } from './sponsorship-catalog';
 import { createLockIcon } from './lock-icon';
@@ -81,10 +82,16 @@ export class HomeHangar {
         badge.append(createLockIcon(), ' COMING SOON');
         visual.append(badge);
       }
+      card.dataset.audioManual = '';
       card.addEventListener('click', () => {
         if(performance.now()<this.modeClickBlockedUntil)return;
-        if(index!==this.modeIndex){this.modeIndex=index;this.refreshModes();return;}
-        if (!locked) run();
+        if (index !== this.modeIndex) {
+          audioManager.playUiClick();
+          this.modeIndex = index;
+          this.refreshModes();
+          return;
+        }
+        if (!locked) { audioManager.playUiClick(); run(); }
       }); modes.append(card);
     };
     addMode('Single Player', '/media/hub/missions-card.jpg', handlers.missions);
@@ -101,9 +108,15 @@ export class HomeHangar {
       previous.hidden=this.modeIndex===0;next.hidden=this.modeIndex===cards.length-1;
       this.syncDuelPresence();
     };
-    const move=(direction:number)=>{this.modeIndex=Math.max(0,Math.min(cards.length-1,this.modeIndex+direction));this.refreshModes();};
+    const move = (direction: number, swiped = false) => {
+      const index = Math.max(0, Math.min(cards.length - 1, this.modeIndex + direction));
+      if (index === this.modeIndex) return;
+      this.modeIndex = index;
+      this.refreshModes();
+      if (swiped) audioManager.playCue('26D', { scope: 'ui' }, 'swipe');
+    };
     previous.addEventListener('click',()=>move(-1));next.addEventListener('click',()=>move(1));
-    installMenuCarouselSwipe(carousel,direction=>{this.modeClickBlockedUntil=performance.now()+250;move(direction);});
+    installMenuCarouselSwipe(carousel,direction=>{this.modeClickBlockedUntil=performance.now()+250;move(direction, true);});
     carousel.addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}});
     carousel.addEventListener('wheel',event=>{if(Math.abs(event.deltaX)<15&&Math.abs(event.deltaY)<15)return;event.preventDefault();if(performance.now()<this.modeClickBlockedUntil)return;this.modeClickBlockedUntil=performance.now()+250;move((Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)>0?1:-1);},{passive:false});
     this.refreshModes();
