@@ -13,7 +13,7 @@ export function imageStorySceneAt(scenes:readonly ImageStoryScene[],elapsedMs:nu
 }
 type Slot={image:HTMLImageElement;index:number;ready:boolean};
 
-/** Two decoded images, one existing cinematic clock, and CSS fades; no playback timers. */
+/** Two decoded images with fades and zoom driven by the supplied story clock. */
 export class ImageStorySequence {
   readonly durationMs:number;
   private readonly element=document.createElement('div');
@@ -80,7 +80,6 @@ export class ImageStorySequence {
       this.effects?.canvas.classList.toggle('is-contained', scene.direction?.fit === 'contain');
       this.element.classList.toggle('is-hard-cut', scene.direction?.cut === 'hard');
       const image=this.slots[slotIndex]!.image;
-      image.style.setProperty('--story-scene-duration',`${this.scenes[index]!.durationSeconds}s`);
       image.style.zIndex='1';image.classList.add('is-active','is-current');
       if (previous >= 0) {
         const outgoing = this.slots[previous]!.image;
@@ -107,15 +106,23 @@ export class ImageStorySequence {
       const subtitle = !range || seconds >= range[0] && seconds < range[1] ? scene.narration : '';
       if (this.caption.textContent !== subtitle) this.caption.textContent = subtitle;
       this.caption.hidden = !subtitle || holdFade > 0;
+    } else {
+      const inset = Math.max(0, elapsedMs - start);
+      const image = this.slots[this.currentSlot]!.image;
+      image.style.setProperty('--story-zoom', String(.975 + .025 * Math.min(1, inset / (this.scenes[index]!.durationSeconds * 1000))));
+      image.style.setProperty('--story-opacity', String(index === 0 ? 1 : Math.min(1, inset / IMAGE_STORY_FADE_MS)));
     }
     // Reuse the outgoing layer only after its crossfade has completely finished.
     if(elapsedMs-start>=IMAGE_STORY_FADE_MS&&index+1<this.scenes.length&&!this.slots.some(slot=>slot.index===index+1))
       void this.load(this.slots[1-this.currentSlot]!,index+1);
     return true;
   }
-  fadeOut():void {
-    if(this.disposed||this.leaving)return;
-    this.leaving=true;this.caption.hidden=true;this.element.classList.add('is-leaving');
+  fadeOut(elapsedMs = 0):void {
+    if(this.disposed)return;
+    if (!this.leaving) {
+      this.leaving=true;this.caption.hidden=true;this.element.classList.add('is-leaving');
+    }
+    this.element.style.setProperty('--story-exit-opacity', String(Math.max(0, 1 - elapsedMs / IMAGE_STORY_FADE_MS)));
   }
   dispose():void {
     if(this.disposed)return;this.disposed=true;

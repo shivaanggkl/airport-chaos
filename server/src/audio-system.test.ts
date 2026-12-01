@@ -10,9 +10,10 @@ const menu = read('client/src/pilot-menu.ts');
 const styles = read('client/src/style.css');
 
 test('one AudioManager owns Web Audio categories, lifecycle, and a single menu loop', () => {
-  assert.match(manager, /type AudioCategory = 'music' \| 'ui' \| 'engine' \| 'weapons' \| 'impacts'/);
+  assert.match(manager, /type AudioCategory = 'music' \| 'ui' \| 'engine' \| 'weapons' \| 'impacts' \| 'narration'/);
   assert.match(manager, /private musicTimer: number \| null = null/);
-  assert.match(manager, /if \(!context \|\| context\.state !== 'running' \|\| !this\.musicMix \|\| this\.musicTimer !== null/);
+  assert.match(manager, /startRegisteredLoop\('29A', 'menu-music'/);
+  assert.match(manager, /if \(this\.musicTimer !== null\) return/);
   assert.match(manager, /document\.addEventListener\('visibilitychange'/);
   assert.match(manager, /void context\.suspend\(\)/);
   assert.doesNotMatch(main, /new AudioContext\(/);
@@ -25,7 +26,7 @@ test('iOS foreground recovery coalesces lifecycle signals and rebuilds stale con
   assert.match(manager, /const FOREGROUND_RESUME_DELAYS_MS = \[0, 90, 220\] as const/);
   assert.match(manager, /window\.addEventListener\('airport-chaos-native-app-state'/);
   assert.match(manager, /if \(this\.lifecycleResume \|\| this\.lifecycleRecoveryTimer !== null\) return/);
-  assert.match(manager, /await context\.resume\(\)/);
+  assert.match(manager, /await Promise\.race\(\[context\.resume\(\)/);
   assert.match(manager, /if \(this\.contextState\(context\) === 'running'\) return true/);
   assert.match(manager, /context = this\.rebuildContext\(/);
   assert.match(manager, /void previous\.close\(\)/);
@@ -97,14 +98,14 @@ test('canonical final cue family covers hit, reward, and purchase without retrig
   assert.match(manager, /playPurchaseSuccess\(\)[\s\S]*schedulePurchaseFinish/);
   assert.doesNotMatch(main, /function playHitSound/);
   assert.match(main, /audioManager\.playHitConfirm\(\)/);
-  assert.match(main, /message\.killerId === localPlayerId[\s\S]*audioManager\.playEffect\('confirm'/);
+  assert.match(main, /audioManager\.playRegisteredEvent\('04', positionedCue\(destructionPosition\)\)/);
 });
 
 test('shared UI delegation and authoritative kill-confirm routing are present', () => {
   assert.match(manager, /document\.addEventListener\('click'/);
   assert.match(manager, /\bback\|close\|cancel\|return\b/);
-  assert.match(manager, /\\b\(fly\|play\|launch\)\\b\/i/);
-  assert.match(main, /message\.killerId === localPlayerId[\s\S]*audioManager\.playEffect\('confirm'/);
+  assert.match(manager, /target\.closest\('\[data-audio-manual\]'\)/);
+  assert.doesNotMatch(main, /if \(!aircraftVictoryDestruction\) audioManager\.playEffect\('confirm'/);
 });
 
 test('temporary development audio presentation and trim plumbing are completely removed', () => {

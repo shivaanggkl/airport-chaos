@@ -1,4 +1,8 @@
 import { audioClips, type AudioClip } from './audio-clips';
+import { STORY_AUDIO_SCOPE, type StoryCue } from './story-audio';
+import { registeredGain } from './audio-mix';
+import { AudioBufferCache } from './audio-buffer-cache';
+import { audioAssets, audioEvents, audioTimelines, type AudioEventId, type ProductionAudioAssetId } from './audio-registry';
 
 export type AudioLevelKey = 'master' | 'music' | 'engine' | 'combat' | 'ui';
 
@@ -8,9 +12,47 @@ export interface StorySoundtrack {
   play(offsetMs: number): boolean;
   position(): number | undefined;
   stop(): void;
+  dispose(): void;
 }
 
-type AudioCategory = 'music' | 'ui' | 'engine' | 'weapons' | 'impacts';
+type AudioCategory = 'music' | 'ui' | 'engine' | 'weapons' | 'impacts' | 'narration';
+const hubEvents = ['26A', '26B', '26D', '26E', '24B', '24C', '27A', '27C', '27D', '28C', '28D'] as const;
+const flightEvents = (Object.keys(audioEvents) as AudioEventId[]).filter(id =>
+  Number(id.slice(0, 2)) <= 29 && !['21D', '26C', '27B', '28B', '29A', '29B', '29D'].includes(id)
+  && !(hubEvents as readonly AudioEventId[]).includes(id),
+);
+const DUEL_SEARCH_SCOPE = 'duel-search';
+const VOICE_LIMIT = 16;
+const MUTE_KEY = 'airport-chaos-audio-muted-v1';
+const bounded = (value: number, min: number, max: number) =>
+  Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
+
+interface Voice {
+  scope: string;
+  priority: number;
+  duck: number;
+  members: Set<() => void>;
+  onStop?: () => void;
+}
+interface EventOptions {
+  scope?: string;
+  asset?: ProductionAudioAssetId;
+  eventKey?: string;
+  gain?: number;
+  pan?: number;
+  distance?: number;
+  referenceDistance?: number;
+  rate?: number;
+}
+interface ClipLoop {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  voice: Voice;
+  stopping?: boolean;
+  volume?: number;
+  rate?: number;
+  handle?: { update(volume: number, rate: number): void; stop(): void };
+}
 type ExtendedAudioContextState = AudioContextState | 'interrupted';
 type EnginePresentationState = {
   frequency: number;
@@ -31,7 +73,7 @@ const DEFAULT_LEVELS: AudioLevels = {
   ui: 80,
 };
 
-const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+const clampPercent = (value: number) => bounded(Math.round(value), 0, 100);
 
 const readStoredLevels = (): AudioLevels => {
   if (typeof window === 'undefined') return { ...DEFAULT_LEVELS };
@@ -50,7 +92,7 @@ const readStoredLevels = (): AudioLevels => {
 };
 
 const isDisabledControl = (element: Element) => {
-  if (element instanceof HTMLButtonElement || element instanceof HTMLInputElement) return element.disabled;
+  if ((element instanceof HTMLButtonElement || element instanceof HTMLInputElement) && element.disabled) return true;
   return element.getAttribute('aria-disabled') === 'true';
 };
 
@@ -59,18 +101,23 @@ const isEditableTarget = (target: EventTarget | null) => {
   return Boolean(target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
 };
 
-class AudioManager {
+export class AudioManager {
   private context: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private limiter: WaveShaperNode | null = null;
   private masterGain: GainNode | null = null;
   private categoryGains = new Map<AudioCategory, GainNode>();
+  private routedLevels = new WeakMap<GainNode, number>();
   private musicMix: GainNode | null = null;
   private engineOscillator: OscillatorNode | null = null;
-  private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
+  private engineVoice: Voice | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private levels = readStoredLevels();
-  private muted = false;
+  private muted = (() => {
+    try { return typeof window !== 'undefined' && window.localStorage.getItem(MUTE_KEY) === 'true'; }
+    catch { return false; }
+  })();
   private unlocked = false;
   private menuMusicDesired = true;
   private musicTimer: number | null = null;
@@ -89,132 +136,637 @@ class AudioManager {
   private enginePresentation: EnginePresentationState | null = null;
   private confirmActiveUntil = 0;
   private uiClickActiveUntil = 0;
-  private cardSelectActiveUntil = 0;
   private hitActiveUntil = 0;
   private rewardActiveUntil = 0;
   private purchaseActiveUntil = 0;
   private priorityImpactUntil = 0;
 
-  private clipBuffers = new Map<AudioClip, AudioBuffer>();
-  private clipLoads = new Map<AudioClip, Promise<void>>();
-  private failedClips = new Set<AudioClip>();
-  private clipLastPlayed = new Map<AudioClip, number>();
-  private voices = new Set<AudioBufferSourceNode>();
-  private loops = new Map<AudioClip, {source:AudioBufferSourceNode;gain:GainNode}>();
+  private voices = new Set<Voice>();
+  private pinned = new Map<AudioBuffer, number>();
+  private storyAssets = new Set<string>();
+  private pinStoryHandoff = false;
+  private cache = new AudioBufferCache(() => this.context,
+    (buffer, key) => this.pinned.has(buffer) || this.storyAssets.has(key)
+      || (this.pinStoryHandoff && key === 'gameplay-transition'));
+  private nodeReferences = new Map<AudioNode, number>();
+  private musicVoice: Voice | null = null;
+  private schedulingMenu = false;
+  private synthGroup: Voice | undefined;
+  private registeredLoops = new Map<string, ClipLoop>();
+  private loops = new Map<AudioClip, ClipLoop>();
   private desiredLoops = new Map<AudioClip, number>();
   private gameplayAudio = false;
+  private cinematicRevision = 0;
+  private flightPresentation: Promise<void> | null = null;
+  private menuPresentation: Promise<void> | null = null;
+  private flightMusicDesired = false;
+  private flightMusicLoad: Promise<void> | null = null;
+  private engineAsset?: ProductionAudioAssetId;
+  private openingAttempted = false;
+  private signInResult?: { success: boolean; expires: number };
   private scenePaused = false;
   private adActive = false;
-  private audioEvents = new Set<string>();
-  private duckUntil = 0;
+  private audioEvents = new Map<string, string>();
+  private lastPlayed = new Map<string, number>();
+  private variations = new Map<AudioEventId, number>();
   private preparingGameplay: Promise<void> | null = null;
+  private duelSearchLoad: Promise<void> | null = null;
 
-  /** No delayed replay of events: unavailable clips use the existing synthesized fallback. */
-  playEffect(key: AudioClip, options: {gain?:number;pan?:number;priority?:boolean;cooldown?:number} = {}): boolean {
-    const context=this.context, buffer=this.clipBuffers.get(key);
-    if(!context||context.state!=='running'||this.muted||this.adActive||this.scenePaused||this.backgrounded||!buffer)return false;
-    const now=context.currentTime, cooldown=options.cooldown ?? (key==='hit'||key==='heavyHit'?0.075:0.12);
-    if(now-(this.clipLastPlayed.get(key) ?? -Infinity)<cooldown)return true;
-    if(this.voices.size>=16){if(!options.priority)return true;const oldest=this.voices.values().next().value;if(oldest){this.voices.delete(oldest);oldest.stop();}}
-    const output=this.categoryGains.get(audioClips[key].category);if(!output)return false;
-    this.clipLastPlayed.set(key,now);
-    const source=context.createBufferSource(), gain=context.createGain();
-    source.buffer=buffer;gain.gain.value=options.gain ?? .65;source.connect(gain);
-    const pan=options.pan===undefined?undefined:context.createStereoPanner();
-    if(pan){pan.pan.value=Math.max(-1,Math.min(1,options.pan!));gain.connect(pan);pan.connect(output);}else gain.connect(output);
-    this.voices.add(source);
-    source.onended=()=>{this.voices.delete(source);source.disconnect();gain.disconnect();pan?.disconnect();};
-    source.start();
-    if(options.priority){
-      this.duckUntil=Math.max(this.duckUntil,now+.8);
-      if(this.engineGain)this.engineGain.gain.setTargetAtTime((this.enginePresentation?.gain ?? 0)*.35,now,.025);
-      if(this.musicMix){this.musicMix.gain.cancelScheduledValues(now);this.musicMix.gain.setTargetAtTime(.35,now,.025);this.musicMix.gain.setTargetAtTime(this.menuMusicDesired?1:.0001,now+.8,.3);}
+  private canPlay(): boolean {
+    return this.context?.state === 'running' && !this.muted && !this.adActive && !this.scenePaused
+      && !this.backgrounded && (typeof document === 'undefined' || !document.hidden);
+  }
+
+  private reserveVoice(scope: string, priority: number, duck = 0): Voice | undefined {
+    if (!this.canPlay()) return;
+    if (this.voices.size >= VOICE_LIMIT) {
+      let weakest: Voice | undefined;
+      for (const candidate of this.voices) {
+        if (candidate.priority < priority && (!weakest || candidate.priority < weakest.priority)) weakest = candidate;
+      }
+      if (!weakest) return;
+      this.stopVoice(weakest);
+    }
+    const voice = { scope, priority, duck, members: new Set<() => void>() };
+    this.voices.add(voice);
+    if (duck) this.applyLevels();
+    return voice;
+  }
+
+  private stopVoice(voice: Voice): void {
+    if (!this.voices.delete(voice)) return;
+    for (const stop of voice.members) stop();
+    voice.onStop?.();
+    if (voice.duck) this.applyLevels();
+  }
+
+  private startTracked(
+    source: AudioScheduledSourceNode, nodes: AudioNode[], time = 0, end?: number,
+    buffer?: AudioBuffer, offset?: number, duration?: number, group?: Voice,
+  ): Voice | undefined {
+    const voice = group ?? this.synthGroup ?? (this.schedulingMenu ? this.musicVoice : undefined)
+      ?? this.reserveVoice(this.gameplayAudio ? 'gameplay' : 'ui', 30);
+    if (!voice || !this.voices.has(voice) || !this.canPlay()) {
+      source.disconnect();
+      for (const node of nodes) if (!this.nodeReferences.has(node)) node.disconnect();
+      return;
+    }
+    if (buffer) this.pinned.set(buffer, (this.pinned.get(buffer) ?? 0) + 1);
+    for (const node of nodes) this.nodeReferences.set(node, (this.nodeReferences.get(node) ?? 0) + 1);
+    const release = () => {
+      if (!voice.members.delete(stop)) return;
+      source.onended = null;
+      source.disconnect();
+      for (const node of nodes) {
+        const uses = this.nodeReferences.get(node)! - 1;
+        if (uses) this.nodeReferences.set(node, uses);
+        else { this.nodeReferences.delete(node); node.disconnect(); }
+      }
+      if (buffer) {
+        const uses = this.pinned.get(buffer)! - 1;
+        if (uses) this.pinned.set(buffer, uses);
+        else this.pinned.delete(buffer);
+      }
+      if (!voice.members.size && voice !== this.musicVoice) this.stopVoice(voice);
+    };
+    const stop = () => {
+      try { source.stop(); } catch { /* an interrupted or ended node is already silent */ }
+      release();
+    };
+    voice.members.add(stop);
+    source.onended = release;
+    try {
+      if (buffer && offset !== undefined) (source as AudioBufferSourceNode).start(time, offset, duration);
+      else source.start(time);
+      if (end !== undefined) source.stop(end);
+    } catch {
+      release();
+      return;
+    }
+    return voice;
+  }
+
+  /** Cancel a presentation and its pending loads without touching server event state. */
+  cancelAudioScope(scope: string): void {
+    this.cache.cancel(scope);
+    if (scope === STORY_AUDIO_SCOPE) this.storyAssets.clear();
+    if (scope === 'cinematic') this.pinStoryHandoff = false;
+    for (const voice of this.voices) if (voice.scope === scope) this.stopVoice(voice);
+    for (const [key, owner] of this.audioEvents) if (owner === scope) this.audioEvents.delete(key);
+    for (const key of this.lastPlayed.keys()) if (key.startsWith(scope + ':')) this.lastPlayed.delete(key);
+  }
+
+  resetGameplayAudio(): void {
+    this.cancelAudioScope('gameplay');
+    this.cancelAudioScope('cinematic');
+    this.cancelAudioScope(STORY_AUDIO_SCOPE);
+    this.cancelAudioScope('portal');
+    this.cancelAudioScope('flight-loops');
+    this.cancelAudioScope('danger');
+    this.cancelAudioScope('threat');
+    this.cancelAudioScope('territory-danger');
+    this.stopAudioScopeVoices('timer');
+    this.stopAudioScopeVoices('result');
+    this.flightPresentation = null;
+    this.stopEngineSource();
+    this.enginePresentation = null;
+    this.desiredLoops.clear();
+    this.preparingGameplay = null;
+    this.resetFallbackCooldowns();
+  }
+
+  private stopPresentation(): void {
+    this.cinematicRevision++;
+    this.cache.cancel();
+    this.menuPresentation = this.flightPresentation = this.flightMusicLoad = null;
+    this.preparingGameplay = null;
+    this.stopMenuScheduler(false);
+    this.stopEngineSource();
+    this.stopClipLoops();
+    for (const voice of this.voices) this.stopVoice(voice);
+    this.lastPlayed.clear();
+    this.resetFallbackCooldowns();
+  }
+
+  private resetFallbackCooldowns(): void {
+    this.confirmActiveUntil = this.uiClickActiveUntil = this.hitActiveUntil = 0;
+    this.rewardActiveUntil = this.purchaseActiveUntil = this.priorityImpactUntil = 0;
+  }
+
+  private cueReady(key: string, scope: string, cooldown: number): boolean {
+    const stamp = scope + ':' + key;
+    const now = this.context!.currentTime;
+    if (now - (this.lastPlayed.get(stamp) ?? -Infinity) < cooldown) return false;
+    this.lastPlayed.delete(stamp);
+    this.lastPlayed.set(stamp, now);
+    if (this.lastPlayed.size > 256) this.lastPlayed.delete(this.lastPlayed.keys().next().value!);
+    return true;
+  }
+
+  private rememberEvent(id: string, scope: string): boolean {
+    if (this.audioEvents.has(id)) return false;
+    this.audioEvents.set(id, scope);
+    if (this.audioEvents.size > 256) this.audioEvents.delete(this.audioEvents.keys().next().value!);
+    return true;
+  }
+
+  private playBuffer(key: string, category: AudioCategory, options: EventOptions, priority: number, cooldown: number, duck: number): boolean {
+    const context = this.context;
+    const buffer = this.cache.get(key);
+    const output = this.categoryGains.get(category);
+    if (!context || !this.canPlay() || !buffer || !output) return false;
+    const scope = options.scope ?? (category !== 'ui' || this.gameplayAudio ? 'gameplay' : 'ui');
+    if (cooldown > 0 && !this.cueReady(key, scope, cooldown)) return true;
+    const voice = this.reserveVoice(scope, priority, duck);
+    if (!voice) return true; // suppression is intentional; a fallback would stack
+    const source = context.createBufferSource();
+    const gain = context.createGain();
+    source.buffer = buffer;
+    source.playbackRate.value = bounded(options.rate ?? 1, .5, 2);
+    const distance = bounded(options.distance ?? 0, 0, Number.MAX_SAFE_INTEGER);
+    const reference = bounded(options.referenceDistance ?? 300, 1, Number.MAX_SAFE_INTEGER);
+    gain.gain.value = bounded(options.gain ?? .65, 0, 1) / (1 + distance / reference);
+    source.connect(gain);
+    const pan = options.pan !== undefined && typeof context.createStereoPanner === 'function'
+      ? context.createStereoPanner() : undefined;
+    if (pan) {
+      pan.pan.value = bounded(options.pan!, -1, 1);
+      gain.connect(pan);
+      pan.connect(output);
+    } else gain.connect(output);
+    return Boolean(this.startTracked(source, pan ? [gain, pan] : [gain], 0, undefined, buffer, undefined, undefined, voice));
+  }
+
+  /** Prepare registered sounds ahead of playback. Combat triggers only read the cache. */
+  prepareEvents(ids: readonly AudioEventId[], scope = 'gameplay'): Promise<void> {
+    if (!this.canPlay()) return Promise.resolve();
+    const keys = new Set(ids.flatMap((id) => [...audioEvents[id].assets]));
+    return this.prepareAssets([...keys] as ProductionAudioAssetId[], scope);
+  }
+
+  prepareAssets(keys: readonly ProductionAudioAssetId[], scope = 'gameplay'): Promise<void> {
+    if (!this.canPlay()) return Promise.resolve();
+    if (scope === STORY_AUDIO_SCOPE) this.storyAssets = new Set(keys);
+    return Promise.all(keys.map((key) => this.cache.load(key, scope))).then(() => {});
+  }
+
+  getStoryTimeline(story: keyof typeof audioTimelines) { return audioTimelines[story]; }
+
+  prepareStoryHandoff(): Promise<void> {
+    if (!this.canPlay()) return Promise.resolve();
+    this.pinStoryHandoff = true;
+    return this.prepareEvents(['47'], 'cinematic');
+  }
+
+  cinematicStatus() {
+    const suspended = this.scenePaused || this.backgrounded || this.adActive
+      || (typeof document !== 'undefined' && document.hidden)
+      || this.lifecycleResume !== null || this.lifecycleRecoveryTimer !== null
+      || Boolean(this.context && this.contextState(this.context) === 'interrupted');
+    return { suspended, audible: !suspended && this.canPlay(), revision: this.cinematicRevision };
+  }
+
+  /** Cached, offset-capable playback on the same buses and voice pool as flight audio. */
+  startCinematicCue(cue: StoryCue, elapsed: number, scope: string): boolean {
+    const context = this.context;
+    if (!context || !this.canPlay() || !audioEvents[cue.event].assets.includes(cue.asset)) return false;
+    const buffer = this.cache.get(cue.asset);
+    if (!buffer || elapsed >= cue.end) return false;
+    const asset = audioAssets[cue.asset];
+    const narration = Boolean(asset.narration);
+    const category: AudioCategory = narration ? 'narration' : audioEvents[cue.event].bus === 'music' ? 'music' : 'impacts';
+    const output = this.categoryGains.get(category);
+    if (!output) return false;
+    const rate = cue.rate ?? 1;
+    const progress = Math.max(0, elapsed - cue.start);
+    const startsAt = context.currentTime + Math.max(0, cue.start - elapsed);
+    const timeLeft = cue.end - Math.max(elapsed, cue.start);
+    const offset = asset.loop
+      ? asset.loop[0]! + progress * rate % (asset.loop[1]! - asset.loop[0]!)
+      : progress * rate;
+    if (offset >= buffer.duration) return false;
+
+    const voice = this.reserveVoice(scope, narration ? 100 : audioEvents[cue.event].priority,
+      narration ? .73 : cue.event === '47' ? .48 : 0);
+    if (!voice) return true;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    if (asset.loop) {
+      source.loop = true;
+      source.loopStart = asset.loop[0]!;
+      source.loopEnd = Math.min(asset.loop[1]!, buffer.duration);
+    }
+    const gain = context.createGain();
+    const nextIndex = cue.gain.findIndex(point => point[0] > progress);
+    const previous = cue.gain[nextIndex < 0 ? cue.gain.length - 1 : Math.max(0, nextIndex - 1)]!;
+    const next = cue.gain[nextIndex];
+    const fraction = next ? (progress - previous[0]) / (next[0] - previous[0]) : 0;
+    const initial = next ? previous[1] + (next[1] - previous[1]) * fraction : previous[1];
+    const resumeRamp = progress > 0 && !narration ? .025 : 0;
+    gain.gain.setValueAtTime(resumeRamp ? 0 : initial, startsAt);
+    if (resumeRamp) gain.gain.linearRampToValueAtTime(initial, startsAt + resumeRamp);
+    if (nextIndex >= 0) for (const [time, value] of cue.gain.slice(nextIndex)) {
+      const cueTime = startsAt + time - progress;
+      if (cueTime > startsAt + resumeRamp) gain.gain.linearRampToValueAtTime(value, cueTime);
+    }
+    source.connect(gain);
+    gain.connect(output);
+    // Narration plays the entire decoded line, including codec padding.
+    // Other cues have an explicit timeline end and may cover more than one image.
+    return Boolean(this.startTracked(source, [gain], startsAt, narration ? undefined : startsAt + timeLeft,
+      buffer, offset, undefined, voice));
+  }
+
+  playRegisteredEvent(id: AudioEventId, options: EventOptions = {}): boolean {
+    const cue = audioEvents[id];
+    let variation = (this.variations.get(id) ?? 0) % cue.assets.length;
+    let selected = options.asset ?? cue.assets[variation]!;
+    // A failed decode of one variation should not silence the remaining takes.
+    if (!options.asset && cue.mode === 'one_shot' && cue.assets.length > 1) {
+      for (let tried = 1; tried < cue.assets.length && !this.cache.get(selected); tried++) {
+        variation = (variation + 1) % cue.assets.length;
+        selected = cue.assets[variation]!;
+      }
+    }
+    if (!cue.assets.includes(selected) || audioAssets[selected].loop) return false;
+    // Scenes, aircraft profiles and timed warnings require an explicit cue choice.
+    if ((cue.mode === 'scene_timeline' || id === '45' || id === '20C') && !options.asset) return false;
+    const narration = audioAssets[selected].narration;
+    const category = narration ? 'narration' : cue.bus === 'combat' ? 'impacts'
+      : cue.bus === 'music' || cue.bus === 'engine' ? cue.bus : 'ui';
+    const scope = options.scope ?? (narration || cue.mode === 'scene_timeline' || cue.mode === 'story_score' ? 'cinematic' : 'gameplay');
+    const idKey = options.eventKey === undefined ? undefined
+      : JSON.stringify([scope, id, options.asset ?? '', options.eventKey]);
+    if (idKey && !this.rememberEvent(idKey, scope)) return true;
+    if (!this.canPlay()) return false;
+    const priority = narration ? 100 : cue.priority;
+    const duck = narration ? .73 : priority >= 80 ? .65 : id === '16' ? .48
+      : ['25', '29D', '36', '41', '42', '47'].includes(id) ? .48 : 0;
+    if (!this.cache.get(selected)) return false;
+    if (!this.cueReady('event-' + id + (options.asset ? ':' + selected : ''), scope, cue.cooldown)) return true;
+    this.variations.set(id, (variation + 1) % cue.assets.length);
+    const rate = options.rate ?? (cue.pitch ? 1 + (Math.random() * 2 - 1) * cue.pitch : 1);
+    return this.playBuffer(selected, category,
+      { ...options, scope, rate, gain: registeredGain(id, selected as ProductionAudioAssetId, options.gain) },
+      priority, 0, duck);
+  }
+
+  playCue(id: AudioEventId, options: EventOptions = {}, fallback?: AudioClip): boolean {
+    if (this.playRegisteredEvent(id, options)) return true;
+    return fallback !== undefined && this.playBuffer(fallback, audioClips[fallback].category, options,
+      audioEvents[id].priority, audioEvents[id].cooldown, audioEvents[id].priority >= 80 ? .65 : 0);
+  }
+
+  private stopAudioScopeVoices(scope: string): void {
+    for (const voice of this.voices) if (voice.scope === scope) this.stopVoice(voice);
+  }
+
+  stopDangerWarning(): void { this.stopAudioScopeVoices('threat'); }
+  stopTerritoryWarning(): void { this.stopAudioScopeVoices('territory-danger'); }
+
+  playCountdown(remaining: number, key: string): void {
+    this.playCue(remaining === 0 ? '18B' : '18A', { eventKey: key }, remaining === 0 ? 'confirm' : 'checkpoint');
+  }
+
+  playResult(success: boolean, key: string): void {
+    this.stopAudioScopeVoices('timer');
+    this.playCue(success ? '16' : '17', { eventKey: key, scope: 'result' }, success ? 'victory' : 'error');
+  }
+
+  playFinalTime(seconds: number, key: string): void {
+    if (!this.canPlay() || seconds !== 10 && (seconds < 1 || seconds > 5)) return;
+    this.playCue('20C', {
+      asset: seconds === 10 ? 'final-time-warning' : 'final-time-pulse',
+      eventKey: key + ':' + seconds, scope: 'timer',
+    }, 'checkpoint');
+  }
+
+  playSignInResult(success: boolean): void {
+    this.signInResult = { success, expires: Date.now() + 4000 };
+    void this.prepareUiAudio().then(() => this.flushSignInResult());
+  }
+
+  private flushSignInResult(): void {
+    const result = this.signInResult;
+    if (!this.canPlay() || !result) return;
+    this.signInResult = undefined;
+    if (Date.now() <= result.expires)
+      this.playCue(result.success ? '28C' : '28D', { scope: 'ui' }, result.success ? 'confirm' : 'error');
+  }
+
+  prepareFlightAudio(): Promise<void> {
+    if (!this.canPlay()) return Promise.resolve();
+    if (this.flightPresentation) return this.flightPresentation;
+    const request = this.prepareEvents(flightEvents);
+    this.flightPresentation = request;
+    void request.then(() => { if (this.flightPresentation === request) this.flightPresentation = null; });
+    return request;
+  }
+
+  setFreeFlyMusic(desired: boolean): void {
+    if (this.flightMusicDesired === desired) return;
+    this.flightMusicDesired = desired;
+    this.refreshFlightMusic();
+  }
+
+  private refreshFlightMusic(): void {
+    if (!this.flightMusicDesired || !this.canPlay()) {
+      const loop = this.registeredLoops.get('flight-music:free-fly-music');
+      if (loop) this.fadeLoop(loop);
+      this.cache.cancel('flight-music');
+      this.flightMusicLoad = null;
+      return;
+    }
+    if (this.startRegisteredLoop('29B', 'free-fly-music', { scope: 'flight-music', gain: .42 })) return;
+    if (this.flightMusicLoad) return;
+    const request = this.prepareFlightAudio().then(() => {
+      if (this.flightMusicLoad === request)
+        return this.prepareEvents(['29B'], 'flight-music');
+    });
+    this.flightMusicLoad = request;
+    void request.then(() => {
+      if (this.flightMusicLoad !== request) return;
+      this.flightMusicLoad = null;
+      if (this.flightMusicDesired) this.startRegisteredLoop('29B', 'free-fly-music', { scope: 'flight-music', gain: .42 });
+    });
+  }
+
+  updateFlightLoops(asset: ProductionAudioAssetId | undefined, amount: number, airflow: number): boolean {
+    if (this.engineAsset && this.engineAsset !== asset) {
+      const loop = this.registeredLoops.get('flight-loops:' + this.engineAsset);
+      if (loop) this.fadeLoop(loop);
+    }
+    this.engineAsset = asset;
+    const wind = this.registeredLoops.get('flight-loops:airflow');
+    if (!airflow && wind) this.fadeLoop(wind);
+    if (asset && airflow > 0) {
+      const hasAirflow = this.startRegisteredLoop('29C', 'airflow', { scope: 'flight-loops', gain: airflow });
+      hasAirflow?.update(airflow, .86 + .22 * amount);
+      this.setLoop('wind', hasAirflow ? 0 : airflow);
+    } else this.setLoop('wind', 0);
+    if (!asset) return false;
+    const loop = this.startRegisteredLoop('07', asset, { scope: 'flight-loops', gain: .14 + amount * .20, rate: .76 + amount * .59 });
+    if (!loop) return false;
+    this.enginePresentation = null;
+    this.stopEngineSource();
+    loop.update(.14 + amount * .20, .76 + amount * .59);
+    return true;
+  }
+
+  /** Legacy playback never fetches, decodes or queues a stale sound. */
+  playEffect(key: AudioClip, options: { gain?: number; pan?: number; priority?: boolean; cooldown?: number } = {}): boolean {
+    const cooldown = options.cooldown ?? (key === 'hit' || key === 'heavyHit' ? .075 : .12);
+    return this.playBuffer(key, audioClips[key].category, options, options.priority ? 75 : 40, cooldown, options.priority ? .65 : 0);
+  }
+
+  playOnce(id: string, key: AudioClip, options: Parameters<AudioManager['playEffect']>[1] = {}): boolean {
+    if (!this.rememberEvent(id, audioClips[key].category === 'ui' ? 'ui' : 'gameplay') || !this.canPlay()) return true;
+    if (!this.playEffect(key, options)) {
+      if (key === 'purchase') this.playPurchaseSuccess();
+      else if (key === 'victory' || key === 'reward') this.playReward();
+      else if (key === 'error' || key === 'minorError') this.playTone(180, .12, 'triangle', .05, 90);
+      else this.playUiClick();
     }
     return true;
   }
 
-  playOnce(id:string,key:AudioClip,options:Parameters<AudioManager['playEffect']>[1]={}):boolean {
-    if(this.audioEvents.has(id))return true;
-    this.audioEvents.add(id);if(this.audioEvents.size>256)this.audioEvents.delete(this.audioEvents.values().next().value!);
-    const played=this.playEffect(key,options);
-    if(!played){if(key==='purchase')this.playPurchaseSuccess();else if(key==='victory'||key==='reward')this.playReward();else if(key==='error'||key==='minorError')this.playTone(180,.12,'triangle',.05,90);else this.playUiClick();}
-    return true;
-  }
-  setAdActive(active:boolean):void {
-    this.adActive=active;
-    if(active){for(const source of this.voices)source.stop();this.stopClipLoops();}
+  setAdActive(active: boolean): void {
+    if (active === this.adActive) return;
+    this.adActive = active;
+    if (active) this.stopPresentation();
     this.applyLevels();
-    if(!active)this.restoreClipLoops();
+    if (!active) this.restoreLogicalAudioState();
   }
 
-  private async loadClip(key: AudioClip): Promise<void> {
-    if(this.clipBuffers.has(key)||this.failedClips.has(key))return;
-    if(this.clipLoads.has(key))return this.clipLoads.get(key);
-    const context=this.context;if(!context)return;
-    const pending=(async()=>{try{
-      const response=await fetch(audioClips[key].file);
-      // WKWebView serves bundled media with URLResponse (status 0), not HTTPURLResponse.
-      // Only accept this non-HTTP response for our own Capacitor asset origin.
-      const bundledMedia=typeof location!=='undefined'&&location.protocol==='capacitor:'&&location.hostname==='localhost'&&response.status===0;
-      if(!response.ok&&!bundledMedia)throw new Error('audio unavailable');
-      const bytes=await response.arrayBuffer();
-      if(bytes.byteLength===0)throw new Error('empty audio asset');
-      if(this.context!==context)return;
-      const buffer=await context.decodeAudioData(bytes);
-      if(this.context===context)this.clipBuffers.set(key,buffer);
-    }catch{this.failedClips.add(key);}finally{this.clipLoads.delete(key);}})();
-    this.clipLoads.set(key,pending);return pending;
+  private prepareUiAudio(): Promise<void> {
+    if (!this.canPlay()) return Promise.resolve();
+    return Promise.all([this.prepareEvents(hubEvents, 'ui'), ...(Object.keys(audioClips) as AudioClip[])
+      .filter((key) => audioClips[key].category === 'ui').map((key) => this.cache.load(key, 'ui'))]).then(() => {});
   }
 
-  private async prepareUiAudio(): Promise<void> {
-    for(const key of ['cardSelect','click','toggle','confirm','back','error','minorError','select'] as const)await this.loadClip(key);
-    for(const key of Object.keys(audioClips) as AudioClip[])if(audioClips[key].category==='ui')await this.loadClip(key);
-  }
-
-  /** Called during preparation, never from hit/fire handlers. Bounded decoding concurrency. */
   prepareGameplay(): Promise<void> {
-    if(this.preparingGameplay)return this.preparingGameplay;
-    this.preparingGameplay=(async()=>{
-      await this.prepareUiAudio();
-      const keys=Object.keys(audioClips) as AudioClip[];let index=0;
-      await Promise.all([0,1].map(async()=>{while(index<keys.length)await this.loadClip(keys[index++]);}));
-    })();
-    return this.preparingGameplay;
+    if (!this.canPlay()) return Promise.resolve();
+    if (this.preparingGameplay) return this.preparingGameplay;
+    const pending = Promise.all((Object.keys(audioClips) as AudioClip[])
+      .map((key) => this.cache.load(key, audioClips[key].category === 'ui' ? 'ui' : 'gameplay')))
+      .then(() => {});
+    this.preparingGameplay = pending;
+    void pending.finally(() => {
+      if (this.preparingGameplay === pending) this.preparingGameplay = null;
+    });
+    return pending;
   }
 
   setGameplayAudio(active: boolean): void {
-    if(this.gameplayAudio===active)return;
-    this.gameplayAudio=active;
-    if(active){void this.prepareGameplay();return;}
-    for(const key of this.desiredLoops.keys())this.setLoop(key,0);
+    if (this.gameplayAudio === active) return;
+    this.gameplayAudio = active;
+    if (active) { void this.prepareFlightAudio(); void this.prepareGameplay(); return; }
+    // Crash changes the flight flag too. Let its already-started impact finish.
+    this.cache.cancel('gameplay');
+    this.cancelAudioScope('flight-loops');
+    this.cancelAudioScope('danger');
+    this.cancelAudioScope('timer');
+    this.flightPresentation = null;
+    this.preparingGameplay = null;
     this.desiredLoops.clear();
-    for(const key of ['wind','portalHum','outdoor','lake'] as const)this.clipBuffers.delete(key);
-    this.preparingGameplay=null;
+    this.stopClipLoops();
+    this.stopEngineSource();
+    this.enginePresentation = null;
+    for (const key of ['wind','portalHum','outdoor','lake']) this.cache.drop(key);
   }
 
   setScenePaused(paused: boolean): void {
-    if(this.scenePaused===paused)return;this.scenePaused=paused;
-    if(paused){for(const source of this.voices)source.stop();this.stopClipLoops();this.stopMenuScheduler(false);if(this.engineGain&&this.context)this.engineGain.gain.setTargetAtTime(0,this.context.currentTime,.05);}
-    else {this.restoreClipLoops();if(this.menuMusicDesired&&this.unlocked&&!this.muted)this.startMenuMusic();}
-    if(this.musicMix&&this.context)this.musicMix.gain.setTargetAtTime(paused ? 0.0001:this.menuMusicDesired?1:.0001,this.context.currentTime,.15);
+    if (this.scenePaused === paused) return;
+    this.scenePaused = paused;
+    if (paused) this.stopPresentation();
+    else this.restoreLogicalAudioState();
+  }
+
+  updateDuelSearchAudio(active: boolean): void {
+    if (!active) {
+      this.duelSearchLoad = null;
+      this.cancelAudioScope(DUEL_SEARCH_SCOPE);
+      return;
+    }
+    if (!this.canPlay() || this.startRegisteredLoop('21D', 'duel-search-radar', { scope: DUEL_SEARCH_SCOPE })
+      || this.duelSearchLoad || this.cache.get('duel-search-radar')) return;
+    const load = this.prepareEvents(['21D'], DUEL_SEARCH_SCOPE);
+    this.duelSearchLoad = load;
+    void load.then(() => {
+      if (this.duelSearchLoad !== load) return;
+      this.duelSearchLoad = null;
+      this.startRegisteredLoop('21D', 'duel-search-radar', { scope: DUEL_SEARCH_SCOPE });
+    });
+  }
+
+  private startLoop(
+    key: string, category: AudioCategory, scope: string, volume: number, rate: number, priority = 45,
+  ): ClipLoop | undefined {
+    const context = this.context;
+    const buffer = this.cache.get(key);
+    const output = this.categoryGains.get(category);
+    if (!context || !buffer || !output || !this.canPlay()) return;
+    const voice = this.reserveVoice(scope, priority);
+    if (!voice) return;
+    const source = context.createBufferSource();
+    const gain = context.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    source.playbackRate.value = bounded(rate, .5, 2);
+    const loop = audioAssets[key].loop;
+    if (loop) {
+      source.loopStart = loop[0];
+      source.loopEnd = Math.min(loop[1], buffer.duration);
+    }
+    gain.gain.value = 0;
+    gain.gain.setTargetAtTime(bounded(volume, 0, 1), context.currentTime, .08);
+    source.connect(gain);
+    gain.connect(output);
+    if (this.startTracked(source, [gain], 0, undefined, buffer, undefined, undefined, voice)) return { source, gain, voice };
+  }
+
+  /** Update a prepared loop at frame rate without allocating audio nodes. */
+  startRegisteredLoop(id: AudioEventId, asset: ProductionAudioAssetId, options: EventOptions = {}) {
+    const cue = audioEvents[id];
+    if (!cue.assets.includes(asset) || !audioAssets[asset].loop) return;
+    const category = asset === 'lab-ambience' ? 'engine'
+      : cue.bus === 'music' || cue.bus === 'engine' || cue.bus === 'ui' ? cue.bus : 'impacts';
+    const scope = options.scope ?? (cue.mode === 'scene_timeline' ? 'cinematic' : 'gameplay');
+    const key = scope + ':' + asset;
+    let existing = this.registeredLoops.get(key);
+    if (existing?.stopping) {
+      // One-shot menu/Free Fly state changes may return before a fade ends.
+      this.stopVoice(existing.voice);
+      existing = undefined;
+    }
+    if (existing) return existing.handle;
+    const volume = registeredGain(id, asset, options.gain);
+    const rate = options.rate ?? 1;
+    const loop = this.startLoop(asset, category, scope, volume, rate, id === '21D' ? cue.priority : undefined);
+    if (!loop) return;
+    loop.volume = volume;
+    loop.rate = rate;
+    this.registeredLoops.set(key, loop);
+    loop.voice.onStop = () => this.registeredLoops.delete(key);
+    loop.handle = {
+      update: (targetVolume, targetRate) => {
+        if (!this.voices.has(loop.voice) || loop.stopping || !this.context) return;
+        const updateVolume = registeredGain(id, asset, targetVolume);
+        const now = this.context.currentTime;
+        if (Math.abs(loop.volume! - updateVolume) >= .002) {
+          loop.volume = updateVolume;
+          loop.gain.gain.setTargetAtTime(bounded(updateVolume, 0, 1), now, .065);
+        }
+        if (Math.abs(loop.rate! - targetRate) >= .003) {
+          loop.rate = targetRate;
+          loop.source.playbackRate.setTargetAtTime(bounded(targetRate, .5, 2), now, .065);
+        }
+      },
+      stop: () => this.fadeLoop(loop),
+    };
+    return loop.handle;
+  }
+
+  private fadeLoop(loop: ClipLoop): void {
+    if (!this.context || !this.voices.has(loop.voice) || loop.stopping) return;
+    loop.stopping = true;
+    loop.gain.gain.setTargetAtTime(0, this.context.currentTime, .035);
+    loop.source.stop(this.context.currentTime + .14);
   }
 
   setLoop(key: AudioClip, volume: number): void {
-    this.desiredLoops.set(key,volume);
-    const context=this.context,existing=this.loops.get(key);
-    if(!context||context.state!=='running'||this.backgrounded||this.scenePaused||this.adActive)return;
-    if(volume<=0){if(existing){existing.gain.gain.setTargetAtTime(.0001,context.currentTime,.06);existing.source.stop(context.currentTime+.3);this.loops.delete(key);}return;}
-    if(existing){existing.gain.gain.setTargetAtTime(this.muted?0:volume*(context.currentTime<this.duckUntil ? 0.35:1),context.currentTime,.15);return;}
-    const buffer=this.clipBuffers.get(key),output=this.categoryGains.get(audioClips[key].category);if(!buffer||!output)return;
-    const source=context.createBufferSource(),gain=context.createGain();source.buffer=buffer;source.loop=true;
-    gain.gain.setValueAtTime(0,context.currentTime);gain.gain.setTargetAtTime(this.muted?0:volume,context.currentTime,.3);
-    source.connect(gain);gain.connect(output);source.onended=()=>{source.disconnect();gain.disconnect();};source.start();this.loops.set(key,{source,gain});
+    if (volume > 0) this.desiredLoops.set(key, volume);
+    else this.desiredLoops.delete(key);
+    const context = this.context;
+    const existing = this.loops.get(key);
+    if (!context || !this.canPlay()) return;
+    if (existing && this.voices.has(existing.voice)) {
+      if (volume <= 0) this.fadeLoop(existing);
+      else if (!existing.stopping) existing.gain.gain.setTargetAtTime(bounded(volume, 0, 1), context.currentTime, .15);
+      return;
+    }
+    this.loops.delete(key);
+    if (volume > 0) {
+      const loop = this.startLoop(key, audioClips[key].category, key === 'portalHum' ? 'portal' : 'gameplay', volume, 1);
+      if (loop) this.loops.set(key, loop);
+    }
   }
 
-  private stopClipLoops():void {for(const loop of this.loops.values()){loop.source.stop();}this.loops.clear();}
-  private restoreClipLoops():void {for(const [key,volume] of this.desiredLoops)this.setLoop(key,volume);}
+  private stopClipLoops(): void {
+    for (const loop of this.loops.values()) this.stopVoice(loop.voice);
+    this.loops.clear();
+  }
 
-  playWarning(kind:'lock'|'incoming'='incoming'):boolean {return this.playEffect(kind,{priority:true,gain:.7,cooldown:kind==='lock' ? 0.65:1.2});}
+  private restoreClipLoops(): void { for (const [key, volume] of this.desiredLoops) this.setLoop(key, volume); }
+
+  /** Group layers of a synthesized cue under the same logical voice. */
+  playSynthesizedCue(play: () => void, priority = 30, duck = 0, scope = this.gameplayAudio ? 'gameplay' : 'ui'): void {
+    const voice = this.reserveVoice(scope, priority, duck);
+    if (!voice) return;
+    const previous = this.synthGroup;
+    this.synthGroup = voice;
+    try { play(); }
+    finally {
+      this.synthGroup = previous;
+      if (!voice.members.size) this.stopVoice(voice);
+    }
+  }
+
+  playWarning(kind: 'lock' | 'incoming' = 'incoming', scope = 'danger'): boolean {
+    if (!this.canPlay() || !this.cueReady('warning', 'danger', 3)) return true;
+    if (this.playCue('06', { scope, gain: .7 }, kind)) return true;
+    this.playSynthesizedCue(() => {
+      if (kind === 'lock') {
+        this.playTone(620, .11, 'triangle', .038, 520, 0, 'weapons');
+        this.playTone(520, .11, 'triangle', .032, 440, .12, 'weapons');
+      } else {
+        this.playTone(880, .08, 'square', .05, 620, 0, 'weapons');
+        this.playTone(760, .08, 'square', .045, 520, .1, 'weapons');
+      }
+    }, 75, .65, scope);
+    return true;
+  }
   playExplosion(kind:'normal'|'heavy'|'giant'|'crash'='normal',pan?:number,gain=.8):boolean {
     const played=this.playEffect(kind==='normal'?'explosion':kind==='heavy'?'heavyExplosion':kind==='giant'?'giantExplosion':'crash',{priority:true,gain,pan,cooldown:.2});
     if(played&&kind==='giant')this.playEffect('debris',{gain:.35,cooldown:.5});return played;
@@ -226,59 +778,56 @@ class AudioManager {
     if(kind==='attack'||kind==='smash'||kind==='clap')this.playEffect('heavyHit',{gain:.3,cooldown:.8});
   }
 
-  /** Decode one on-demand stereo stem asset. The score and dialogue/effects share one source clock. */
+  /** The directed M1 mix uses left for dialogue/effects and right for score. */
   async prepareStorySoundtrack(url: string, durationSeconds: number, signal: AbortSignal): Promise<StorySoundtrack | undefined> {
     const initial = this.context;
-    if (!initial || initial.state === 'closed') return undefined;
+    if (!initial || initial.state === 'closed') return;
+    const budget = Math.ceil((durationSeconds + .08) * initial.sampleRate) * 2 * Float32Array.BYTES_PER_ELEMENT;
+    const releaseBudget = this.cache.reserveExternal(budget);
+    if (!releaseBudget) return;
+    let retained = false;
     try {
       const response = await fetch(url, { signal });
-      if (!response.ok && !(location.protocol === 'capacitor:' && response.status === 0)) return undefined;
+      if (!response.ok && !(location.protocol === 'capacitor:' && location.hostname === 'localhost' && response.status === 0)) return;
       const encoded = await response.arrayBuffer();
-      if (signal.aborted || encoded.byteLength > 2 * 1024 * 1024) return undefined;
+      if (signal.aborted || encoded.byteLength > 2 * 1024 * 1024) return;
       const buffer = await initial.decodeAudioData(encoded);
-      if (signal.aborted || buffer.numberOfChannels !== 2 || Math.abs(buffer.duration - durationSeconds) > .08) return undefined;
-      let voice: AudioBufferSourceNode | undefined;
-      let splitter: ChannelSplitterNode | undefined;
-      let activeContext: AudioContext | undefined;
+      if (signal.aborted || buffer.numberOfChannels !== 2 || Math.abs(buffer.duration - durationSeconds) > .08) return;
+      let voice: Voice | undefined;
       let anchor = 0;
       let offset = 0;
-      const stop = () => {
-        if (voice) {
-          voice.onended = null;
-          voice.stop();
-          voice.disconnect();
-          splitter?.disconnect();
-        }
-        voice = undefined;
-        splitter = undefined;
-        activeContext = undefined;
-      };
+      const stop = () => { if (voice) this.stopVoice(voice); };
+      retained = true;
       return {
         play: (offsetMs) => {
           const context = this.context;
           const effects = this.categoryGains.get('impacts');
           const score = this.categoryGains.get('music');
-          if (!context || context.state !== 'running' || this.adActive || !effects || !score
-              || offsetMs / 1000 >= buffer.duration) return false;
-          voice = context.createBufferSource();
-          splitter = context.createChannelSplitter(2);
-          voice.buffer = buffer;
-          voice.connect(splitter);
+          if (!context || !effects || !score || offsetMs / 1000 >= buffer.duration) return false;
+          const group = this.reserveVoice('cinematic', 100);
+          if (!group) return false;
+          const source = context.createBufferSource();
+          const splitter = context.createChannelSplitter(2);
+          source.buffer = buffer;
+          source.connect(splitter);
           splitter.connect(effects, 0);
           splitter.connect(score, 1);
-          activeContext = context;
           anchor = context.currentTime;
           offset = offsetMs;
-          voice.start(anchor, offset / 1000);
-          return true;
+          voice = this.startTracked(source, [splitter], anchor, undefined, buffer, offset / 1000, undefined, group);
+          group.onStop = () => { voice = undefined; };
+          return Boolean(voice);
         },
-        position: () => activeContext && activeContext === this.context && activeContext.state !== 'closed'
-          ? offset + (activeContext.currentTime - anchor) * 1000
+        position: () => voice && this.context?.state === 'running'
+          ? offset + (this.context.currentTime - anchor) * 1000
           : undefined,
         stop,
+        dispose: () => { stop(); releaseBudget(); },
       };
     } catch {
-      return undefined;
+      return;
+    } finally {
+      if (!retained) releaseBudget();
     }
   }
 
@@ -291,10 +840,13 @@ class AudioManager {
   }
 
   setMuted(muted: boolean) {
+    if (muted === this.muted) return;
     this.muted = muted;
+    try { if (typeof window !== 'undefined') window.localStorage.setItem(MUTE_KEY, String(muted)); }
+    catch { /* settings remain usable when storage is unavailable */ }
+    if (muted) this.stopPresentation();
     this.applyLevels();
-    if (muted) this.stopMenuScheduler();
-    else if (this.unlocked && this.menuMusicDesired && typeof document !== 'undefined' && !document.hidden) this.startMenuMusic();
+    if (!muted) this.restoreLogicalAudioState();
   }
 
   toggleMuted() {
@@ -305,7 +857,8 @@ class AudioManager {
   setLevel(category: AudioLevelKey, value: number, persist = true) {
     this.levels[category] = clampPercent(value);
     if (persist && typeof window !== 'undefined') {
-      window.localStorage.setItem(AUDIO_LEVELS_KEY, JSON.stringify(this.levels));
+      try { window.localStorage.setItem(AUDIO_LEVELS_KEY, JSON.stringify(this.levels)); }
+      catch { /* the live mix still updates */ }
     }
     this.applyLevels();
   }
@@ -322,39 +875,32 @@ class AudioManager {
         void this.unlock();
       }
     }, { capture: true });
-    // Capture card taps even when a card's own handler stops propagation.
+    const clickCues = new WeakMap<MouseEvent, 'back' | 'tap'>();
     document.addEventListener('click', (event) => {
-      const card=event.target instanceof Element?event.target.closest('.home-hangar-mode, .city-journey-card, .city-time-option, .mission-journey-node'):null;
-      const control=event.target instanceof Element?event.target.closest('button, [aria-disabled="true"]'):null;
-      if(card&&!isDisabledControl(card)&&(!control||!isDisabledControl(control)))this.playCardSelect();
-    },{capture:true});
-    document.addEventListener('click', (event) => {
+      if (!event.isTrusted) return;
       const target = event.target instanceof Element
         ? event.target.closest('button, [role="button"], [role="tab"], [role="switch"], input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"]')
         : null;
-      if (!target || isDisabledControl(target)) return;
-      if(target.closest('.home-hangar-mode, .city-journey-card, .city-time-option, .mission-journey-node'))return;
+      if (!target || isDisabledControl(target) || target.closest('[data-audio-manual]')) return;
       const label = `${target.getAttribute('aria-label') ?? ''} ${target.textContent ?? ''}`.trim();
-      if (/\b(back|close|cancel|return)\b/i.test(label)) {
-        this.playBack();
-      } else if (/\b(fly|play|launch)\b/i.test(label) || target.classList.contains('entry-button-primary')) {
-        this.playConfirm();
-      } else if(target.matches('[role=tab], [role=switch], [aria-pressed], .store-tab, input[type=checkbox], input[type=radio]') || target.closest('[role=tablist]')) {
-        if(!this.playEffect('toggle'))this.playUiClick();
-      } else {
-        this.playUiClick();
-      }
+      // Button handlers can disable the control or redraw it before the click bubbles.
+      clickCues.set(event, /\b(back|close|cancel|return)\b/i.test(label) ? 'back' : 'tap');
+    }, { capture: true });
+    document.addEventListener('click', (event) => {
+      const cue = clickCues.get(event);
+      if (!cue || event.defaultPrevented) return;
+      if (cue === 'back') this.playBack();
+      else this.playUiClick();
     });
-    let swipeStart:{x:number;y:number;id:number}|undefined;
-    document.addEventListener('pointerdown',event=>{if(event.target instanceof Element&&event.target.closest('[role=tablist], .store-grid, .store-tabs'))swipeStart={x:event.clientX,y:event.clientY,id:event.pointerId};});
-    document.addEventListener('pointercancel',()=>{swipeStart=undefined;});
-    document.addEventListener('pointerup',event=>{if(swipeStart?.id===event.pointerId&&Math.abs(event.clientX-swipeStart.x)>50&&Math.abs(event.clientY-swipeStart.y)<60)this.playEffect('swipe',{gain:.3,cooldown:.4});swipeStart=undefined;});
     window.addEventListener('airport-chaos-ui-back', () => this.playBack());
     this.installLifecycleHandling();
   }
 
   async unlock() {
     if (this.lifecycleResume) await this.lifecycleResume;
+    if (this.unlocked && !this.resumeFallbackArmed && !this.graphInvalidated && this.context?.state === 'running') {
+      return true;
+    }
     let context = this.ensureContext();
     if (!context) return false;
     let running = await this.resumeContext(context, 'gesture', [0]);
@@ -369,14 +915,29 @@ class AudioManager {
     }
     this.resumeFallbackArmed = false;
     this.graphInvalidated = false;
+    if (!this.openingAttempted) {
+      this.openingAttempted = true;
+      const started = Date.now();
+      let alreadyOpened = false;
+      try { alreadyOpened = window.sessionStorage.getItem('airport-chaos-opening-audio') === 'yes'; } catch { /* storage is optional */ }
+      if (!alreadyOpened) void this.prepareEvents(['29D'], 'opening').then(() => {
+        if (Date.now() - started > 1500 || !this.playRegisteredEvent('29D', { scope: 'opening' })) return;
+        try { window.sessionStorage.setItem('airport-chaos-opening-audio', 'yes'); } catch { /* storage is optional */ }
+      });
+    }
     this.restoreLogicalAudioState();
-    void this.prepareUiAudio();
     return true;
   }
 
   setMenuMusicDesired(desired: boolean) {
-    if(desired){this.setGameplayAudio(false);this.stopEngineSource();}
+    if (desired) { this.setFreeFlyMusic(false); this.setGameplayAudio(false); this.resetGameplayAudio(); }
     this.menuMusicDesired = desired;
+    if (!desired) {
+      const loop = this.registeredLoops.get('menu:menu-music');
+      if (loop) this.fadeLoop(loop);
+      this.cache.cancel('menu');
+      this.menuPresentation = null;
+    }
     if (!this.context || !this.musicMix) return;
     const now = this.context.currentTime;
     this.musicMix.gain.cancelScheduledValues(now);
@@ -396,10 +957,12 @@ class AudioManager {
   playTitanRoar(): void {
     if(this.playEffect('growl',{priority:true,cooldown:2}))return;
     const context=this.context;
-    if(!context||context.state!=='running'||this.muted)return;
-    this.playNoise('impacts',context.currentTime,.95,.13,'bandpass',290);
-    this.playTone(86,1.05,'sawtooth',.085,32,0,'impacts');
-    this.playTone(137,.65,'triangle',.055,52,.12,'impacts');
+    if (!context || !this.canPlay()) return;
+    this.playSynthesizedCue(() => {
+      this.playNoise('impacts',context.currentTime,.95,.13,'bandpass',290);
+      this.playTone(86,1.05,'sawtooth',.085,32,0,'impacts');
+      this.playTone(137,.65,'triangle',.055,52,.12,'impacts');
+    }, 75, 0.65);
   }
 
   playTone(
@@ -410,6 +973,7 @@ class AudioManager {
     endFrequency?: number,
     delay = 0,
     category: Exclude<AudioCategory, 'music'> = 'ui',
+    scope?: string,
   ) {
     const context = this.context;
     const output = this.categoryGains.get(category);
@@ -426,62 +990,53 @@ class AudioManager {
     toneGain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(toneGain);
     toneGain.connect(output);
-    oscillator.start(start);
-    oscillator.stop(start + duration + 0.02);
-    oscillator.addEventListener('ended', () => {
-      oscillator.disconnect();
-      toneGain.disconnect();
-    }, { once: true });
+    const scopedVoice = scope ? this.reserveVoice(scope, 30) : undefined;
+    if (scope && !scopedVoice) { oscillator.disconnect(); toneGain.disconnect(); return; }
+    this.startTracked(oscillator, [toneGain], start, start + duration + .02, undefined, undefined, undefined, scopedVoice);
   }
 
   updateEngine(frequency: number, gain: number, frequencyTimeConstant = 0.05, gainTimeConstant = frequencyTimeConstant) {
     this.enginePresentation = { frequency, gain, frequencyTimeConstant, gainTimeConstant };
     const context = this.context;
     const output = this.categoryGains.get('engine');
-    if (!context || !output || context.state !== 'running' || this.scenePaused || this.adActive) return;
+    if (!context || !output || context.state !== 'running' || !this.canPlay()) return;
     this.applyEnginePresentation(context, output, this.enginePresentation);
   }
 
   startIntercityWind():()=>void {
-    if(this.clipBuffers.has('wind')){this.setLoop('wind',.12);return ()=>this.setLoop('wind',0);}
-    const context=this.ensureContext(),output=this.categoryGains.get('engine');
-    if(!context||!output)return ()=>{};
+    const loop = this.startLoop('wind', 'engine', 'portal', .12, 1);
+    if (loop) return () => this.fadeLoop(loop);
+    const context=this.context,output=this.categoryGains.get('engine');
+    if(!context||!output||!this.canPlay())return ()=>{};
     const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();
     source.buffer=this.getNoiseBuffer();source.loop=true;filter.type='lowpass';filter.frequency.value=780;
     gain.gain.setValueAtTime(.0001,context.currentTime);gain.gain.linearRampToValueAtTime(.08,context.currentTime+.8);
-    source.connect(filter);filter.connect(gain);gain.connect(output);source.start();
-    let stopped=false;
-    return ()=>{if(stopped)return;stopped=true;source.stop();source.disconnect();filter.disconnect();gain.disconnect();};
-  }
-
-  playCardSelect():void {
-    const context=this.context;
-    if(!context||context.state!=='running'||this.muted||this.scenePaused||this.backgrounded||this.adActive)return;
-    const now=context.currentTime;
-    if(now<this.cardSelectActiveUntil)return;
-    this.cardSelectActiveUntil=now+.14;
-    if(this.playEffect('cardSelect',{gain:.65,cooldown:.14}))return;
-    // A quiet tonal fallback never reintroduces the old mechanical click.
-    this.playTone(220,.18,'sine',.06,165);
-    this.playTone(830.609,.28,'sine',.025,1108.73,.025);
+    source.connect(filter);filter.connect(gain);gain.connect(output);
+    const voice = this.reserveVoice('portal', 45);
+    if (!voice) { source.disconnect(); filter.disconnect(); gain.disconnect(); return () => {}; }
+    this.startTracked(source, [filter, gain], 0, undefined, source.buffer ?? undefined, undefined, undefined, voice);
+    return () => this.stopVoice(voice);
   }
 
   playUiClick() {
+    if (this.playCue('26A', { scope: 'ui' })) return;
     if(this.playEffect('click',{cooldown:.09}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     if (now < this.uiClickActiveUntil) return;
     this.uiClickActiveUntil = now + 0.055;
-    this.playPitchDrop('ui', 145, 78, 0.075, 0.1, now);
-    this.playPitchDrop('ui', 92, 58, 0.09, 0.04, now + 0.012, 'triangle');
-    this.playNoise('ui', now, 0.045, 0.026, 'bandpass', 920);
+    this.playSynthesizedCue(() => {
+      this.playPitchDrop('ui', 145, 78, 0.075, 0.1, now);
+      this.playPitchDrop('ui', 92, 58, 0.09, 0.04, now + 0.012, 'triangle');
+      this.playNoise('ui', now, 0.045, 0.026, 'bandpass', 920);
+    }, 30, 0);
   }
 
   playConfirm() {
     if(this.playEffect('confirm',{cooldown:.09}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     if (now < this.confirmActiveUntil) return;
     this.confirmActiveUntil = now + 1;
@@ -492,11 +1047,13 @@ class AudioManager {
       this.musicMix.gain.setValueAtTime(0.72, now + 0.68);
       this.musicMix.gain.linearRampToValueAtTime(1, now + 1.05);
     }
-    this.scheduleConfirmMechanicalLock(now);
-    this.playPitchDrop('ui', 86, 30, 0.58, 0.34, now + 0.045);
-    this.playNoise('ui', now + 0.045, 0.28, 0.12, 'lowpass', 720);
-    this.scheduleConfirmPowerRise(now + 0.105);
-    this.scheduleConfirmHeroicSting(now + 0.54);
+    this.playSynthesizedCue(() => {
+      this.scheduleConfirmMechanicalLock(now);
+      this.playPitchDrop('ui', 86, 30, 0.58, 0.34, now + 0.045);
+      this.playNoise('ui', now + 0.045, 0.28, 0.12, 'lowpass', 720);
+      this.scheduleConfirmPowerRise(now + 0.105);
+      this.scheduleConfirmHeroicSting(now + 0.54);
+    }, 55, 0);
   }
 
   private scheduleConfirmMechanicalLock(startTime: number) {
@@ -513,8 +1070,7 @@ class AudioManager {
       envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.085 + index * 0.028);
       oscillator.connect(envelope);
       envelope.connect(output);
-      oscillator.start(startTime + index * 0.028);
-      oscillator.stop(startTime + 0.1 + index * 0.028);
+      this.startTracked(oscillator, [envelope], startTime + index * .028, startTime + .1 + index * .028);
     });
     this.playNoise('ui', startTime, 0.075, 0.055, 'bandpass', 1120);
   }
@@ -538,7 +1094,7 @@ class AudioManager {
     noiseSource.connect(noiseFilter);
     noiseFilter.connect(noiseEnvelope);
     noiseEnvelope.connect(output);
-    noiseSource.start(startTime, 0, 0.65);
+    this.startTracked(noiseSource, [noiseFilter, noiseEnvelope], startTime, undefined, noise, 0, .65);
     [92, 138].forEach((frequency, index) => {
       const oscillator = context.createOscillator();
       const filter = context.createBiquadFilter();
@@ -555,8 +1111,7 @@ class AudioManager {
       oscillator.connect(filter);
       filter.connect(envelope);
       envelope.connect(output);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + 0.7);
+      this.startTracked(oscillator, [filter, envelope], startTime, startTime + .7);
     });
   }
 
@@ -582,72 +1137,83 @@ class AudioManager {
         envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.38);
         oscillator.connect(envelope);
         envelope.connect(filter);
-        oscillator.start(startTime);
-        oscillator.stop(startTime + 0.4);
+        this.startTracked(oscillator, [envelope, filter], startTime, startTime + .4);
       }
     });
     this.playNoise('ui', startTime, 0.2, 0.045, 'bandpass', 1_650);
   }
 
   playBack() {
+    if (this.playCue('26B', { scope: 'ui' })) return;
     if(this.playEffect('back',{cooldown:.09}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
-    this.playPitchDrop('ui', 185, 88, 0.11, 0.085, now, 'triangle');
-    this.playNoise('ui', now, 0.06, 0.03, 'bandpass', 650);
+    this.playSynthesizedCue(() => {
+      this.playPitchDrop('ui', 185, 88, 0.11, 0.085, now, 'triangle');
+      this.playNoise('ui', now, 0.06, 0.03, 'bandpass', 650);
+    }, 30, 0);
   }
 
   playDestroyConfirm() {
     if(this.playExplosion())return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     this.priorityImpactUntil = now + 1.05;
-    this.playPitchDrop('impacts', 82, 29, 0.52, 0.42, now);
-    this.playPitchDrop('impacts', 168, 48, 0.34, 0.22, now + 0.015, 'sawtooth');
-    this.playNoise('impacts', now, 0.42, 0.25, 'lowpass', 780);
-    this.playMetalTail(now + 0.04);
-    this.playChord('impacts', [196, 246.94, 293.66], now + 0.21, 0.42, 0.045);
+    this.playSynthesizedCue(() => {
+      this.playPitchDrop('impacts', 82, 29, 0.52, 0.42, now);
+      this.playPitchDrop('impacts', 168, 48, 0.34, 0.22, now + 0.015, 'sawtooth');
+      this.playNoise('impacts', now, 0.42, 0.25, 'lowpass', 780);
+      this.playMetalTail(now + 0.04);
+      this.playChord('impacts', [196, 246.94, 293.66], now + 0.21, 0.42, 0.045);
+    }, 75, 0.65);
   }
 
   playReward() {
     if(this.playEffect('reward',{priority:true,cooldown:1}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     if (now < this.rewardActiveUntil || now < this.priorityImpactUntil) return;
     this.rewardActiveUntil = now + 0.9;
-    this.scheduleRewardRise(now);
-    this.playPitchDrop('impacts', 92, 44, 0.26, 0.17, now + 0.16);
-    this.playChord('impacts', [293.66, 369.99, 440], now + 0.28, 0.44, 0.038);
-    this.playNoise('impacts', now + 0.16, 0.18, 0.055, 'bandpass', 1_750);
+    this.playSynthesizedCue(() => {
+      this.scheduleRewardRise(now);
+      this.playPitchDrop('impacts', 92, 44, 0.26, 0.17, now + 0.16);
+      this.playChord('impacts', [293.66, 369.99, 440], now + 0.28, 0.44, 0.038);
+      this.playNoise('impacts', now + 0.16, 0.18, 0.055, 'bandpass', 1_750);
+    }, 55, 0.35);
   }
 
   playHitConfirm() {
     if(this.playEffect('hit',{cooldown:.08}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     if (now < this.hitActiveUntil) return;
     this.hitActiveUntil = now + 0.075;
-    this.playPitchDrop('impacts', 1_100, 640, 0.085, 0.055, now, 'square');
-    this.playPitchDrop('impacts', 235, 118, 0.09, 0.032, now, 'sawtooth');
-    this.playNoise('impacts', now, 0.07, 0.046, 'bandpass', 2_350);
+    this.playSynthesizedCue(() => {
+      this.playPitchDrop('impacts', 1_100, 640, 0.085, 0.055, now, 'square');
+      this.playPitchDrop('impacts', 235, 118, 0.09, 0.032, now, 'sawtooth');
+      this.playNoise('impacts', now, 0.07, 0.046, 'bandpass', 2_350);
+    }, 35, 0);
   }
 
   playPurchaseSuccess() {
+    if (this.playCue('27C', { scope: 'ui' })) return;
     if(this.playEffect('purchase',{priority:true,cooldown:1}))return;
     const context = this.context;
-    if (!context || context.state !== 'running' || this.muted) return;
+    if (!context || !this.canPlay()) return;
     const now = context.currentTime;
     if (now < this.purchaseActiveUntil) return;
     this.purchaseActiveUntil = now + 1.2;
     this.priorityImpactUntil = now + 1.2;
-    this.scheduleConfirmMechanicalLock(now);
-    this.playPitchDrop('impacts', 78, 28, 0.62, 0.38, now + 0.045);
-    this.playNoise('impacts', now + 0.05, 0.32, 0.14, 'lowpass', 690);
-    this.schedulePurchaseFinish(now + 0.34);
+    this.playSynthesizedCue(() => {
+      this.scheduleConfirmMechanicalLock(now);
+      this.playPitchDrop('impacts', 78, 28, 0.62, 0.38, now + 0.045);
+      this.playNoise('impacts', now + 0.05, 0.32, 0.14, 'lowpass', 690);
+      this.schedulePurchaseFinish(now + 0.34);
+    }, 65, 0.35);
   }
 
   private scheduleRewardRise(startTime: number) {
@@ -670,8 +1236,7 @@ class AudioManager {
       oscillator.connect(filter);
       filter.connect(envelope);
       envelope.connect(output);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + 0.44);
+      this.startTracked(oscillator, [filter, envelope], startTime, startTime + .44);
     });
   }
 
@@ -694,7 +1259,7 @@ class AudioManager {
     source.connect(filter);
     filter.connect(envelope);
     envelope.connect(output);
-    source.start(startTime, 0, 0.63);
+    this.startTracked(source, [filter, envelope], startTime, undefined, noise, 0, .63);
     [220, 277.18, 369.99].forEach((frequency, index) => {
       const oscillator = context.createOscillator();
       const toneEnvelope = context.createGain();
@@ -706,8 +1271,7 @@ class AudioManager {
       toneEnvelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.72);
       oscillator.connect(toneEnvelope);
       toneEnvelope.connect(output);
-      oscillator.start(startTime + 0.18);
-      oscillator.stop(startTime + 0.74);
+      this.startTracked(oscillator, [toneEnvelope], startTime + .18, startTime + .74);
     });
   }
 
@@ -722,17 +1286,23 @@ class AudioManager {
     const generation = ++this.contextGeneration;
     const master = context.createGain();
     const compressor = context.createDynamicsCompressor();
-    compressor.threshold.value = -12;
+    compressor.threshold.value = -11;
     compressor.knee.value = 8;
-    compressor.ratio.value = 12;
+    compressor.ratio.value = 8;
     compressor.attack.value = 0.003;
     compressor.release.value = 0.16;
     master.connect(compressor);
-    compressor.connect(context.destination);
+    // The compressor shapes the mix; this final ceiling catches attack transients.
+    const limiter = context.createWaveShaper();
+    limiter.curve = Float32Array.from({ length: 1025 }, (_, i) => bounded(i / 512 - 1, -.84, .84));
+    compressor.connect(limiter);
+    limiter.connect(context.destination);
+    limiter.oversample = '2x';
+    this.limiter = limiter;
     this.context = context;
     this.masterGain = master;
     this.compressor = compressor;
-    for (const category of ['music', 'ui', 'engine', 'weapons', 'impacts'] as const) {
+    for (const category of ['music', 'ui', 'engine', 'weapons', 'impacts', 'narration'] as const) {
       const gain = context.createGain();
       gain.connect(master);
       this.categoryGains.set(category, gain);
@@ -740,7 +1310,18 @@ class AudioManager {
     this.musicMix = context.createGain();
     this.musicMix.gain.value = this.menuMusicDesired ? 1 : 0.0001;
     this.musicMix.connect(this.categoryGains.get('music')!);
-    this.contextStateListener = () => this.logLifecycle('context-statechange', context, generation);
+    this.contextStateListener = () => {
+      this.logLifecycle('context-statechange', context, generation);
+      if (this.context !== context || this.backgrounded || !this.unlocked) return;
+      const state = this.contextState(context);
+      if (state === 'interrupted' || state === 'suspended') {
+        this.graphInvalidated = true;
+        this.stopPresentation();
+        this.resumeFallbackArmed = true;
+      } else if (state === 'running' && this.graphInvalidated) {
+        this.requestForegroundRecovery('device-resumed');
+      }
+    };
     context.addEventListener('statechange', this.contextStateListener);
     this.applyLevels();
     this.logLifecycle('context-created', context, generation);
@@ -757,20 +1338,19 @@ class AudioManager {
   }
 
   private clearGraphReferences() {
-    this.stopEngineSource();
-    this.stopClipLoops();
-    for(const source of this.voices)source.stop();
-    this.voices.clear();this.clipLastPlayed.clear();
-    this.preparingGameplay=null;
+    this.stopPresentation();
     this.musicMix?.disconnect();
     for (const gain of this.categoryGains.values()) gain.disconnect();
     this.categoryGains.clear();
     this.masterGain?.disconnect();
     this.compressor?.disconnect();
+    this.limiter?.disconnect();
+    this.limiter = null;
     this.musicMix = null;
     this.masterGain = null;
     this.compressor = null;
     this.noiseBuffer = null;
+    this.cache.reserveSynthesized(0);
     this.context = null;
     this.contextStateListener = null;
     this.confirmActiveUntil = 0;
@@ -801,48 +1381,58 @@ class AudioManager {
   }
 
   private stopEngineSource() {
-    if (this.engineOscillator) {
-      try { this.engineOscillator.stop(); } catch { /* already ended or the old context was interrupted */ }
-      this.engineOscillator.disconnect();
-    }
-    this.engineFilter?.disconnect();
-    this.engineGain?.disconnect();
+    if (this.engineVoice) this.stopVoice(this.engineVoice);
+    this.engineVoice = null;
     this.engineOscillator = null;
-    this.engineFilter = null;
     this.engineGain = null;
   }
 
   private applyEnginePresentation(context: AudioContext, output: GainNode, state: EnginePresentationState) {
-    if (!this.engineOscillator || !this.engineGain || !this.engineFilter) {
-      this.engineOscillator = context.createOscillator();
-      this.engineFilter = context.createBiquadFilter();
-      this.engineGain = context.createGain();
-      this.engineOscillator.type = 'sawtooth';
-      this.engineFilter.type = 'lowpass';
-      this.engineFilter.frequency.value = 180;
-      this.engineGain.gain.value = 0;
-      this.engineOscillator.connect(this.engineFilter);
-      this.engineFilter.connect(this.engineGain);
-      this.engineGain.connect(output);
-      this.engineOscillator.start();
+    if (!this.canPlay()) return;
+    if (!this.engineVoice || !this.voices.has(this.engineVoice)) {
+      this.stopEngineSource();
+      const voice = this.reserveVoice('gameplay', 50);
+      if (!voice) return;
+      const oscillator = context.createOscillator();
+      const filter = context.createBiquadFilter();
+      const gain = context.createGain();
+      oscillator.type = 'sawtooth';
+      filter.type = 'lowpass';
+      filter.frequency.value = 180;
+      gain.gain.value = 0;
+      oscillator.connect(filter);
+      filter.connect(gain);
+      gain.connect(output);
+      if (!this.startTracked(oscillator, [filter, gain], 0, undefined, undefined, undefined, undefined, voice)) return;
+      this.engineVoice = voice;
+      this.engineOscillator = oscillator;
+      this.engineGain = gain;
     }
-    this.engineOscillator.frequency.setTargetAtTime(state.frequency, context.currentTime, state.frequencyTimeConstant);
-    this.engineGain.gain.setTargetAtTime(this.muted ? 0 : state.gain * (context.currentTime<this.duckUntil ? 0.35:1), context.currentTime, state.gainTimeConstant);
+    this.engineOscillator!.frequency.setTargetAtTime(state.frequency, context.currentTime, state.frequencyTimeConstant);
+    this.engineGain!.gain.setTargetAtTime(state.gain, context.currentTime, state.gainTimeConstant);
   }
 
   private applyLevels() {
     if (!this.context || !this.masterGain) return;
     const now = this.context.currentTime;
-    const setGain = (gain: GainNode | undefined | null, value: number) => {
-      if (!gain) return;
-      gain.gain.setTargetAtTime(Math.max(0, value), now, 0.025);
+    const setGain = (gain: GainNode | undefined | null, value: number, release = .025) => {
+      if (!gain || this.routedLevels.get(gain) === value) return;
+      const previous = this.routedLevels.get(gain) ?? gain.gain.value;
+      this.routedLevels.set(gain, value);
+      gain.gain.setTargetAtTime(value, now, value > previous ? release : .025);
     };
-    setGain(this.masterGain, this.muted || this.adActive ? 0 : (this.levels.master / 100) * 1.25);
-    setGain(this.categoryGains.get('music'), (this.levels.music / 100) * 0.62);
+    setGain(this.masterGain, this.muted || this.adActive ? 0 : this.levels.master / 100);
+    let duck = 0, narrationDuck = 0;
+    for (const voice of this.voices) {
+      duck = Math.max(duck, voice.duck);
+      if (voice.priority === 100) narrationDuck = Math.max(narrationDuck, voice.duck);
+    }
+    setGain(this.categoryGains.get('music'), (this.levels.music / 100) * .62 * (1 - duck), .15);
     setGain(this.categoryGains.get('ui'), this.levels.ui / 100);
-    setGain(this.categoryGains.get('engine'), this.levels.engine / 100);
-    setGain(this.categoryGains.get('weapons'), (this.levels.combat / 100) * 1.05);
-    setGain(this.categoryGains.get('impacts'), (this.levels.combat / 100) * 1.05);
+    setGain(this.categoryGains.get('narration'), this.levels.ui / 100);
+    setGain(this.categoryGains.get('engine'), (this.levels.engine / 100) * (1 - duck), .15);
+    setGain(this.categoryGains.get('weapons'), (this.levels.combat / 100) * 1.05 * (1 - narrationDuck), .15);
+    setGain(this.categoryGains.get('impacts'), (this.levels.combat / 100) * 1.05 * (1 - narrationDuck), .15);
   }
 
   private playPitchDrop(
@@ -872,14 +1462,14 @@ class AudioManager {
     oscillator.connect(envelope);
     envelope.connect(saturator);
     saturator.connect(output);
-    oscillator.start(startTime);
-    oscillator.stop(startTime + duration + 0.01);
+    this.startTracked(oscillator, [envelope, saturator], startTime, startTime + duration + .01);
   }
 
   private getNoiseBuffer() {
     if (!this.context) return null;
     if (this.noiseBuffer) return this.noiseBuffer;
     const length = Math.ceil(this.context.sampleRate * 0.65);
+    if (!this.cache.reserveSynthesized(length * 4)) return null;
     const buffer = this.context.createBuffer(1, length, this.context.sampleRate);
     const channel = buffer.getChannelData(0);
     for (let index = 0; index < length; index += 1) {
@@ -914,7 +1504,7 @@ class AudioManager {
     source.connect(filter);
     filter.connect(envelope);
     envelope.connect(output);
-    source.start(startTime, 0, Math.min(duration, buffer.duration));
+    this.startTracked(source, [filter, envelope], startTime, undefined, buffer, 0, Math.min(duration, buffer.duration));
   }
 
   private playChord(category: Exclude<AudioCategory, 'music'>, frequencies: number[], startTime: number, duration: number, gain: number) {
@@ -935,8 +1525,7 @@ class AudioManager {
       envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
       oscillator.connect(envelope);
       envelope.connect(filter);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + duration + 0.01);
+      this.startTracked(oscillator, [envelope, filter], startTime, startTime + duration + .01);
     });
   }
 
@@ -953,18 +1542,32 @@ class AudioManager {
       envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.34 + index * 0.05);
       oscillator.connect(envelope);
       envelope.connect(output);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + 0.56);
+      this.startTracked(oscillator, [envelope], startTime, startTime + .56);
     });
   }
 
   private startMenuMusic() {
     const context = this.context;
-    if (!context || context.state !== 'running' || !this.musicMix || this.musicTimer !== null || !this.menuMusicDesired || this.muted) return;
+    if (!context || context.state !== 'running' || !this.musicMix || !this.menuMusicDesired || !this.canPlay()) return;
     if (this.musicStopTimer !== null) {
       window.clearTimeout(this.musicStopTimer);
       this.musicStopTimer = null;
     }
+    if (this.startRegisteredLoop('29A', 'menu-music', { scope: 'menu', gain: .55 })) {
+      this.stopMenuScheduler(false);
+      return;
+    }
+    if (!this.menuPresentation) {
+      const request = this.prepareEvents(['29A'], 'menu');
+      this.menuPresentation = request;
+      void request.then(() => {
+        if (this.menuPresentation !== request) return;
+        this.menuPresentation = null;
+        if (this.menuMusicDesired && this.startRegisteredLoop('29A', 'menu-music', { scope: 'menu', gain: .55 }))
+          this.stopMenuScheduler(false);
+      });
+    }
+    if (this.musicTimer !== null) return;
     this.nextMusicStepTime = context.currentTime + 0.05;
     this.scheduleMusic();
     this.musicTimer = window.setInterval(() => this.scheduleMusic(), 100);
@@ -973,15 +1576,24 @@ class AudioManager {
   private stopMenuScheduler(resetStep = true) {
     if (this.musicTimer !== null) window.clearInterval(this.musicTimer);
     this.musicTimer = null;
+    if (this.musicVoice) this.stopVoice(this.musicVoice);
+    this.musicVoice = null;
     if (resetStep) this.musicStep = 0;
   }
 
   private scheduleMusic() {
     const context = this.context;
-    if (!context || !this.musicMix || !this.menuMusicDesired || context.state !== 'running') return;
+    if (!context || !this.musicMix || !this.menuMusicDesired || !this.canPlay()) return;
+    if (!this.musicVoice || !this.voices.has(this.musicVoice)) {
+      this.musicVoice = this.reserveVoice('menu-music', 25) ?? null;
+      if (!this.musicVoice) return;
+    }
+    this.nextMusicStepTime = Math.max(this.nextMusicStepTime, context.currentTime);
     const stepDuration = 60 / 100 / 4;
     while (this.nextMusicStepTime < context.currentTime + 0.42) {
-      this.scheduleMusicStep(this.musicStep, this.nextMusicStepTime);
+      this.schedulingMenu = true;
+      try { this.scheduleMusicStep(this.musicStep, this.nextMusicStepTime); }
+      finally { this.schedulingMenu = false; }
       this.musicStep = (this.musicStep + 1) % 128;
       this.nextMusicStepTime += stepDuration;
     }
@@ -1042,8 +1654,7 @@ class AudioManager {
     envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.25);
     oscillator.connect(envelope);
     envelope.connect(output);
-    oscillator.start(startTime);
-    oscillator.stop(startTime + 0.26);
+    this.startTracked(oscillator, [envelope], startTime, startTime + .26);
     const clickBuffer = this.getNoiseBuffer();
     if (clickBuffer) {
       const click = context.createBufferSource();
@@ -1057,7 +1668,7 @@ class AudioManager {
       click.connect(highpass);
       highpass.connect(clickEnvelope);
       clickEnvelope.connect(output);
-      click.start(startTime, 0, 0.03);
+      this.startTracked(click, [highpass, clickEnvelope], startTime, undefined, clickBuffer, 0, .03);
     }
   }
 
@@ -1078,7 +1689,7 @@ class AudioManager {
       source.connect(filter);
       filter.connect(envelope);
       envelope.connect(output);
-      source.start(startTime + offset, 0, 0.14);
+      this.startTracked(source, [filter, envelope], startTime + offset, undefined, buffer, 0, .14);
     });
     const body = context.createOscillator();
     const bodyEnvelope = context.createGain();
@@ -1089,8 +1700,7 @@ class AudioManager {
     bodyEnvelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.12);
     body.connect(bodyEnvelope);
     bodyEnvelope.connect(output);
-    body.start(startTime);
-    body.stop(startTime + 0.13);
+    this.startTracked(body, [bodyEnvelope], startTime, startTime + .13);
   }
 
   private scheduleMusicHat(startTime: number, output: AudioNode, gain: number) {
@@ -1108,7 +1718,7 @@ class AudioManager {
     source.connect(filter);
     filter.connect(envelope);
     envelope.connect(output);
-    source.start(startTime, 0, 0.04);
+    this.startTracked(source, [filter, envelope], startTime, undefined, buffer, 0, .04);
   }
 
   private scheduleMusicBass(startTime: number, frequency: number, output: AudioNode, strength: number) {
@@ -1132,8 +1742,7 @@ class AudioManager {
       layerGain.gain.value = index === 0 ? 1 : index === 1 ? 0.2 : 0.075;
       oscillator.connect(layerGain);
       layerGain.connect(filter);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + 0.54);
+      this.startTracked(oscillator, [layerGain, filter, envelope], startTime, startTime + .54);
     });
   }
 
@@ -1155,8 +1764,7 @@ class AudioManager {
       oscillator.frequency.value = frequency;
       oscillator.detune.value = detune;
       oscillator.connect(filter);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + 0.3);
+      this.startTracked(oscillator, [filter, envelope], startTime, startTime + .3);
     });
   }
 
@@ -1180,8 +1788,7 @@ class AudioManager {
         envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.62);
         oscillator.connect(envelope);
         envelope.connect(filter);
-        oscillator.start(startTime);
-        oscillator.stop(startTime + 0.64);
+        this.startTracked(oscillator, [envelope, filter], startTime, startTime + .64);
       });
     });
   }
@@ -1197,8 +1804,7 @@ class AudioManager {
     envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.58);
     oscillator.connect(envelope);
     envelope.connect(output);
-    oscillator.start(startTime);
-    oscillator.stop(startTime + 0.6);
+    this.startTracked(oscillator, [envelope], startTime, startTime + .6);
     const buffer = this.getNoiseBuffer();
     if (!buffer) return;
     const source = context.createBufferSource();
@@ -1212,7 +1818,7 @@ class AudioManager {
     source.connect(filter);
     filter.connect(noiseEnvelope);
     noiseEnvelope.connect(output);
-    source.start(startTime, 0, 0.36);
+    this.startTracked(source, [filter, noiseEnvelope], startTime, undefined, buffer, 0, .36);
   }
 
   private scheduleMusicRiser(startTime: number, output: AudioNode) {
@@ -1233,7 +1839,7 @@ class AudioManager {
     source.connect(filter);
     filter.connect(envelope);
     envelope.connect(output);
-    source.start(startTime, 0, 0.63);
+    this.startTracked(source, [filter, envelope], startTime, undefined, buffer, 0, .63);
   }
 
   private installLifecycleHandling() {
@@ -1274,9 +1880,7 @@ class AudioManager {
     this.stopMenuScheduler(false);
     if (this.musicStopTimer !== null) window.clearTimeout(this.musicStopTimer);
     this.musicStopTimer = null;
-    this.stopEngineSource();
-    this.stopClipLoops();
-    for(const source of this.voices)source.stop();
+    this.stopPresentation();
     const context = this.context;
     this.logLifecycle('background', context, this.contextGeneration, source);
     if (context && this.contextState(context) !== 'closed') {
@@ -1312,7 +1916,7 @@ class AudioManager {
         return true;
       }
       try {
-        await context.resume();
+        await Promise.race([context.resume(), lifecycleDelay(350)]);
       } catch {
         this.logLifecycle('resume-rejected', context, this.contextGeneration, `${source}:${attempt + 1}`);
       }
@@ -1344,9 +1948,15 @@ class AudioManager {
   }
 
   private restoreLogicalAudioState() {
-    this.restoreClipLoops();
     this.applyLevels();
-    if (this.muted || !this.context || this.contextState(this.context) !== 'running') return;
+    if (!this.canPlay() || !this.context) return;
+    this.restoreClipLoops();
+    void this.prepareUiAudio().then(() => this.flushSignInResult());
+    if (this.gameplayAudio) {
+      void this.prepareFlightAudio();
+      void this.prepareGameplay().then(() => this.restoreClipLoops());
+      this.refreshFlightMusic();
+    }
     if (this.menuMusicDesired) {
       this.startMenuMusic();
       return;

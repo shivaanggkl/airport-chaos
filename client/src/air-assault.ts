@@ -1,3 +1,4 @@
+import { audioManager } from './audio-manager';
 import * as THREE from 'three';
 import { airAssaultAirports, type AssaultSnapshot, type AssaultEnemy } from '../../shared/air-assault.mjs';
 import './air-assault.css';
@@ -9,7 +10,7 @@ type Options = {
   send: (type: string) => void;
   back: () => void;
   replay: () => void;
-  tone: () => void;
+  tone: (remaining: number, key: string) => void;
 };
 export class AirAssaultUi {
   state?: AssaultSnapshot;
@@ -84,7 +85,7 @@ export class AirAssaultUi {
       this.goUntil = performance.now() + 650;
       this.title.textContent = 'GO';
       this.detail.textContent = 'TAKE OFF';
-      this.options.tone();
+      this.options.tone(0, `assault:${state.id}:go`);
     }
     if (state.enemies.length === 30)
       this.roster = state.enemies;
@@ -194,13 +195,14 @@ export class AirAssaultUi {
       this.detail.textContent = 'GET READY';
       if (count !== this.lastCountdown) {
         this.lastCountdown = count;
-        this.options.tone();
+        this.options.tone(Number(count), `assault:${s.id}:${count}`);
       }
     }
     else if (s.phase !== 'finished') {
       if (s.phase === 'takeoff')
         this.overlay.hidden = performance.now() >= this.goUntil;
       const seconds = s.deadlineAt === null ? 480 : Math.max(0, Math.ceil((s.deadlineAt - now) / 1000));
+      if (s.phase === 'active' && s.deadlineAt !== null) audioManager.playFinalTime(seconds, 'assault:' + s.id);
       const clock = s.phase === 'takeoff' ? 'TAKE OFF' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       const tally = `DESTROYED ${s.destroyed}/30`, hull = `HEALTH ${Math.ceil(s.health)}/${s.maxHealth}`;
       if (this.clock.textContent !== clock) this.clock.textContent = clock;

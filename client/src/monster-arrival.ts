@@ -33,7 +33,8 @@ export type MonsterStateMessage = {
   handSwipe?: { side: 'left' | 'right'; target: {x:number;y:number;z:number}; startedAt: number } | null;
   hitPosition?: { x: number; y: number; z: number };
   shots: { id: number; x: number; y: number; z: number; dx?:number; dy?:number; dz?:number; speed?:number; bornAt?:number }[];
-  titan?:TitanPresentation&{destroyedSites?:readonly number[];claimedDebris?:readonly string[];events?:readonly {id:string;kind:string;type:string;position:{x:number;y:number;z:number}}[]};
+  titan?:TitanPresentation&{destroyedSites?:readonly number[];claimedDebris?:readonly string[];events?:readonly {id:string;kind:string;type:string;ability?:string;position:{x:number;y:number;z:number}}[]};
+  fireballAudio?: readonly { id: string; type: 'release' | 'impact'; position: { x: number; y: number; z: number } }[];
   serverNow: number;
 };
 
@@ -347,7 +348,8 @@ export class MonsterArrivalView {
   onAbilitySound?:(id:string)=>void;
   onLandingSound?:()=>void;
   onDefeatSound?:()=>void;
-  onRoar?:()=>void;onFootfall?:()=>void;onWarning?:()=>void;onProjectile?:()=>void;onHit?:()=>void;onDestruction?:()=>void;
+  onFireballImpact?:(id: string, position: {x: number; y: number; z: number})=>void;
+  onRoar?:()=>void;onFootfall?:()=>void;onWarning?:()=>void;onProjectile?:(position?: { x: number; y: number; z: number })=>void;onHit?:(position?: { x: number; y: number; z: number })=>void;onDestruction?:()=>void;
 
   constructor(scene:THREE.Scene,terrainY:number,targetGroundY:number,camera?:THREE.Camera,
     source?:Promise<GLTF>,groundAt?:(x:number,z:number)=>number,pixelHeight=()=>720,binding?:TitanModelBinding,private readonly stationary=false,private readonly striking=false,private readonly hunting=false,private readonly pursuit=false,originalCombat=false,private readonly downtownDefender=false,private readonly cityBuildings:readonly ObstacleBounds[]=[]) {
@@ -384,7 +386,7 @@ export class MonsterArrivalView {
     this.creature.setMotion(state.velocity?.x??0,state.velocity?.z??0,state.yawVelocity??0,
       state.gaitPhase??0,state.aimYaw??0,state.aimPitch??0);
     if(state.hitSequence>Math.max(this.lastHitSequence,this.queuedHitSequence)) {
-      this.onHit?.();this.hitPulse=.28;this.lastHitSequence=state.hitSequence;this.creature.hit();
+      this.onHit?.(state.hitPosition);this.hitPulse=.28;this.lastHitSequence=state.hitSequence;this.creature.hit();
       const p=state.hitPosition;this.particles.emit(p?.x??state.x,p?.y??state.y+300,p?.z??state.z,false,5,(this.crimsonCore?28:7)*(this.downtownDefender?pursuitWarlord.hitSmokeScale:1));
     }
     if(state.phase==='windup' && oldPhase!=='windup'){if(this.crimsonCore&&state.titan?.ability?.id==='roaring-shockwave')this.onRoar?.();else this.onWarning?.();if(!state.titan)this.creature.windup();}
@@ -405,7 +407,9 @@ export class MonsterArrivalView {
         visual=this.pool.find(p=>p.id===null);if(!visual)continue;
         visual.id=shot.id;visual.group.visible=true;visual.group.position.set(shot.x,shot.y,shot.z);
         visual.spawnPending=!state.titan;
-        this.onProjectile?.();if(!state.titan)this.creature.release();released=true;
+        if (!state.fireballAudio && state.titan?.projectiles.find(projectile => projectile.id === shot.id)?.ability !== 'debris-throw')
+          this.onProjectile?.(shot);
+        if(!state.titan)this.creature.release();released=true;
       }
       const projectile=state.titan?.projectiles.find(p=>p.id===shot.id),debris=projectile?.ability==='debris-throw';
       visual.group.scale.setScalar(this.pursuit&&!debris?Math.max(1,(projectile?.radius??24)/24):1);
@@ -447,6 +451,8 @@ export class MonsterArrivalView {
         this.particles.emit(x,y,z,true,11,380,.6);
         if(f.time-this.lastCityBlastAt>=.25){this.lastCityBlastAt=f.time;this.onDestruction?.();}
       }
+      if (!state.fireballAudio && event.kind === 'environment' && event.type === 'projectile-impact' && event.ability === 'fireball-barrage')
+        this.onFireballImpact?.(event.id, event.position);
       if(event.kind==='environment'){if(this.environmentDamage&&event.type==='destroy-approved-block'){this.damagedDowntown=true;setDowntownMonsterDamage(true);this.onDestruction?.();}const p=event.position;this.particles.emit(p.x,p.y,p.z,true,8,event.type==='landing'?160:65);}
     }
   }
@@ -483,7 +489,7 @@ export class MonsterArrivalView {
 
   showBulletImpact(hit:{position:{x:number;y:number;z:number};sequence:number}, emitParticles = true):void {
     if(hit.sequence<=this.lastHitSequence)return;
-    this.lastHitSequence=hit.sequence;this.hitPulse=.28;this.creature.hit();this.onHit?.();
+    this.lastHitSequence=hit.sequence;this.hitPulse=.28;this.creature.hit();this.onHit?.(hit.position);
     if (!emitParticles) return;
     const p = hit.position;
     const scale=this.pursuit?pursuitWarlord.hitSmokeScale*this.ashenHeight/ashenWarlordModel.height:1;

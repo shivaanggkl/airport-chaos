@@ -1,3 +1,4 @@
+import { audioManager } from './audio-manager';
 import { createContextBackButton, createContextPageTitle } from './context-page-shell';
 import './game-store.css';
 import type { GarageProfile } from './garage';
@@ -417,6 +418,7 @@ export class GameStore {
     recordProductIntent('store_unlock_started', { itemId: item.id, itemType: item.kind, category: this.category.toLowerCase(), currency: currency.toLowerCase() });
     try {
       const result = await this.handlers.unlock(item, currency);
+      if (!result.ok) audioManager.playCue('26E', { scope: 'ui' }, 'error');
       this.setNotice(result.message);
     } catch { this.setNotice('UNLOCK FAILED — PLEASE TRY AGAIN'); }
     finally { this.busy = false; this.render(); }
@@ -437,6 +439,7 @@ export class GameStore {
     this.render();
     try {
       const result = await this.handlers.equip(item);
+      if (!result.ok) audioManager.playCue('26E', { scope: 'ui' }, 'error');
       this.setNotice(result.message);
     } catch { this.setNotice('UNABLE TO EQUIP AIRCRAFT — PLEASE TRY AGAIN'); }
     finally { this.busy = false; this.render(); }

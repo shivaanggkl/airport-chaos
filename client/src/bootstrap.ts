@@ -750,6 +750,7 @@ function activateCityJourneyCard(index: number): void {
   const state = cityJourneyState(cityJourneyEntries[index]!);
   if (cityJourneyLaunching || pendingDallasUnlock && cityJourneyMode === 'missions' || performance.now() < cityJourneyClickBlockedUntil || index !== cityJourneyIndex || state.disabled || !state.city) return;
   cityJourneyLaunching = true;
+  audioManager.playUiClick();
   hapticsManager.emit('selection');
   if (state.training) void startTrainingFromHub();
   else chooseCity(state.city);
@@ -800,6 +801,7 @@ function createCityJourneyCards(): void {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'entry-button entry-button-primary city-journey-cta';
+    card.dataset.audioManual = '';
     button.addEventListener('click', event => {
       event.stopPropagation();
       activateCityJourneyCard(index);
@@ -810,12 +812,13 @@ function createCityJourneyCards(): void {
       if (index === cityJourneyIndex) { activateCityJourneyCard(index); return; }
       if (performance.now() < cityJourneyClickBlockedUntil || Math.abs(index - cityJourneyIndex) !== 1) return;
       hapticsManager.emit('selection');
+      const before = cityJourneyIndex;
       setCityJourneyIndex(index);
+      if (cityJourneyIndex !== before) audioManager.playUiClick();
     });
     if (entry.id === 'dallas' || entry.id === 'milwaukee') card.addEventListener('keydown', event => {
       if (event.target !== card || (event.key !== 'Enter' && event.key !== ' ')) return;
       event.preventDefault();
-      audioManager.playCardSelect();
       activateCityJourneyCard(index);
     });
     cityJourneyTrack.append(card);
@@ -902,7 +905,9 @@ function celebrateDallasUnlock(): void {
     renderCityJourney();
     dallas?.classList.add('is-just-unlocked');
     window.setTimeout(() => dallas?.classList.remove('is-just-unlocked'), 1200);
-    hapticsManager.emit('rewardSuccess', `dallas-unlock:${authoritativeHomeProfile?.tutorial?.completedAt}`);
+    const key = `dallas-unlock:${authoritativeHomeProfile?.tutorial?.completedAt}`;
+    audioManager.playCue('24C', { eventKey: key, scope: 'ui' }, 'reward');
+    hapticsManager.emit('rewardSuccess', key);
   };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     setCityJourneyIndex(dallasIndex);
@@ -984,7 +989,11 @@ function finishCityJourneyPointer(event: PointerEvent): void {
   if (!wasDragging) return;
   cityJourneyClickBlockedUntil = performance.now() + 350;
   clearCityJourneyDrag();
-  if (passedThreshold) stepCityJourney(dx < 0 ? 1 : -1);
+  if (passedThreshold) {
+    const before = cityJourneyIndex;
+    stepCityJourney(dx < 0 ? 1 : -1);
+    if (cityJourneyIndex !== before) audioManager.playCue('26D', { scope: 'ui' }, 'swipe');
+  }
 }
 cityOptions.addEventListener('pointerup', finishCityJourneyPointer);
 cityOptions.addEventListener('pointercancel', event => {
@@ -1320,7 +1329,11 @@ async function hubProviderAccountRequest(provider: 'google' | 'apple', action: '
       credential.idToken = '';
       const complete = await apiFetch(apiUrl('/api/auth/native/complete'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       const result = await complete.json() as { error?: string; message?: string; account?: HubAccountStatus; profile?: RemoteGarageProfile };
-      if (!complete.ok || !result.account || !result.profile) return { ok: false, message: result.error ?? 'PROVIDER SIGN-IN FAILED' };
+      if (!complete.ok || !result.account || !result.profile) {
+        audioManager.playSignInResult(false);
+        return { ok: false, message: result.error ?? 'PROVIDER SIGN-IN FAILED' };
+      }
+      audioManager.playSignInResult(true);
       hubAccount = result.account; setPendingReferralCode(); applyAuthoritativeHomeProfile(result.profile);
       try { await refreshSkyTokenCatalog(); } catch { garage.setTokenStoreUnavailable(); }
       showAppHeader(entryState === 'AIRCRAFT' ? 'GARAGE' : undefined);
@@ -1422,7 +1435,7 @@ async function waitForRewardedAdVerification(attemptId: string, expectedCredits:
           appHeader.animateCreditsEarned(source, previousCredits, result.profile.credits);
         hubRewardedAdPhase = 'idle';
         hubRewardedAdNotice = `+${(result.rewardCredits ?? expectedCredits).toLocaleString()} CREDITS`;
-        audioManager.playReward();
+        audioManager.playCue('24B', { eventKey: 'ad:' + attemptId, scope: 'ui' }, 'reward');
         hapticsManager.emit('rewardSuccess', `ad:${attemptId}`);
         homeHangar.update(homeHangarData());
         hubPilotMenu.refresh(hubPilotMenuData(), true);
@@ -1520,7 +1533,9 @@ async function claimDailyReward(source: DOMRect): Promise<{ ok: boolean; message
       appHeader.animateCreditsEarned(source, previousCredits, result.profile.credits);
     await refreshRewardedAdStatus();
     hubRewardNotice = `+${result.credits!.toLocaleString()} CREDITS`;
-    hapticsManager.emit('rewardSuccess', `daily:${result.profile.dailyReward?.lastClaimedAt ?? result.serverNow ?? hubServerNow}`);
+    const rewardKey = `daily:${result.profile.dailyReward?.lastClaimedAt ?? result.serverNow ?? hubServerNow}`;
+    audioManager.playCue('24B', { eventKey: rewardKey, scope: 'ui' }, 'reward');
+    hapticsManager.emit('rewardSuccess', rewardKey);
     homeHangar.update(homeHangarData());
     hubPilotMenu.refresh(hubPilotMenuData(), true);
     return { ok: true, message: hubRewardNotice };
@@ -1633,7 +1648,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
   if (!response.ok) return false;
   const profile = await response.json() as RemoteGarageProfile;
   applyAuthoritativeHomeProfile(profile);
-  if (profile.selectedAircraft !== previouslySelected) {audioManager.playEffect('select',{cooldown:.2});audioManager.playConfirm();hapticsManager.emit('confirmation');}
+  if (profile.selectedAircraft !== previouslySelected) {audioManager.playCue('27D', { scope: 'ui' }, 'select');hapticsManager.emit('confirmation');}
   try { localStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(PLAYER_STORAGE_KEY) ?? '{}'), version: 1, pilotId: garageIdentity.pilotId, displayName: garageIdentity.displayName, credits: garageProfile.credits, selectedAircraft: garageProfile.selectedAircraft })); } catch { /* server profile remains authoritative */ }
   if (garage.isOpen()) garage.open(garageProfile);
   return profile.selectedAircraft === selectedAircraft;
@@ -1660,7 +1675,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
     const result = await response.json() as GarageProfile & { error?: string };
     if (!response.ok) { garage.showActionResult(result.error ?? 'CODE REJECTED'); return; }
     garageProfile = normalizeGarageProfile(result); garage.updateProfile(garageProfile); refreshAppHeaderIdentity(); garage.showActionResult('Redspear Fighter Unlocked');
-    audioManager.playReward();
+    audioManager.playCue('27A', { scope: 'ui' }, 'reward');
     hapticsManager.emit('rewardSuccess', 'aircraft:fighter');
   } catch { garage.showActionResult('SERVER UNAVAILABLE — CODE NOT REDEEMED'); }
 }, async () => {
@@ -1681,7 +1696,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
       if (result.state === 'pending') { garage.showActionResult('PURCHASE PENDING'); return; }
       garageProfile = normalizeGarageProfile(result.profile as GarageProfile); garage.updateProfile(garageProfile); refreshAppHeaderIdentity();
       garage.showActionResult('FIREHAWK UNLOCKED · PURCHASE CONFIRMED');
-      audioManager.playPurchaseSuccess();
+      audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
       hapticsManager.emit('rewardSuccess', 'aircraft:fighter');
     } catch (error) { garage.showActionResult(error instanceof Error ? error.message.toUpperCase() : 'UNABLE TO VERIFY PURCHASE. TRY AGAIN.'); }
     return;
@@ -1711,7 +1726,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) { garage.showActionResult(result.error ?? 'UNLOCK FAILED'); return; }
     applyAuthoritativeHomeProfile(result); garage.updateProfile(garageProfile);
-    garage.showActionResult(`${aircraftDisplayName(type)} UNLOCKED`); audioManager.playPurchaseSuccess(); hapticsManager.emit('rewardSuccess', `aircraft:${type}`);
+    garage.showActionResult(`${aircraftDisplayName(type)} UNLOCKED`); audioManager.playCue('27A', { scope: 'ui' }, 'purchase'); hapticsManager.emit('rewardSuccess', `aircraft:${type}`);
   } catch { garage.showActionResult('SERVER UNAVAILABLE — SKY TOKENS NOT SPENT'); }
 }, missing => { void openSkyTokenStore(missing); }, () => {
   hapticsManager.emit('selection');
@@ -1903,10 +1918,12 @@ async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKEN
     const response = await apiFetch(apiUrl('/api/profile'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, storeSource: true }) });
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) return { ok: false, message: result.error ?? 'UNLOCK FAILED' };
+    const newlyUnlocked = !garageProfile.unlockedAircraft.includes(item.aircraftType) && result.unlockedAircraft.includes(item.aircraftType);
     applyAuthoritativeHomeProfile(result);
     garage.updateProfile(garageProfile);
     gameStore.update(garageProfile, hubAccount.state === 'account');
-    audioManager.playPurchaseSuccess();
+    if (newlyUnlocked) audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
+    else audioManager.playPurchaseSuccess();
     hapticsManager.emit('rewardSuccess', `store:${item.id}`);
     const unlockedName = item.aircraftType === 'fighter' ? 'FIREHAWK + ALL APPEARANCES'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
@@ -1933,7 +1950,7 @@ async function equipStoreItem(item: StoreItem): Promise<{ ok: boolean; message: 
     if (garageProfile.selectedAircraft !== item.aircraftType)
       await update({ equipAircraft: item.aircraftType });
     if (!isStoreItemEquipped(item, garageProfile)) throw new Error('AIRCRAFT CHANGE NOT CONFIRMED');
-    audioManager.playEffect('select',{cooldown:.2});audioManager.playConfirm();
+    audioManager.playCue('27D', { scope: 'ui' }, 'select');
     garage.updateProfile(garageProfile);
     gameStore.update(garageProfile, hubAccount.state === 'account');
     hapticsManager.emit('confirmation');
@@ -1986,7 +2003,7 @@ void verifyCheckoutReturn({ pilotId: garageIdentity.pilotId, pilotName: garageId
   else if (result.state === 'completed') {
     const profile = await loadGarageProfile(); garage.updateProfile(profile);
     garage.showActionResult(`FIREHAWK UNLOCKED · PURCHASE CONFIRMED · REF ${result.reference ?? 'AVAILABLE'}${result.recoveryCode ? ` · SAVE RECOVERY CODE: ${result.recoveryCode}` : ''}`);
-    audioManager.playPurchaseSuccess();
+    audioManager.playCue('27A', { scope: 'ui', eventKey: 'checkout:' + (result.reference ?? 'firehawk') }, 'purchase');
     hapticsManager.emit('rewardSuccess', `checkout:${result.reference ?? 'firehawk'}`);
   } else garage.showActionResult('PAYMENT RECEIVED — VERIFYING · YOUR UNLOCK WILL APPEAR SHORTLY');
   const clean = new URL(window.location.href); clean.searchParams.delete('checkout'); clean.searchParams.delete('session_id');
@@ -2413,6 +2430,7 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
     const preset = city.timePresets[index];
     if (!preset) return;
     launching = true;
+    audioManager.playUiClick();
     hapticsManager.emit('selection');
     try { localStorage.setItem(`airport-chaos-time-${city.id}`, preset); } catch { /* no persistence available */ }
     void enterCity(city, preset, false, cityJourneyMode === 'multiplayer' ? 'free-fly' : undefined).catch((error: unknown) => {
@@ -2433,7 +2451,10 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
       : 'Evening, golden-hour flying');
     option.addEventListener('click', () => {
       if (performance.now() < ignoreCardClickUntil) return;
-      if (index !== selectedIndex) selectTime(index);
+      if (index !== selectedIndex) {
+        selectTime(index);
+        audioManager.playUiClick();
+      }
       else launchPreset(index);
     });
     option.addEventListener('keydown', event => {
@@ -2490,7 +2511,10 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
   };
   installMenuCarouselSwipe(timeOptions, direction => {
     ignoreCardClickUntil = performance.now() + 350;
-    if (direction) selectTime(selectedIndex + direction);
+    if (!direction) return;
+    const before = selectedIndex;
+    selectTime(selectedIndex + direction);
+    if (selectedIndex !== before) audioManager.playCue('26D', { scope: 'ui' }, 'swipe');
   });
   selectTime(selectedIndex);
   playMenuEntrance(citySelector);
@@ -2532,6 +2556,8 @@ async function start(): Promise<void> {
   const invitePathCode = /^\/invite\/([^/]+)\/?$/.exec(url.pathname)?.[1];
   const incomingInviteCode = invitePathCode ?? url.searchParams.get('ref');
   let inviteLanding = false;
+  if (authResult === 'success' && hubAccount.state === 'account') audioManager.playSignInResult(true);
+  else if (authResult === 'failed' || authResult === 'collision') audioManager.playSignInResult(false);
   if (authResult === 'success' || hubAccount.state === 'account') setPendingReferralCode();
   else if (incomingInviteCode) {
     inviteLanding = true;

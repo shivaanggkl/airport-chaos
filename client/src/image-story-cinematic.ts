@@ -184,12 +184,15 @@ export class ImageStoryPlayback {
   private frozenSince?: number;
   private readonly events = new AbortController();
 
-  constructor(private readonly soundtrack?: StorySoundtrack) {
+  constructor(private readonly soundtrack?: StorySoundtrack, private readonly suspended = () => false) {
     document.addEventListener('visibilitychange', this.visibilityChanged, { signal: this.events.signal });
   }
 
   advance(now: number): number {
-    if (this.paused || document.hidden) return this.elapsed;
+    if (this.paused || document.hidden || this.suspended()) {
+      this.sampledAt = undefined;
+      return this.elapsed;
+    }
     const delta = this.sampledAt === undefined ? 0 : Math.max(0, now - this.sampledAt);
     this.sampledAt = now;
     if (this.playing) {
@@ -216,7 +219,7 @@ export class ImageStoryPlayback {
 
   dispose(): void {
     this.events.abort();
-    this.soundtrack?.stop();
+    this.soundtrack?.dispose();
   }
 
   private visibilityChanged = (): void => {

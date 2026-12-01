@@ -2266,7 +2266,7 @@ const httpServer = createServer(async (request, response) => {
       setServerLock(checkpoint.playerId, player);
       if (transport) { transport.lastCollisionPilotPosition={...player.position}; transport.lastCollisionPilotRotation={...player.rotation}; }
       const monster = monsterEncounters.get(attemptId);
-      if (monster) { monster.engine.restoreCheckpoint(monster.engine.checkpoint()); monster.frame=monster.engine.snapshot(); monster.projectileIds.clear(); monster.events=[]; }
+      if (monster) { monster.engine.restoreCheckpoint(monster.engine.checkpoint()); monster.frame=monster.engine.snapshot(); monster.projectileIds.clear(); monster.events=[]; monster.fireballAudio.length=0; }
       if (resumed.missionId === journeyDallasAirportHop01.id) {
         const runway = safeRespawnTransform(checkpoint.playerId, player, now);
         player.position = {...runway.position}; player.lastAcceptedPosition = {...runway.position};
@@ -6704,12 +6704,13 @@ function applyMonsterHit(ownerId: string, cityId: CityId, start: Vector3, end: V
   return true;
 }
 
-function damageMonsterPilot(encounter: M19Encounter, pilot: PlayerState, amount: number, now: number): void {
+function damageMonsterPilot(encounter: M19Encounter, pilot: PlayerState, amount: number, now: number, monsterFireball: boolean): void {
   if (pilot.lifeState !== 'alive' || now < pilot.spawnProtectedUntil) return;
   pilot.health = Math.max(0, pilot.health - amount);
   airportRepairStays.delete(encounter.playerId);
   broadcastToCity('dallas', { type: 'damage', playerId: encounter.playerId, shooterId: `monster:${encounter.attemptId}`,
-    health: pilot.health, maxHealth: maxHealthForAircraft(pilot.aircraftType), damage: amount });
+    health: pilot.health, maxHealth: maxHealthForAircraft(pilot.aircraftType), damage: amount,
+    ...(monsterFireball ? { monsterFireball: true } : {}) });
   if (pilot.health === 0) {
     failPlayerJourney(encounter.playerId, 'MONSTER_KILLED', now);
     markPlayerDestroyed(encounter.playerId, pilot, now);
@@ -6727,14 +6728,20 @@ function updateMonsterEncounters(now:number):void {
   const drBoss = attempt.missionId === journeyDallas23.id || attempt.missionId === journeyDallas19.id;
   const pilotAirborne = !drBoss || landingFlightState.get(encounter.playerId)?.airborne === true && !runwayCombatProtected(encounter.playerId,pilot);
   stepM19(encounter,pilot.position,pilot.velocity,aircraftHitRadii[pilot.aircraftType],now,threats,pilotAirborne);
-  for(const event of encounter.events){const amount=permittedM19Damage(encounter,event,now);if(amount>0)damageMonsterPilot(encounter,pilot,amount,now);}
+  for (const event of encounter.events) {
+    const amount = permittedM19Damage(encounter, event, now);
+    if (amount > 0)
+      damageMonsterPilot(encounter, pilot, amount, now, event.type === 'projectile' && event.ability === 'fireball-barrage');
+  }
   const cityImpact = drBoss && encounter.events.some(event => event.type === 'city-fireball-impact' || event.type === 'roar');
   if((now-encounter.lastBroadcastAt>=100||cityImpact)&&pilot.lifeState==='alive'){
    encounter.lastBroadcastAt=now;const f=encounter.frame,a=f.ability;
    sendToPlayer(encounter.playerId,{type:'monsterState',attemptId:encounter.attemptId,x:f.position.x,y:f.position.y,z:f.position.z,yaw:f.yaw,
     phase:a&&['WARNING','WINDUP'].includes(a.stage)?'windup':'walk',hitSequence:encounter.hitSequence,hitPosition:encounter.hitPosition,
     velocity:f.velocity,yawVelocity:f.yawVelocity,gaitPhase:f.gait,aimYaw:f.headYaw,aimPitch:f.headPitch,jumpProgress:null,
-    titan:{...f,destroyedSites:[...encounter.destroyedSites],claimedDebris:[...encounter.debris]},shots:[],serverNow:now});
+    titan:{...f,destroyedSites:[...encounter.destroyedSites],claimedDebris:[...encounter.debris]},shots:[],serverNow:now,
+    fireballAudio: encounter.fireballAudio });
+   encounter.fireballAudio.length = 0;
   }
  }
 }

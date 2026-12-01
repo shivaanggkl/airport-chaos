@@ -104,6 +104,7 @@ export type M19Encounter = {
     damageSequence: number;
     damageEventSequence: number;
     events: Snapshot['events'];
+    fireballAudio: { id: string; type: 'release' | 'impact'; position: Vec }[];
     disposed: boolean;
     environmentDamage:boolean;
     readonly roamBoundary?: Environment['roamBoundary'];
@@ -213,7 +214,7 @@ export function createM19Encounter(attemptId: string, playerId: string, startedA
     const pos = { x: probe.x, y: ground(probe.x, probe.z), z: probe.z };
     const yaw = Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
     const engine = new TitanEncounter(attemptId, species, pos, env, { health, yaw });
-    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
+    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], fireballAudio: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
 }
 export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = [], pilotAirborne = true) {
     const dt = Math.min(.1, Math.max(0, (now - e.lastTickAt) / 1000));
@@ -231,6 +232,15 @@ export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: n
     e.frame = e.engine.step(dt, [target], attackingCity ? [] : threats.slice(0, 32));
     if (attackingCity && e.frame.events.some(event => event.type === 'release')) e.cityStrikeIndex++;
     const events = [...e.frame.events];
+    // The visual snapshot is slower than the simulation tick. Keep transient
+    // fireball cues until that snapshot is sent.
+    for (const event of e.frame.events) {
+        if (event.ability !== 'fireball-barrage' || e.fireballAudio.length >= 32) continue;
+        if (event.kind === 'animation' && event.type === 'release')
+            e.fireballAudio.push({ id: event.id, type: 'release', position: event.position });
+        else if (event.kind === 'environment' && event.type === 'projectile-impact')
+            e.fireballAudio.push({ id: event.id, type: 'impact', position: event.position });
+    }
     for (const event of e.frame.events)
         if (e.environmentDamage&&event.kind === 'environment' && (drBoss ? event.type === 'city-fireball-impact' : ['projectile-impact', 'landing'].includes(event.type)))
             for (let i = 0; i < monsterDamageSites.length; i++) {

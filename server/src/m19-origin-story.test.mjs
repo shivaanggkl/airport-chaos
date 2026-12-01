@@ -121,15 +121,15 @@ test('first/upcoming decode failures bypass safely; cancellation releases pendin
 test('story precedes the first Dr. Boss mission, shares the launch clock, keeps skip/countdown cleanup, and preserves mobile compositions',()=>{
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const prepare=main.slice(main.indexOf('async function prepareMonsterMissionIntro'),main.indexOf('function beginFlightLaunchCinematic'));
- assert(prepare.includes('const arrivalIntro=journeyAttempt.missionId===journeyDallas25.id'));assert(prepare.includes('if(arrivalIntro||pursuitIntro||finalIntro){'));assert(prepare.includes('if(!prepared){story.dispose();missionImageStory=undefined;}'));
+ assert(prepare.includes('const arrivalIntro=journeyAttempt.missionId===journeyDallas25.id'));assert(prepare.includes('if(arrivalIntro||pursuitIntro||finalIntro){'));assert(prepare.includes('if (!ready) stopMissionStory();'));
  const render=main.slice(main.indexOf('function applyFlightLaunchCamera'),main.indexOf('function applyEscortPaint'));
  assert(render.includes('elapsed=Math.max(0,elapsed-m19StoryOffsetMs)'));assert(render.includes('missionImageStory.fadeOut()'));assert(render.includes('missionImageStory.failed'));assert(render.includes('flightLaunchStartedAt=now-m19StoryOffsetMs-cut'));
- assert(render.includes('if(missionImageStory&&!skipped){'),'current Mission 1 must play its prepared story without the obsolete arrival-only gate');
+ assert(render.includes('missionDirectedStory.advance(now)'),'current Mission 1 must play the directed storyboard before the 3D intro');
  assert(!render.includes('beginFlightLaunchCinematic()'),'image-to-3D handoff does not restart the cinematic');
  const cleanup=main.slice(main.indexOf('function clearFlightLaunchPresentation'),main.indexOf('function applyFlightLaunchCamera'));
- assert(cleanup.includes('clearMissionStory()'));assert(cleanup.includes('beginMissionStartCountdown()'));assert(main.includes('flightLaunchSkipStartedAt = now'));assert(main.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
+ assert(cleanup.includes('stopMissionStory()'));assert(cleanup.includes('beginMissionStartCountdown()'));assert(main.includes('flightLaunchSkipStartedAt = now'));assert(main.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
  const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
- assert(css.includes('aspect-ratio: 16 / 9'));assert(css.includes('object-fit: contain'));assert(css.includes('scale(.975)'));assert(css.includes('scale(1)'));assert(css.includes('transition: opacity 250ms'));assert(css.includes('.image-story-caption'));assert(css.includes('color: #fff'));assert(css.includes('prefers-reduced-motion: reduce'));
+ assert(css.includes('aspect-ratio: 16 / 9'));assert(css.includes('object-fit: contain'));assert(css.includes('scale(var(--story-zoom, .975))'));assert(css.includes('--story-opacity'));assert(css.includes('.image-story-caption'));assert(css.includes('color: #fff'));assert(css.includes('prefers-reduced-motion: reduce'));
 });
 
 test('M1 directed story hands off to the live scene at zero without skipping, including a missing shot',()=>{
@@ -147,10 +147,10 @@ test('M1 directed story hands off to the live scene at zero without skipping, in
      performance:{now:()=>now},document:{hidden:false},journeyPaused:false,trainingPaused:false,
      missionDirectedStory:{advance:()=>failed?duration-500:duration,dispose:()=>{stopped=true;}},
      missionImageStory:{failed:false,update(){if(failed)this.failed=true;return !failed;}},
-     m19StoryOffsetMs:duration,flightLaunchStartedAt:1000,
+     m19StoryOffsetMs:duration,flightLaunchStartedAt:1000,drBossCameraFrame:undefined,
      audioManager:{setScenePaused(value){pause=value;}},
      requestFlightLaunchSkip:()=>assert.fail('the city scene must play on natural completion'),
-     clearMissionStory(){cleared=true;context.m19StoryOffsetMs=0;}
+     stopMissionStory(){cleared=true;}
    });
    assert.equal(vm.runInContext(sample+'\napplyFlightLaunchCamera(null,null,58)',context),'city');
    assert.equal(context.missionDirectedStory,undefined);
@@ -170,11 +170,11 @@ test('both Dr. Boss missions prepare their own photo stories before the existing
    reset();const parent=new Element(),cameraCalls=[];
    const view={ready:Promise.resolve(),introRoot:{position:{}},prepareHuntingIntro:(...args)=>cameraCalls.push(args),prepareStationaryIntro:()=>assert.fail('current missions must retain their hunting camera'),setIntroTime(){}};
    let launches=0;
-   const context=vm.createContext({...journeyMissions,monsterView:view,journeyAttempt:{attemptId:'test',missionId,status:'APPROACH'},flightLaunchState:'pending',airplane:{userData:{assetReady:Promise.resolve()}},obstacleBounds:[],flightGameRoot:parent,ImageStorySequence,M19_ORIGIN_STORY:scenes,M19_STORY_AUDIO,M2_DR_BOSS_STORY:sequel,missionImageStory:undefined,missionDirectedStory:undefined,missionStoryPreparation:undefined,AbortController,setTimeout,clearTimeout,ImageStoryPlayback,matchMedia:()=>({matches:false}),cityWorld:{},audioManager:{playTone(){},prepareStorySoundtrack:async()=>undefined},CombatMissionIntroPath:class{constructor(...args){this.args=args;}},beginFlightLaunchCinematic(){launches++;}});
+   const context=vm.createContext({...journeyMissions,monsterView:view,journeyAttempt:{attemptId:'test',missionId,status:'APPROACH'},flightLaunchState:'pending',airplane:{userData:{assetReady:Promise.resolve()}},obstacleBounds:[],flightGameRoot:parent,ImageStorySequence,StoryPlayback:class{async preload(){}},stopMissionStory(){},drBossStoryLaunch:false,missionStoryAudio:undefined,M19_ORIGIN_STORY:scenes,M19_STORY_AUDIO,M2_DR_BOSS_STORY:sequel,missionImageStory:undefined,missionDirectedStory:undefined,missionStoryPreparation:undefined,AbortController,setTimeout,clearTimeout,ImageStoryPlayback,matchMedia:()=>({matches:false}),cityWorld:{},audioManager:{playTone(){},prepareStorySoundtrack:async()=>undefined,prepareStoryHandoff:async()=>{}},CombatMissionIntroPath:class{constructor(...args){this.args=args;}},beginFlightLaunchCinematic(){launches++;}});
    await vm.runInContext(prepare+'\nprepareMonsterMissionIntro("test")',context);
    assert.equal(launches,1);assert.equal(cameraCalls.length,1);
    assert.equal(context.missionCombatIntroPath.args[3],false,'story must not change the camera to the old arrival intro');
-   assert.equal(context.missionImageStory?.durationMs,index===0?98450:17000);
+   assert.equal(context.missionImageStory?.durationMs,index===0?98450:31000);
    assert(context.missionImageStory.update(0));assert.equal(context.missionImageStory.caption.textContent,index===0?scenes[0].narration:sequel[0].narration);context.missionImageStory.dispose();context.missionDirectedStory?.dispose();
  }
 });
@@ -195,7 +195,7 @@ test('restarting Dr. Boss launches the same internal mission and resets the comp
  assert(retry.includes('flightLaunchWelcomeHandled = false'));assert(retry.includes("flightLaunchState = 'pending'"));
  assert(retry.includes('missionStartCountdownPending = true'));
  const prepare=main.slice(main.indexOf('async function prepareMonsterMissionIntro'),main.indexOf('function beginFlightLaunchCinematic'));
- assert(prepare.includes('new ImageStorySequence(flightGameRoot,finalIntro?M2_DR_BOSS_STORY:M19_ORIGIN_STORY)'));
+ assert(prepare.includes('new ImageStorySequence(flightGameRoot, finalIntro ? M2_DR_BOSS_STORY : M19_ORIGIN_STORY)'));
 });
 
 
@@ -208,7 +208,7 @@ test('Mission 2 plays the five supplied photos in order with short captions usin
   'He became stronger than ever.',
   'Dr. Boss returned to Dallas to destroy the city.',
  ]);
- const parent=new Element(),story=new ImageStorySequence(parent,sequel);assert(await story.prepare());assert.equal(story.durationMs,17000);
+ const parent=new Element(),story=new ImageStorySequence(parent,sequel);assert(await story.prepare());assert.equal(story.durationMs,31000);
  let elapsed=0;
  for(const [index,scene] of sequel.entries()){
   assert.equal(scene.src,`/media/stories/m2-dr-boss-return/${index+1}.jpg`);
@@ -225,7 +225,8 @@ test('hidden playback stops and resumes from the last audio position',()=>{
  const playback=new ImageStoryPlayback({
    play(offset){offsets.push(offset);return true;},
    position(){return position;},
-   stop(){stops++;}
+   stop(){stops++;},
+   dispose(){stops++;}
  });
  assert.equal(playback.advance(0),0);
  position=5810;
