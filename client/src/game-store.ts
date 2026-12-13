@@ -13,7 +13,7 @@ import { aircraftFlightEnvelope, MPH_PER_METER_PER_SECOND } from '../../shared/a
 import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
-import { storeAircraft, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePaints, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
+import { storeAircraft, storeAircraftTab, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
 import { cosmeticCatalog, defaultFirehawkAppearanceId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 
 type Currency = 'CREDITS' | 'SKY_TOKENS';
@@ -215,7 +215,7 @@ export class GameStore {
       this.grid.append(empty);
     } else {
       this.grid.removeAttribute('aria-busy');
-      const items = (this.category === 'FEATURED' ? storeFeatured : storePaints)
+      const items = (this.category === 'FEATURED' ? storeFeatured : storeAircraftTab)
         .filter(item => this.catalog?.has(item.id));
       if (items.length) for (const item of items) this.grid.append(this.card(item));
       else {
@@ -370,9 +370,8 @@ export class GameStore {
 
   private showAircraftCard(item: StoreItem): void {
     this.setCategory('AIRCRAFT');
-    const offer = storePaints.find(candidate => candidate.aircraftType === item.aircraftType && !candidate.included && this.catalog?.has(candidate.id));
     const card = [...this.grid.querySelectorAll<HTMLElement>('.store-item-card')]
-      .find(candidate => candidate.dataset.storeItemId === offer?.id);
+      .find(candidate => candidate.dataset.storeItemId === item.aircraftType);
     if (card) { this.productRail.reveal(card); card.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true }); }
   }
 

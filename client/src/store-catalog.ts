@@ -49,8 +49,8 @@ export const storePaints = paintOrder
   });
 
 const featuredIds = ['fighter'];
-export const storeFeatured = featuredIds.map(id => [...storeAircraft, ...storePaints].find(item => item.id === id)!);
 export const storeItems = [...storeAircraft, ...storePaints];
+export const storeFeatured = featuredIds.map(id => storeItems.find(item => item.id === id)!);
 
 // These aircraft are sold with a livery. The server unlocks the aircraft when
 // the matching cosmetic is purchased; the Store card shows that exact offer.
@@ -60,6 +60,10 @@ export function storePurchaseTarget(item: StoreItem): StoreItem {
     : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : undefined;
   return storePaints.find(paint => paint.id === includedPaintId) ?? item;
 }
+
+// The aircraft card already sells its bundled paint as part of the same offer.
+const bundledPaintIds = new Set(storeAircraft.map(storePurchaseTarget).filter(item => item.kind === 'paint').map(item => item.id));
+export const storeAircraftTab = storeItems.filter(item => !bundledPaintIds.has(item.id) || storeFeatured.includes(item));
 
 export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): boolean {
   return type === 'fighter'
