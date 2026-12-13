@@ -20,3 +20,14 @@ https://opengameart.org/content/unsolved-investigation
 
 Sound effects: Airport Chaos Phase 04 approved masters, edited and mixed.
 Original source and license evidence: Phase 03 acquisition manifest.
+Drinking and swallowing: "Swallowing Liquid 3, high pitched.mp3" by UnderASpell
+(CC0). A single swallow was trimmed, filtered and mixed.
+https://freesound.org/people/UnderASpell/sounds/693250/
+
+Flask drop: "Glass bottle dropped on concrete floor" by giddster (CC0).
+Two excerpts were trimmed, joined and mixed.
+https://freesound.org/people/giddster/sounds/805561/
+
+Collapse, transformation, and blackouts: "Simple Riser" by SoundEffectsForAll
+(CC0). Excerpts and a full-length cue were faded, level-adjusted and mixed.
+https://freesound.org/people/SoundEffectsForAll/sounds/840719/

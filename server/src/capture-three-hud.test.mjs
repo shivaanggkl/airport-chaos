@@ -33,7 +33,7 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
   const context = vm.createContext({ ...missions, missionJourneyDetails, dallasAirportNames: dallasDisplayNames,
     competitiveCaptureHandoff: undefined, territoryCaptureCelebrationMs: 2800, performance: {now:()=>1000},
     celebrateMissionTerritoryCapture(index){ bars.push(['celebrate',index]); },
-    captureMissionTerritoryName: 'LAS COLINAS', journeyMode: true,
+    captureMissionTerritoryName: 'LAS COLINAS', journeyMode: true, flightLaunchState:'complete',
     journeyAttempt: { attemptId: 'attempt', missionId: mission.id, status: 'RACING', captureStage: 0, captureMs: 7500 },
     territoryDefinitions, territoryContains, territoryState:new Map(), localPlayerId: 'pilot', neutralTerritoryColor: '#ffffff',
     airplane: { position: { ...territoryDefinitions.find(t => t.id === 'las-colinas').center, y: 1000 } },
@@ -52,23 +52,25 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
   return { context, rows, bars, hosts, modes };
 }
 
-test('M21 uses the same separate territory host and clean mission box as M5', () => {
-  const { context: c, rows, hosts, modes } = fixture();
+test('M2–M4 show only their capture objective and one row per configured territory', () => {
+ for(const mission of [missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]){
+  const { context: c, rows, hosts, modes } = fixture(mission);
   c.layout(); c.render();
   assert.equal(hosts.at(-1), c.missionTerritoryCard);
   assert.equal(modes.at(-1), 'mission-territories');
   assert.equal(c.missionTerritoryCard.hidden, false);
-  assert.equal(c.journeyHudObjective.textContent, '• Defeat the territory owners\n• Capture both TERRITORIES\n• Hold both together for 30 seconds');
+  assert.equal(c.journeyHudObjective.textContent, mission.objective.split('\n').map(line=>`• ${line}`).join('\n'));
   for (const key of ['journeyHudProgress', 'journeyHudTarget', 'journeyHudSegmentRow']) assert.equal(c[key].hidden, true);
-  assert.deepEqual(rows.map(row => row.name), ['LAS COLINAS TERRITORY', 'LOVE FIELD TERRITORY']);
-  assert.deepEqual(rows.map(row => row.statusLabel), ['CAPTURING 50%', 'UNASSIGNED']);
+  assert.deepEqual(rows.map(row => row.name), mission.territoryIds.map(id=>territoriesForCity('dallas').find(t=>t.id===id).displayName));
+  assert.deepEqual(rows.map(row => row.statusLabel), ['CAPTURING 50%', ...Array(mission.territoryIds.length-1).fill('UNASSIGNED')]);
   c.missionTerritoryCard.classList.add('is-collapsed'); c.layout();
   assert.equal(c.missionTerritoryCard.classList.contains('is-collapsed'), true, 'HUD refresh must preserve the collapse choice');
+ }
 });
 
 test('M21 shared capture bar and owned rows follow live ownership in any order', () => {
   const { context: c, rows, bars } = fixture();
-  for (let stage = 0; stage < 2; stage++) {
+  for (let stage = 0; stage < c.journeyDallasCaptureThree01.territoryIds.length; stage++) {
     const target = c.territoryDefinitions.find(t => t.id === c.journeyDallasCaptureThree01.territoryIds[stage]);
     c.airplane.position = { ...target.center, y: 1000 };
     c.journeyAttempt.captureStage = stage; c.journeyAttempt.captureMs = 7500;
@@ -80,14 +82,13 @@ test('M21 shared capture bar and owned rows follow live ownership in any order',
     assert.ok(rows.slice(stage + 1).every(row => !row.captured && row.statusLabel === 'UNASSIGNED'));
   }
   c.journeyAttempt.captureTerritories.forEach(t=>{t.controllerId='pilot';t.capturingPlayerId=undefined;t.captureProgress=0;});
-  c.journeyAttempt.captureStage=2;c.journeyAttempt.defenseMs=6000;c.render();c.performance.now=()=>12000;c.render();assert.deepEqual(bars.at(-1),['hold','ALL TERRITORIES','0:06','0:30']);
-  c.journeyAttempt.captureStage = 2; c.journeyAttempt.status = 'COMPLETED'; c.journeyAttempt.captureMs = 0;
-  c.render();
+  c.journeyAttempt.captureStage = 3; c.journeyAttempt.status = 'COMPLETED'; c.journeyAttempt.captureMs = 0;
+  c.render(); c.performance.now=()=>20000; c.render();
   assert.ok(rows.every(row => row.captured && row.statusLabel === 'OWNED'));
   assert.deepEqual(bars.at(-1), ['ALL TERRITORIES', 0, true], 'shared bar renders confirmed capture as 100%');
 });
 
-test('pause, leaving the boundary and a reset hold cannot show false M21 capture progress', () => {
+test('pause, leaving the boundary and a released capture cannot show false M3 progress', () => {
   const { context: c, rows, bars } = fixture();
   c.journeyPaused = true; c.render(); assert.equal(bars.at(-1), 'hidden');
   c.journeyPaused = false; c.journeyAttempt.captureMs = 0; c.airplane.position = { x: 70000, y: 1000, z: 70000 };
@@ -97,17 +98,6 @@ test('pause, leaving the boundary and a reset hold cannot show false M21 capture
   c.journeyAttempt.captureStage = 1; c.render(); assert.equal(rows[0].statusLabel, 'OWNED');
   assert.equal(rows[0].controllerId, 'pilot'); assert.equal(rows[1].captured, false);
 });
-
-test('both M3 territories can be unassigned, stolen and released with real owner colours',()=>{
- const {context:c,rows}=fixture();
- c.journeyAttempt.captureTerritories=c.journeyDallasCaptureThree01.territoryIds.map(id=>({id,captureProgress:0,contested:false}));
- c.render();assert.ok(rows.every(row=>row.color==='#ffffff'&&row.statusLabel==='UNASSIGNED'));
- c.journeyAttempt.captureTerritories[1]={id:'love-field',controllerId:'enemy',controllerName:'FIREHAWK 4',ownerColor:'#ff0000',captureProgress:0,contested:false};
- c.render();assert.equal(rows[1].color,'#ff0000');assert.equal(rows[1].statusLabel,'FIREHAWK 4');
- c.journeyAttempt.captureTerritories[1].controllerId=undefined;c.journeyAttempt.captureTerritories[1].controllerName=undefined;
- c.render();assert.equal(rows[1].color,'#ffffff');assert.equal(rows[1].statusLabel,'UNASSIGNED');
-});
-
 
 test('M5 uses M5 numbering, all six territory rows, and capture progress with no hold/status line',()=>{
  const {context:c,rows,bars}=fixture(missions.journeyDallasTerritoryDomination01);
@@ -125,12 +115,15 @@ test('M5 uses M5 numbering, all six territory rows, and capture progress with no
  assert.deepEqual(bars.at(-1),['ALL TERRITORIES',0,true]);assert.equal(bars.some(call=>Array.isArray(call)&&call[0]==='hold'),false);
 });
 
-test('all competitive capture missions explain the owner block and animate each acquired territory once',()=>{
- for(const mission of [missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01,missions.journeyDallasTerritoryDomination01]){
+test('capture milestones animate once and M5 still explains an owner block',()=>{
+ for(const mission of [missions.journeyDallasTerritoryDefense01,missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01,missions.journeyDallasTerritoryDomination01]){
   const {context:c,bars}=fixture(mission);let now=1000;c.performance.now=()=>now;
-  const first=c.journeyAttempt.captureTerritories[0];first.controllerId='owner';first.captureProgress=95;
+  const first=c.journeyAttempt.captureTerritories[0];
+  if(mission===missions.journeyDallasTerritoryDomination01){
+  first.controllerId='owner';first.captureProgress=95;
   c.render();assert.deepEqual(bars.at(-1),[c.territoryDefinitions.find(t=>t.id===first.id).displayName.toUpperCase(),95,false,true]);
   first.controllerId=undefined;first.captureProgress=98;c.render();assert.equal(bars.at(-1).length,3,'owner defeated removes the hint while capture resumes');
+  } else c.render();
   first.controllerId='pilot';first.capturingPlayerId=undefined;first.captureProgress=0;c.journeyAttempt.captureMs=0;
   c.render();assert.deepEqual(bars.at(-1),['celebrate',0]);
   c.render();assert.deepEqual(bars.at(-1),[c.territoryDefinitions.find(t=>t.id===first.id).displayName.toUpperCase(),100,true]);

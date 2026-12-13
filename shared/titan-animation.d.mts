@@ -10,3 +10,4 @@ export function applyTitanJointAim(q:ArrayLike<number>,yaw:number,pitch:number,o
 export function titanLocomotionNode(name:string):boolean;
 export function calibrateTitanGait(asset:AnimationAsset,clipName:string,feet:number[]):{stride:number;distanceCurve:number[]};
 export function titanGaitTime(clip:{duration:number;distanceCurve?:readonly number[]},phase:number):number;
+export function titanGaitDistancePhase(clip:{duration:number;distanceCurve?:readonly number[]},time:number):number;

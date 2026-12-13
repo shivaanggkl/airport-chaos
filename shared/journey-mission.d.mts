@@ -197,8 +197,10 @@ export function isMonsterJourneyMission(missionId?:string):boolean;
 export const journeyDallasCapture01: Readonly<{
   id: 'journey-dallas-capture-01'; cityId: 'dallas'; name: 'CAPTURE 1 TERRITORY'; difficulty: 'EASY';
   runwayStart: true; startAirportId: 'dfw';
-  objective: 'Fly into the marked territory and stay inside until it is captured!';
-  territoryId: string; captureDurationMs: 60000; timeLimitMs: 180000; firstClearCredits: 500;
+  objective: string;
+  territoryId: string; territoryIds: readonly ['las-colinas']; captureDurationMs: 30000; timeLimitMs: 180000; firstClearCredits: 500;
+  holdDurationMs: 0; opponentRespawnMs: 10000; opponentCount: 2; opponentNames: readonly ['Noodle','Pickle'];
+  owners: readonly [Readonly<{territoryId:'las-colinas';aircraft:'fighter';name:'Noodle';initiallyOwned:false}>];
   airborneSpawn: Readonly<{x:number;z:number;altitude:number;heading:number;speed:number}>;
 }>;
 
@@ -247,8 +249,14 @@ export const journeyDallasTwinHunters01: Readonly<{
 export function journeyCrossfireMission(missionId: string | undefined): typeof journeyDallasMostWantedSurvival01 | typeof journeyDallasTwinHunters01 | typeof journeyDallas16 | undefined;
 
 export const journeyDallasTerritoryDefense01: Readonly<{
- id:'journey-dallas-territory-defense-01';cityId:'dallas';name:'TERRITORY DEFENSE';difficulty:'MEDIUM';objective:string;territoryId:'las-colinas';
- runwayStart:true;startAirportId:'dfw';captureDurationMs:60000;
+ id:'journey-dallas-territory-defense-01';cityId:'dallas';name:'CAPTURE 2 TERRITORIES';difficulty:'MEDIUM';objective:string;territoryId:'las-colinas';
+ territoryIds:readonly ['las-colinas','love-field'];holdDurationMs:0;opponentCount:4;opponentRespawnMs:10000;
+ opponentNames:readonly ['Noodle','Patty','Pickle','Boop'];
+ owners:readonly [
+  Readonly<{territoryId:'las-colinas';aircraft:'fighter';name:'Noodle';initiallyOwned:false}>,
+  Readonly<{territoryId:'love-field';aircraft:'privateJet';name:'Patty';initiallyOwned:false}>
+ ];
+ runwayStart:true;startAirportId:'dfw';captureDurationMs:30000;
  defenseDurationMs:60000;enemyCaptureDurationMs:60000;timeLimitMs:304000;firstClearCredits:1700;
  airborneSpawn:Readonly<{x:number;z:number;altitude:number;heading:number;speed:number}>;
  enemyAircraft:'privateJet';enemyLivery:string;enemyHealth:300;enemySpawn:Readonly<{x:number;z:number}>;
@@ -268,16 +276,18 @@ export const journeyDallasAceIntercept01: Readonly<{
 }>;
 
 export const journeyDallasCaptureThree01: Readonly<{
-  id: 'journey-dallas-capture-three-01'; cityId: 'dallas'; name: 'CAPTURE & HOLD 2 TERRITORIES';
+  id: 'journey-dallas-capture-three-01'; cityId: 'dallas'; name: 'CAPTURE 3 TERRITORIES';
   runwayStart: true; startAirportId: 'dfw';
   chapter: 'SKY COMMANDER'; difficulty: 'HARD'; timeLimitMs: 360000; firstClearCredits: 2250;
-  objective: 'Defeat the territory owners, capture both territories and hold both together for 30 seconds.'; captureDurationMs: 15000;
-  holdDurationMs:30000;opponentRespawnMs:15000;opponentCount:4;
-  owners:readonly Readonly<{territoryId:string;aircraft:'trainer'|'privateJet';name:string;initiallyOwned?:boolean}>[];
-  territoryIds: readonly ['las-colinas','love-field'];
+  objective: string; captureDurationMs: 15000;
+  holdDurationMs:0;opponentRespawnMs:15000;opponentCount:5;
+  opponentNames:readonly ['Noodle','Patty','Goop','Pickle','Boop'];
+  owners:readonly [...typeof journeyDallasTerritoryDefense01.owners,
+    Readonly<{territoryId:'downtown';aircraft:'privateJet';name:'Goop';initiallyOwned:false}>];
+  territoryIds: readonly ['las-colinas','love-field','downtown'];
   airborneSpawn: Readonly<{x: -58000; z: -28050; altitude: 900; heading: number; speed: 650}>;
 }>;
-export function journeyTerritoryCaptureMission(id: string | undefined): typeof journeyDallasCapture01 | typeof journeyDallasCaptureThree01 | typeof journeyDallasTerritoryHold01 | typeof journeyDallasTerritoryDomination01 | undefined;
+export function journeyTerritoryCaptureMission(id: string | undefined): typeof journeyDallasCapture01 | typeof journeyDallasTerritoryDefense01 | typeof journeyDallasCaptureThree01 | typeof journeyDallasTerritoryHold01 | typeof journeyDallasTerritoryDomination01 | undefined;
 export function journeyCaptureTerritoryId(id: string | undefined, stage?: number): string | undefined;
 
 export const journeyDallasMostWantedSurvival01: Readonly<{
@@ -292,12 +302,16 @@ export const journeyDallasMostWantedSurvival01: Readonly<{
   ];
 }>;
 
-export const journeyDallasTerritoryHold01: Readonly<Omit<typeof journeyDallasCaptureThree01,'id'|'name'|'objective'|'firstClearCredits'|'territoryIds'|'holdDurationMs'|'opponentRespawnMs'|'opponentCount'|'owners'> & {
- territoryIds:readonly ['las-colinas','love-field','downtown'];id:'journey-dallas-territory-hold-01';name:'TERRITORY TAKEOVER';objective:string;firstClearCredits:2500;opponentCount:6;holdDurationMs:30000;opponentRespawnMs:10000;owners:readonly Readonly<{territoryId:string;aircraft:'trainer'|'privateJet'|'cargo';name:string;initiallyOwned?:boolean}>[];
+export const journeyDallasTerritoryHold01: Readonly<Omit<typeof journeyDallasCaptureThree01,'id'|'name'|'firstClearCredits'|'territoryIds'|'captureDurationMs'|'opponentNames'|'opponentRespawnMs'|'opponentCount'|'owners'> & {
+ territoryIds:readonly ['las-colinas','love-field','downtown','trinity-corridor'];id:'journey-dallas-territory-hold-01';name:'CAPTURE 4 TERRITORIES';objective:string;firstClearCredits:2500;
+ captureDurationMs:15000;opponentRespawnMs:15000;opponentCount:6;
+ opponentNames:readonly ['Noodle','Patty','Goop','Nose','Pickle','Boop'];
+ owners:readonly [...typeof journeyDallasCaptureThree01.owners,
+   Readonly<{territoryId:'trinity-corridor';aircraft:'cargo';name:'Nose';initiallyOwned:false}>];
 }>;
-export function journeyCompetitiveCaptureMission(id:string|undefined):typeof journeyDallasCaptureThree01|typeof journeyDallasTerritoryHold01|typeof journeyDallasTerritoryDomination01|undefined;
+export function journeyCompetitiveCaptureMission(id:string|undefined):typeof journeyDallasCapture01|typeof journeyDallasTerritoryDefense01|typeof journeyDallasCaptureThree01|typeof journeyDallasTerritoryHold01|typeof journeyDallasTerritoryDomination01|undefined;
 
-export const journeyDallasTerritoryDomination01: Readonly<Omit<typeof journeyDallasCaptureThree01,'id'|'name'|'objective'|'timeLimitMs'|'firstClearCredits'|'territoryIds'|'holdDurationMs'|'opponentRespawnMs'|'opponentCount'|'owners'> & {
+export const journeyDallasTerritoryDomination01: Readonly<Omit<typeof journeyDallasTerritoryHold01,'id'|'name'|'timeLimitMs'|'firstClearCredits'|'territoryIds'|'opponentNames'|'opponentRespawnMs'|'opponentCount'|'owners'> & {
  id:'journey-dallas-territory-domination-01';name:'CAPTURE 6 TERRITORIES';objective:string;timeLimitMs:540000;firstClearCredits:3000;holdDurationMs:0;opponentRespawnMs:84000;opponentCount:9;opponentNames:readonly string[];
  ownershipColors:Readonly<{pilot:string;opponents:readonly string[]}>;
  territoryIds:readonly ['love-field','trinity-corridor','white-rock','las-colinas','downtown','addison'];

@@ -43,7 +43,7 @@ test('server eligibility drives nodes, while placeholders stay locked even with 
   assert.match(bootstrap, /stage.id === missionJourney.selectedMissionId/);
 });
 
-test('live detail definitions keep every playable reward, clock and description; Territory 4 retains its description', () => {
+test('live detail definitions show each playable reward, clock and the current Territory M4 objective', () => {
   for (const stage of missionJourneyStages.filter(stage => stage.implementation === 'playable')) {
     const card = missionJourneyDetails.find(card => card.id === stage.missionId);
     const definition = Object.values(missions).find(value => value?.id === stage.missionId);
@@ -52,7 +52,8 @@ test('live detail definitions keep every playable reward, clock and description;
     const time = definition.timeLimitMs;
     assert.equal(card.timeLimit, time === undefined ? 'NO LIMIT' : `${Math.floor(time/60000)}:${String(Math.floor(time/1000)%60).padStart(2,'0')}`);
   }
-  assert.equal(missionJourneyDetails.find(card => card.id === 'journey-dallas-territory-hold-01').description, 'Defeat the territory owners\nCapture all 3 TERRITORIES\nHold all 3 together for 30 seconds');
+  assert.equal(missionJourneyDetails.find(card => card.id === 'journey-dallas-territory-hold-01').description,
+    missions.journeyDallasTerritoryHold01.objective);
   assert.match(view, /placeholder \? '—'/);
   assert.match(view, /card.description.split/);
   assert.doesNotMatch(styles, /\.mission-journey-detail.is-placeholder/);

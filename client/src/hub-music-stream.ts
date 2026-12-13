@@ -11,13 +11,14 @@ export class HubMusicStream {
   private file = 0;
   private position = 0;
   private active = false;
+  private muted = false;
   private seekPending = true;
   private playRequest?: Promise<void>;
 
-  constructor(context: AudioContext, output: AudioNode, private readonly asset: AudioAsset, gain: number) {
+  constructor(private readonly context: AudioContext, output: AudioNode, private readonly asset: AudioAsset, private readonly volume: number) {
     this.source = context.createMediaElementSource(this.media);
     this.gain = context.createGain();
-    this.gain.gain.value = gain;
+    this.gain.gain.value = volume;
     this.source.connect(this.gain);
     this.gain.connect(output);
     this.urls = preferredAudioFormats(this.media).flatMap(codec => asset.files[codec]?.url ?? []);
@@ -30,6 +31,14 @@ export class HubMusicStream {
     this.media.addEventListener('loadedmetadata', this.restorePosition);
     this.media.addEventListener('error', this.tryNextFormat);
     this.media.src = this.urls[0]!;
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.muted === muted) return;
+    this.muted = muted;
+    const now = this.context.currentTime;
+    this.gain.gain.cancelScheduledValues(now);
+    this.gain.gain.setTargetAtTime(muted ? 0 : this.volume, now, muted ? .02 : .12);
   }
 
   play(): void {

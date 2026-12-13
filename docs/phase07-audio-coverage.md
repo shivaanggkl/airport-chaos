@@ -33,7 +33,7 @@ Phase 07 uses the approved production manifest. The IDs below refer to that mani
 | 21A | Sky Duel match found | Confirmed matchmaking, once per match, excluding reconnect hydration |
 | 21B | Sky Duel round scored | Confirmed local nonfinal point |
 | 21C | Sky Duel respawn | Same-match active spawn confirmation |
-| 22A | Takeoff | Dedicated cue removed. Normal engine and airflow audio continue through takeoff. |
+| 22A | Takeoff | Passenger Jet Liftoff by PostProdDog plays at runway wheel release. |
 | 22B | Normal touchdown | Accepted normal landing |
 | 22C | Hard touchdown | Accepted rough landing |
 | 22D | Stall warning | Inactive. Flight has stall physics, but no existing stall-warning state. |
@@ -49,16 +49,16 @@ Phase 07 uses the approved production manifest. The IDs below refer to that mani
 | 26C | Selection | Mode, city, time, mission, aircraft preview, or designated selection control |
 | 26D | Swipe | Actual swipe-driven mode, city, or time card change |
 | 26E | Error | Existing surfaced operation rejection |
-| 27A | Aircraft unlocked | Confirmed new aircraft unlock, preferred over purchase audio |
-| 27B | Aircraft upgraded | Inactive. There is no aircraft upgrade flow. |
+| 27A | Aircraft unlocked | Confirmed aircraft unlock plays Level Up Synth by Qvantor, shared with 27B |
+| 27B | Aircraft upgraded | Level Up Synth by Qvantor. Inactive until an aircraft upgrade flow exists. |
 | 27C | Purchase successful | Verified non-unlock purchase through the store, cosmetic, or Sky Token flows |
-| 27D | Aircraft equipped | Confirmed changed aircraft equipment |
-| 28A | Portal travel | Accepted transition, once, with existing portal ambience |
+| 27D | Aircraft equipped | Confirmed equipment change plays Energy Weapon Reload by Qvantor with the first 0.606 s removed |
+| 28A | Portal travel | The approved cloud transition starts the full Velvet Wind Transition by Zeno Sounds once, with existing portal ambience |
 | 28B | Friend notification | Inactive. Friends has no notification flow. |
 | 28C | Sign-in successful | Confirmed native account response or verified OAuth return |
 | 28D | Sign-in failed | Confirmed provider completion rejection or failure callback |
 | 29A | Airport Hub music | Streams Outside The Box, Benjamin, and Epidemic in order, with three seconds of silence between tracks. |
-| 29B | Free Fly music | Continues the #29A playlist at its current position in solo and multiplayer Free Fly. |
+| 29B | Gameplay music | All gameplay modes continue the #29A playlist on the same stream. Dedicated story scores take priority during their scenes. |
 | 29C | Flight atmosphere | In-flight airflow, scaled by speed |
 | 29D | App opening | First permitted audio unlock per session, with a short deadline to keep it tied to opening |
 

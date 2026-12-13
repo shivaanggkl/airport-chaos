@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { transportTuning, transportGunMounts, transportScaleForMission, type TransportStateMessage, type TransportPoint, type TransportShotState } from '../../shared/giant-incoming.mjs';
 import { COMBAT_RANGE } from '../../shared/protocol.mjs';
 import { journeyDallas11 } from '../../shared/journey-mission.mjs';
+import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { createProjectileCore, fitProjectileRound, projectileForwardStep } from './projectile-visual';
 export type { TransportStateMessage } from '../../shared/giant-incoming.mjs';
 const transportSnapshotHorizon = 0.15;
@@ -326,7 +327,8 @@ export class GiantIncomingView {
         if(kind==='defeat' && this.state && this.levels.length){
             this.levels.forEach((level,index)=>{level.visible=index===0;});
             this.root.visible=true;
-            this.defeat=new TransportDefeatSequence(this.scene,this.root,this.state.pose.velocity,this.terrain);
+            const blastSizeMultiplier = this.missionId && journeyCategorySlot(this.missionId)?.categoryId === 'giant-battles' ? 2 : 1;
+            this.defeat=new TransportDefeatSequence(this.scene,this.root,this.state.pose.velocity,this.terrain,blastSizeMultiplier);
             this.defeat.onImpact=()=>this.onCrashImpact?.();
         }else if(kind==='defeat'){this.defeatEnded=true;this.resolveDefeat();}
     }

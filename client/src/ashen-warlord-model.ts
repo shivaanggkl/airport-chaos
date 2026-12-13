@@ -5,7 +5,7 @@ import {M21_INTRO,m21IntroMotion} from './m21-intro';
 import {m20IntroMotion} from './m20-intro';
 import {M19_INTRO,m19WalkDistance} from './m19-intro';
 import type {ObstacleBounds} from './world';
-import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
+import {pursuitWarlord,pursuitWarlordDowntownYaw} from '../../shared/pursuit-warlord.mjs';
 import {huntingWarlord} from '../../shared/hunting-warlord.mjs';
 import {strikingWarlord} from '../../shared/striking-warlord.mjs';
 import {MonsterVictory,M1_VICTORY,M1_VICTORY_SECONDS,MONSTER_VICTORY_SECONDS} from './monster-victory';
@@ -60,7 +60,8 @@ export class AshenWarlordModel {
         if(final){this.prepareFinalIntro(obstacles);return;}
         const position=this.root.position.clone(),yaw=this.root.rotation.y,clip=model.clips.walk!;
         const nearby=obstacles.filter(o=>Math.hypot(o.x-position.x,o.z-position.z)<this.height*(pursuit?6:2)+Math.hypot(o.halfX,o.halfZ));
-        const directions=this.height>model.height?[Math.PI/2,0,Math.PI,-Math.PI/2,Math.PI/4,-Math.PI/4]:[Math.PI/2];
+        const directions=pursuit?[pursuitWarlordDowntownYaw(position.x,position.z)]
+            :this.height>model.height?[Math.PI/2,0,Math.PI,-Math.PI/2,Math.PI/4,-Math.PI/4]:[Math.PI/2];
         // A larger body needs a wider clear approach; cinematic placement never moves the server actor.
         const endpoints=[position];
         if(this.height>model.height)for(const distance of [4000,8000])for(const angle of directions)

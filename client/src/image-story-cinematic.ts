@@ -3,14 +3,21 @@ import type { StorySoundtrack } from './audio-manager';
 export type Framing = readonly [x: number, y: number, scale: number];
 export type DetailKind = 'light' | 'liquid' | 'heat' | 'smoke' | 'bubbles' | 'sparks' | 'debris' | 'cracks' | 'alarm' | 'radar';
 export type ShotDetail = readonly [kind: DetailKind, x: number, y: number, radius: number, delay?: number];
+type ShotTrail = Readonly<{
+  kind: 'liquid' | 'energy';
+  points: readonly (readonly [x: number, y: number])[];
+  delay?: number;
+}>;
 export type ShotDirection = Readonly<{
   from: Framing;
   to: Framing;
   cameraBeats?: readonly (readonly [progress: number, framing: Framing])[];
   blackHoldSeconds?: number;
   details?: readonly ShotDetail[];
+  trails?: readonly ShotTrail[];
   subtitle?: readonly [start: number, end: number];
   cut?: 'hard' | 'dissolve';
+  fadeToBlack?: boolean;
   fit?: 'contain';
 }>;
 
@@ -31,7 +38,7 @@ export class ShotEffects {
 
   reset(): void { this.lastFrame = -1; }
 
-  draw(details: readonly ShotDetail[], seconds: number): void {
+  draw(details: readonly ShotDetail[], seconds: number, trails: readonly ShotTrail[] = []): void {
     const frame = Math.floor(seconds * 24);
     const ctx = this.ctx;
     if (!ctx || frame === this.lastFrame) return;
@@ -126,6 +133,25 @@ export class ShotEffects {
             this.glow(px, py, size * 2.3, size, kind === 'debris' ? '#d2ac95' : '#ffbb59',
               Math.sin(Math.PI * age) * .78);
           }
+      }
+    }
+    for (const {kind, points, delay = 0} of trails) {
+      const t = seconds - delay;
+      if (t < 0 || points.length < 2) continue;
+      const liquid = kind === 'liquid';
+      const segments = points.length - 1;
+      // Let highlights travel along the illustrated stream or fissure.
+      for (let n = 0; n < (liquid ? 4 : 2); n++) {
+        const phase = (t * (liquid ? 1.8 : .66) + n * .24) % 1;
+        const segment = Math.floor(phase * segments);
+        const mix = phase * segments - segment;
+        const [x0, y0] = points[segment]!;
+        const [x1, y1] = points[segment + 1]!;
+        const x = (x0 + (x1 - x0) * mix) * width;
+        const y = (y0 + (y1 - y0) * mix) * height;
+        const opacity = Math.sin(Math.PI * phase) * Math.min(1, t * 5);
+        this.glow(x, y, liquid ? 3.2 : 7, liquid ? 2 : 4, liquid ? '#ffd489' : '#ff3819', opacity * .76);
+        this.glow(x, y, liquid ? 1.6 : 2.8, 1.4, '#fff2cf', opacity * .57);
       }
     }
   }

@@ -25,21 +25,24 @@ function runtime(names,context={}){
  const ctx=vm.createContext({...catalog,territoriesForCity,territoryContains,territoryCaptureFlightEligible,...context});
  vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);return ctx;
 }
-function fixture(unlocked=true){
+function fixture(unlocked=true, definition=mission){
  const dir=mkdtempSync(join(tmpdir(),'capture-three-')),path=join(dir,'profiles.sqlite');
  const profiles=new PlayerProfileStore(path);profiles.getOrCreate('pilot','Pilot');profiles.getOrCreate('other','Other');
  const db=new DatabaseSync(path),store=new JourneyAttemptStore(path,unlocked);let clock=Date.now(),competition;
  return {dir,path,profiles,db,store,get now(){return clock;},tick(a,eligible=true,reset=false,ms=400){clock+=ms;
- const territoryId=eligible&&!reset?mission.territoryIds[captureCompetitionOwned(competition)]:undefined;
- advanceCaptureCompetition(competition,[{id:'pilot',alive:true,territoryId}],clock);
+ const territoryId=eligible&&!reset?definition.territoryIds.toReversed()[captureCompetitionOwned(competition)]:undefined;
+ advanceCaptureCompetition(competition,[{id:'pilot',alive:true,territoryId}],clock,false,false,definition.captureDurationMs);
  store.saveCaptureFlight('pilot',a.attemptId,{position:{x:0,y:1000,z:0},rotation:{x:0,y:0,z:0},velocity:{x:100,y:0,z:0},health:100,updatedAt:clock,competition});
- return store.advanceTerritoryCapture('pilot',a.attemptId,eligible,clock,reset,competition);},start(){competition=newCaptureCompetition([],clock);const a=store.launch('pilot','trainer',clock,mission.id);store.approach('pilot',a.attemptId);return store.startTerritoryCapture('pilot',a.attemptId,clock);},close(){db.close();rmSync(dir,{recursive:true,force:true});}};
+ return store.advanceTerritoryCapture('pilot',a.attemptId,eligible,clock,reset,competition);},start(){competition=newCaptureCompetition([],clock,definition.territoryIds);const a=store.launch('pilot','trainer',clock,definition.id);store.approach('pilot',a.attemptId);return store.startTerritoryCapture('pilot',a.attemptId,clock);},close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
 test('territory M3 uses its catalog slot, authoritative geometry, prescribed spawn and M2 prerequisite',()=>{
  assert.equal(catalog.journeyCatalog.filter(item=>item.id===mission.id).length,1);assert.equal(catalog.journeyMissionSlot(mission.id),21);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasAceIntercept01.id),20);
  assert.equal(mission.timeLimitMs,360000);assert.equal(mission.firstClearCredits,2250);assert.equal(mission.captureDurationMs,15000);
- assert.deepEqual(mission.territoryIds,['las-colinas','love-field']);
- assert.deepEqual(mission.territoryIds.map(id=>territories.find(t=>t.id===id).center),[{x:-40500,z:-28050},{x:-15420,z:-23340}]);
+ assert.deepEqual(mission.owners.map(({name,territoryId})=>[name,territoryId]),
+  [['Noodle','las-colinas'],['Patty','love-field'],['Goop','downtown']]);
+ assert.deepEqual(mission.opponentNames.slice(3),['Pickle','Boop']);
+ assert.deepEqual(mission.territoryIds,['las-colinas','love-field','downtown']);
+ assert.deepEqual(mission.territoryIds.slice(0,2).map(id=>territories.find(t=>t.id===id).center),[{x:-40500,z:-28050},{x:-15420,z:-23340}]);
  assert.equal(mission.runwayStart,true);assert.equal(mission.startAirportId,'dfw');
  assert.equal(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,()=>100),undefined);
  const start=source.indexOf('  const spawnAirportId ='),end=source.indexOf('  // All six Golden Gates',start);
@@ -53,28 +56,46 @@ test('territory M3 uses its catalog slot, authoritative geometry, prescribed spa
   assert.equal(f.store.canAccessMission('pilot',mission.id),true);
  }finally{f.close();}
 });
-test('shared capture engine requires 15 continuous seconds per territory, resets only unfinished progress, and rewards once',()=>{
- const f=fixture();try{
- const initial=f.profiles.getOrCreate('pilot','Pilot').credits;
- for(let replay=0;replay<2;replay++){
-  const a=f.start();assert.equal(a.captureStage,0);assert.equal(a.deadlineAt-a.startedAt,360000);
-  for(let stage=0;stage<mission.territoryIds.length;stage++){
-   for(let i=0;i<10;i++)f.tick(a);
-   assert.equal(f.store.get('pilot',a.attemptId).captureMs,4000);
-   const reset=f.tick(a,false,true);assert.equal(reset.captureStage,stage);assert.equal(reset.captureMs,0);
-   for(let i=0;i<37;i++){const partial=f.tick(a);assert.equal(partial.captureStage,stage);assert.equal(partial.status,'RACING');}
-   const completed=f.tick(a,true,false,200);assert.equal(completed.captureStage,stage+1);assert.equal(completed.captureMs,0);
-   assert.equal(completed.status,'RACING');assert.equal(completed.deadlineAt,a.deadlineAt);
-  }
-  for(let i=0;i<74;i++)assert.equal(f.tick(a).status,'RACING');
-  assert.equal(f.tick(a,true,false,400).status,'COMPLETED');
-  const done=f.store.get('pilot',a.attemptId);assert.equal(done.firstClearCredits,replay===0?2250:0);assert.ok(done.finishTimeMs>30000);
-  assert.equal(f.tick(a),undefined);
- }
- assert.equal(f.profiles.getOrCreate('pilot','Pilot').credits,initial+2250);
- assert.equal(f.store.progress('pilot',mission.id).completed,true);assert.ok(f.store.progress('pilot',mission.id).bestTimeMs>0);
- }finally{f.close();}
-});
+for (const [index, definition] of [catalog.journeyDallasTerritoryDefense01, mission, catalog.journeyDallasTerritoryHold01].entries()) {
+ test(`Territory M${index+2} clears on its final full capture and pays first-clear credits once`,()=>{
+  const f=fixture(true,definition);
+  try {
+   assert.equal(definition.territoryIds.length,index+2);
+   assert.equal(definition.holdDurationMs,0);
+   const initial=f.profiles.getOrCreate('pilot','Pilot').credits;
+   for(let replay=0;replay<2;replay++){
+    const a=f.start();
+    assert.equal(a.captureStage,0);
+    assert.equal(a.deadlineAt-a.startedAt,definition.timeLimitMs);
+    for(let stage=0;stage<definition.territoryIds.length;stage++){
+     for(let i=0;i<10;i++)f.tick(a);
+     assert.equal(f.store.get('pilot',a.attemptId).captureMs,4000);
+     const reset=f.tick(a,false,true);
+     assert.equal(reset.captureStage,stage);
+     assert.equal(reset.captureMs,0);
+     const fullTicks=Math.floor((definition.captureDurationMs-1)/400);
+     for(let i=0;i<fullTicks;i++){
+      const partial=f.tick(a);
+      assert.equal(partial.captureStage,stage);
+      assert.equal(partial.status,'RACING');
+     }
+     const captured=f.tick(a,true,false,definition.captureDurationMs-fullTicks*400);
+     assert.equal(captured.captureStage,stage+1);
+     assert.equal(captured.captureMs,0);
+     assert.equal(captured.defenseMs,0);
+     assert.equal(captured.status,stage+1===definition.territoryIds.length?'COMPLETED':'RACING');
+     assert.equal(captured.deadlineAt,a.deadlineAt);
+    }
+    const complete=f.store.get('pilot',a.attemptId);
+    assert.equal(complete.firstClearCredits,replay===0?definition.firstClearCredits:0);
+    assert.ok(complete.finishTimeMs>=definition.captureDurationMs*definition.territoryIds.length);
+    assert.equal(f.tick(a),undefined);
+   }
+   assert.equal(f.profiles.getOrCreate('pilot','Pilot').credits,initial+definition.firstClearCredits);
+   assert.equal(f.store.progress('pilot',definition.id).completed,true);
+  } finally {f.close();}
+ });
+}
 test('production coordinator uses only accepted flight inside the current real boundary and never updates multiplayer ownership',()=>{
  const f=fixture();try{
  const a=f.start(),active=territories.find(t=>t.id==='las-colinas'),future=territories.find(t=>t.id==='love-field');
@@ -89,7 +110,9 @@ test('production coordinator uses only accepted flight inside the current real b
  // The western interior starts capture even though it is far from the navigation center.
  pilot.position=pilot.lastAcceptedPosition={x:active.bounds.minX+100,z:active.center.z,y:1000};
  assert.equal(tick().captureMs,400);
- for(const invalidate of [()=>pilot.velocity.x=0,()=>ctx.landingFlightState.set('owner',{airborne:false}),()=>pilot.lifeState='destroyed']){
+ pilot.velocity.x=0;assert.equal(tick().captureMs,400,'ineligible flight inside the zone pauses capture');
+ pilot.velocity.x=650;tick();
+ for(const invalidate of [()=>ctx.landingFlightState.set('owner',{airborne:false}),()=>pilot.lifeState='destroyed']){
   invalidate();assert.equal(tick().captureMs,0);pilot.velocity.x=650;pilot.lifeState='alive';pilot.journeyDefenseRejectedAt=0;ctx.landingFlightState.set('owner',{airborne:true});tick();
  }
  const beforeRejected=f.store.get('pilot',a.attemptId).captureMs;pilot.journeyDefenseRejectedAt=clock+1000;assert.equal(tick().captureMs,beforeRejected,'unaccepted updates pause rather than erase accepted progress');pilot.journeyDefenseRejectedAt=0;
@@ -101,12 +124,12 @@ test('production coordinator uses only accepted flight inside the current real b
 });
 test('pause, durable reconnect, timeout, failure, fresh retry and verified continuation preserve the correct stage',()=>{
  const f=fixture();try{
- const a=f.start();for(let n=0;n<38;n++)f.tick(a);for(let n=0;n<10;n++)f.tick(a);
+ const a=f.start();for(let n=0;n<Math.ceil(mission.captureDurationMs/400);n++)f.tick(a);for(let n=0;n<10;n++)f.tick(a);
  const before=f.store.get('pilot',a.attemptId);assert.equal(before.captureStage,1);assert.equal(before.captureMs,4000);
  const flight={position:{x:-15500,y:1000,z:-24000},rotation:{x:0,y:-1.5,z:0},velocity:{x:650,y:0,z:0},health:100,updatedAt:f.now};
  f.store.saveCaptureFlight('pilot',a.attemptId,flight);f.store.pause('pilot',a.attemptId,f.now);
  assert.equal(f.store.advanceTerritoryCapture('pilot',a.attemptId,true,f.now+400),undefined);
- const reopened=new JourneyAttemptStore(f.path,true),restored=reopened.get('pilot',a.attemptId);assert.equal(restored.captureStage,1);assert.equal(restored.captureMs,4000);assert.equal(restored.captureFlight.position.x,flight.position.x);assert.equal(restored.captureFlight.competition.territories[0].ownerId,'pilot');
+ const reopened=new JourneyAttemptStore(f.path,true),restored=reopened.get('pilot',a.attemptId);assert.equal(restored.captureStage,1);assert.equal(restored.captureMs,4000);assert.equal(restored.captureFlight.position.x,flight.position.x);assert.equal(restored.captureFlight.competition.territories.at(-1).ownerId,'pilot');
  const resume=reopened.resume('pilot',a.attemptId,f.now+10000).attempt;assert.equal(resume.deadlineAt,before.deadlineAt+10000);
  assert.equal(reopened.advanceTerritoryCapture('other',a.attemptId,true,f.now+10400),undefined);
  const failed=reopened.fail('pilot',a.attemptId,'CRASHED',f.now+11000);assert.equal(failed.failureReason,'CRASHED');
@@ -120,13 +143,31 @@ test('pause, durable reconnect, timeout, failure, fresh retry and verified conti
  assert.equal(f.store.advanceTerritoryCapture('pilot',retry.attemptId,true,retry.deadlineAt),undefined);
  }finally{f.close();}
 });
-test('12-second capture intro uses the two existing definitions, exact text and a clean skip handoff without moving the aircraft',()=>{
+test('M2–M4 share the M1 overview timing and continuously move to the exact chase pose',()=>{
  const player=new THREE.Group();player.position.set(-58000,1000,-28050);const initial=player.position.clone();
- const sequence=mission.territoryIds.map(id=>territories.find(t=>t.id===id));
- const intro=new MissionCaptureIntroPath(sequence[0],15000,()=>100,undefined,{player,territories:sequence});
- assert.equal(intro.durationMs,12000);assert.deepEqual([0,3000,6000,9000].map(t=>intro.text(t)),Array(4).fill('Defeat the territory owners\nCapture both TERRITORIES\nHold both together for 30 seconds'));
- assert.deepEqual([3000,6000,8000].map(t=>intro.territoryAt(t).id),[...mission.territoryIds,mission.territoryIds[1]]);
- const position=new THREE.Vector3(),target=new THREE.Vector3(),chase=new THREE.Vector3(1,2,3),look=new THREE.Vector3(4,5,6);
- for(const time of [0,3000,6000,8000,12000]){intro.sample(time,position,target,chase,look);assert.deepEqual(player.position,initial);assert.equal(intro.showsCaptureRow(time),false);}
- assert.deepEqual(position,chase);assert.deepEqual(target,look);
+ const chase=new THREE.Vector3(-58000,120, -28000),look=new THREE.Vector3(-58000,100,-28100);
+ for(const definition of [catalog.journeyDallasTerritoryDefense01,mission,catalog.journeyDallasTerritoryHold01]){
+  const sequence=definition.territoryIds.map(id=>territories.find(t=>t.id===id));
+  const instruction=`Capture ${sequence.length} TERRITORIES before time ends`;
+  const intro=new MissionCaptureIntroPath(sequence[0],definition.captureDurationMs,()=>100,undefined,
+   {player,territories:sequence,combinedOverview:true,instructions:[instruction]});
+  const position=new THREE.Vector3(),target=new THREE.Vector3();
+  assert.equal(intro.durationMs,15000);
+  assert.equal(intro.text(0),instruction);
+  assert.equal(intro.showsTerritory(0),true);
+  assert.equal(intro.showsTerritory(10000),false);
+  assert.equal(intro.demonstrationPercent(9500),100);
+  for(const aspect of [844/390,16/9,4/3]){
+   intro.sample(9999,position,target,chase,look,aspect);
+   const previous=position.clone();
+   intro.sample(10000,position,target,chase,look,aspect);
+   assert.ok(previous.distanceTo(position)<10);
+   intro.sample(14999,position,target,chase,look,aspect);
+   assert.ok(position.distanceTo(chase)<10);
+   intro.sample(15000,position,target,chase,look,aspect);
+   assert.deepEqual(position,chase);
+   assert.deepEqual(target,look);
+   assert.deepEqual(player.position,initial);
+  }
+ }
 });

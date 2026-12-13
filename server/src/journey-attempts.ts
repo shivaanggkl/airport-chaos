@@ -322,6 +322,8 @@ export class JourneyAttemptStore {
       this.database.exec('ALTER TABLE journey_attempts ADD COLUMN ace_intercept_state TEXT');
     if (!columns.some(column => column.name === 'definition_revision'))
       this.database.exec('ALTER TABLE journey_attempts ADD COLUMN definition_revision INTEGER NOT NULL DEFAULT 0');
+    this.database.prepare(`UPDATE journey_attempts SET status='FAILED',finished_at=?,failure_reason='MISSION_UPDATED'
+      WHERE mission_id=? AND definition_revision<1 AND status IN ('READY','APPROACH','RACING')`).run(Date.now(),journeyDallasCapture01.id);
     // Completed M1 records remain intact; an in-flight legacy course cannot resume on new geometry.
     this.database.prepare(`UPDATE journey_attempts SET status='FAILED',finished_at=?,failure_reason='MISSION_UPDATED'
       WHERE mission_id=? AND definition_revision<? AND status IN ('READY','APPROACH','RACING')`).run(Date.now(),journeyDallas01.id,journeyDallas01.courseRevision);
@@ -636,6 +638,7 @@ export class JourneyAttemptStore {
       if (missionId === journeyDallas06.id) this.database.prepare('UPDATE journey_attempts SET definition_revision=? WHERE attempt_id=?').run(journeyDallas06.courseRevision,attemptId);
       if (missionId === journeyDallasCoinHunt01.id) this.database.prepare('UPDATE journey_attempts SET bonus_slot_id=? WHERE attempt_id=?').run(progressId,attemptId);
       if (missionId === journeyDallas01.id) this.database.prepare('UPDATE journey_attempts SET definition_revision=? WHERE attempt_id=?').run(journeyDallas01.courseRevision,attemptId);
+      if (missionId === journeyDallasCapture01.id) this.database.prepare('UPDATE journey_attempts SET definition_revision=1 WHERE attempt_id=?').run(attemptId);
       if (missionId === journeyDallasMostWantedSurvival01.id || missionId === journeyDallasAceIntercept01.id || missionId === journeyDallasTerritoryDefense01.id || missionId === journeyDallasTwinHunters01.id || missionId === journeyDallas07.id || missionId === journeyDallas08.id || missionId === journeyDallas13.id || missionId === journeyDallas14.id || missionId === journeyDallas15.id || missionId === journeyDallas16.id || missionId === journeyDallas17.id || missionId === journeyDallas18.id || (missionId===journeyDallas19.id||missionId===journeyDallas25.id)||missionId===journeyDallas20.id||missionId===journeyDallas21.id||missionId===journeyDallas22.id||missionId === journeyDallas23.id) this.database.prepare('UPDATE journey_attempts SET definition_revision = ? WHERE attempt_id = ?').run(missionId===journeyDallas19.id?3:(missionId===journeyDallas17.id||missionId===journeyDallas18.id||missionId===journeyDallas25.id||missionId===journeyDallas20.id||missionId===journeyDallas21.id||missionId===journeyDallas22.id||missionId === journeyDallas23.id)?2:1,attemptId);
       if (missionId === journeyDallas11.id || missionId === journeyDallas12.id) {
         const mission = missionId === journeyDallas12.id ? journeyDallas12 : journeyDallas11;
@@ -842,7 +845,7 @@ export class JourneyAttemptStore {
       const stage=competitive ? competitive.territoryIds.filter(id=>competition!.territories.some(territory=>territory.id===id&&territory.ownerId==='pilot')).length : current.captureStage;
       const displayedCapture = competitive ? competition!.territories.find(item => item.capturingId === 'pilot')?.captureMs ?? 0 : captureMs;
       this.database.prepare('UPDATE journey_attempts SET capture_ms=?,capture_stage=?,hold_updated_at=?,defense_ms=? WHERE pilot_id=? AND attempt_id=?')
-        .run(displayedCapture,stage,now,holdMission?holdMs:current.defenseMs,pilotId,attemptId);
+        .run(displayedCapture,stage,now,competitive?holdMs:current.defenseMs,pilotId,attemptId);
       if (completed && (!competitive || stage===competitive!.territoryIds.length)) {
         const elapsedMs = now - current.startedAt!;
         const first = this.database.prepare(`INSERT OR IGNORE INTO journey_completions

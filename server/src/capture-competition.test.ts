@@ -5,37 +5,67 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import {newCaptureCompetition,advanceCaptureCompetition,captureCompetitionOwned,releaseCaptureActor,type CaptureOpponent} from './capture-competition.ts';
+import {newCaptureCompetition,advanceCaptureCompetition,captureCompetitionOwned,enforceCaptureAssignments,releaseCaptureActor,type CaptureOpponent} from './capture-competition.ts';
 import {JourneyAttemptStore} from './journey-attempts.ts';
 import {PlayerProfileStore} from './player-profiles.ts';
-import {journeyDallasTerritoryDomination01,journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,journeyDallasCaptureThree01 as mission} from '../../shared/journey-mission.mjs';
+import {journeyDallasCapture01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,journeyDallasCaptureThree01 as mission} from '../../shared/journey-mission.mjs';
 import {territoriesForCity,territoryContains} from '../../shared/city-territories.mjs';
-import {keepDallasEscortInside} from './journey-hunter-airspace.ts';
 import {aircraftFlightEnvelope} from '../../shared/aircraft-flight-envelope.mjs';
 import {maxHealthForAircraft} from '../../shared/aircraft-health.mjs';
+import {territoryDeparture,territoryDeparturePose,territoryDepartureTakeoffMs} from '../../shared/territory-departure.mjs';
 const actor=(id:string,territoryId?:string,alive=true)=>({id,territoryId,alive});
 function ticks(state:ReturnType<typeof newCaptureCompetition>,actors:ReturnType<typeof actor>[],count=38){for(let i=0;i<count;i++)advanceCaptureCompetition(state,actors,state.updatedAt+400);}
+
+test('Territory M2 uses 30-second capture, assigned guardians and non-capturing hunters',()=>{
+ const definition=journeyDallasTerritoryDefense01;
+ assert.deepEqual(definition.owners.map(owner=>[owner.name,owner.territoryId,owner.aircraft]),
+  [['Noodle','las-colinas','fighter'],['Patty','love-field','privateJet']]);
+ assert.deepEqual(definition.opponentNames.slice(2),['Pickle','Boop']);
+ const state=newCaptureCompetition(definition.opponentNames.map((id,goal)=>({
+  id,goal,aircraft:definition.owners[goal]?.aircraft??'fighter',level:'HARD',
+  position:{x:0,y:1000,z:0},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:0},
+  health:100,role:goal<definition.owners.length?'owner':'attacker'
+ })),0,definition.territoryIds);
+ const [lasColinas,loveField]=state.territories;
+ const tick=(actors: ReturnType<typeof actor>[],count:number)=>{
+  for(let i=0;i<count;i++)advanceCaptureCompetition(state,actors,state.updatedAt+400,true,true,definition.captureDurationMs,1);
+ };
+ tick([actor('Patty','las-colinas'),actor('Noodle','love-field'),actor('Pickle','las-colinas'),actor('Boop','love-field')],75);
+ assert.ok(state.territories.every(territory=>!territory.ownerId&&territory.captureMs===0));
+ tick([actor('pilot','las-colinas'),actor('Patty','love-field')],74);
+ assert.equal(lasColinas!.captureMs,29_600);
+ assert.equal(loveField!.captureMs,29_600);
+ tick([actor('pilot','las-colinas'),actor('Patty','love-field')],1);
+ assert.equal(lasColinas!.ownerId,'pilot');
+ assert.equal(loveField!.ownerId,'Patty');
+ tick([actor('pilot','love-field'),actor('Patty')],75);
+ assert.equal(loveField!.captureMs,30_000);
+ assert.equal(loveField!.ownerId,'Patty');
+ state.opponents[1]!.health=0;
+ tick([actor('pilot','love-field'),actor('Patty',undefined,false)],1);
+ assert.equal(captureCompetitionOwned(state),2);
+});
 
 test('all territories start neutral, capture in any order and require simultaneous ownership',()=>{
  const state=newCaptureCompetition([],0);
  assert.ok(state.territories.every(t=>!t.ownerId&&t.captureMs===0));
  for(const id of mission.territoryIds)ticks(state,[actor('pilot',id)]);
- assert.equal(captureCompetitionOwned(state),2);
+ assert.equal(captureCompetitionOwned(state),3);
  ticks(state,[actor('pilot'),actor('enemy','love-field')]);
- assert.equal(captureCompetitionOwned(state),1);
- ticks(state,[actor('pilot','love-field'),actor('enemy')]);
  assert.equal(captureCompetitionOwned(state),2);
+ ticks(state,[actor('pilot','love-field'),actor('enemy')]);
+ assert.equal(captureCompetitionOwned(state),3);
 });
 test('defeating the owner preserves the challenger’s 95% until the remaining capture time finishes',()=>{
  const state=newCaptureCompetition([],0),id='las-colinas';
  ticks(state,[actor('pilot'),actor('enemy',id)]);
  ticks(state,[actor('pilot',id),actor('enemy',id)],60);
  assert.equal(state.territories[0].ownerId,'enemy');
- assert.equal(state.territories[0].captureMs,mission.captureDurationMs*.95);
+ assert.equal(state.territories[0].captureMs,journeyDallasTerritoryHold01.captureDurationMs*.95);
  advanceCaptureCompetition(state,[actor('pilot',id),actor('enemy',undefined,false)],state.updatedAt+400);
  assert.equal(state.territories[0].ownerId,undefined);
  assert.equal(state.territories[0].capturingId,'pilot');
- assert.equal(state.territories[0].captureMs,mission.captureDurationMs*.95+400);
+ assert.equal(state.territories[0].captureMs,journeyDallasTerritoryHold01.captureDurationMs*.95+400);
  assert.equal(state.territories[0].ownerId,undefined,'the last 5% still requires fresh time inside');
  advanceCaptureCompetition(state,[actor('pilot',id),actor('enemy',undefined,false)],state.updatedAt+400);
  assert.equal(state.territories[0].ownerId,'pilot');
@@ -43,7 +73,7 @@ test('defeating the owner preserves the challenger’s 95% until the remaining c
 test('owner death preserves only another challenger’s attempt; departure and defeat still reset capture',()=>{
  for(const leaves of [true,false]){
   const state=newCaptureCompetition([],0),territory=state.territories[0];
-  territory.ownerId='owner';territory.capturingId='pilot';territory.captureMs=mission.captureDurationMs*.95;
+  territory.ownerId='owner';territory.capturingId='pilot';territory.captureMs=journeyDallasTerritoryHold01.captureDurationMs*.95;
   releaseCaptureActor(state,'owner');
   assert.equal(territory.captureMs,14250);
   advanceCaptureCompetition(state,[actor('pilot',leaves?undefined:territory.id,!leaves?false:true)],400,true);
@@ -88,7 +118,7 @@ test('persisted ownership, lost territory and first-clear wallet protection surv
    // A completion event or old sequential tick alone cannot win M21.
    assert.equal(store.advanceTerritoryCapture('pilot',started.attemptId,true,now+1),undefined);
    state.territories.forEach(t=>{t.ownerId='pilot';});now+=400;
-   for(let i=0;i<76;i++)updated=store.advanceTerritoryCapture('pilot',started.attemptId,true,now+=400,false,state)!;
+   updated=store.advanceTerritoryCapture('pilot',started.attemptId,true,now+=400,false,state)!;
    assert.equal(updated.status,'COMPLETED');assert.equal(updated.firstClearCredits,replay===0?2250:0);
    assert.equal(store.advanceTerritoryCapture('pilot',started.attemptId,true,now+400,false,state),undefined);
   }
@@ -99,27 +129,21 @@ test('persisted ownership, lost territory and first-clear wallet protection surv
 const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const declarations=(names:string[])=>ts.transpileModule(ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name!.text)).map(n=>n.getText(ast)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-test('production setup creates exactly four private opponents: two owners and two hunters, no respawn on refresh',()=>{
- const players=new Map([['owner',{position:{x:0,y:1000,z:0}}]]),states=new Map(),spawns:any[]=[];
- const context=vm.createContext({journeyDallasTerritoryDomination01,journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,captureCompetitions:states,structuredClone,players,journeyDallasCaptureThree01:mission,territoriesForCity,keepDallasEscortInside,
-  aircraftFlightEnvelope,maxHealthForAircraft,newCaptureCompetition,botSafeFloor:()=>1000,journeyAceClearance:300,
-  createBot(_city:unknown,_defense:unknown,spawn:any){spawns.push(spawn);players.set(spawn.captureOpponent.id,{bot:{journeyAttemptId:spawn.attemptId,journeyTargetPlayerId:spawn.targetPlayerId}} as any);},
- });
+test('M4 restores player ownership, adds the new rivals, and discards obsolete ownership',()=>{
+ const players=new Map([['owner',{position:{x:0,y:1000,z:0}}]]);
+ const context=vm.createContext({journeyDallasCapture01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyCompetitiveCaptureMission,
+  captureCompetitions:new Map(),structuredClone,players,newCaptureCompetition,enforceCaptureAssignments,
+  territoriesForCity,aircraftFlightEnvelope,maxHealthForAircraft,territoryDeparture,territoryDeparturePose,territoryDepartureTakeoffMs,
+  keepDallasEscortInside:(point:unknown)=>point,botSafeFloor:()=>300,journeyAceClearance:300,createBot(){}});
  vm.runInContext(declarations(['ensureCaptureCompetition']),context);
- const attempt={missionId:mission.id,attemptId:'attempt',captureFlight:undefined};
- const state=context.ensureCaptureCompetition('owner',attempt);
- assert.equal(spawns.length,4);assert.equal(state.opponents.filter((e:CaptureOpponent)=>e.role==='owner').length,2);
- assert.equal(state.opponents.filter((e:CaptureOpponent)=>e.role==='attacker').length,2);
- assert.ok(state.territories.every((t:any)=>t.ownerId));
- assert.ok(spawns.every(s=>s.targetPlayerId==='owner'&&s.attemptId==='attempt'));
- context.ensureCaptureCompetition('owner',attempt);assert.equal(spawns.length,4);
- state.opponents[0].health=0;players.delete(state.opponents[0].id);
- context.ensureCaptureCompetition('owner',attempt);assert.equal(spawns.length,4);
- const legacy=structuredClone(state);legacy.territories.push({id:'downtown',ownerId:'pilot',captureMs:0,contested:false});legacy.opponents[1]!.goal=2;
- attempt.captureFlight={competition:legacy} as any;states.delete(attempt.attemptId);
- const resumed=context.ensureCaptureCompetition('owner',attempt);
- assert.deepEqual(Array.from(resumed.territories,(t:any)=>t.id),['las-colinas','love-field']);
- assert.ok(resumed.opponents.every((e:any)=>e.goal<2));assert.equal(resumed.opponents[0].health,0);
+ const prior=newCaptureCompetition([],1000,journeyDallasTerritoryHold01.territoryIds.slice(0,3));
+ prior.territories[0]!.ownerId='pilot';
+ prior.territories[1]!.ownerId='retired-rival';
+ const resumed=context.ensureCaptureCompetition('owner',{missionId:journeyDallasTerritoryHold01.id,attemptId:'old',captureFlight:{competition:prior}});
+ assert.deepEqual(Array.from(resumed.territories,(t:any)=>t.id),[...journeyDallasTerritoryHold01.territoryIds]);
+ assert.deepEqual(Array.from(resumed.territories,(t:any)=>t.ownerId),['pilot',undefined,undefined,undefined]);
+ assert.deepEqual(Array.from(resumed.opponents,(e:any)=>[e.name,e.role]),
+  [['Noodle','owner'],['Patty','owner'],['Goop','owner'],['Nose','owner'],['Pickle','attacker'],['Boop','attacker']]);
 });
 
 test('real bot factory preserves each assigned aircraft, EASY/HARD profile, health and city-private identity',async()=>{
@@ -185,7 +209,7 @@ test('production M21 capture covers all territory edges and corners at low and h
  const player={cityId:'dallas',pilotId:'pilot',lifeState:'alive',health:100,hasRespawnTransform:true,portalTransit:false,
   lastStateAt:1400,lastAcceptedTransformAt:1400,lastAcceptedPosition:{x:0,y:1000,z:0},velocity:{x:100,y:0,z:0}};
  const attempt={missionId:mission.id,attemptId:'attempt',status:'RACING',pausedAt:null,deadlineAt:1e9,captureFlight:undefined};
- const context=vm.createContext({journeyDallasTerritoryDomination01,journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,journeyDallasCaptureThree01:mission,territoriesForCity,territoryContains,territoryCaptureFlightEligible,
+ const context=vm.createContext({journeyDallasCapture01,journeyDallasTerritoryDomination01,journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,journeyDallasCaptureThree01:mission,territoriesForCity,territoryContains,territoryCaptureFlightEligible,
   pausedJourneyAttempts:new Set(),hasOpenPlayerSocket:()=>true,botTerrainHeight:()=>100,
   landingFlightState:new Map([['owner',{airborne:true}]]),players:new Map(),
   ensureCaptureCompetition:()=>state,advanceCaptureCompetition,checkpointJourneyCapture(){},

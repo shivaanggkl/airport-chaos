@@ -108,12 +108,13 @@ export type M19Encounter = {
     disposed: boolean;
     environmentDamage:boolean;
     readonly roamBoundary?: Environment['roamBoundary'];
+    readonly pilotTargetRadius?: number;
     cityStrikeIndex: number;
     debris: Set<string>;
     projectileIds: Set<string>;
     destroyedSites: Set<number>;
 };
-export function createM19Encounter(attemptId: string, playerId: string, startedAt: number, ground: (x: number, z: number) => number, buildings: DistrictBuildings, health = 2500, species = m19Species,binding?:{geometry:Pick<typeof monsterGeometry,'footX'|'footZ'|'spheres'>;spawn:{x:number;z:number};environmentDamage:boolean;articulate?:Environment['articulate'];bounds?:Environment['bounds'];navigation?:Environment['navigation'];roamBoundary?:Environment['roamBoundary']}): M19Encounter {
+export function createM19Encounter(attemptId: string, playerId: string, startedAt: number, ground: (x: number, z: number) => number, buildings: DistrictBuildings, health = 2500, species = m19Species,binding?:{geometry:Pick<typeof monsterGeometry,'footX'|'footZ'|'spheres'>;spawn:{x:number;z:number};spawnYaw?:number;environmentDamage:boolean;articulate?:Environment['articulate'];bounds?:Environment['bounds'];navigation?:Environment['navigation'];roamBoundary?:Environment['roamBoundary'];pilotTargetRadius?:number}): M19Encounter {
     const geometry=binding?.geometry??monsterGeometry,joints=species.joints,spawn=binding?.spawn??journeyDallas19.monster;
     const probe: Pick<Legacy, 'x' | 'z' | 'motionCell' | 'motionSource' | 'motionBuildings'> = { x: spawn.x, z: spawn.z }, debris = new Set<string>(), poseCache = new Map<string, boolean>();
     const env: Environment = { authoredPose:!!binding?.articulate,navigation:binding?.navigation,roamBoundary:binding?.roamBoundary,navigationProbe: 80, bounds: binding?.bounds??monsterArena, ground,
@@ -212,9 +213,9 @@ export function createM19Encounter(attemptId: string, playerId: string, startedA
             return null;
         }, reset: () => { debris.clear(); poseCache.clear(); } };
     const pos = { x: probe.x, y: ground(probe.x, probe.z), z: probe.z };
-    const yaw = Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
+    const yaw = binding?.spawnYaw ?? Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
     const engine = new TitanEncounter(attemptId, species, pos, env, { health, yaw });
-    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], fireballAudio: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
+    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], fireballAudio: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, pilotTargetRadius: binding?.pilotTargetRadius, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
 }
 export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = [], pilotAirborne = true) {
     const dt = Math.min(.1, Math.max(0, (now - e.lastTickAt) / 1000));
@@ -224,7 +225,7 @@ export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: n
     const downtown = e.roamBoundary;
     const drBoss = e.engine.species.id === 'pursuit-warlord' || e.engine.species.id === 'final-warlord';
     const attackingCity = drBoss && downtown !== undefined &&
-        (!pilotAirborne || Math.hypot(position.x - downtown.x, position.z - downtown.z) > downtown.radius);
+        (!pilotAirborne || Math.hypot(position.x - downtown.x, position.z - downtown.z) > (e.pilotTargetRadius ?? downtown.radius));
     const site = monsterDamageSites[e.cityStrikeIndex % monsterDamageSites.length]!;
     const target = { id: attackingCity ? 'downtown' : e.pilotId, encounterId: e.attemptId, authorized: true, alive: true,
         position: attackingCity ? { x: site.x, y: site.y + 30, z: site.z } : position, velocity: attackingCity ? {x:0,y:0,z:0} : velocity,

@@ -25,6 +25,7 @@ import {huntingWarlordSpecies} from './hunting-warlord.js';
 import {titanAnchor} from '../../shared/titan-pose.mjs';
 import {AshenWarlordModel} from '../../client/src/ashen-warlord-model.js';
 import {MonsterArrivalView} from '../../client/src/monster-arrival.js';
+import {titanGaitDistancePhase,titanGaitTime} from '../../shared/titan-animation.mjs';
 const bytes=readFileSync(new URL('../../client/public/assets/models/monsters/ashen-warlord.glb',import.meta.url));
 const loader=new GLTFLoader();loader.register(()=>({name:'HEADLESS_TEXTURES',loadTexture:async()=>new THREE.Texture()}));
 const source=loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
@@ -109,11 +110,13 @@ test('visible M24 retains legacy identity and historical clears without duplicat
 });
 
 
-test('M24 restores the original running director and all three attacks without changing earlier monsters',()=>{
+test('M24 retains its run speed and twelve-fireball tuning with the new firing range',()=>{
  assert.equal(finalWarlordSpecies.level,'LEGENDARY');
  assert.equal(finalWarlordSpecies.health,journeyDallas19.bossHealth);
- assert.deepEqual(finalWarlordSpecies.director,{...ashenWarlordSpecies.director,combatDistance:9600,maintainCombatDistance:true});
- assert.equal(finalWarlordSpecies.movement.run,ashenWarlordSpecies.movement.run);
+ assert.equal(finalWarlordSpecies.director.combatDistance,9600);
+ assert.equal(finalWarlordSpecies.director.projectileFireRange,18_000);
+ assert.equal(finalWarlordSpecies.director.maintainCombatDistance,true);
+ assert.equal(finalWarlordSpecies.movement.run,ashenWarlordSpecies.movement.run*1.5);
  assert.equal(finalWarlordSpecies.movement.turnRate,pursuitWarlordSpecies.movement.turnRate);
  assert.equal(finalWarlordSpecies.hunting,undefined);
  assert(finalWarlordSpecies.movement.runOnly);
@@ -124,7 +127,30 @@ test('M24 restores the original running director and all three attacks without c
  assert.equal(shot.damage,25);assert.equal(shot.count,12);assert.equal(shot.burstSize,undefined);assert.equal(shot.moving,true);
  assert.equal(ashenWarlordSpecies.level,'HARD');assert.equal(ashenWarlordSpecies.health,2500);
  assert.equal(huntingWarlordSpecies.hunting.runSeconds,undefined);
- assert.equal(journeyMissionSlot(journeyDallas19.id),24);
+ assert.equal(journeyMissionSlot(journeyDallas19.id),30);
+});
+
+test('M2 rendered running stride follows visible travel between snapshots and across an attack blend',async()=>{
+ const view=new MonsterArrivalView(new THREE.Scene(),135,135,undefined,source,()=>135,()=>390,model,false,true,true,true);
+ const e=encounter(),run=model.clips.run,stride=run.stride*finalWarlordSpecies.height;
+ const state=(z,phase,clip=run.name)=>{
+  const titan={...e.frame,yaw:0,animation:{clip,time:0,blend:1,offsetY:0,locomotion:{clip:run.name,time:titanGaitTime(run,phase)}}};
+  view.setState({attemptId:e.attemptId,x:0,y:135,z,yaw:0,phase:'walk',hitSequence:0,shots:[],serverNow:0,titan});
+ };
+ const phase=()=>titanGaitDistancePhase(run,view.renderedTitan.animation.locomotion.time);
+ try{
+  await view.ready;
+  state(0,.95);view.update(1/60);
+  for(const [z,clip] of [[115,run.name],[260,model.clips.shoot.name]]){
+   state(z,(.95+z/stride)%1,clip);
+   for(let i=0;i<6;i++){
+    const beforeZ=view.introRoot.position.z,beforePhase=phase();
+    view.update(1/60);
+    const phaseDistance=(phase()-beforePhase+1)%1*stride;
+    assert(Math.abs(phaseDistance-(view.introRoot.position.z-beforeZ))<1e-6);
+   }
+  }
+ }finally{view.dispose();disposeM19(e);}
 });
 
 test('M24 runs continuously beyond the retired 6 km leash and shoots at a receding pilot',()=>{

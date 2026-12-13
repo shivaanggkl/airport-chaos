@@ -2,13 +2,13 @@ import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {M22_INTRO,m22IntroMotion} from './m22-intro';
 import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 
-export const M23_INTRO=Object.freeze({...M22_INTRO,run:4,runEnd:7,turn:8,turnEnd:9.4,punch:9.5,roar:8,cast:12,shoot:12,release:12+pursuitWarlord.releaseSeconds});
+export const M23_INTRO=Object.freeze({...M22_INTRO,walkRoar:2.25,run:4,runEnd:7,turn:8,turnEnd:9.4,punch:9.5,roar:8,cast:12,shoot:12,release:12+pursuitWarlord.releaseSeconds,runwayGlide:20.5});
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const smooth=(x:number)=>{x=clamp(x);return x*x*(3-2*x);};
 /** Integral of smoothstep: smooth acceleration without speeding up authored clips. */
 const ramp=(t:number,start:number,end:number)=>{const x=clamp((t-start)/(end-start));return(end-start)*(x*x*x-.5*x*x*x*x)+Math.max(0,t-end);};
 const walkRate=.65;
-const m1WalkScale=.15;
+const m1WalkScale=.60;
 export function m23GaitTimes(t:number,phase=0,running=false,walkScale=1):{walk:number;run:number}{
   if(!running)return {walk:phase+walkRate*walkScale*ramp(Math.min(t,7),.35,1.1),run:0};
   const runStartRate=walkRate*(model.clips.walk!.stride!/model.clips.walk!.duration)/(model.clips.run!.stride!/model.clips.run!.duration);

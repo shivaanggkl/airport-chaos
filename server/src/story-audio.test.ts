@@ -24,7 +24,7 @@ function playbackFixture(missing = new Set<ProductionAudioAssetId>()) {
 }
 
 for (const story of ['M1', 'M2'] as const) {
-  test(`${story} scene and sound markers match the approved events and full narration lengths`, async () => {
+  test(`${story} scene and sound markers match the approved playback`, async () => {
     const fixture = playbackFixture();
     const playback = new StoryPlayback(story, fixture.output);
     const duration = story === 'M1' ? 50.9 : 31;
@@ -38,12 +38,19 @@ for (const story of ['M1', 'M2'] as const) {
     const ends = scenes.map(scene => scene.start + scene.seconds);
     assert.deepEqual(scenes.slice(1).map(scene => scene.start), ends.slice(0, -1));
     for (const scene of scenes) {
-      const line = markers.find(cue => cue.asset === scene.narration)!;
-      assert.equal(line.event, '45');
-      assert.equal(line.start, scene.start + scene.narrationOffset);
-      assert.equal(line.end - line.start > 0, true);
-      assert(line.end <= scene.start + scene.seconds - .28, 'narration has a margin before the next cut');
+      const line = markers.find(cue => cue.asset === scene.narration);
+      if (story === 'M1') {
+        assert(line);
+        assert.equal(line.event, '45');
+        assert.equal(line.start, scene.start + scene.narrationOffset);
+        assert(line.end > line.start);
+        assert(line.end <= scene.start + scene.seconds - .28, 'narration has a margin before the next cut');
+      } else {
+        assert.equal(line, undefined);
+        assert(!fixture.loads[0]!.includes(scene.narration as ProductionAudioAssetId));
+      }
       for (const asset of audioEvents[scene.event as keyof typeof audioEvents].assets) {
+        if (story === 'M2' && asset === scene.narration) continue;
         assert(markers.some(cue => cue.asset === asset && cue.start < scene.start + scene.seconds && cue.end > scene.start),
           `${asset} covers scene ${scene.event}`);
       }
@@ -83,15 +90,15 @@ test('pause and interruption freeze the picture clock and restore the score and 
 });
 
 test('unavailable recordings never block captions or start a line halfway through', () => {
-  const missing = new Set<ProductionAudioAssetId>(['narration-38','m2-score']);
+  const missing = new Set<ProductionAudioAssetId>(['narration-30','m1-score']);
   const f = playbackFixture(missing);
-  const story = new StoryPlayback('M2', f.output);
+  const story = new StoryPlayback('M1', f.output);
   for (let now = 0; now <= 6100; now += 20) {
     if (now === 2000) missing.clear();
     story.advance(now);
   }
-  assert(!f.scheduled.some(({cue}) => cue.asset === 'narration-38'));
-  assert(f.scheduled.some(({cue, elapsed}) => cue.asset === 'm2-score' && elapsed >= 2));
+  assert(!f.scheduled.some(({cue}) => cue.asset === 'narration-30'));
+  assert(f.scheduled.some(({cue, elapsed}) => cue.asset === 'm1-score' && elapsed >= 2));
   assert(Math.round(story.advance(6150)) === 6150);
   story.dispose();
 });
@@ -116,13 +123,26 @@ test('a line that becomes ready just after a dropped render frame still plays fr
   story.dispose();
 });
 
-test('a long render frame keeps the already-scheduled score and spoken line playing once', () => {
+test('M2 starts the deeper growth sound and reveal boom on the Scene 4 cut', () => {
+  const scene = audioTimelines.M2.scenes[3]!;
+  const cues = storyCues('M2');
+  const growth = cues.find(cue => cue.asset === 'body-stretch-m2')!;
+  const score = cues.find(cue => cue.event === '44')!;
+  assert.equal(growth.start, scene.start);
+  assert.equal(growth.rate, .78);
+  assert(Math.abs((growth.end - growth.start) * growth.rate - audioAssets[growth.asset].seconds) < 1e-9);
+  assert.equal(growth.gain.at(-1)?.[1], 0);
+  assert(score.gain.some(([time, gain]) => time === scene.start && gain === .40));
+  assert.equal(cues.find(cue => cue.asset === 'reveal-boom-m2')!.start, scene.start);
+});
+
+test('an M2 render hitch keeps the score playing once without scheduling narration', () => {
   const f = playbackFixture();
   const story = new StoryPlayback('M2', f.output);
   for (let time = 0; time <= 6200; time += 20) story.advance(time);
   assert.equal(Math.round(story.advance(6600)), 6600);
   assert.equal(f.scheduled.filter(({cue}) => cue.asset === 'm2-score').length, 1);
-  assert.equal(f.scheduled.filter(({cue}) => cue.asset === 'narration-39').length, 1);
+  assert.equal(f.scheduled.filter(({cue}) => cue.event === '45').length, 0);
   assert.equal(f.stops(), 0);
   story.dispose();
 });

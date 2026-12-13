@@ -1,4 +1,4 @@
-import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
+import {pursuitWarlord,pursuitWarlordDowntownYaw} from '../../shared/pursuit-warlord.mjs';
 import {ashenWarlordSpecies} from './ashen-warlord.js';
 import {createAshenPose} from './ashen-warlord-pose.js';
 import {createM19Encounter,type DistrictBuildings} from './m19-titan.js';
@@ -23,5 +23,6 @@ export const pursuitWarlordSpecies=new SpeciesRegistry().register({...base,
 export function createPursuitWarlordEncounter(id:string,playerId:string,started:number,ground:(x:number,z:number)=>number,buildings:DistrictBuildings,health:number=journeyDallas23.bossHealth){
  const halfSize=Number(cityRegistry.dallas.worldSize)/2;
  return createM19Encounter(id,playerId,started,ground,buildings,health,pursuitWarlordSpecies,
- {geometry,spawn:journeyDallas23.monster,environmentDamage:true,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,true,false)});
+ {geometry,spawn:journeyDallas23.monster,spawnYaw:pursuitWarlordDowntownYaw(journeyDallas23.monster.x,journeyDallas23.monster.z),
+  environmentDamage:true,navigation:'city-bounds',roamBoundary:pursuitWarlord.downtown,bounds:{minX:-halfSize,maxX:halfSize,minZ:-halfSize,maxZ:halfSize},articulate:createAshenPose(health,false,false,false,true,false)});
 }

@@ -247,7 +247,7 @@ body.launch-cinematic-pending:has(#game-root.journey-flight) #tutorial-help {
 /* The world canvas stays live while the normal-flight launch camera hands off.
    Every gameplay layer shares one fade and remains non-interactive until the
    exact chase-camera pose is restored. */
-#game-root.launch-cinematic-active > :not(canvas):not(.flight-launch-title):not(.mission-intro-skip):not(.image-story-sequence):not(.airport-hop-route):not(.sharpshooter-placement-overview):not(#hit-marker):not(#damage-flash):not(.transport-crash-flash) {
+#game-root.launch-cinematic-active > :not(canvas):not(.flight-launch-title):not(.mission-intro-skip):not(.mission-preview-banner):not(.image-story-sequence):not(.airport-hop-route):not(.sharpshooter-placement-overview):not(#hit-marker):not(#damage-flash):not(.transport-crash-flash) {
   opacity: var(--launch-hud-opacity, 0) !important;
   pointer-events: none !important;
   transition: opacity var(--launch-hud-fade-duration, 500ms) ease;
@@ -311,40 +311,69 @@ body.launch-cinematic-active #tutorial-help {
   animation: mission-start-countdown-pulse 1s ease-out infinite;
 }
 .mission-start-countdown.is-go span { color: #fff5ba; animation: mission-start-countdown-go 500ms ease-out both; }
+.mission-start-countdown.has-callout span {
+  max-width: min(90vw, 35ch);
+  color: #fff5ba;
+  font-size: clamp(24px, 6vmin, 56px);
+  line-height: 1.15;
+  text-align: center;
+  animation: none;
+}
 @keyframes mission-start-countdown-pulse { from { opacity: 0; transform: scale(.65); } 25%, 75% { opacity: 1; } to { opacity: .8; transform: scale(1.08); } }
 @keyframes mission-start-countdown-go { from { opacity: 0; transform: scale(.8); } 30% { opacity: 1; } to { opacity: 0; transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) { .mission-start-countdown span { animation: none !important; } }
+#game-root { --mission-preview-top: max(16px, calc(env(safe-area-inset-top) + 8px)); }
 .mission-intro-skip {
   position: fixed;
   z-index: 25;
-  top: max(9vh, calc(env(safe-area-inset-top) + 24px));
+  top: var(--mission-preview-top);
   right: max(16px, calc(env(safe-area-inset-right) + 12px));
   min-width: 116px;
   min-height: 44px;
+  box-sizing: border-box;
   padding: 8px 14px;
-  border: 2px solid var(--ui-bright-gold);
+  border: 2px solid var(--menu-gold-border);
   border-radius: 10px;
-  color: #fff;
-  background: #0d3059;
-  box-shadow: 0 0 13px rgb(var(--ui-bright-gold-rgb) / 38%);
+  color: var(--menu-gold-ink);
+  background: var(--menu-gold-fill);
+  box-shadow: var(--menu-gold-shadow);
   font: 800 14px/1 var(--font-display);
-  letter-spacing: .08em;
+  letter-spacing: .04em;
   cursor: pointer;
   touch-action: manipulation;
 }
 .mission-intro-skip[hidden] { display: none; }
-.mission-intro-skip:hover, .mission-intro-skip:focus-visible { background: #135280; box-shadow: 0 0 18px rgb(var(--ui-bright-gold-rgb) / 60%); }
+.mission-intro-skip::after { content: '›'; margin-left: .45em; }
+.mission-intro-skip:is(:hover, :focus-visible) { filter: brightness(1.1); }
 .mission-intro-skip:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .mission-intro-skip:active { transform: scale(.97); }
 #game-root.golden-gates-intro::after { position: fixed; z-index: 23; inset: 0; background: #07172f; opacity: var(--golden-gates-wipe-opacity, 0); pointer-events: none; content: ''; }
 
 @media (max-height: 520px) and (orientation: landscape) {
   .flight-launch-title { top: max(5vh, calc(env(safe-area-inset-top) + 8px)); padding: 5px 11px; font-size: 13px; }
-  .mission-intro-skip { top: max(5vh, calc(env(safe-area-inset-top) + 8px)); }
 }
 
-@media (max-width: 650px) {
-  .mission-intro-skip { top: auto; bottom: max(16px, calc(env(safe-area-inset-bottom) + 12px)); }
+.mission-preview-banner {
+  position: fixed;
+  z-index: 24;
+  top: var(--mission-preview-top);
+  left: 50%;
+  display: none;
+  min-height: 44px;
+  place-items: center;
+  padding-inline: clamp(14px, 2vw, 24px);
+  transform: translateX(-50%);
+  color: var(--ui-bright-gold);
+  font: 850 clamp(14px, 1.6vw, 20px)/1.3 var(--font-body);
+  letter-spacing: .02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#game-root:has(> .mission-intro-skip:not([hidden])):not(:has(> .flight-launch-title.is-story-continuation)) > .mission-preview-banner { display: grid; }
+#game-root:has(> .mission-intro-skip:not([hidden])) > .flight-launch-title:not(.is-golden-gates) { top: calc(var(--mission-preview-top) + 56px); }
+@media (max-width: 520px) {
+  #game-root > .mission-intro-skip { top: calc(var(--mission-preview-top) + 54px); }
+  #game-root:has(> .mission-intro-skip:not([hidden])) > .flight-launch-title:not(.is-golden-gates) { top: calc(var(--mission-preview-top) + 114px); }
 }
 
 .app-shell-header {
@@ -5436,7 +5465,7 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
   box-shadow: inset 0 1px rgb(255 255 255 / 45%), 0 3px 0 var(--ui-bright-gold), 0 5px 12px rgb(0 0 0 / 45%);
   font-size: clamp(23px, 2.4vw, 30px);
 }
-#game-root .flight-game-hud #journey-pause-button {
+#game-root .flight-game-hud :is(#journey-pause-button, #flight-music-toggle) {
   display: grid;
   place-items: center;
   width: 44px;
@@ -5452,7 +5481,11 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
   font: 900 20px/1 var(--font-display);
 }
 #game-root .flight-game-hud #journey-pause-button[hidden] { display: none; }
-#game-root .flight-game-hud #journey-pause-button:focus-visible { outline: 3px solid #6beeff; outline-offset: 3px; }
+#game-root .flight-game-hud :is(#journey-pause-button, #flight-music-toggle):focus-visible { outline: 3px solid #6beeff; outline-offset: 3px; }
+#game-root .flight-game-hud #flight-music-toggle svg { width: 22px; height: 22px; }
+#flight-music-toggle[aria-pressed="false"] .flight-music-off,
+#flight-music-toggle[aria-pressed="true"] .flight-music-waves,
+#game-root:is(.launch-cinematic-pending, .launch-cinematic-active) .flight-game-hud #flight-music-toggle { display: none; }
 #game-root .flight-game-hud :is(#flight-map-button, #flight-garage-button, #flight-account-button) { display: none; }
 #game-root .flight-game-hud #flight-map-button {
   position: fixed;
@@ -6439,14 +6472,8 @@ body:has(.app-shell-header.is-page:not([hidden])) .pilot-menu-overlay.is-rewards
   outline-offset: 2px;
   border-radius: 4px;
 }
-#game-root.capture-intro-row .mission-intro-skip {
-  top: calc(var(--safe-area-top) + 16px);
-  bottom: auto;
-  height: 44px;
-  box-sizing: border-box;
-}
 #game-root.capture-intro-row .flight-launch-title {
-  top: calc(var(--safe-area-top) + 76px);
+  top: calc(var(--mission-preview-top) + 60px);
   left: auto;
   right: max(16px, calc(var(--safe-area-right) + 16px));
   width: min(480px, 45vw);
@@ -7199,8 +7226,6 @@ html.custom-control-layout #game-root #radar-panel {
 #game-root .flight-launch-title.is-story-continuation { z-index: 24; top: auto; bottom: max(0px, calc((100dvh - 56.25vw) / 2)); left: 50%; right: auto; width: min(100vw, 177.777778dvh); max-width: none; display: block; border: 0; border-radius: 0; box-shadow: none; letter-spacing: normal; white-space: normal; transform: translateX(-50%); }
 @media (prefers-reduced-motion: reduce) { .image-story-image { transform: none; } .image-story-image.is-current { opacity: 1; } }
 
-.launch-cinematic-active:has(.image-story-sequence:not([hidden])) .mission-intro-skip { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
-
 /* Reuse the speed lever on desktop without enabling the touch flight layout. */
 #touch-controls.desktop-throttle-only > :not([data-touch-control="throttle"]) { display: none; }
 #touch-controls.desktop-throttle-only [data-touch-control="throttle"] {
@@ -7441,7 +7466,7 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
 #game-root.airport-hop-intro .airport-hop-instructions > [role="listitem"] { display: block; position: relative; padding-left: 23px; min-height: 18px; margin-bottom: 5px; }
 #game-root.airport-hop-intro .airport-hop-instructions > [role="listitem"]::before { counter-increment: airport-step; content: counter(airport-step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--ui-bright-gold); border-radius: 50%; background: linear-gradient(#fff4ba, var(--ui-bright-gold)); color: #09233e; font-weight: 900; }
 .airport-hop-stop > span, .airport-hop-route-step > span { background: linear-gradient(var(--ui-bright-gold), var(--ui-bright-gold)); color: #09233e; font-style: italic; font-weight: 900; text-shadow: none; }
-.airport-hop-route-summary, .flight-launch-title.is-ring-mission-info { border: 2px solid var(--ui-bright-gold); border-radius: 20px; background: linear-gradient(#174766, #07273f); box-shadow: inset 0 1px 2px #def4ff66, 0 4px 12px #00172288; }
+.airport-hop-route-summary, .flight-launch-title.is-ring-mission-info, .mission-preview-banner { border: 2px solid var(--ui-bright-gold); border-radius: 20px; background: linear-gradient(#174766, #07273f); box-shadow: inset 0 1px 2px #def4ff66, 0 4px 12px #00172288; }
 .airport-hop-route-summary { position: absolute; left: 12%; right: 12%; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-around; gap: 8px; box-sizing: border-box; padding: 17px 14px 10px; font: 850 clamp(10px, 1.3vw, 16px)/1.1 var(--font-body); color: #fff; }
 .airport-hop-route-heading { position: absolute; top: 0; left: 50%; transform: translate(-50%, -65%); padding: 5px 23px; border: 2px solid var(--ui-bright-gold); border-radius: 15px; background: linear-gradient(#164d70, #082940); color: var(--ui-bright-gold); letter-spacing: .12em; white-space: nowrap; font-style: italic; }
 .airport-hop-route-step { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 4px; max-width: 29%; }
@@ -7563,9 +7588,17 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
 .image-story-effects { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
 .image-story-sequence.is-directed .image-story-image { animation: none; }
 .image-story-sequence.is-directed.is-hard-cut .image-story-image { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .image-story-sequence.is-dissolve .image-story-image { transform: none !important; }
+  .image-story-sequence.is-dissolve .image-story-effects { display: none; }
+}
 .image-story-sequence.is-directed .image-story-caption { z-index: 3; padding-inline: max(24px, env(safe-area-inset-right), env(safe-area-inset-left)); }
 .image-story-sequence.is-directed .image-story-frame::after { content: ''; position: absolute; inset: 0; z-index: 2; background: #000; opacity: var(--story-blackout, 0); pointer-events: none; }
-.launch-cinematic-active:has(.image-story-sequence.is-black-hold) .mission-intro-skip { visibility: hidden; }
+.launch-cinematic-active:has(.image-story-sequence.is-black-hold) :is(.mission-intro-skip, .mission-preview-banner) { visibility: hidden; }
+
+@media (max-width: 520px) {
+  #game-root.capture-intro-row .flight-launch-title { top: calc(var(--mission-preview-top) + 114px); }
+}
 
 @media (orientation: landscape) {
   .image-story-sequence.is-directed .image-story-frame { width: 100%; height: 100%; aspect-ratio: auto; }

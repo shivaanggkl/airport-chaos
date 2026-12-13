@@ -9,7 +9,7 @@ const ast = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true)
 const functions = names => ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n');
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function fixture() {
-  const definitions = missions.journeyDallasTerritoryHold01.territoryIds.map((id, i) => ({ id, displayName: id, fixedColor: ['#red', '#green', '#blue'][i] }));
+  const definitions = missions.journeyDallasTerritoryHold01.territoryIds.map((id, i) => ({ id, displayName: id, fixedColor: ['#red', '#green', '#blue', '#gold'][i] }));
   const ctx = vm.createContext({ ...missions, journeyMode: true, localPlayerId: 'pilot', territoryDefinitions: definitions,
     journeyAttempt: { missionId: missions.journeyDallasTerritoryHold01.id, captureTerritories: definitions.map((t, i) => ({ id: t.id, controllerId: `owner-${i}`, ownerColor: `#mission-${i}` })) },
     territoryState: new Map(definitions.map(t => [t.id, { id: t.id, controllerId: 'city-owner' }])),
@@ -24,7 +24,7 @@ test('territory owner labels use mission ownership and the same accent as its bo
   assert.equal(ctx.primaryTerritoryColorForPlayer('owner-0'), '#mission-0');
   assert.equal(ctx.ownedTerritoriesForPlayer('city-owner').length, 0);
   ctx.journeyMode = false;
-  assert.equal(ctx.ownedTerritoriesForPlayer('city-owner').length, 3);
+  assert.equal(ctx.ownedTerritoriesForPlayer('city-owner').length, 4);
   assert.equal(ctx.primaryTerritoryColorForPlayer('city-owner'), '#red');
 });
 test('ownership dots transfer and disappear immediately, without repainting unchanged owners', () => {

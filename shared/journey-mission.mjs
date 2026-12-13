@@ -478,10 +478,22 @@ export function crossesJourneyGate(from, to, gateIndex, terrainHeight) {
   return journeyGateCrossing(from, to, gateIndex, terrainHeight) === 'VALID';
 }
 
+const territoryPatty = Object.freeze({territoryId:'love-field',aircraft:'privateJet',name:'Patty',initiallyOwned:false});
+const territoryNoodle = Object.freeze({territoryId:'las-colinas',aircraft:'fighter',name:'Noodle',initiallyOwned:false});
+const territoryGoop = Object.freeze({territoryId:'downtown',aircraft:'privateJet',name:'Goop',initiallyOwned:false});
+const territoryNose = Object.freeze({territoryId:'trinity-corridor',aircraft:'cargo',name:'Nose',initiallyOwned:false});
+const territoryPickle = 'Pickle';
+const territoryBoop = 'Boop';
+const territoryRivalRespawnMs = 10_000;
+
 export const journeyDallasTerritoryDefense01 = Object.freeze({
-  id:'journey-dallas-territory-defense-01', cityId:'dallas', name:'TERRITORY DEFENSE', difficulty:'MEDIUM',
-  objective:'Take off, capture Las Colinas, then hold it for 1 minute. Defend it from the invader!', territoryId:'las-colinas',
-  runwayStart:true, startAirportId:'dfw', captureDurationMs:60000,
+  id:'journey-dallas-territory-defense-01', cityId:'dallas', name:'CAPTURE 2 TERRITORIES', difficulty:'MEDIUM',
+  objective:'Stay inside each territory for 30 seconds.\nShoot down a rival who owns a zone.\nOwn both territories to win.', territoryId:'las-colinas',
+  territoryIds:Object.freeze(['las-colinas', 'love-field']),
+  holdDurationMs:0, opponentCount:4, opponentRespawnMs:territoryRivalRespawnMs,
+  opponentNames:Object.freeze([territoryNoodle.name, territoryPatty.name, territoryPickle, territoryBoop]),
+  owners:Object.freeze([territoryNoodle, territoryPatty]),
+  runwayStart:true, startAirportId:'dfw', captureDurationMs:30000,
   defenseDurationMs:60000, enemyCaptureDurationMs:60000, timeLimitMs:304000, firstClearCredits:1700,
   airborneSpawn:Object.freeze({x:-47000,z:-28050,altitude:900,heading:-Math.PI/2,speed:650}),
   enemyAircraft:'privateJet', enemyLivery:'nightowl-sunset-red', enemyHealth:300,
@@ -561,8 +573,11 @@ export const journeyDallasAirportHop01 = Object.freeze({
 export const journeyDallasCapture01 = Object.freeze({
   id: 'journey-dallas-capture-01', cityId: 'dallas', name: 'CAPTURE 1 TERRITORY', difficulty: 'EASY',
   runwayStart: true, startAirportId: 'dfw',
-  objective: 'Fly into the marked territory and stay inside until it is captured!',
-  territoryId: captureTerritory.id, captureDurationMs: 60_000,
+  objective: 'Stay inside Las Colinas for 30 seconds.\nShoot down Noodle if he claims the zone.',
+  territoryId: captureTerritory.id, territoryIds: Object.freeze(['las-colinas']), captureDurationMs: 30_000,
+  holdDurationMs: 0, opponentRespawnMs: territoryRivalRespawnMs, opponentCount: 2,
+  opponentNames: Object.freeze([territoryNoodle.name, territoryPickle]),
+  owners: Object.freeze([territoryNoodle]),
   timeLimitMs: 180_000, firstClearCredits: 500,
   airborneSpawn: Object.freeze({x: captureTerritory.bounds.minX - 15_000, z: captureTerritory.center.z,
     altitude: 800, heading: -Math.PI / 2, speed: 650}),
@@ -584,52 +599,54 @@ export const journeyDallasAceIntercept01 = Object.freeze({
   ]),
 });
 
-export const journeyDallasCaptureThree01 = Object.freeze({
-  id: 'journey-dallas-capture-three-01', cityId: 'dallas', name: 'CAPTURE & HOLD 2 TERRITORIES',
+const dallasMultiTerritoryDefaults = Object.freeze({
+  cityId: 'dallas',
   runwayStart: true, startAirportId: 'dfw',
-  chapter: 'SKY COMMANDER', difficulty: 'HARD', timeLimitMs: 360_000, firstClearCredits: 2_250,
-  objective: 'Defeat the territory owners, capture both territories and hold both together for 30 seconds.', captureDurationMs: 15_000,
-  holdDurationMs: 30000, opponentRespawnMs: 15000, opponentCount: 4,
-  owners: Object.freeze([
-    Object.freeze({territoryId:'las-colinas',aircraft:'trainer',name:'BLUEJAY GUARDIAN'}),
-    Object.freeze({territoryId:'love-field',aircraft:'privateJet',name:'NIGHTOWL GUARDIAN'}),
-  ]),
-  territoryIds: Object.freeze(['las-colinas', 'love-field']),
+  chapter: 'SKY COMMANDER', difficulty: 'HARD', timeLimitMs: 360_000, holdDurationMs: 0, captureDurationMs: 15_000,
   airborneSpawn: Object.freeze({x: -58_000, z: -28_050, altitude: 900, heading: -Math.PI / 2, speed: 650}),
 });
 
-export const journeyDallasTerritoryHold01 = Object.freeze({
-  ...journeyDallasCaptureThree01,
-  id: 'journey-dallas-territory-hold-01', name: 'TERRITORY TAKEOVER',
-  territoryIds: Object.freeze(['las-colinas', 'love-field', 'downtown']),
-  objective: 'Defeat the territory owners and capture all 3 territories. Hold all 3 together for 30 seconds.',
-  firstClearCredits: 2500, holdDurationMs: 30000, opponentRespawnMs: 10000, opponentCount: 6,
-  owners: Object.freeze([
-    Object.freeze({territoryId:'las-colinas',aircraft:'trainer',name:'BLUEJAY GUARDIAN'}),
-    Object.freeze({territoryId:'love-field',aircraft:'privateJet',name:'NIGHTOWL GUARDIAN'}),
-    Object.freeze({territoryId:'downtown',aircraft:'cargo',name:'MAMMOTH GUARDIAN'}),
-  ]),
+export const journeyDallasCaptureThree01 = Object.freeze({
+  ...dallasMultiTerritoryDefaults,
+  id: 'journey-dallas-capture-three-01', name: 'CAPTURE 3 TERRITORIES', firstClearCredits: 2250,
+  objective: 'Stay inside each territory for 15 seconds.\nShoot down a rival who owns a zone.\nOwn all three territories to win.',
+  opponentRespawnMs: 15_000, opponentCount: 5,
+  territoryIds: Object.freeze([...journeyDallasTerritoryDefense01.territoryIds, 'downtown']),
+  owners: Object.freeze([territoryNoodle, territoryPatty, territoryGoop]),
+  opponentNames: Object.freeze([territoryNoodle.name, territoryPatty.name, territoryGoop.name, territoryPickle, territoryBoop]),
 });
-const dallasDominationPilotNames = Object.freeze(['Patty','Nose','Bop','Noodle','Goop','Tofu','Pickle','Boop','Wobble']);
+
+export const journeyDallasTerritoryHold01 = Object.freeze({
+  ...dallasMultiTerritoryDefaults,
+  id: 'journey-dallas-territory-hold-01', name: 'CAPTURE 4 TERRITORIES',
+  territoryIds: Object.freeze([...journeyDallasCaptureThree01.territoryIds, 'trinity-corridor']),
+  objective: 'Stay inside each territory for 15 seconds.\nShoot down a rival who owns a zone.\nOwn all four territories to win.',
+  firstClearCredits: 2500, opponentRespawnMs: 15_000, opponentCount: 6,
+  owners: Object.freeze([...journeyDallasCaptureThree01.owners, territoryNose]),
+  opponentNames: Object.freeze([territoryNoodle.name, territoryPatty.name, territoryGoop.name, territoryNose.name, territoryPickle, territoryBoop]),
+});
+const dallasDominationPilotNames = Object.freeze([territoryPatty.name,territoryNose.name,'Bop',territoryNoodle.name,territoryGoop.name,'Tofu',territoryPickle,territoryBoop,'Wobble']);
 export const journeyDallasTerritoryDomination01 = Object.freeze({
-  ...journeyDallasCaptureThree01,
+  ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-territory-domination-01', name: 'CAPTURE 6 TERRITORIES',
   objective: 'Capture all 6 territories and own them together to win.',
-  timeLimitMs: 540000, firstClearCredits: 3000, holdDurationMs: 0, opponentRespawnMs: 84000, opponentCount: 9,
+  timeLimitMs: 540000, firstClearCredits: 3000, holdDurationMs: 0, opponentRespawnMs: 84_000, opponentCount: 9,
   opponentNames: dallasDominationPilotNames,
   ownershipColors: Object.freeze({pilot: '#39d353', opponents: Object.freeze(['#ef5350','#f6a623','#a777ef','#4d8ffa','#f06eaa','#ffd54f'])}),
   territoryIds: Object.freeze(['love-field','trinity-corridor','white-rock','las-colinas','downtown','addison']),
   owners: Object.freeze([
-    Object.freeze({territoryId:'love-field',aircraft:'privateJet',name:dallasDominationPilotNames[0],initiallyOwned:false}),
-    Object.freeze({territoryId:'trinity-corridor',aircraft:'cargo',name:dallasDominationPilotNames[1],initiallyOwned:false}),
+    territoryPatty,
+    territoryNose,
     Object.freeze({territoryId:'white-rock',aircraft:'trainer',name:dallasDominationPilotNames[2],initiallyOwned:false}),
-    Object.freeze({territoryId:'las-colinas',aircraft:'fighter',name:dallasDominationPilotNames[3],initiallyOwned:false}),
-    Object.freeze({territoryId:'downtown',aircraft:'privateJet',name:dallasDominationPilotNames[4],initiallyOwned:false}),
+    territoryNoodle,
+    territoryGoop,
     Object.freeze({territoryId:'addison',aircraft:'trainer',name:dallasDominationPilotNames[5],initiallyOwned:false}),
   ]),
 });
 export function journeyCompetitiveCaptureMission(id) {
-  return id === journeyDallasCaptureThree01.id ? journeyDallasCaptureThree01
+  return id === journeyDallasCapture01.id ? journeyDallasCapture01
+    : id === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01
+    : id === journeyDallasCaptureThree01.id ? journeyDallasCaptureThree01
     : id === journeyDallasTerritoryHold01.id ? journeyDallasTerritoryHold01
     : id === journeyDallasTerritoryDomination01.id ? journeyDallasTerritoryDomination01 : undefined;
 }
@@ -676,12 +693,12 @@ export const journeyCatalog = Object.freeze([
   [8, 'Giant Plane & Two Escorts'],
   [5, 'Needle Rush'],
   [journeyDallasTwinHunters01.id, 'Twin Hunters'],
-  [journeyDallasTerritoryDefense01.id, 'Territory Defense'],
+  [journeyDallasTerritoryDefense01.id, 'Capture 2 Territories'],
   [16, 'Double Threat'],
   [9, 'Giant Plane & Three Escorts'],
   [6, 'Golden Championship'],
   [journeyDallasAceIntercept01.id, 'Ace Intercept'],
-  [journeyDallasCaptureThree01.id, 'Capture & Hold 2 Territories'],
+  [journeyDallasCaptureThree01.id, 'Capture 3 Territories'],
   [10, 'Giant Plane & Four Escorts'],
   [17, 'Iron Hunter'],
   [11, 'Armored Giant Plane'],
@@ -695,7 +712,7 @@ export const journeyCatalog = Object.freeze([
   [journeyDallasSharpshooter03.id, 'Double Trouble'],
   [journeyDallasSharpshooter04.id, 'Precision Fire'],
   [journeyDallasSharpshooter05.id, 'Target Master'],
-  [journeyDallasTerritoryHold01.id, 'Territory Takeover'],
+  [journeyDallasTerritoryHold01.id, 'Capture 4 Territories'],
   [journeyDallasTerritoryDomination01.id, 'Capture 6 Territories'],
 ].map(([identity, title], index) => Object.freeze({
   id: identity === null ? `placeholder-dallas-${String(index + 1).padStart(2, '0')}` : typeof identity === 'string' ? identity : `journey-dallas-${String(identity).padStart(2, '0')}`,

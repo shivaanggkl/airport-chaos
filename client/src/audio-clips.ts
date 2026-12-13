@@ -120,14 +120,6 @@ export const audioClips = {
     "source": "WINDInt_Loop Weather Wind Whipping Constricted Flow Turbulent 01_ESM_SNLS.wav",
     "sha256": "d521c04481c06e45db2ba3de30f2ee639689ce40c8c692c200b2008afaa4f723"
   },
-  "boost": {
-    "file": "/audio/sonniss-2026/boost.m4a",
-    "category": "engine",
-    "duration": 0.85,
-    "bytes": 10218,
-    "source": "FIREWhsh_Whoosh Fire Deep Growl Monster Saturated Crisp 03_ESM_EMWI.wav",
-    "sha256": "344c8a9a31205fd5842feea827a491d89528f7db1ee5b1ffd4a3a018e23395ef"
-  },
   "hit": {
     "file": "/audio/sonniss-2026/hit.m4a",
     "category": "impacts",

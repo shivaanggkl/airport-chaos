@@ -6,13 +6,13 @@ import vm from 'node:vm';
 import * as THREE from 'three';
 import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.ts';
 import {MissionCaptureIntroPath} from '../../client/src/mission-capture-intro.ts';
-import {journeyDallasTwinHunters01,journeyDallasTerritoryDefense01} from '../../shared/journey-mission.mjs';
+import {journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01} from '../../shared/journey-mission.mjs';
 import {territoriesForCity} from '../../shared/city-territories.mjs';
 const source=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
 function introFixture(mission=journeyDallasTwinHunters01){
  const actor=()=>{const group=new THREE.Group();group.add(new THREE.Mesh(new THREE.BoxGeometry(30,8,25)));return group;};
- let starts=0;const context=vm.createContext({journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,CombatMissionIntroPath,MissionCaptureIntroPath,
+ let starts=0;const context=vm.createContext({journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,CombatMissionIntroPath,MissionCaptureIntroPath,
   journeyAttempt:{attemptId:'attempt',missionId:mission.id,status:'APPROACH',targetId:null,secondaryTargetId:null},flightLaunchState:'pending',missionCombatIntroPath:undefined,missionCaptureIntroPath:undefined,
   airplane:actor(),remotePlayers:new Map(),territoryDefinitions:territoriesForCity('dallas'),getTerrainHeight:()=>0,flightGameRoot:{classList:{add(){}}},beginFlightLaunchCinematic(){starts++;context.flightLaunchState='active';}});
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['prepareAssignedMissionIntro','prepareMissionCombatIntro'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
@@ -35,10 +35,14 @@ test('assigned intro waits for both real assets and cancels stale preparation',a
  const stale=introFixture();let releaseStale;const delayed=stale.actor();delayed.userData.assetReady=new Promise(resolve=>releaseStale=resolve);stale.context.journeyAttempt={...stale.context.journeyAttempt,targetId:'one',secondaryTargetId:'two'};stale.context.remotePlayers.set('one',{plane:delayed});stale.context.remotePlayers.set('two',{plane:stale.actor()});stale.context.prepareAssignedMissionIntro();stale.context.journeyAttempt.status='ABANDONED';releaseStale();await new Promise(resolve=>setImmediate(resolve));assert.equal(stale.starts(),0);
 });
 
-test('M16 uses the same assigned-packet retry without duplicating its real invader',async()=>{
- const f=introFixture(journeyDallasTerritoryDefense01),c=f.context;await f.pump();c.remotePlayers.set('invader',{plane:f.actor()});await f.pump();assert.equal(f.starts(),0);c.journeyAttempt={...c.journeyAttempt,targetId:'invader'};await f.pump();assert.equal(f.starts(),1);assert.equal(c.missionCaptureIntroPath.defense.invader,c.remotePlayers.get('invader').plane);
+test('Territory M2 presentation does not wait for a combat aircraft',async()=>{
+ const f=introFixture(journeyDallasTerritoryDefense01),c=f.context;
+ await f.pump();
+ c.journeyAttempt={...c.journeyAttempt,targetId:'old-invader'};
+ c.remotePlayers.set('old-invader',{plane:f.actor()});
+ await f.pump();
+ assert.equal(f.starts(),0,'the capture overview is initialized by the mission packet');
 });
-
 test('both actor arrival and the attempt handler invoke preparation outside the one-time welcome handshake',()=>{
  let handler;const find=node=>{if(ts.isFunctionDeclaration(node)&&node.name?.text==='handleServerMessage')handler=node;ts.forEachChild(node,find);};find(ast);assert.ok(handler);
  const attemptBranch=handler.body.statements.find(n=>ts.isIfStatement(n)&&n.expression.getText(ast)==="message.type === 'journeyAttempt'");

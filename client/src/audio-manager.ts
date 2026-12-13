@@ -18,7 +18,10 @@ export interface StorySoundtrack {
 
 type AudioCategory = 'music' | 'ui' | 'engine' | 'weapons' | 'impacts' | 'narration';
 const hubEvents = ['26A', '26B', '26D', '26E', '24B', '24C', '27A', '27C', '27D', '28C', '28D'] as const;
-const flightPriorityEvents: readonly AudioEventId[] = ['01', '02', '04', '05'];
+const flightPriorityEvents: readonly AudioEventId[] = [
+  '01', '02', '04', '05', '03', '07', '08', '10', '11', '12', '13', '14', '15', '16', '17', '18A', '18B', '19A', '19C',
+];
+const coreFlightAssets = new Set(flightPriorityEvents.flatMap(id => audioEvents[id].assets));
 const flightEvents = [...flightPriorityEvents, ...(Object.keys(audioEvents) as AudioEventId[]).filter(id =>
   Number(id.slice(0, 2)) <= 29 && !['21D', '26C', '27B', '28B', '29A', '29B', '29D'].includes(id)
   && !(hubEvents as readonly AudioEventId[]).includes(id) && !flightPriorityEvents.includes(id),
@@ -26,6 +29,7 @@ const flightEvents = [...flightPriorityEvents, ...(Object.keys(audioEvents) as A
 const DUEL_SEARCH_SCOPE = 'duel-search';
 const VOICE_LIMIT = 16;
 const MUTE_KEY = 'airport-chaos-audio-muted-v1';
+const PLAYLIST_MUTE_KEY = 'airport-chaos-playlist-muted-v1';
 const bounded = (value: number, min: number, max: number) =>
   Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 
@@ -33,6 +37,7 @@ interface Voice {
   scope: string;
   priority: number;
   duck: number;
+  cinematicScore: boolean;
   members: Set<() => void>;
   onStop?: () => void;
 }
@@ -121,9 +126,17 @@ export class AudioManager {
     catch { return false; }
   })();
   private unlocked = false;
+  private playlistMutePreference = (() => {
+    try {
+      const stored = typeof window !== 'undefined' ? window.localStorage.getItem(PLAYLIST_MUTE_KEY) : null;
+      return stored === 'true' ? true : stored === 'false' ? false : undefined;
+    } catch { return undefined; }
+  })();
+  private playlistInGameplay = false;
   private playlistMusicDesired = true;
   private hubMusic?: HubMusicStream;
   private hubMusicVoice?: Voice;
+  private playlistRestoreQueued = false;
   private musicStopTimer: number | null = null;
   private uiListenerInstalled = false;
   private lifecycleInstalled = false;
@@ -137,7 +150,6 @@ export class AudioManager {
   private enginePresentation: EnginePresentationState | null = null;
   private confirmActiveUntil = 0;
   private uiClickActiveUntil = 0;
-  private hitActiveUntil = 0;
   private announcedLockTarget: string | null = null;
   private rewardActiveUntil = 0;
   private purchaseActiveUntil = 0;
@@ -149,7 +161,7 @@ export class AudioManager {
   private pinStoryHandoff = false;
   private cache = new AudioBufferCache(() => this.context,
     (buffer, key) => this.pinned.has(buffer) || this.storyAssets.has(key)
-      || audioEvents['01'].assets.includes(key)
+      || coreFlightAssets.has(key)
       || (this.pinStoryHandoff && key === 'gameplay-transition'));
   private nodeReferences = new Map<AudioNode, number>();
   private synthGroup: Voice | undefined;
@@ -175,7 +187,7 @@ export class AudioManager {
       && !this.backgrounded && (typeof document === 'undefined' || !document.hidden);
   }
 
-  private reserveVoice(scope: string, priority: number, duck = 0): Voice | undefined {
+  private reserveVoice(scope: string, priority: number, duck = 0, cinematicScore = false): Voice | undefined {
     if (!this.canPlay()) return;
     if (this.voices.size >= VOICE_LIMIT) {
       let weakest: Voice | undefined;
@@ -185,9 +197,9 @@ export class AudioManager {
       if (!weakest) return;
       this.stopVoice(weakest);
     }
-    const voice = { scope, priority, duck, members: new Set<() => void>() };
+    const voice = { scope, priority, duck, cinematicScore, members: new Set<() => void>() };
     this.voices.add(voice);
-    if (duck) this.applyLevels();
+    if (duck || cinematicScore) this.applyLevels();
     return voice;
   }
 
@@ -195,7 +207,15 @@ export class AudioManager {
     if (!this.voices.delete(voice)) return;
     for (const stop of voice.members) stop();
     voice.onStop?.();
-    if (voice.duck) this.applyLevels();
+    if (voice.duck || voice.cinematicScore) this.applyLevels();
+    // Combat may borrow the playlist's voice. Retry after any in-progress reservation.
+    if (this.hubMusic && !this.hubMusicVoice && this.playlistMusicDesired && this.canPlay() && !this.playlistRestoreQueued) {
+      this.playlistRestoreQueued = true;
+      queueMicrotask(() => {
+        this.playlistRestoreQueued = false;
+        if (!this.hubMusicVoice) this.startPlaylistMusic();
+      });
+    }
   }
 
   private startTracked(
@@ -288,7 +308,7 @@ export class AudioManager {
   }
 
   private resetFallbackCooldowns(): void {
-    this.confirmActiveUntil = this.uiClickActiveUntil = this.hitActiveUntil = 0;
+    this.confirmActiveUntil = this.uiClickActiveUntil = 0;
     this.rewardActiveUntil = this.purchaseActiveUntil = this.priorityImpactUntil = 0;
   }
 
@@ -386,7 +406,7 @@ export class AudioManager {
     if (offset >= buffer.duration) return false;
 
     const voice = this.reserveVoice(scope, narration ? 100 : audioEvents[cue.event].priority,
-      narration ? .73 : cue.event === '47' ? .48 : 0);
+      narration ? .73 : cue.event === '47' ? .48 : 0, category === 'music');
     if (!voice) return true;
     const source = context.createBufferSource();
     source.buffer = buffer;
@@ -466,12 +486,12 @@ export class AudioManager {
   stopTerritoryWarning(): void { this.stopAudioScopeVoices('territory-danger'); }
 
   playCountdown(remaining: number, key: string): void {
-    this.playCue(remaining === 0 ? '18B' : '18A', { eventKey: key }, remaining === 0 ? 'confirm' : 'checkpoint');
+    this.playRegisteredEvent(remaining === 0 ? '18B' : '18A', { eventKey: key });
   }
 
   playResult(success: boolean, key: string): void {
     this.stopAudioScopeVoices('timer');
-    this.playCue(success ? '16' : '17', { eventKey: key, scope: 'result' }, success ? 'victory' : 'error');
+    this.playRegisteredEvent(success ? '16' : '17', { eventKey: key, scope: 'result' });
   }
 
   playFinalTime(seconds: number, key: string): void {
@@ -504,7 +524,7 @@ export class AudioManager {
     return request;
   }
 
-  updateFlightLoops(asset: ProductionAudioAssetId | undefined, amount: number, airflow: number): boolean {
+  updateFlightLoops(asset: ProductionAudioAssetId | undefined, amount: number, airflow: number, levelScale = 1): boolean {
     if (this.engineAsset && this.engineAsset !== asset) {
       const loop = this.registeredLoops.get('flight-loops:' + this.engineAsset);
       if (loop) this.fadeLoop(loop);
@@ -518,11 +538,13 @@ export class AudioManager {
       this.setLoop('wind', hasAirflow ? 0 : airflow);
     } else this.setLoop('wind', 0);
     if (!asset) return false;
-    const loop = this.startRegisteredLoop('07', asset, { scope: 'flight-loops', gain: .14 + amount * .20, rate: .76 + amount * .59 });
+    const engineGain = (.14 + amount * .20) * levelScale;
+    const engineRate = .76 + amount * .59;
+    const loop = this.startRegisteredLoop('07', asset, { scope: 'flight-loops', gain: engineGain, rate: engineRate });
     if (!loop) return false;
     this.enginePresentation = null;
     this.stopEngineSource();
-    loop.update(.14 + amount * .20, .76 + amount * .59);
+    loop.update(engineGain, engineRate);
     return true;
   }
 
@@ -739,14 +761,10 @@ export class AudioManager {
     }, 75, .65, scope);
     return true;
   }
-  playExplosion(kind:'normal'|'heavy'|'giant'|'crash'='normal',pan?:number,gain=.8):boolean {
-    const played=this.playEffect(kind==='normal'?'explosion':kind==='heavy'?'heavyExplosion':kind==='giant'?'giantExplosion':'crash',{priority:true,gain,pan,cooldown:.2});
-    if(played&&kind==='giant')this.playEffect('debris',{gain:.35,cooldown:.5});return played;
-  }
-  playMonster(kind:'growl'|'roar'|'attack'|'footstep'|'landing'|'charge'|'fireball'|'beam'|'clap'|'shockwave'|'smash'):void {
-    if(kind==='growl'||kind==='roar'){if(!this.playEffect(kind,{gain:.7,cooldown:2,priority:true}))this.playTitanRoar();return;}
-    const clip:AudioClip=kind==='footstep'?'heavyHit':kind==='landing'||kind==='smash'?'heavyExplosion':kind==='charge'?'activation':kind==='fireball'?'boost':kind==='beam'?'transit':kind==='clap'?'cut':kind==='shockwave'?'giantExplosion':'attack';
-    if(!this.playEffect(clip,{gain:kind==='footstep' ? 0.3:.55,cooldown:kind==='footstep' ? 0.4:.8}))this.playTone(80,.25,'triangle',.06,35,0,'impacts');
+  playMonster(kind:'growl'|'attack'|'landing'|'charge'|'beam'|'clap'|'shockwave'|'smash'):void {
+    if(kind==='growl'){if(!this.playEffect(kind,{gain:.7,cooldown:2,priority:true}))this.playTitanRoar();return;}
+    const clip:AudioClip=kind==='landing'||kind==='smash'?'heavyExplosion':kind==='charge'?'activation':kind==='beam'?'transit':kind==='clap'?'cut':kind==='shockwave'?'giantExplosion':'attack';
+    if(!this.playEffect(clip,{gain:.55,cooldown:.8}))this.playTone(80,.25,'triangle',.06,35,0,'impacts');
     if(kind==='attack'||kind==='smash'||kind==='clap')this.playEffect('heavyHit',{gain:.3,cooldown:.8});
   }
 
@@ -759,7 +777,7 @@ export class AudioManager {
     if (!releaseBudget) return;
     let retained = false;
     try {
-      const response = await fetch(url, { signal });
+      const response = await fetch(url, { signal, cache: 'no-cache' });
       if (!response.ok && !(location.protocol === 'capacitor:' && location.hostname === 'localhost' && response.status === 0)) return;
       const encoded = await response.arrayBuffer();
       if (signal.aborted || encoded.byteLength > 2 * 1024 * 1024) return;
@@ -776,7 +794,7 @@ export class AudioManager {
           const effects = this.categoryGains.get('impacts');
           const score = this.categoryGains.get('music');
           if (!context || !effects || !score || offsetMs / 1000 >= buffer.duration) return false;
-          const group = this.reserveVoice('cinematic', 100);
+          const group = this.reserveVoice('cinematic', 100, 0, true);
           if (!group) return false;
           const source = context.createBufferSource();
           const splitter = context.createChannelSplitter(2);
@@ -824,6 +842,23 @@ export class AudioManager {
   toggleMuted() {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  isPlaylistMuted(): boolean {
+    return this.playlistMutePreference ?? this.playlistInGameplay;
+  }
+
+  setPlaylistInGameplay(inGameplay: boolean): void {
+    if (this.playlistInGameplay === inGameplay) return;
+    this.playlistInGameplay = inGameplay;
+    this.applyLevels();
+  }
+
+  togglePlaylistMuted(): void {
+    this.playlistMutePreference = !this.isPlaylistMuted();
+    try { if (typeof window !== 'undefined') window.localStorage.setItem(PLAYLIST_MUTE_KEY, String(this.playlistMutePreference)); }
+    catch { /* the live toggle still works */ }
+    this.applyLevels();
   }
 
   setLevel(category: AudioLevelKey, value: number, persist = true) {
@@ -904,6 +939,7 @@ export class AudioManager {
 
   setMenuMusicDesired(desired: boolean): void {
     if (desired) {
+      this.setPlaylistInGameplay(false);
       this.setGameplayAudio(false);
       this.resetGameplayAudio();
     }
@@ -972,6 +1008,11 @@ export class AudioManager {
   }
 
   updateEngine(frequency: number, gain: number, frequencyTimeConstant = 0.05, gainTimeConstant = frequencyTimeConstant) {
+    if (gain === 0) {
+      this.enginePresentation = null;
+      this.stopEngineSource();
+      return;
+    }
     this.enginePresentation = { frequency, gain, frequencyTimeConstant, gainTimeConstant };
     const context = this.context;
     const output = this.categoryGains.get('engine');
@@ -1131,21 +1172,6 @@ export class AudioManager {
     }, 30, 0);
   }
 
-  playDestroyConfirm() {
-    if(this.playExplosion())return;
-    const context = this.context;
-    if (!context || !this.canPlay()) return;
-    const now = context.currentTime;
-    this.priorityImpactUntil = now + 1.05;
-    this.playSynthesizedCue(() => {
-      this.playPitchDrop('impacts', 82, 29, 0.52, 0.42, now);
-      this.playPitchDrop('impacts', 168, 48, 0.34, 0.22, now + 0.015, 'sawtooth');
-      this.playNoise('impacts', now, 0.42, 0.25, 'lowpass', 780);
-      this.playMetalTail(now + 0.04);
-      this.playChord('impacts', [196, 246.94, 293.66], now + 0.21, 0.42, 0.045);
-    }, 75, 0.65);
-  }
-
   playReward() {
     if(this.playEffect('reward',{priority:true,cooldown:1}))return;
     const context = this.context;
@@ -1171,29 +1197,12 @@ export class AudioManager {
     }
   }
 
-  playEnemyHit(heavyTarget = false): void {
-    if (this.playRegisteredEvent('02')) return;
-    const fallbackScale = .7;
-    if (heavyTarget && this.playEffect('heavyHit', { gain: .55 * fallbackScale, cooldown: .1 })) return;
-    this.playHitConfirm(fallbackScale);
+  playEnemyHit(): void {
+    this.playRegisteredEvent('02');
   }
 
-  playEnemyDestroyed(fallback: AudioClip = 'explosion'): void {
-    if (!this.playCue('04', {}, fallback)) this.playDestroyConfirm();
-  }
-
-  playHitConfirm(gainScale = 1) {
-    if(this.playEffect('hit',{gain:.65 * gainScale,cooldown:.08}))return;
-    const context = this.context;
-    if (!context || !this.canPlay()) return;
-    const now = context.currentTime;
-    if (now < this.hitActiveUntil) return;
-    this.hitActiveUntil = now + 0.075;
-    this.playSynthesizedCue(() => {
-      this.playPitchDrop('impacts', 1_100, 640, 0.085, 0.055 * gainScale, now, 'square');
-      this.playPitchDrop('impacts', 235, 118, 0.09, 0.032 * gainScale, now, 'sawtooth');
-      this.playNoise('impacts', now, 0.07, 0.046 * gainScale, 'bandpass', 2_350);
-    }, 35, 0);
+  playEnemyDestroyed(): void {
+    this.playRegisteredEvent('04');
   }
 
   playPurchaseSuccess() {
@@ -1279,6 +1288,13 @@ export class AudioManager {
     const AudioContextCtor = window.AudioContext
       ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioContextCtor) return null;
+    // The streamed playlist can otherwise promote WebKit's session to media
+    // playback, which ignores the iPhone's Ring/Silent setting.
+    const audioSession = (window.navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (audioSession) {
+      try { audioSession.type = 'ambient'; }
+      catch { /* Keep audio available on browsers without ambient session support. */ }
+    }
     const context = new AudioContextCtor();
     const generation = ++this.contextGeneration;
     const master = context.createGain();
@@ -1354,7 +1370,6 @@ export class AudioManager {
     this.contextStateListener = null;
     this.confirmActiveUntil = 0;
     this.uiClickActiveUntil = 0;
-    this.hitActiveUntil = 0;
     this.rewardActiveUntil = 0;
     this.purchaseActiveUntil = 0;
     this.priorityImpactUntil = 0;
@@ -1418,11 +1433,13 @@ export class AudioManager {
       gain.gain.setTargetAtTime(value, now, value > previous ? release : .025);
     };
     setGain(this.masterGain, this.muted || this.adActive ? 0 : this.levels.master / 100);
-    let duck = 0, narrationDuck = 0;
+    let duck = 0, narrationDuck = 0, cinematicScore = false;
     for (const voice of this.voices) {
       duck = Math.max(duck, voice.duck);
       if (voice.priority === 100) narrationDuck = Math.max(narrationDuck, voice.duck);
+      cinematicScore ||= voice.cinematicScore;
     }
+    this.hubMusic?.setMuted(this.isPlaylistMuted() || cinematicScore);
     setGain(this.categoryGains.get('music'), (this.levels.music / 100) * .62 * (1 - duck), .15);
     setGain(this.categoryGains.get('ui'), this.levels.ui / 100);
     setGain(this.categoryGains.get('narration'), this.levels.ui / 100);
@@ -1525,23 +1542,6 @@ export class AudioManager {
     });
   }
 
-  private playMetalTail(startTime: number) {
-    const context = this.context;
-    const output = this.categoryGains.get('impacts');
-    if (!context || !output) return;
-    [620, 913, 1280].forEach((frequency, index) => {
-      const oscillator = context.createOscillator();
-      const envelope = context.createGain();
-      oscillator.type = index === 1 ? 'square' : 'triangle';
-      oscillator.frequency.value = frequency;
-      envelope.gain.setValueAtTime(0.022, startTime);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.34 + index * 0.05);
-      oscillator.connect(envelope);
-      envelope.connect(output);
-      this.startTracked(oscillator, [envelope], startTime, startTime + .56);
-    });
-  }
-
   private startPlaylistMusic() {
     const context = this.context;
     if (!context || context.state !== 'running' || !this.musicMix || !this.playlistMusicDesired || !this.canPlay()) return;
@@ -1562,6 +1562,7 @@ export class AudioManager {
     if (!this.hubMusic) {
       const gain = registeredGain('29A', key as ProductionAudioAssetId, .55) * .75;
       this.hubMusic = new HubMusicStream(context, this.musicMix, audioAssets[key]!, gain);
+      this.applyLevels();
     }
     this.hubMusic.play();
   }
@@ -1672,13 +1673,11 @@ export class AudioManager {
     this.applyLevels();
     if (!this.canPlay() || !this.context) return;
     this.restoreClipLoops();
-    // Keep the short firing cue ready across Hub-to-flight transitions.
+    // Prioritize combat assets on restart or foreground recovery.
     void this.prepareEvents(['01'], 'player-fire');
+    if (this.gameplayAudio) void this.prepareFlightAudio();
     void this.prepareUiAudio().then(() => this.flushSignInResult());
-    if (this.gameplayAudio) {
-      void this.prepareFlightAudio();
-      void this.prepareGameplay().then(() => this.restoreClipLoops());
-    }
+    if (this.gameplayAudio) void this.prepareGameplay().then(() => this.restoreClipLoops());
     if (this.playlistMusicDesired) this.startPlaylistMusic();
     const output = this.categoryGains.get('engine');
     if (this.enginePresentation && output) this.applyEnginePresentation(this.context, output, this.enginePresentation);

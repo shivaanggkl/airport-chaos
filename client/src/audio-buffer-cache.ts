@@ -161,7 +161,7 @@ export class AudioBufferCache {
         if (!file || signal.aborted) continue;
         let buffer: AudioBuffer;
         try {
-          const response = await fetch(file.url, { signal });
+          const response = await fetch(file.url, { signal, cache: 'no-cache' });
           // WKWebView's bundled asset handler may return a non-HTTP response.
           const local = typeof location !== 'undefined' && location.protocol === 'capacitor:'
             && location.hostname === 'localhost' && response.status === 0;

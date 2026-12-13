@@ -16,19 +16,19 @@ const LOOKAHEAD = .045;
 export const STORY_NARRATION_LOOKAHEAD = .25;
 const MAX_NARRATION_DELAY = .35;
 
-type Effect = readonly [asset: ProductionAudioAssetId, offset: number, gain: number, fadeIn?: number, fadeOut?: number];
+type Effect = readonly [asset: ProductionAudioAssetId, offset: number, gain: number, fadeIn?: number, fadeOut?: number, rate?: number];
 const effects: Readonly<Record<string, readonly Effect[]>> = {
   '31': [['lab-pour', .3, .32, .06, .18], ['lab-glass-clink', 2.72, .36]],
   '32': [['lab-bubbles', .45, .42, .7, .35], ['red-mixture-riser', 3, .40, .25, .14]],
-  '33': [['lab-sip', 1.02, .39, .08, .22]],
+  '33': [['lab-swallow', 1.02, .39, .04, .07]],
   '34': [['transformation-groan', 2.15, .49, .05, .25], ['lab-fall', 4.05, .52]],
   '35': [['heartbeat-m1', .35, .47, .2, .4], ['body-stretch-m1', 2.7, .50, .12, .23], ['transformation-riser', 4, .57, .18, .12]],
   '36': [['reveal-boom-m1', .33, .64, 0, .35], ['monster-roar', 5.15, .67, .06, .22]],
   '37': [['escape-stomps-m1', .65, .64, .02, .4], ['distant-sirens-m1', 2.55, .42, 1.1, .45]],
   '38': [['exhausted-breathing', .28, .50, .13, .38]],
-  '39': [['lab-sip', .64, .47, .07, .2], ['return-riser', 3, .52, .20, .12]],
+  '39': [['lab-swallow', .63, .65, .025, .07], ['lab-swallow', 2.04, .72, .025, .07]],
   '40': [['heartbeat-m2', .3, .52, .16, .36], ['power-surge-electric', 1.87, .53, .26, .25], ['power-surge-riser', 4, .64, .16, .13]],
-  '41': [['body-stretch-m2', .08, .53, .04, .29], ['reveal-boom-m2', 2.13, .63, 0, .53], ['reveal-roar-m2', 3.16, .76, .06, .23]],
+  '41': [['body-stretch-m2', 0, 1.08, .012, .32, .78], ['reveal-boom-m2', 0, .63, 0, .53], ['reveal-roar-m2', 3.16, .76, .06, .23]],
   '42': [['return-stomps-m2', .45, .67, .02, .32], ['rising-sirens-m2', 2.32, .48, .95, .43], ['final-roar-m2', 5, .72, .05, .12]],
 };
 
@@ -44,7 +44,8 @@ export function storyCues(story: StoryId): StoryCue[] {
   const first = story === 'M1';
   const scoreGain: StoryGainPoint[] = first
     ? [[0, 0], [1.1, .31], [15.5, .43], [29, .55], [34.76, .62], [35, .02], [35.30, .02], [35.85, .64], [49.65, .68], [duration, 0]]
-    : [[0, 0], [.85, .38], [6, .45], [11, .54], [17, .64], [29.7, .73], [duration, 0]];
+    : [[0, 0], [.85, .38], [6, .45], [11, .54], [16.85, .6375], [17, .40],
+      [18.3, .40], [19.13, .6551], [29.7, .73], [duration, 0]];
   const cues: StoryCue[] = [
     { event: first ? '43' : '44', asset: score, start: 0, end: duration, gain: scoreGain, rate: audioAssets[score].seconds / duration },
     { event: first ? '30' : '38', asset: 'lab-ambience', start: 0, end: first ? 35 : 17,
@@ -54,18 +55,20 @@ export function storyCues(story: StoryId): StoryCue[] {
   if (first) cues.push({ event: '33', asset: 'ominous-drone', start: 19.55, end: 29,
     gain: [[0, 0], [.5, .31], [8.9, .39], [9.45, 0]] });
   for (const scene of timeline.scenes) {
-    const asset = scene.narration as ProductionAudioAssetId;
-    const start = scene.start + scene.narrationOffset;
-    const end = start + audioAssets[asset].seconds;
-    cues.push({ event: '45', asset, start, end, gain: [[0, .94]],
-      latestStart: Math.min(start + MAX_NARRATION_DELAY, scene.start + scene.seconds - (end - start) - .075) });
-    for (const [effect, offset, gain, fadeIn = 0, fadeOut = 0] of effects[scene.event] ?? []) {
-      const seconds = audioAssets[effect].seconds;
+    if (first) {
+      const asset = scene.narration as ProductionAudioAssetId;
+      const start = scene.start + scene.narrationOffset;
+      const end = start + audioAssets[asset].seconds;
+      cues.push({ event: '45', asset, start, end, gain: [[0, .94]],
+        latestStart: Math.min(start + MAX_NARRATION_DELAY, scene.start + scene.seconds - (end - start) - .075) });
+    }
+    for (const [effect, offset, gain, fadeIn = 0, fadeOut = 0, rate] of effects[scene.event] ?? []) {
+      const seconds = audioAssets[effect].seconds / (rate ?? 1);
       const envelope: StoryGainPoint[] = [[0, fadeIn ? 0 : gain]];
       if (fadeIn) envelope.push([fadeIn, gain]);
       if (fadeOut) envelope.push([seconds - fadeOut, gain], [seconds, 0]);
       cues.push({ event: scene.event as AudioEventId, asset: effect, start: scene.start + offset,
-        end: scene.start + offset + seconds, gain: envelope });
+        end: scene.start + offset + seconds, gain: envelope, rate });
     }
   }
   // Only the change into the transformation gets an editorial whoosh.

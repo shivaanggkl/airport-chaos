@@ -365,7 +365,12 @@ export class TitanEncounter {
         return chosen;
     }
     #withinCone(origin: Vec, target: Vec, cone: number) { const d = unit(origin, target); return d.x * Math.sin(this.#yaw) + d.z * Math.cos(this.#yaw) >= Math.cos(cone); }
+    #withinProjectileFireRange(target: Target) {
+        const range = this.species.director?.projectileFireRange;
+        return range === undefined || Math.hypot(target.position.x - this.#position.x, target.position.z - this.#position.z) <= range;
+    }
     #eligible(a: Ability, t: Target,ignoreCooldown=false,ignoreFacing=false) {
+        if (a.mechanism === 'projectile' && !t.scenery && !this.#withinProjectileFireRange(t)) return false;
         if((this.species.director||this.species.stationary)&&a.mechanism==='sweep'){const lead=Math.min(1.5,a.warning+a.windup+a.active*.5);t={...t,position:{x:t.position.x+t.velocity.x*lead,y:t.position.y+t.velocity.y*lead,z:t.position.z+t.velocity.z*lead}};}
         const origin = this.#anchor(a.requires[0]), d = distance(origin, t.position), alt = t.position.y - this.#env.ground(t.position.x, t.position.z);
         if(a.mechanism==='sweep'&&a.contactBounds){const dx=t.position.x-this.#position.x,dz=t.position.z-this.#position.z,c=Math.cos(this.#yaw),s=Math.sin(this.#yaw),p={x:c*dx-s*dz,y:t.position.y-this.#position.y,z:s*dx+c*dz},bounds=a.contactBounds;if((['x','y','z']as const).some(k=>p[k]<bounds.min[k]-t.radius||p[k]>bounds.max[k]+t.radius))return false;}
@@ -758,7 +763,8 @@ export class TitanEncounter {
         const predicted = this.#combatGoal(t);
         const close = available.filter(a => a.mechanism === 'sweep');
         const ranged = available.filter(a => a.mechanism === 'projectile' || a.mechanism === 'beam');
-        const choices = available.map(a => ({ a, score: (a.mechanism === 'sweep' ? 2.1 : a.mechanism === 'projectile' ? (horizontal > (d.maintainCombatDistance ? Math.max(8000,(d.combatDistance??0)+4000) : 8000) && !this.#directorReentry ? .1 : 1.1) : a.mechanism === 'beam' ? 1.2 : a.mechanism === 'charge' ? .85 : a.mechanism === 'leap' ? .75 : pressured || closing > 100 && horizontal < 1500 ? 1.3 : -1) - (a.id === this.#lastAbility ? .35 + Math.min(.35, this.#misses * .15) : 0) + (this.#directorReentry && a.mechanism === 'projectile' ? .3 : 0) })).filter(v => v.score > .3).sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));
+        const preferredFireRange = d.projectileFireRange ?? (d.maintainCombatDistance ? Math.max(8000, (d.combatDistance ?? 0) + 4000) : 8000);
+        const choices = available.map(a => ({ a, score: (a.mechanism === 'sweep' ? 2.1 : a.mechanism === 'projectile' ? (horizontal > preferredFireRange && !this.#directorReentry ? .1 : 1.1) : a.mechanism === 'beam' ? 1.2 : a.mechanism === 'charge' ? .85 : a.mechanism === 'leap' ? .75 : pressured || closing > 100 && horizontal < 1500 ? 1.3 : -1) - (a.id === this.#lastAbility ? .35 + Math.min(.35, this.#misses * .15) : 0) + (this.#directorReentry && a.mechanism === 'projectile' ? .3 : 0) })).filter(v => v.score > .3).sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));
         // Keep pursuing receding aircraft, but mobile weapons can fire during that pursuit.
         const candidate=choices[0]?.a;
         const shot = horizontal>4000&&closing < -50&&!candidate?.moving ? undefined : candidate;
@@ -1234,6 +1240,8 @@ export class TitanEncounter {
         }
         const validTargets = targets.slice(0, 16).filter(v => v.authorized && v.alive && v.encounterId === this.id);
         if (def.mechanism === 'projectile') {
+            if (this.species.director?.projectileFireRange !== undefined && !a.scenery &&
+                (!visible || visible.id !== a.targetId || !this.#withinProjectileFireRange(visible))) return;
             const count = def.count ?? 1, burst = def.burstSize ?? 1, waves = Math.ceil(count / burst), due = def.simultaneous ? count : Math.min(count, burst * (1 + Math.floor(t.progress * waves)));
             const range = this.species.director?.engagementRange;
             if ((range || a.scenery) && def.simultaneous && a.released === 0 && this.#shots.filter(v => v.live).length + count > 32) return;

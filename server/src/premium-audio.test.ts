@@ -81,16 +81,13 @@ function fixture(t: TestContext, options: {
   return { manager,internals,context,sources,urls,counts:()=>({decodes,maximum}) };
 }
 
-test('the registry covers 73 events and exactly 200 verified compressed exports', () => {
-  assert.equal(Object.keys(audioEvents).length,73);
-  assert.equal('22A' in audioEvents,false);
-  assert.equal(Object.keys(audioClips).length,38);
+test('the registry covers 74 events and exactly 200 verified compressed exports', () => {
+  assert.equal(Object.keys(audioEvents).length,74);
+  assert.deepEqual(audioEvents['22A'].assets,['aircraft-jet-liftoff']);
+  assert.equal(Object.keys(audioClips).length,37);
   const linked = new Set(Object.values(audioEvents).flatMap((event) => [...event.assets]));
-  assert.equal(linked.size,99);
-  assert(!linked.has('boost'));
-  // Cinematic fireballs still use the existing legacy boost fallback.
-  assert.equal(audioAssets.boost.files.m4a.sha256, '173e99fce98853cf4cbca11fff34a76bf8dddb47a02e05275503466fd8db5ac3');
-  linked.add('boost');
+  assert.equal(linked.size,98);
+  assert(!audioAssets.boost);
   let bytes=0;
   for (const key of linked) {
     const asset=audioAssets[key];
@@ -104,6 +101,16 @@ test('the registry covers 73 events and exactly 200 verified compressed exports'
   }
   assert(bytes <= 13_630_000);
   assert.equal(readdirSync(new URL('../../client/public/audio/production/',import.meta.url)).length,200);
+  assert.equal(audioAssets['lab-swallow'].seconds,.57);
+  assert(storyCues('M1').some(cue => cue.event === '33' && cue.asset === 'lab-swallow'));
+  assert.deepEqual(storyCues('M2').filter(cue => cue.event === '39').map(cue => cue.asset),
+    ['lab-swallow', 'lab-swallow']);
+  assert.deepEqual(audioEvents['27A'].assets, ['aircraft-upgraded']);
+  assert.deepEqual(audioEvents['27B'].assets, audioEvents['27A'].assets);
+  assert.deepEqual(audioEvents['27C'].assets, ['purchase']);
+  assert.equal(audioAssets['aircraft-equipped'].seconds, .514);
+  assert.deepEqual(audioEvents['28A'].assets, ['portal-velvet-wind']);
+  assert.equal(audioAssets['portal-velvet-wind'].seconds, 4.011);
   assert.deepEqual(audioEvents['12'].assets, ['monster-impact-combined']);
   assert.equal(audioEvents['12'].pitch, 0);
   assert.equal(audioAssets['monster-impact-combined'].seconds, .383);
@@ -142,17 +149,17 @@ test('preparation coalesces shared assets; rapid playback never fetches or decod
   assert.equal(f.manager.playRegisteredEvent('01'),false);
   assert.equal(f.urls.length,0);
   await Promise.all([f.manager.prepareGameplay(),f.manager.prepareGameplay()]);
-  assert.equal(f.urls.length,38);
+  assert.equal(f.urls.length,37);
   assert(f.counts().maximum<=2);
   await Promise.all([f.manager.prepareEvents(['23B']),f.manager.prepareEvents(['23C'])]);
-  assert.equal(f.urls.length,39);
+  assert.equal(f.urls.length,38);
   const before=f.counts().decodes;
   for(let i=0;i<30;i++){
     f.context.currentTime+=.16;
     f.manager.playEffect('hit');
     f.manager.playRegisteredEvent('23B');
   }
-  assert.equal(f.urls.length,39);
+  assert.equal(f.urls.length,38);
   assert.equal(f.counts().decodes,before);
 });
 
@@ -480,7 +487,7 @@ test('the measured balance covers every production cue and keeps quiet variants 
       for (const asset of cue.assets) calibrated.add(asset);
     }
   }
-  assert.equal(calibrated.size, 99);
+  assert.equal(calibrated.size, 93);
   assert(registeredGain('01', 'player-fire-sci-fi') < .55);
   assert.equal(registeredGain('05', 'target-lock-ui-confirm'), gameplayMix['05']);
   assert(registeredGain('06', 'incoming-warning') < registeredGain('03', 'player-damage'));
@@ -544,12 +551,41 @@ test('confirmed enemy hits play the approved metal impact above gunfire without 
   });
   assert(f.manager.playRegisteredEvent('01'));
   f.manager.playEnemyHit();
-  f.manager.playEnemyHit(true);
+  f.manager.playEnemyHit();
   assert.equal(f.sources.length, 2, 'rapid confirmed hits share the existing cooldown');
   assert.equal(f.sources[1].buffer, metalHit);
   assert.equal(gains[1], gameplayMix['02']);
   assert(gains[1]! > gains[0]!);
   assert.equal(f.urls.length, fetched);
+});
+
+test('combat keeps the approved sounds on a cold start and across retry and foreground recovery', async (t) => {
+  const f = fixture(t);
+  await f.manager.prepareGameplay();
+  const loadedLegacy = f.urls.length;
+  f.manager.playEnemyHit();
+  f.manager.playEnemyDestroyed();
+  f.manager.playResult(false, 'cold-attempt');
+  assert.equal(f.sources.length, 0, 'a cold production cache must not select old combat sounds');
+  assert.equal(f.urls.length, loadedLegacy);
+
+  await f.manager.prepareFlightAudio();
+  const whoosh = f.internals.cache.get('monster-fireball-whoosh');
+  const blast = f.internals.cache.get('monster-fireball-blast');
+  assert(whoosh && blast);
+  f.manager.playRegisteredEvent('10', { eventKey: 'volley', scope: 'cinematic' });
+  assert.equal(f.sources.at(-1).buffer, whoosh);
+  f.manager.resetGameplayAudio();
+  assert.equal(f.sources.at(-1).ended, true);
+  f.manager.setScenePaused(true);
+  f.manager.setScenePaused(false);
+  // Critical cues stay decoded under pressure and use the same buffers after retry.
+  f.internals.cache.drop('monster-fireball-whoosh');
+  f.internals.cache.drop('monster-fireball-blast');
+  assert(f.manager.playRegisteredEvent('10', { eventKey: 'volley' }));
+  assert.equal(f.sources.at(-1).buffer, whoosh);
+  assert(f.manager.playRegisteredEvent('11', { scope: 'cinematic' }));
+  assert.equal(f.sources.at(-1).buffer, blast);
 });
 
 test('confirmed hit and destruction cues can replace routine combat voices at the voice limit', async (t) => {
@@ -631,8 +667,9 @@ test('hub music streams through one element, resumes its position and falls back
   t.after(() => { Reflect.deleteProperty(globalThis, 'document'); Reflect.deleteProperty(globalThis, 'window'); });
   // Use Storage's actual method names while keeping the test self-contained.
   Object.assign(storage, { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
-  const node = { connect() {}, disconnect() {}, gain: { value: 0 } };
-  const context = { createMediaElementSource: () => node, createGain: () => node } as unknown as AudioContext;
+  const node = { connect() {}, disconnect() {}, gain: { value: 0, cancelScheduledValues() {},
+    setTargetAtTime(value: number) { this.value = value; } } };
+  const context = { currentTime: 1, createMediaElementSource: () => node, createGain: () => node } as unknown as AudioContext;
   const stream = new HubMusicStream(context, node as unknown as AudioNode, audioAssets['target-lock-ui-confirm'], .55 * .75);
   assert(media.src.endsWith('.m4a') && media.loop);
   assert.equal(node.gain.value, .55 * .75);
@@ -640,6 +677,12 @@ test('hub music streams through one element, resumes its position and falls back
   assert.equal(media.starts, 1);
   media.dispatchEvent(new Event('loadedmetadata'));
   media.currentTime = .2;
+  stream.setMuted(true);
+  assert.equal(node.gain.value, 0);
+  stream.setMuted(false);
+  assert.equal(node.gain.value, .55 * .75);
+  assert.equal(media.starts, 1);
+  assert.equal(media.currentTime, .2);
   stream.pause();
   assert(media.paused);
   stream.play();
@@ -653,6 +696,73 @@ test('hub music streams through one element, resumes its position and falls back
   stream.dispose();
   assert(media.paused && media.src === '');
   assert.equal([...storage.values()].at(0), '0.2');
+});
+
+test('the playlist follows cinematic score cleanup and reclaims its voice after combat pressure', async (t) => {
+  const {manager, internals} = fixture(t);
+  let active = false, playlistMuted = false;
+  internals.playlistMusicDesired = true;
+  internals.musicMix = internals.categoryGains.get('music');
+  internals.hubMusic = {
+    play() { active = true; },
+    pause() { active = false; },
+    setMuted(value: boolean) { playlistMuted = value; },
+  };
+  internals.startPlaylistMusic();
+  await manager.prepareAssets(['m1-score'], 'cinematic-story');
+  assert(manager.startCinematicCue({event:'43', asset:'m1-score', start:0, end:5, gain:[[0,.5]]}, 0, 'cinematic-story'));
+  assert(active && playlistMuted);
+  manager.cancelAudioScope('cinematic-story');
+  assert(active && !playlistMuted);
+
+  const combat = Array.from({length:16}, () => internals.reserveVoice('combat', 70));
+  assert.equal(internals.voices.size, 16);
+  assert.equal(active, false);
+  await Promise.resolve();
+  assert.equal(active, false);
+  internals.stopVoice(combat[0]);
+  await Promise.resolve();
+  assert.equal(active, true);
+  assert.equal(internals.voices.size, 16);
+});
+
+test('the background music toggle preserves settings, other audio buses and one running playlist', (t) => {
+  const {manager, internals} = fixture(t);
+  const preferences = new Map<string, string>();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: {
+    getItem: preferences.get.bind(preferences), setItem: preferences.set.bind(preferences),
+  } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'window'); });
+  const muteChanges: boolean[] = [];
+  internals.hubMusic = {
+    setMuted(value: boolean) { muteChanges.push(value); },
+    play() { assert.fail('toggle should keep the current stream running'); },
+    pause() { assert.fail('toggle should keep the current stream running'); },
+  };
+  manager.setLevel('music', 42, false);
+  const gains = () => [...internals.categoryGains.values()].map((node: any) => node.gain.value);
+  const before = gains();
+  assert.equal(manager.isPlaylistMuted(), false, 'use the existing hub default before entering gameplay');
+  manager.setPlaylistInGameplay(true);
+  assert.equal(manager.isPlaylistMuted(), true, 'new pilots start gameplay muted');
+  assert.equal(preferences.size, 0, 'the default is not stored as an explicit choice');
+  manager.togglePlaylistMuted();
+  assert.equal(manager.isPlaylistMuted(), false);
+  manager.setMenuMusicDesired(true);
+  manager.setPlaylistInGameplay(true);
+  manager.resetGameplayAudio();
+  assert.equal(manager.isPlaylistMuted(), false);
+  const reloaded = new AudioManager();
+  reloaded.setPlaylistInGameplay(true);
+  assert.equal(reloaded.isPlaylistMuted(), false, 'the choice survives navigation to a new game');
+  manager.togglePlaylistMuted();
+  assert.equal(manager.isPlaylistMuted(), true);
+  assert.equal(new AudioManager().isPlaylistMuted(), true);
+  assert.equal(manager.isMuted(), false);
+  assert.equal(manager.getLevels().music, 42);
+  assert.deepEqual(gains(), before);
+  assert.equal(muteChanges.at(-1), true);
+  assert.deepEqual(gains(), before);
 });
 
 test('Button Tap plays once per accepted tap, respects silence states, and never fetches at tap time', async (t) => {

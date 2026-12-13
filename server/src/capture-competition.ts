@@ -1,4 +1,4 @@
-import { journeyDallasCaptureThree01 as mission } from '../../shared/journey-mission.mjs';
+import { journeyDallasCaptureThree01 as mission, journeyDallasTerritoryHold01 } from '../../shared/journey-mission.mjs';
 
 export type CaptureActor = { id: string; alive: boolean; territoryId?: string; insideTerritoryId?: string };
 export type CaptureTerritory = { id: string; ownerId?: string; capturingId?: string; captureMs: number; contested: boolean };
@@ -49,7 +49,7 @@ export function enforceCaptureAssignments(state: CaptureCompetition): void {
 }
 
 /** Eligibility and actor identity come exclusively from accepted server state. */
-export function advanceCaptureCompetition(state: CaptureCompetition, actors: readonly CaptureActor[], now: number, requireDefeatedOwner = false, assignedOwnersOnly = false): void {
+export function advanceCaptureCompetition(state: CaptureCompetition, actors: readonly CaptureActor[], now: number, requireDefeatedOwner = false, assignedOwnersOnly = false, captureDurationMs: number = journeyDallasTerritoryHold01.captureDurationMs, defendedProgressLimit = .95): void {
   if (assignedOwnersOnly) enforceCaptureAssignments(state);
   const elapsed = now - state.updatedAt;
   const delta = elapsed > 0 && elapsed <= 800 ? Math.min(400, elapsed) : 0;
@@ -87,8 +87,8 @@ export function advanceCaptureCompetition(state: CaptureCompetition, actors: rea
     // A present owner can defend; killing it releases the territory to white.
     const defending = actors.some(actor => actor.id === territory.ownerId && actor.alive && actor.territoryId === territory.id) ||
       requireDefeatedOwner && state.opponents.some((enemy,index)=>(enemy.role==='owner'||!enemy.role&&index<state.territories.length)&&enemy.id===territory.ownerId&&enemy.health>0);
-    territory.captureMs = Math.min(mission.captureDurationMs * (defending ? .95 : 1), territory.captureMs + delta);
-    if (territory.captureMs >= mission.captureDurationMs) {
+    territory.captureMs = Math.min(captureDurationMs * (defending ? defendedProgressLimit : 1), territory.captureMs + delta);
+    if (!defending && territory.captureMs >= captureDurationMs) {
       territory.ownerId = contender.id; territory.capturingId = undefined; territory.captureMs = 0; territory.contested = false;
     }
   }
@@ -104,6 +104,7 @@ export function advanceCaptureRespawn(enemy:CaptureOpponent,now:number,fresh:boo
   const elapsed=now-(enemy.respawnUpdatedAt??now);
   enemy.respawnUpdatedAt=now;
   const delta=fresh&&elapsed>0&&elapsed<=800?Math.min(400,elapsed):0;
-  enemy.respawnRemainingMs=Math.max(0,(enemy.respawnRemainingMs??delayMs)-delta);
+  const remainingMs=Math.min(enemy.respawnRemainingMs??delayMs,delayMs);
+  enemy.respawnRemainingMs=Math.max(0,remainingMs-delta);
   return enemy.respawnRemainingMs===0;
 }

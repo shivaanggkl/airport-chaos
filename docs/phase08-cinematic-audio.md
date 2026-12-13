@@ -13,12 +13,12 @@ The photo cuts use the Phase 05B timings. Voice markers below are seconds from t
 | M1 36 · Monster revealed | 35.0–43.9 | 37.40–40.025 | Brief score dip, reveal boom, spoken reveal, then the signature roar |
 | M1 37 · Escapes to Dallas | 43.9–50.9 | 44.10–47.85 | Three receding stomps and distant sirens |
 | M2 38 · Returns to the lab | 0–6.0 | 0.20–2.80 | Low lab ambience and tired breathing |
-| M2 39 · Drinks again | 6.0–11.0 | 6.20–8.025 | Same sip and a deeper final two-second riser |
+| M2 39 · Drinks again | 6.0–11.0 | — | Two plays of the same swallow recording used in the M1 drinking shot |
 | M2 40 · Power surge | 11.0–17.0 | 11.20–12.90 | Transformation cut, faster heartbeat, electric surge, and final two-second riser |
 | M2 41 · Stronger than ever | 17.0–24.0 | 17.20–19.05 | Lab fades out. Heavy stretch, boom, and deeper reveal roar follow. |
 | M2 42 · Returns to Dallas | 24.0–31.0 | 24.20–27.175 | Stronger stomps, rising sirens, and the final two-second roar |
 
-- **43–44, scores.** Each photo sequence has one continuous score with a rising gain envelope. M1 plays the approved 49.0-second recording at 49/50.9 speed to span the full 50.9-second cut. M2 plays at its original speed. Score playback stays continuous across photo cuts.
+- **44, M2 score.** The current M2 photo sequence uses [Unsolved Investigation by isaiah658](https://opengameart.org/content/unsolved-investigation), the same recording as the M1 opening. The existing `m2-score` files contain the first 31 seconds of the Phase 04 `m1-score.wav` master after pitch-preserving 0.76× tempo adjustment. The M2 gain envelope handles the transition out of the photo sequence.
 - **45, narration.** All 13 Phase 05B mono Studio-Q masters play at their approved delivery speed. The same AudioManager ducks music and effects under speech and restores them smoothly. A missing recording keeps its caption and scene timing. It never starts midway through a new line.
 - **46, transition.** One approved whoosh at the move into transformation in each screenplay.
 - **47, runway handoff.** On the two current missions, the separate 3D continuation reaches the aircraft cut at 24 seconds and ends at 28 seconds. With no terrain-loading pause, the 3.42-second cue runs at total elapsed **74.9–78.32** for M1 and **55.0–58.42** for M2. The engine fades in underneath. The countdown starts afterward at **78.9** or **59.0** seconds. If the available runway window shortens, the cue is bounded by its end. Skip cancels the cue. Reduced-motion mode shows the photo sequence at its full timing and moves directly to the countdown.

@@ -17,7 +17,8 @@ import { horizontalDistanceSquared, isFiniteGuidancePosition, opponentAltitudeGu
 import { AircraftVictory } from './aircraft-victory';
 import { createProjectileCore, fitProjectileRound as fitRound, projectileForwardStep, projectileMaterial, projectileMaterialForOpponent, projectileRoundDiameter as roundDiameter } from './projectile-visual';
 import { MissionOneAircraftPreview } from './mission-one-aircraft-preview';
-import {M24_INTRO,m24IntroText} from './m24-intro';
+import {M24_INTRO,M24_INTRO_PHOTO_DISSOLVE_MS} from './m24-intro';
+import {M23_INTRO} from './m23-intro';
 import {m22IntroText} from './m22-intro';
 import {M21_INTRO,m21IntroText} from './m21-intro';
 import {M20_INTRO,m20IntroText} from './m20-intro';
@@ -63,7 +64,7 @@ import { AircraftGarage } from './garage';
 import { AmbientTrafficSystem } from './ambient-traffic';
 import { attachAircraftAsset, preloadAircraftAssets } from './assets';
 import { CITY_QUERY_PARAM, activeCityFromUrl, getCity, resolveCityTimePreset, type CityId } from './cities';
-import { isFreeFlyLaunchMode, LAUNCH_MODE_PARAM, launchModeFromUrl } from './launch-mode';
+import { LAUNCH_MODE_PARAM, launchModeFromUrl } from './launch-mode';
 import type { CityTimeOfDay } from './city-visuals';
 import { createTimeVisuals } from './time-visuals';
 import { entityCapabilities, type EntityType } from './entity-types';
@@ -184,7 +185,6 @@ let baseCityRules = cityCapabilities(cityId)!;
 const trainingRequested = new URLSearchParams(window.location.search).get('training') === '1';
 let journeyAttemptId = new URLSearchParams(window.location.search).get('journeyAttempt') ?? '';
 const launchMode = launchModeFromUrl(window.location.search);
-audioManager.setPlaylistMusicDesired(!trainingRequested && isFreeFlyLaunchMode(launchMode));
 const soloExploreMode = launchMode === 'solo-free-fly';
 let cityRules = soloExploreMode ? {...baseCityRules,practiceMode:false,progressionEnabled:false,competitiveEnabled:false,territoriesEnabled:false,tutorialEnabled:false} : baseCityRules;
 const skyDuelMode = launchMode === 'sky-duel' && cityId === 'dallas';
@@ -304,14 +304,19 @@ flightLaunchTitle.className = 'flight-launch-title';
 flightLaunchTitle.setAttribute('aria-hidden', 'true');
 flightLaunchTitle.textContent = activeCity.displayName.toUpperCase();
 flightGameRoot.append(flightLaunchTitle);
+const missionPreviewBanner = document.createElement('div');
+missionPreviewBanner.className = 'mission-preview-banner';
+missionPreviewBanner.textContent = 'MISSION PREVIEW';
+flightGameRoot.append(missionPreviewBanner);
 const missionIntroSkip = document.createElement('button');
 missionIntroSkip.type = 'button';
 missionIntroSkip.className = 'mission-intro-skip';
-missionIntroSkip.textContent = 'SKIP INTRO';
-missionIntroSkip.setAttribute('aria-label', 'Skip intro');
+missionIntroSkip.textContent = 'SKIP PREVIEW';
+missionIntroSkip.setAttribute('aria-label', 'Skip preview');
 missionIntroSkip.hidden = true;
 missionIntroSkip.addEventListener('click', () => {
   if (transportView?.arrivalActive) {
+    missionIntroSkip.hidden = true;
     transportView.skipArrival();
     completeFlightLaunchCinematic();
   }
@@ -999,13 +1004,14 @@ navigationBeacons.setEnabled(navigationMarkersEnabled && !skyDuelMode);
 
 function applyMissionFocus(attempt: JourneyAttemptState | null): void {
   const next = missionFocusForAttempt(attempt);
-  adPlacementManager.setEnabled(!skyDuelMode && !(next && (attempt?.missionId === journeyDallas07.id || attempt?.missionId === journeyDallas24.id || attempt?.missionId === journeyDallas23.id || attempt?.missionId === journeyDallas22.id || attempt?.missionId === journeyDallas21.id || attempt?.missionId === journeyDallas20.id || (attempt?.missionId===journeyDallas19.id||attempt?.missionId===journeyDallas25.id||attempt?.missionId===journeyDallas21.id||attempt?.missionId===journeyDallas22.id||attempt?.missionId===journeyDallas23.id) || attempt?.missionId === journeyDallas18.id || attempt?.missionId === journeyDallas17.id || attempt?.missionId === journeyDallas08.id || attempt?.missionId === journeyDallas09.id || attempt?.missionId === journeyDallas10.id || attempt?.missionId === journeyDallas11.id || attempt?.missionId === journeyDallas12.id || attempt?.missionId === journeyDallasTerritoryDefense01.id || attempt?.missionId === journeyDallas13.id || attempt?.missionId === journeyDallas14.id || attempt?.missionId === journeyDallasAceIntercept01.id || attempt?.missionId === journeyDallas15.id || Boolean(journeyCrossfireMission(attempt?.missionId)) || attempt?.missionId === journeyDallas04.id)));
+  const targetOneIntro = missionSharpshooterIntro && flightLaunchState === 'active' && attempt?.missionId === journeyDallasSharpshooter01.id;
+  adPlacementManager.setEnabled(!skyDuelMode && !targetOneIntro && !(next && (attempt?.missionId === journeyDallas07.id || attempt?.missionId === journeyDallas24.id || attempt?.missionId === journeyDallas23.id || attempt?.missionId === journeyDallas22.id || attempt?.missionId === journeyDallas21.id || attempt?.missionId === journeyDallas20.id || (attempt?.missionId===journeyDallas19.id||attempt?.missionId===journeyDallas25.id||attempt?.missionId===journeyDallas21.id||attempt?.missionId===journeyDallas22.id||attempt?.missionId===journeyDallas23.id) || attempt?.missionId === journeyDallas18.id || attempt?.missionId === journeyDallas17.id || attempt?.missionId === journeyDallas08.id || attempt?.missionId === journeyDallas09.id || attempt?.missionId === journeyDallas10.id || attempt?.missionId === journeyDallas11.id || attempt?.missionId === journeyDallas12.id || attempt?.missionId === journeyDallasTerritoryDefense01.id || attempt?.missionId === journeyDallas13.id || attempt?.missionId === journeyDallas14.id || attempt?.missionId === journeyDallasAceIntercept01.id || attempt?.missionId === journeyDallas15.id || Boolean(journeyCrossfireMission(attempt?.missionId)) || attempt?.missionId === journeyDallas04.id)));
   const nextBotIsolation = next !== null && attempt?.aiIsolated === true;
   const nextHunterId = next && attempt?.missionId === journeyDallas24.id
     ? attempt.legendaryPhase === 'ACE' ? attempt.targetId : null
 
-    : next && (attempt?.missionId === journeyDallasTerritoryDefense01.id || attempt?.missionId === journeyDallas13.id || attempt?.missionId === journeyDallas14.id || attempt?.missionId === journeyDallas17.id || attempt?.missionId === journeyDallasAceIntercept01.id || attempt?.missionId === journeyDallas15.id || attempt?.missionId === journeyDallas18.id || (attempt?.missionId===journeyDallas19.id||attempt?.missionId===journeyDallas25.id||attempt?.missionId===journeyDallas21.id||attempt?.missionId===journeyDallas22.id||attempt?.missionId===journeyDallas23.id)) ? attempt.targetId : attempt && journeyCrossfireMission(attempt.missionId) ? `${attempt.targetId ?? ''}:${attempt.secondaryTargetId ?? ''}` : null;
-  flightGameRoot.classList.toggle('territory-capture-focus', next !== null && (Boolean(journeyTerritoryCaptureMission(attempt?.missionId))||attempt?.missionId===journeyDallasTerritoryDefense01.id));
+    : next && (attempt?.missionId === journeyDallas13.id || attempt?.missionId === journeyDallas14.id || attempt?.missionId === journeyDallas17.id || attempt?.missionId === journeyDallasAceIntercept01.id || attempt?.missionId === journeyDallas15.id || attempt?.missionId === journeyDallas18.id || (attempt?.missionId===journeyDallas19.id||attempt?.missionId===journeyDallas25.id||attempt?.missionId===journeyDallas21.id||attempt?.missionId===journeyDallas22.id||attempt?.missionId===journeyDallas23.id)) ? attempt.targetId : attempt && journeyCrossfireMission(attempt.missionId) ? `${attempt.targetId ?? ''}:${attempt.secondaryTargetId ?? ''}` : null;
+  flightGameRoot.classList.toggle('territory-capture-focus', next !== null && Boolean(journeyTerritoryCaptureMission(attempt?.missionId)));
   flightGameRoot.classList.toggle('mission4-clean-hud', next !== null && attempt?.missionId === journeyDallas04.id);
   flightGameRoot.classList.toggle('monster-arrival-focus', next !== null && (attempt?.missionId===journeyDallas19.id||attempt?.missionId===journeyDallas25.id||attempt?.missionId===journeyDallas21.id||attempt?.missionId===journeyDallas22.id||attempt?.missionId===journeyDallas23.id));
   flightGameRoot.classList.toggle('giant-incoming-focus',next!==null && (attempt?.missionId===journeyDallas07.id || attempt?.missionId===journeyDallas08.id || attempt?.missionId===journeyDallas09.id || attempt?.missionId===journeyDallas10.id || attempt?.missionId===journeyDallas11.id || attempt?.missionId===journeyDallas12.id));
@@ -1021,7 +1027,7 @@ function applyMissionFocus(attempt: JourneyAttemptState | null): void {
   navigationBeacons.setEnabled(!skyDuelMode && navigationMarkersEnabled && (next?.showUnrelatedAirportLabels ?? true) && (next?.showUnrelatedLandmarkLabels ?? true));
   ambientTraffic?.setMissionFocus(next !== null && !next.showAmbientAIAircraft);
   territoryBorderRefreshAt = 0;
-  if (Boolean(journeyTerritoryCaptureMission(attempt?.missionId))||attempt?.missionId===journeyDallasTerritoryDefense01.id) refreshTerritoryBorders();
+  if (journeyTerritoryCaptureMission(attempt?.missionId)) refreshTerritoryBorders();
   if (next) for (const entry of territoryBorders) { entry.wall.visible = false; entry.label.hidden = true; }
   if (selectedCombatTarget?.remote.isBot && unrelatedFocusedBot(selectedCombatTarget.remote.playerId)) clearCombatTarget();
   if (focusedBotsAreSafe()) for (const [id, projectile] of clientProjectiles) {
@@ -1516,6 +1522,17 @@ const pilotMenuOverlayElement = document.querySelector<HTMLElement>('#pilot-menu
 const flightMenuButtonElement = document.querySelector<HTMLButtonElement>('#flight-menu-button')!;
 const journeyPauseButtonElement = document.querySelector<HTMLButtonElement>('#journey-pause-button')!;
 journeyPauseButtonElement.hidden = true;
+const flightMusicToggle = document.querySelector<HTMLButtonElement>('#flight-music-toggle')!;
+function updateFlightMusicToggle(): void {
+  const muted = audioManager.isPlaylistMuted();
+  flightMusicToggle.setAttribute('aria-pressed', String(muted));
+  flightMusicToggle.title = muted ? 'Unmute background music' : 'Mute background music';
+}
+updateFlightMusicToggle();
+flightMusicToggle.addEventListener('click', () => {
+  audioManager.togglePlaylistMuted();
+  updateFlightMusicToggle();
+});
 const flightGarageButtonElement = document.querySelector<HTMLButtonElement>('#flight-garage-button')!;
 const flightMapButtonElement = document.querySelector<HTMLButtonElement>('#flight-map-button')!;
 const flightAccountButtonElement = document.querySelector<HTMLButtonElement>('#flight-account-button')!;
@@ -1605,7 +1622,6 @@ const contractPanelElement = document.querySelector<HTMLElement>('#contract-pane
 const territoryCaptureElement = document.querySelector<HTMLElement>('#territory-capture')!;
 const missionCaptureBar = new TerritoryCaptureBar(territoryCaptureElement);
 let competitiveCaptureHandoff: {attemptId: string; owned: Set<string>; active?: {id: string; until: number}} | undefined;
-let territoryDefenseCaptureHandoff: {attemptId: string; owned: boolean; until: number} | undefined;
 territoryCaptureElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
 territoryDefenseAlertElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
 document.querySelector<HTMLElement>('#practice-mode-label')!.hidden = !cityRules.practiceMode;
@@ -1719,7 +1735,7 @@ function recordBestScore(candidate: number): void {
 }
 
 function activateAudio(): void {
-  void audioManager.unlock().then(ok=>{if (ok) { void audioManager.prepareGameplay(); void audioManager.prepareFlightAudio(); }});
+  void audioManager.unlock().then(ok=>{if (ok) { void audioManager.prepareFlightAudio(); void audioManager.prepareGameplay(); }});
 }
 
 function playTone(
@@ -1775,7 +1791,7 @@ let crashAudioPlayed = false;
 function playCrashSound(): void {
   if (crashAudioPlayed) return;
   crashAudioPlayed = true;
-  if (!audioManager.playCue('09', {}, 'crash')) playDestructionSound();
+  audioManager.playRegisteredEvent('09');
 }
 
 const soundProjection = new THREE.Vector3();
@@ -1785,12 +1801,6 @@ function positionedCue(position?: NetworkVector) {
   const distance = soundProjection.distanceTo(airplane.position);
   soundProjection.project(camera);
   return { distance, referenceDistance: 1200, pan: soundProjection.x };
-}
-
-function playDestructionSound(): void {
-  if(audioManager.playExplosion())return;
-  playTone(145, 0.27, 'sawtooth', 0.092, 42, 0, 'impacts');
-  playTone(72, 0.44, 'triangle', 0.068, 35, 0.04, 'impacts');
 }
 
 type EndReason = 'CRASHED' | 'TIME UP' | 'MID-AIR COLLISION' | 'DESTROYED';
@@ -1821,8 +1831,18 @@ function updateEngineAudio(): void {
   const gameplayView = active && !dallasFinale && !portalInTransit && !journeyPreflightActive()
     && !monsterView?.timeoutCinematicActive && missionClearStartedAt === null
     && (!journeyMode || !journeyAttempt || !['COMPLETED','FAILED','ABANDONED'].includes(journeyAttempt.status));
-  const airflow = gameplayView && !onGround ? Math.min(.27, currentSpeed / currentAircraft.maxSpeed * .20) : 0;
-  if (gameplayView && boostActive && !previousAudioBoost) audioManager.playCue('08', { gain: .45 }, 'boost');
+  // Carry the same flight loops from each Golden Rings preview through GO.
+  const previewMission = active && journeyAttempt && (flightLaunchState === 'active' || missionStartCountdownStartedAt !== null)
+    ? journeyCategorySlot(journeyAttempt.missionId)
+    : undefined;
+  const ringsPreflightAudio = previewMission?.categoryId === 'golden-rings' && previewMission.kind === 'main';
+  const countdownMix = missionStartCountdownStartedAt === null ? 0
+    : smoothstep01((performance.now() - missionStartCountdownStartedAt) / MISSION_START_COUNTDOWN_MS);
+  const flightLoopScale = ringsPreflightAudio ? THREE.MathUtils.lerp(2.5, 1, countdownMix) : 1;
+  const airflow = (gameplayView || ringsPreflightAudio) && !onGround
+    ? Math.min(.27, currentSpeed / currentAircraft.maxSpeed * .20) * flightLoopScale
+    : 0;
+  if (gameplayView && boostActive && !previousAudioBoost) audioManager.playRegisteredEvent('08', { gain: .45 });
   previousAudioBoost=boostActive;
   if(performance.now()>environmentAudioAt){environmentAudioAt=performance.now()+1000;
     const nearLake=gameplayView&&waterBounds.some(w=>airplane.position.x>=w.minX&&airplane.position.x<=w.maxX&&airplane.position.z>=w.minZ&&airplane.position.z<=w.maxZ&&airplane.position.y-w.surfaceY<250&&(!w.polygon||pointInWorldPolygon(airplane.position.x,airplane.position.z,w.polygon)));
@@ -1837,14 +1857,15 @@ function updateEngineAudio(): void {
     : aircraftType === 'fighter' ? 'engine-firehawk' : 'engine-bluejay';
   const bossRunway = drBossStoryLaunch && drBossHandoffPlayed;
   const countdownEngine = missionStartCountdownStartedAt !== null && isMonsterJourneyMission(journeyAttempt?.missionId);
-  if (audioManager.updateFlightLoops(gameplayView || bossRunway || countdownEngine ? engine : undefined, engineAmount, airflow)) return;
+  const useFlightEngine = gameplayView || ringsPreflightAudio || bossRunway || countdownEngine;
+  if (audioManager.updateFlightLoops(useFlightEngine ? engine : undefined, engineAmount, airflow, flightLoopScale)) return;
   const profile = aircraftType === 'cargo' ? { base: 42, range: 58, weight: 1.22 }
     : aircraftType === 'privateJet' ? { base: 62, range: 72, weight: 0.92 }
     : aircraftType === 'fighter' ? { base: 72, range: 96, weight: 1.08 }
     : { base: 55, range: 70, weight: 0.94 };
   audioManager.updateEngine(
     profile.base + engineAmount * profile.range,
-    !active || dallasFinale || drBossStoryLaunch && !bossRunway ? 0.0001 : (0.006 + engineAmount * 0.02) * profile.weight * (boostVisualStrength > 0.1 ? 1 + boostVisualStrength * 0.35 : 1),
+    !active || useFlightEngine || dallasFinale || drBossStoryLaunch && !bossRunway ? 0 : (0.006 + engineAmount * 0.02) * profile.weight * (boostVisualStrength > 0.1 ? 1 + boostVisualStrength * 0.35 : 1),
     0.08,
     0.1,
   );
@@ -1930,7 +1951,7 @@ function setFlightState(state: FlightState): void {
   updatePendingAircraftEquip();
 }
 
-const journeyCombatMissions = [journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,journeyDallasTerritoryDefense01,journeyDallasTwinHunters01, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18];
+const journeyCombatMissions = [journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,journeyDallasTwinHunters01, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18];
 const journeyCombatHeader = new CombatStatsHeader('Mission aircraft status');
 journeyCombatHeader.element.classList.add('journey-combat-header');
 journeyCombatHeader.localScore.hidden = true;
@@ -1958,7 +1979,7 @@ let nextJourneyCombatHudUpdateAt = 0;
 function updateJourneyCombatHeader(): void {
   const mission = journeyCombatMissions.find(definition => definition.id === journeyAttempt?.missionId);
   const countdownVisible = missionStartCountdownStartedAt !== null && !journeyPaused && !flightDialogOpen();
-  const visible = Boolean(journeyMode && mission && mission !== journeyDallasAceIntercept01 && mission !== journeyDallasTerritoryDefense01 && mission !== journeyDallas13 && mission !== journeyDallas14 && mission !== journeyDallas15 && !journeyCrossfireMission(mission.id) && mission !== journeyDallas17 && mission !== journeyDallas18 && (journeyAttempt?.status === 'APPROACH' || journeyAttempt?.status === 'RACING' || countdownVisible && journeyAttempt?.status === 'READY') &&
+  const visible = Boolean(journeyMode && mission && mission !== journeyDallasAceIntercept01 && mission !== journeyDallas13 && mission !== journeyDallas14 && mission !== journeyDallas15 && !journeyCrossfireMission(mission.id) && mission !== journeyDallas17 && mission !== journeyDallas18 && (journeyAttempt?.status === 'APPROACH' || journeyAttempt?.status === 'RACING' || countdownVisible && journeyAttempt?.status === 'READY') &&
     !crashed && (!launchCinematicBlocksInput() || countdownVisible));
   journeyCombatHeader.element.hidden = !visible;
   flightGameRoot.classList.toggle('journey-combat-header-active', visible);
@@ -2937,14 +2958,6 @@ function pulseTerritoryBoundary(territoryId: string): void {
 }
 /** Mission ownership is private to this attempt; never borrow Free Fly ownership. */
 function displayedTerritoryState(id: string): NetworkTerritoryState | undefined {
-  if (journeyMode && journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id && id === journeyDallasTerritoryDefense01.territoryId) {
-    const owned = journeyAttempt.captureMs >= journeyDallasTerritoryDefense01.captureDurationMs;
-    const overrun = journeyAttempt.failureReason === 'TERRITORY_OVERRUN';
-    return { id, controllerId: overrun ? journeyAttempt.targetId ?? undefined : owned ? localPlayerId ?? undefined : undefined,
-      controllerName: overrun ? 'Nightowl' : owned ? serverProfile.pilotName : undefined,
-      captureProgress: journeyAttempt.captureMs * 100 / journeyDallasTerritoryDefense01.captureDurationMs,
-      contested: owned && !overrun && journeyAttempt.invaderInside === true };
-  }
   if (journeyMode && (journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)) && journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.territoryIds.some(candidate=>candidate===id)) {
     return journeyAttempt.captureTerritories?.find(item => item.id === id) ?? {id,captureProgress:0,contested:false};
   }
@@ -2971,9 +2984,7 @@ function refreshTerritoryBorders(): void {
     entry.displayColor = state?.controllerId ? state.ownerColor ?? definition.fixedColor : neutralTerritoryColor;
     applyTerritoryBorderStyle(entry);
     entry.owner.textContent = definition.id === focusedTerritoryTargetId()
-      ? journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id
-        ? state?.controllerId ? `Owned by ${state.controllerName ?? 'another pilot'}` : `NEUTRAL · CAPTURE ${captureMissionTerritoryName}`
-        : 'MISSION TARGET · CAPTURE'
+      ? 'MISSION TARGET · CAPTURE'
       : state?.contested ? 'CONTESTED' : state?.controllerId ? `Owned by ${state.controllerName ?? 'another pilot'}` : 'NEUTRAL';
     entry.label.style.setProperty('--territory-accent', entry.displayColor);
     entry.label.classList.toggle('mission', entry.missionTarget);
@@ -3022,11 +3033,15 @@ function updateTerritoryBorderVisibility(now: number): void {
 }
 
 function updateTerritoryLabels(): void {
-  const numberedOverview = missionCaptureIntroPath?.departures && flightLaunchState==='active' && flightLaunchSkipStartedAt===undefined &&
-    missionCaptureIntroPath.showsTerritory(performance.now()-flightLaunchStartedAt) ? missionCaptureIntroPath.sequence!.territories : undefined;
+  const overview = missionCaptureIntroPath && flightLaunchState === 'active' && flightLaunchSkipStartedAt === undefined
+    && missionCaptureIntroPath.showsTerritory(performance.now() - flightLaunchStartedAt);
+  const numberedTerritories = overview && missionCaptureIntroPath?.sequence?.combinedOverview ? missionCaptureIntroPath.sequence!.territories : undefined;
+  const singleTerritory = overview && journeyAttempt?.missionId === journeyDallasCapture01.id
+    ? journeyDallasCapture01.territoryId : undefined;
+  const numberedOverview = numberedTerritories !== undefined || singleTerritory !== undefined;
   for(const entry of territoryBorders){
-    entry.label.classList.toggle('numbered-overview',Boolean(numberedOverview));
-    const number=numberedOverview?.findIndex(t=>t.id===entry.definition.id)??-1;
+    entry.label.classList.toggle('numbered-overview', numberedOverview);
+    const number = singleTerritory === entry.definition.id ? 0 : numberedTerritories?.findIndex(t => t.id === entry.definition.id) ?? -1;
     const title=number>=0?String(number+1):territoryDisplayName(entry.definition).toUpperCase();
     if(entry.title.textContent!==title)entry.title.textContent=title;
     if(!numberedOverview)continue;
@@ -3082,15 +3097,29 @@ function playCaptureMilestone(key: string, progress: number, previousProgress: n
 }
 
 function presentTerritoryAudio(previous: NetworkTerritoryState | undefined, current: NetworkTerritoryState,
-  key: string, victory: boolean): void {
+  key: string, victory: boolean, playFinalCapture = false): void {
   if (!previous || !localPlayerId) return;
   const owned = current.controllerId === localPlayerId;
   if (owned !== (previous.controllerId === localPlayerId)) {
-    if (!owned || !victory) audioManager.playCue(owned ? '19A' : '19B', {}, owned ? 'checkpoint' : 'minorError');
+    if (owned && victory && playFinalCapture) {
+      audioManager.playCue('19A', { eventKey: key, scope: 'result' }, 'checkpoint');
+    } else if (!owned || !victory) {
+      audioManager.playCue(owned ? '19A' : '19B', {}, owned ? 'checkpoint' : 'minorError');
+    }
   }
   const progress = current.capturingPlayerId === localPlayerId && !owned ? current.captureProgress : 0;
   const previousProgress = previous.capturingPlayerId === localPlayerId ? previous.captureProgress : 0;
   playCaptureMilestone(key, victory ? 0 : progress, previousProgress);
+}
+
+function presentSingleTerritoryCaptureAudio(previous: JourneyAttemptState, current: JourneyAttemptState): void {
+  if (current.status === 'RACING') {
+    const duration = journeyDallasCapture01.captureDurationMs;
+    playCaptureMilestone(current.attemptId, current.captureMs / duration * 100, previous.captureMs / duration * 100);
+  } else if (current.status === 'COMPLETED' && previous.status !== 'COMPLETED') {
+    playCaptureMilestone(current.attemptId, 0, 0);
+    audioManager.playCue('19A', { eventKey: current.attemptId, scope: 'result' }, 'checkpoint');
+  }
 }
 
 function applyTerritoryState(states: readonly NetworkTerritoryState[], presentAudio = false): void {
@@ -3114,56 +3143,24 @@ function applyTerritoryState(states: readonly NetworkTerritoryState[], presentAu
   refreshPilotMenu();
 }
 
-function journeyTerritoryCaptureLabel(): string {
-  if (!journeyAttempt) return '';
-  const progress = Math.min(100, Math.floor(journeyAttempt.captureMs * 100 / journeyDallasCapture01.captureDurationMs));
-  if (progress >= 100) return 'TERRITORY CAPTURED!';
-  const target = territoryDefinitions.find(item => item.id === journeyDallasCapture01.territoryId)!;
-  const agl = airplane.position.y - getTerrainHeight(airplane.position.x, airplane.position.z);
-  const inside = territoryContains(target, airplane.position) && agl > 0;
-  return inside && journeyAttempt.status === 'RACING' ? `STAY INSIDE ${captureMissionTerritoryName}`
-    : progress ? `RETURN TO ${captureMissionTerritoryName}` : `FLY TO ${captureMissionTerritoryName}`;
-}
-
 function updateTerritoryPanel(allowDemonstration = true): void {
-  if(journeyMode&&journeyAttempt?.missionId===journeyDallasTerritoryDefense01.id){
-    const mission = journeyDallasTerritoryDefense01;
-    const state = displayedTerritoryState(mission.territoryId)!;
-    const percent = Math.floor(journeyAttempt.captureMs * 100 / mission.captureDurationMs);
-    cityTerritoriesPanel.update([{name:captureMissionTerritoryName,
-      color:state.controllerId ? territoryDefinitions.find(item=>item.id===mission.territoryId)!.fixedColor : neutralTerritoryColor,
-      controllerId:state.controllerId, controllerName:state.controllerName, contested:state.contested,
-      statusLabel:state.contested ? 'UNDER ATTACK' : state.controllerId ? state.controllerName ?? 'PILOT'
-        : percent > 0 ? `Capturing ${percent}%` : 'Neutral'}],localPlayerId);
-    refreshTerritoryBorders();
-    return;
-  }
-  if (journeyMode && journeyAttempt?.missionId === journeyDallasCapture01.id) {
-    const demonstrationPercent = allowDemonstration && flightLaunchState === 'active' && flightLaunchSkipStartedAt === undefined &&
-      journeyAttempt.status === 'APPROACH' && !journeyPaused && connectionReady()
-      ? missionCaptureIntroPath?.demonstrationPercent(performance.now() - flightLaunchStartedAt) : undefined;
-    const target = territoryDefinitions.find(item => item.id === journeyDallasCapture01.territoryId)!;
-    const percent = demonstrationPercent ?? Math.max(0, Math.min(100,
-      Math.floor(journeyAttempt.captureMs * 100 / journeyDallasCapture01.captureDurationMs)));
-    const agl = airplane.position.y - getTerrainHeight(airplane.position.x, airplane.position.z);
-    const capturing = demonstrationPercent !== undefined ? percent > 0
-      : journeyAttempt.status === 'RACING' && !journeyPaused && connectionReady() && !crashed && !onGround &&
-        territoryContains(target, airplane.position) && agl > 0;
-    const captured = journeyAttempt.status === 'COMPLETED';
-    const statusLabel = captured ? 'OWNED' : capturing ? `CAPTURING ${percent}%`
-      : percent > 0 ? `PAUSED AT ${percent}%` : 'NOT CAPTURED';
-    cityTerritoriesPanel.update([{ name: captureMissionTerritoryName, color: captured ? target.fixedColor : neutralTerritoryColor,
-      contested: false, statusLabel, captured }], localPlayerId);
-    return;
-  }
   if (journeyMode && (journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId))) {
     const attempt = journeyAttempt;
-    cityTerritoriesPanel.update(journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.territoryIds.map(id => {
+    const mission = journeyCompetitiveCaptureMission(attempt.missionId)!;
+    const demo = allowDemonstration && flightLaunchState === 'active' && flightLaunchSkipStartedAt === undefined &&
+      attempt.status === 'APPROACH' && !journeyPaused && connectionReady() &&
+      (mission.id === journeyDallasCapture01.id || missionCaptureIntroPath?.sequence?.combinedOverview)
+      ? missionCaptureIntroPath?.demonstrationPercent(performance.now() - flightLaunchStartedAt) : undefined;
+    cityTerritoriesPanel.update(mission.territoryIds.map((id, index) => {
       const target = territoryDefinitions.find(item => item.id === id)!;
       const state = displayedTerritoryState(id);
       const captured = Boolean(state?.controllerId && state.controllerId === localPlayerId);
-      const percent = Math.floor(state?.captureProgress ?? 0);
-      const capturing = state?.capturingPlayerId === localPlayerId;
+      const simulated = index === 0 ? demo : undefined;
+      const singleProgress = mission.id === journeyDallasCapture01.id && attempt.status === 'RACING'
+        ? attempt.captureMs * 100 / mission.captureDurationMs : 0;
+      const capturing = (simulated !== undefined && simulated > 0) || singleProgress > 0 ||
+        Boolean(localPlayerId && state?.capturingPlayerId === localPlayerId);
+      const percent = simulated ?? Math.floor(singleProgress || state?.captureProgress || 0);
       return {name:territoryDisplayName(target),color:state?.controllerId ? state.ownerColor ?? target.fixedColor : neutralTerritoryColor,
         controllerId:state?.controllerId,controllerName:state?.controllerName,contested:state?.contested??false,captured,
         statusLabel:state?.contested?'CONTESTED':capturing?`CAPTURING ${percent}%`:captured?'OWNED':state?.controllerName??'UNASSIGNED'};
@@ -3214,42 +3211,28 @@ function updateCaptureHud(): void {
     }
   } else competitiveCaptureHandoff = undefined;
   const acquired = competitiveCaptureHandoff?.active;
-  let captureJustOwned = false;
-  if (journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id) {
-    const owned = journeyAttempt.captureMs >= journeyDallasTerritoryDefense01.captureDurationMs;
-    if (territoryDefenseCaptureHandoff?.attemptId !== journeyAttempt.attemptId) {
-      territoryDefenseCaptureHandoff = {attemptId: journeyAttempt.attemptId, owned, until: 0};
-    } else {
-      captureJustOwned = !territoryDefenseCaptureHandoff.owned && owned && journeyAttempt.status === 'RACING' && !journeyPaused;
-      territoryDefenseCaptureHandoff.owned = owned;
-      if (captureJustOwned) territoryDefenseCaptureHandoff.until = performance.now() + territoryCaptureCelebrationMs;
-    }
-    if (journeyPaused || journeyAttempt.status !== 'RACING') territoryDefenseCaptureHandoff.until = 0;
-  } else territoryDefenseCaptureHandoff = undefined;
-  const captureMission = journeyAttempt?.missionId === journeyDallasCapture01.id ? journeyDallasCapture01
-    : journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01
-    : (journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)) ? journeyDallasCaptureThree01 : undefined;
+  const captureMission = competitiveMission;
   if (captureMission && journeyAttempt) {
-    const target = 'territoryIds' in captureMission ? territoryDefinitions.find(item =>
-      item.id === focusedTerritoryTargetId()) : undefined;
-    const neutralTarget = journeyAttempt.missionId === journeyDallasTerritoryDomination01.id && journeyAttempt.status === 'RACING' && !onGround && !crashed
+    const single = captureMission.id === journeyDallasCapture01.id;
+    const hasRivals = captureMission.opponentCount > 0;
+    const neutralTarget = hasRivals && journeyAttempt.status === 'RACING' && !onGround && !crashed
       ? territoryDefinitions.find(item => {
         if (!competitiveMission?.territoryIds.some(id => id === item.id)) return false;
         const state = displayedTerritoryState(item.id);
         return !state?.controllerId && (state?.contested || state?.capturingPlayerId && state.capturingPlayerId !== localPlayerId) && territoryContains(item, airplane.position) &&
           airplane.position.y > getTerrainHeight(airplane.position.x, airplane.position.z);
       }) : undefined;
-    const liveTarget = (journeyCompetitiveCaptureMission(captureMission.id) ? territoryDefinitions.find(item => displayedTerritoryState(item.id)?.capturingPlayerId === localPlayerId) : target) ?? neutralTarget;
+    const liveTarget = (localPlayerId ? territoryDefinitions.find(item => captureMission.territoryIds.some(id => id === item.id) &&
+      displayedTerritoryState(item.id)?.capturingPlayerId === localPlayerId) : undefined) ?? neutralTarget;
     const liveState = liveTarget ? displayedTerritoryState(liveTarget.id) : undefined;
-    const blockedByContest = journeyAttempt.missionId === journeyDallasTerritoryDomination01.id && Boolean(liveTarget && !liveState?.controllerId && liveState?.contested);
-    const blockedByRival = journeyAttempt.missionId === journeyDallasTerritoryDomination01.id && Boolean(liveTarget && !liveState?.controllerId && liveState?.capturingPlayerId && liveState.capturingPlayerId !== localPlayerId);
-    const name = journeyCompetitiveCaptureMission(captureMission.id) && journeyAttempt.status === 'COMPLETED' ? 'ALL TERRITORIES' : liveTarget ? territoryDisplayName(liveTarget) : captureMissionTerritoryName;
-    const captured = captureMission.id !== journeyDallasTerritoryDefense01.id && journeyAttempt.status === 'COMPLETED';
-    const capturing = journeyAttempt.status === 'RACING' && (journeyAttempt.captureMs > 0 || blockedByContest || blockedByRival) &&
-      (captureMission.id !== journeyDallasTerritoryDefense01.id || journeyAttempt.captureMs < captureMission.captureDurationMs);
-    const holding = captureMission.id === journeyDallasTerritoryDefense01.id && journeyAttempt.status === 'RACING' &&
-      journeyAttempt.captureMs >= captureMission.captureDurationMs;
-    const live = !journeyPaused && (Boolean(acquired) || captured || capturing || holding || Boolean(journeyCompetitiveCaptureMission(journeyAttempt.missionId) && journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.holdDurationMs>0 && journeyAttempt.status==='RACING' && journeyAttempt.captureStage===journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.territoryIds.length));
+    const blockedByContest = hasRivals && Boolean(liveTarget && !liveState?.controllerId && liveState?.contested);
+    const blockedByRival = hasRivals && Boolean(liveTarget && !liveState?.controllerId && liveState?.capturingPlayerId && liveState.capturingPlayerId !== localPlayerId);
+    const name = !single && journeyAttempt.status === 'COMPLETED' ? 'ALL TERRITORIES' : liveTarget ? territoryDisplayName(liveTarget) : captureMissionTerritoryName;
+    const captured = journeyAttempt.status === 'COMPLETED';
+    const confirmedProgress = liveState?.capturingPlayerId === localPlayerId && localPlayerId
+      ? liveState.captureProgress : 0;
+    const capturing = journeyAttempt.status === 'RACING' && (journeyAttempt.captureMs > 0 || confirmedProgress > 0 || blockedByContest || blockedByRival);
+    const live = !journeyPaused && (Boolean(acquired) || captured || capturing);
     flightGameRoot.classList.toggle('has-live-territory-status', live);
     if (live) {
       const competitive = journeyCompetitiveCaptureMission(journeyAttempt.missionId);
@@ -3257,23 +3240,12 @@ function updateCaptureHud(): void {
       if (competitive && acquired && !showNewCapture) {
         missionCaptureBar.show(territoryDisplayName(territoryDefinitions.find(t => t.id === acquired.id)!), 100, true);
         if (competitiveJustOwned) celebrateMissionTerritoryCapture(competitive.territoryIds.findIndex(id => id === acquired.id));
-      } else if (competitive && competitive.holdDurationMs>0 && journeyAttempt.status==='RACING' && journeyAttempt.captureStage===competitive.territoryIds.length) {
-        missionCaptureBar.showHold('ALL TERRITORIES',formatJourneyResultTime(journeyAttempt.defenseMs??0),formatJourneyResultTime(competitive.holdDurationMs));
-      } else if (holding && territoryDefenseCaptureHandoff && performance.now() < territoryDefenseCaptureHandoff.until) {
-        missionCaptureBar.show(name, 100, true);
-        if (captureJustOwned) celebrateMissionTerritoryCapture();
-      } else if (holding) {
-        if (territoryDefenseCaptureHandoff?.until) {
-          territoryDefenseCaptureHandoff.until = 0;
-          missionCaptureBar.stopCelebration();
-        }
-        missionCaptureBar.showHold(captureMissionTerritoryName,
-          formatJourneyResultTime(Math.max(0, Math.min(journeyDallasTerritoryDefense01.defenseDurationMs, journeyAttempt.defenseMs ?? 0))),
-          formatJourneyResultTime(journeyDallasTerritoryDefense01.defenseDurationMs));
       } else {
         const state = liveState;
-        const progress = competitive && liveTarget ? state?.captureProgress ?? 0 : journeyAttempt.captureMs * 100 / captureMission.captureDurationMs;
-        const blocked = !captured && progress >= 95 && state?.capturingPlayerId === localPlayerId && Boolean(state?.controllerId && state.controllerId !== localPlayerId);
+        const progress = single && journeyAttempt.captureMs > 0 ? journeyAttempt.captureMs * 100 / captureMission.captureDurationMs
+          : liveTarget ? state?.captureProgress ?? 0 : journeyAttempt.captureMs * 100 / captureMission.captureDurationMs;
+        const defendedLimit = captureMission.id === journeyDallasTerritoryDomination01.id ? 95 : 100;
+        const blocked = !captured && progress >= defendedLimit && state?.capturingPlayerId === localPlayerId && Boolean(state?.controllerId && state.controllerId !== localPlayerId);
         if (blockedByRival) missionCaptureBar.show(name, 0, captured, false, false, true);
         else if (blockedByContest) missionCaptureBar.show(name, state?.capturingPlayerId === localPlayerId ? progress : 0, captured, false, true);
         else if (blocked) missionCaptureBar.show(name, progress, captured, true);
@@ -3366,16 +3338,15 @@ function airportHopDestination(nextLanding = false): AirportDefinition | undefin
 function updateJourneyHud(): void {
   const survivalMission=journeyAttempt?.missionId===journeyDallasMostWantedSurvival01.id;
   skyChallengeElement.classList.toggle('journey-most-wanted-survival',survivalMission);
-  const captureThree=Boolean(journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId));
+  const captureThree=Boolean(journeyAttempt && journeyAttempt.missionId !== journeyDallasCapture01.id && journeyCompetitiveCaptureMission(journeyAttempt.missionId));
   const leavingCaptureThree=!captureThree&&skyChallengeElement.classList.contains('journey-capture-three');
   skyChallengeElement.classList.toggle('journey-capture-three',captureThree);
   if(leavingCaptureThree)for(const segment of journeyHudSegments){segment.textContent='';segment.hidden=false;segment.classList.remove('is-current','is-cleared');}
-  const territoryDefense = journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id;
   skyChallengeElement.classList.toggle('journey-airport-card', journeyAttempt?.missionId === journeyDallasAirportHop01.id);
   skyChallengeElement.classList.toggle('journey-targets-card', Boolean(journeyAttempt && journeySharpshooterMission(journeyAttempt.missionId)));
   skyChallengeElement.classList.toggle('journey-coins-card', journeyAttempt?.missionId === journeyDallasCoinHunt01.id);
-  const separateTerritoryPanel = captureThree || territoryDefense || journeyAttempt?.missionId === journeyDallasCapture01.id;
-  skyChallengeElement.classList.toggle('journey-territory-card', captureThree || territoryDefense || journeyAttempt?.missionId === journeyDallasCapture01.id);
+  const separateTerritoryPanel = captureThree || journeyAttempt?.missionId === journeyDallasCapture01.id;
+  skyChallengeElement.classList.toggle('journey-territory-card', captureThree || journeyAttempt?.missionId === journeyDallasCapture01.id);
   gameplayInfoCard.setTerritoryPanelHost(separateTerritoryPanel ? missionTerritoryCard : null);
   missionTerritoryCard.hidden = !separateTerritoryPanel || !journeyAttempt || !['APPROACH', 'RACING'].includes(journeyAttempt.status);
   gameplayInfoCard.setMode(separateTerritoryPanel ? 'mission-territories' : 'mission');
@@ -3405,7 +3376,7 @@ function updateJourneyHud(): void {
   const slalomMission = false;
   const gravityMission = journeyAttempt?.missionId === journeyDallas11.id;
   const finaleMission = journeyAttempt?.missionId === journeyDallas12.id;
-  const firstContactMission = journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id || journeyAttempt?.missionId === journeyDallas13.id;
+  const firstContactMission = journeyAttempt?.missionId === journeyDallas13.id;
   skyChallengeElement.classList.toggle('journey-battle-card', journeyAttempt?.missionId === journeyDallas19.id || journeyAttempt?.missionId === journeyDallas23.id || journeyAttempt?.missionId === journeyDallas12.id || survivalMission || journeyAttempt?.missionId === journeyDallas18.id || journeyAttempt?.missionId === journeyDallas11.id || journeyAttempt?.missionId === journeyDallas17.id || journeyAttempt?.missionId === journeyDallas10.id || journeyAttempt?.missionId === journeyDallasAceIntercept01.id || journeyAttempt?.missionId === journeyDallas09.id || journeyAttempt?.missionId === journeyDallas16.id || journeyAttempt?.missionId === journeyDallasTwinHunters01.id || journeyAttempt?.missionId === journeyDallas13.id || journeyAttempt?.missionId === journeyDallas14.id || journeyAttempt?.missionId === journeyDallas07.id || journeyAttempt?.missionId === journeyDallas15.id || journeyAttempt?.missionId === journeyDallas08.id);
   const surpriseMission = journeyAttempt?.missionId === journeyDallas14.id;
   const interceptMission = journeyAttempt?.missionId === journeyDallasAceIntercept01.id;
@@ -3505,10 +3476,6 @@ function updateJourneyHud(): void {
     if(journeyHudObjective) setMissionInstructions(journeyHudObjective,missionJourneyDetails.find(mission=>mission.id===journeyAttempt?.missionId)!.description.split('\n').map(line=>`• ${line}`).join('\n'));
     for(const item of [journeyHudProgress,journeyHudTarget,journeyHudSegmentRow,journeyHudTimer,journeyHudHint,journeyHudEnemy])if(item)item.hidden=true;
     if(journeyHudProgress)journeyHudProgress.textContent='';
-    if(journeyAttempt.missionId===journeyDallasTerritoryHold01.id&&journeyHudProgress){
-      journeyHudProgress.hidden=false;
-      journeyHudProgress.textContent=`HOLD ${Math.floor((journeyAttempt.defenseMs??0)/1000)} / ${journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.holdDurationMs/1000} SEC · TERRITORIES ${journeyAttempt.captureStage??0}/${journeyCompetitiveCaptureMission(journeyAttempt.missionId)!.territoryIds.length}`;
-    }
     updateTerritoryPanel();
     monsterBossHud.classList.add('hidden');escortHealthHud.classList.add('hidden');updateCaptureHud();return;
   }
@@ -3531,7 +3498,7 @@ function updateJourneyHud(): void {
   const activeMissionId = journeyAttempt.missionId;
   const escortMission = escortHudMissions.find(item => item.id === activeMissionId);
   const healthPointEnemies = showdownMission ? journeyDallas18.enemies : ironMission ? journeyDallas17.enemies : crossfireMission ? crossfireMission.enemies : undefined;
-  const singleHealthMission = territoryDefense ? undefined : interceptMission ? journeyDallasAceIntercept01 : firstContactMission ? journeyDallas13 : surpriseMission ? journeyDallas14 : aceMission ? journeyDallas15 : undefined;
+  const singleHealthMission = interceptMission ? journeyDallasAceIntercept01 : firstContactMission ? journeyDallas13 : surpriseMission ? journeyDallas14 : aceMission ? journeyDallas15 : undefined;
   const showsHealthPoints = Boolean(singleHealthMission || healthPointEnemies);
   const activeEscortPhase = showsHealthPoints || escortMission && (journeyAttempt.fighterEscortsAlive??0)>0;
   const activeHud = journeyAttempt.status === 'APPROACH' || journeyAttempt.status === 'RACING';
@@ -3621,17 +3588,6 @@ function updateJourneyHud(): void {
       if(journeyHudTimer)journeyHudTimer.hidden=true;
     }
     return;
-  }
-  if(journeyAttempt.missionId===journeyDallasTerritoryDefense01.id){
-    if (journeyHudObjective) setMissionInstructions(journeyHudObjective, territoryDefenseInstructions.map(line=>`• ${line}`).join('\n'));
-    monsterBossHud.classList.add('hidden');
-    escortHealthHud.classList.add('hidden');
-    if (journeyHudProgress) {
-      journeyHudProgress.hidden = journeyAttempt.captureMs < journeyDallasTerritoryDefense01.captureDurationMs;
-      journeyHudProgress.textContent = journeyHudProgress.hidden ? '' : `HOLD: ${formatJourneyResultTime(Math.max(0, Math.min(journeyDallasTerritoryDefense01.defenseDurationMs, journeyAttempt.defenseMs ?? 0)))} / ${formatJourneyResultTime(journeyDallasTerritoryDefense01.defenseDurationMs)}`;
-    }
-    for (const item of [journeyHudTarget, journeyHudTimer, journeyHudHint, journeyHudEnemy]) if (item) item.hidden = true;
-    if(segments)segments.hidden=true;updateTerritoryPanel();updateCaptureHud();return;
   }
   if (firstContactMission) {
     const hp = Math.max(0, Math.min(journeyDallas13.enemyHealth, journeyAttempt.targetHealth));
@@ -3887,7 +3843,7 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   const slalomMission = false;
   const gravityMission = attempt.missionId === journeyDallas11.id;
   const finaleMission = attempt.missionId === journeyDallas12.id;
-  const firstContactMission = attempt.missionId === journeyDallasTerritoryDefense01.id || attempt.missionId === journeyDallas13.id;
+  const firstContactMission = attempt.missionId === journeyDallas13.id;
   const surpriseMission = attempt.missionId === journeyDallas14.id;
   const interceptMission = attempt.missionId === journeyDallasAceIntercept01.id;
   const aceMission = attempt.missionId === journeyDallas15.id;
@@ -3935,7 +3891,7 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
       : showdownMission ? 'ALL FOUR ENEMIES DEFEATED'
       : ironMission ? 'ALL THREE ENEMIES DESTROYED'
       : attempt.missionId === journeyDallasTwinHunters01.id ? 'TWIN HUNTERS DEFEATED! · ENEMIES DEFEATED 2/2' : crossfireMission ? 'BOTH ENEMIES DESTROYED'
-      : attempt.missionId===journeyDallasTerritoryDefense01.id?'TERRITORY DEFENDED!':attempt.missionId===journeyDallasAceIntercept01.id?'FIREHAWK DESTROYED':firstContactMission ? 'RED NIGHTOWL DESTROYED'
+      : attempt.missionId===journeyDallasAceIntercept01.id?'FIREHAWK DESTROYED':firstContactMission ? 'RED NIGHTOWL DESTROYED'
       : aceMission ? 'MAMMOTH DESTROYED'
       : surpriseMission ? 'ATTACKING BLUEJAY DESTROYED'
       : formationMission ? `Transport destroyed. Time: ${finishTime}`
@@ -4194,7 +4150,6 @@ function beginMissionClear(attempt: JourneyAttemptState): void {
   if (missionClearCapturePreludeMs) flightGameRoot.classList.add('territory-capture-celebrating');
   if (attempt.missionId === journeyDallasCapture01.id) {
     updateCaptureHud();
-    celebrateMissionTerritoryCapture();
   }
 }
 
@@ -4224,7 +4179,7 @@ function updateAircraftVictory(delta: number): void {
       return;
     }
     createDestructionEffect(ending.impactPosition, ending.mission.enemyAircraft, 3);
-    audioManager.playEnemyDestroyed(ending.mission.enemyAircraft === 'cargo' ? 'heavyExplosion' : 'explosion');
+    audioManager.playEnemyDestroyed();
   }
   transportCrashFlash.style.opacity = String(frame.flash);
   if (frame.complete) {
@@ -4734,7 +4689,7 @@ function showLocalProjectileDamage(damage: number, remainingHealth: number): voi
   if (remainingHealth > 0) hapticsManager.emit('damage');
   showCombatMessage(`-${damage} DAMAGE`);
   showDamageFeedback();
-  if(!audioManager.playCue('03', {}, 'damage'))playTone(150, 0.13, 'sawtooth', 0.05, 80, 0, 'impacts');
+  audioManager.playRegisteredEvent('03');
 }
 
 function updateHealthDisplay(damaged = false): void {
@@ -5519,7 +5474,7 @@ function cancelMissionStartCountdown(): void {
   if (missionStartCountdownGoTimeout !== undefined) window.clearTimeout(missionStartCountdownGoTimeout);
   missionStartCountdownGoTimeout = undefined;
   missionStartCountdownElement.hidden = true;
-  missionStartCountdownElement.classList.remove('is-go');
+  missionStartCountdownElement.classList.remove('is-go', 'has-callout');
 }
 
 function beginMissionStartCountdown(): void {
@@ -5534,7 +5489,7 @@ function beginMissionStartCountdown(): void {
   resetFlightLaunchInput();
   if (missionStartCountdownGoTimeout !== undefined) window.clearTimeout(missionStartCountdownGoTimeout);
   missionStartCountdownGoTimeout = undefined;
-  missionStartCountdownElement.classList.remove('is-go');
+  missionStartCountdownElement.classList.remove('is-go', 'has-callout');
   missionStartCountdownNumber.textContent = '3';
   audioManager.playCountdown(3, `mission:${journeyAttempt.attemptId}:3`);
   missionStartCountdownElement.setAttribute('aria-label', 'Mission starts in 3');
@@ -5562,10 +5517,24 @@ function updateMissionStartCountdown(): void {
   if (journeyAttempt && connectionReady())
     socket.send(JSON.stringify({ type: 'journeyCountdownComplete', attemptId: journeyAttempt.attemptId }));
   sendLocalState();
+  const countdownAttemptId = journeyAttempt?.attemptId;
+  const callout = journeyAttempt?.missionId === journeyDallas23.id ? 'Stop Dr. Boss. Save Dallas.'
+    : journeyAttempt?.missionId === journeyDallas19.id ? 'He’s stronger now. Make this his last fight.'
+    : undefined;
   missionStartCountdownGoTimeout = window.setTimeout(() => {
-    missionStartCountdownElement.hidden = true;
     missionStartCountdownElement.classList.remove('is-go');
     missionStartCountdownGoTimeout = undefined;
+    if (callout && journeyAttempt?.attemptId === countdownAttemptId && runStarted && !journeyPaused) {
+      missionStartCountdownNumber.textContent = callout;
+      missionStartCountdownElement.setAttribute('aria-label', callout);
+      missionStartCountdownElement.classList.add('has-callout');
+      missionStartCountdownGoTimeout = window.setTimeout(() => {
+        missionStartCountdownElement.hidden = true;
+        missionStartCountdownGoTimeout = undefined;
+      }, 2500);
+    } else {
+      missionStartCountdownElement.hidden = true;
+    }
   }, 500);
 }
 
@@ -5586,38 +5555,10 @@ function clearMissionCombatIntroAircraft(): void {
 }
 
 /** Assigned actor packets and attempt updates can arrive in either order. */
-let dominationDepartureHandoff: {attemptId:string;presentation:NonNullable<MissionCaptureIntroPath['departures']>;durationMs:number} | undefined;
-let dominationIntroPreparingId: string | undefined;
 function prepareAssignedMissionIntro(): void {
-  if(dominationDepartureHandoff&&(!journeyMode||journeyAttempt?.attemptId!==dominationDepartureHandoff.attemptId||journeyAttempt.status!=='APPROACH'))dominationDepartureHandoff=undefined;
   if(journeyAttempt?.status!=='APPROACH'||flightLaunchState!=='pending'||missionCombatIntroPath||missionCaptureIntroPath)return;
-  if(journeyAttempt.missionId===journeyDallasTerritoryDomination01.id){void prepareDominationDepartureIntro(journeyAttempt.attemptId);return;}
-  if(journeyAttempt.missionId===journeyDallasMostWantedSurvival01.id||journeyAttempt.missionId===journeyDallasAceIntercept01.id||journeyAttempt.missionId===journeyDallasTwinHunters01.id||journeyAttempt.missionId===journeyDallasTerritoryDefense01.id)
+  if(journeyAttempt.missionId===journeyDallasMostWantedSurvival01.id||journeyAttempt.missionId===journeyDallasAceIntercept01.id||journeyAttempt.missionId===journeyDallasTwinHunters01.id)
     void prepareMissionCombatIntro(journeyAttempt.attemptId,journeyAttempt.missionId);
-}
-
-async function prepareDominationDepartureIntro(attemptId: string): Promise<void> {
-  if(dominationIntroPreparingId===attemptId||journeyAttempt?.attemptId!==attemptId)return;
-  const ids=journeyAttempt.captureOpponentIds;
-  if(!ids||ids.length!==journeyDallasTerritoryDomination01.opponentCount)return;
-  const opponents=ids.map(id=>remotePlayers.get(id));
-  if(opponents.some(opponent=>!opponent))return;
-  dominationIntroPreparingId=attemptId;
-  try{
-    await Promise.all([airplane.userData.assetReady,...opponents.map(opponent=>opponent!.plane.userData.assetReady)]);
-    if(journeyAttempt?.attemptId!==attemptId||journeyAttempt.status!=='APPROACH'||flightLaunchState!=='pending'||missionCaptureIntroPath||opponents.some((opponent,slot)=>remotePlayers.get(ids[slot]!)!==opponent))return;
-    const mission=journeyDallasTerritoryDomination01;
-    const emptyOwnershipColors:readonly string[]=[];
-    const sequence=mission.territoryIds.map(id=>territoryDefinitions.find(item=>item.id===id)!);
-    missionCaptureIntroPath=new MissionCaptureIntroPath(sequence[0]!,mission.captureDurationMs,getTerrainHeight,undefined,{
-      player:airplane,territories:sequence,instructions:territoryDominationInstructions,showNeutralOwnership:true,
-      departures:opponents.map((opponent,slot)=>({plane:opponent!.plane,get identityTag(){return opponent!.identityTag;},
-        paintIdentity:(position,distance)=>paintPlayerIdentityTag(opponent!.identityTag,opponent!.displayName,opponent!.aircraftType,false,true,emptyOwnershipColors,distance,false,false,true,position.y-getTerrainHeight(position.x,position.z),aircraftDefinitions[opponent!.aircraftType].callsign,true),
-        markers:[opponent!.hullTag,opponent!.playerProxy],name:mission.opponentNames[slot]!,
-        assignment:slot<6?`TRIES TO CAPTURE ${sequence[slot]!.displayName.toUpperCase()}`:'CHASES YOUR AIRCRAFT'})),
-    });
-    beginFlightLaunchCinematic();
-  } finally {if(dominationIntroPreparingId===attemptId)dominationIntroPreparingId=undefined;}
 }
 
 async function prepareMissionCombatIntro(attemptId: string, missionId: string): Promise<void> {
@@ -5628,14 +5569,6 @@ async function prepareMissionCombatIntro(attemptId: string, missionId: string): 
     if(journeyAttempt?.attemptId!==attemptId||journeyAttempt.status!=='APPROACH'||flightLaunchState!=='pending'||missionCombatIntroPath)return;
     missionCombatIntroPath=new CombatMissionIntroPath(enemy,airplane,20);
     flightGameRoot.classList.add('twin-hunters-intro');beginFlightLaunchCinematic();return;
-  }
-  if(missionId===journeyDallasTerritoryDefense01.id){
-    const invader=journeyAttempt?.targetId?remotePlayers.get(journeyAttempt.targetId)?.plane:undefined;
-    if(!invader)return;await Promise.all([airplane.userData.assetReady,invader.userData.assetReady]);
-    if(journeyAttempt?.attemptId!==attemptId||journeyAttempt.status!=='APPROACH'||flightLaunchState!=='pending'||missionCaptureIntroPath)return;
-    const territory=territoryDefinitions.find(item=>item.id===journeyDallasTerritoryDefense01.territoryId)!;
-    missionCaptureIntroPath=new MissionCaptureIntroPath(territory,journeyDallasTerritoryDefense01.captureDurationMs,getTerrainHeight,{player:airplane,invader});
-    flightGameRoot.classList.add('territory-defense-intro');beginFlightLaunchCinematic();return;
   }
   if (missionId === journeyDallasTwinHunters01.id || missionId===journeyDallasMostWantedSurvival01.id) {
     const first = journeyAttempt?.targetId ? remotePlayers.get(journeyAttempt.targetId)?.plane : undefined;
@@ -5844,6 +5777,7 @@ function beginFlightLaunchCinematic(): void {
   if (flightLaunchState !== 'pending' || trainingRequested || guidedTutorialActive) return;
   cinematicDirector.clearPresentation();
   flightLaunchState = 'active';
+  if (missionSharpshooterIntro && journeyAttempt?.missionId === journeyDallasSharpshooter01.id) applyMissionFocus(journeyAttempt);
   flightLaunchTitle.classList.toggle('is-story-continuation', journeyAttempt?.missionId === journeyDallas23.id || journeyAttempt?.missionId === journeyDallas19.id);
   flightLaunchTitle.classList.toggle('is-ring-mission-info', [journeyDallas01, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06].some(mission => mission.id === journeyAttempt?.missionId));
   flightLaunchTitle.classList.toggle('is-m3-instructions', journeyAttempt?.missionId === journeyDallas19.id || journeyAttempt?.missionId === journeyDallas23.id || journeyAttempt?.missionId === journeyDallasMostWantedSurvival01.id || journeyAttempt?.missionId === journeyDallas18.id || journeyAttempt?.missionId === journeyDallas17.id || Boolean(journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)) || journeyAttempt?.missionId === journeyDallasAceIntercept01.id || journeyAttempt?.missionId === journeyDallas16.id || journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id || journeyAttempt?.missionId === journeyDallasTwinHunters01.id || journeyAttempt?.missionId === journeyDallas13.id || journeyAttempt?.missionId === journeyDallas14.id || journeyAttempt?.missionId === journeyDallasAirportHop01.id || journeyAttempt?.missionId === journeyDallas15.id);
@@ -5869,7 +5803,7 @@ function beginFlightLaunchCinematic(): void {
     if(missionCombatIntroPath?.strikingIntro)flightLaunchTitle.textContent=m20IntroText(0);
     if(missionCombatIntroPath?.pursuitIntro || missionCombatIntroPath?.finalIntro){
       flightLaunchTitle.classList.remove('is-monster-arrival');
-      flightLaunchTitle.textContent=missionCombatIntroPath.finalIntro?m24IntroText(0):'';
+      flightLaunchTitle.textContent='';
     }else if(missionCombatIntroPath?.huntingIntro){
       flightLaunchTitle.textContent=missionCombatIntroPath.showdownIntro?m22IntroText(0):m21IntroText(0);
     }
@@ -5897,9 +5831,8 @@ function beginFlightLaunchCinematic(): void {
   drBossHandoffPlayed = false;
   if (missionImageStory) missionImageStory.update(missionStoryAudio?.advance(flightLaunchStartedAt) ?? 0);
   missionDirectedStory?.setPaused(journeyPaused);
-  missionIntroSkip.hidden = !(missionOneIntroPath || missionTwoIntroPath || missionThreeIntroPath || missionFourIntroPath || missionFiveIntroPath || missionSixIntroPath || missionCoinHuntIntro || missionSharpshooterIntro || missionAirportHopIntro || missionCaptureIntroPath || missionCombatIntroPath);
-  if (!missionIntroSkip.hidden)
-    missionIntroSkip.setAttribute('aria-label', `Skip Mission ${journeyAttempt ? journeyCategorySlot(journeyAttempt.missionId)?.categoryNumber ?? 1 : 1} intro`);
+  // Giant Battle arrivals own the controls once their separate scene starts.
+  missionIntroSkip.hidden = !(transportView?.arrivalActive || journeyMode && journeyAttempt && !missionStartCountdownWaitingForTransport);
   setFlightLaunchChrome(0);
   if (!missionImageStory && (missionOneIntroPath || missionTwoIntroPath || missionThreeIntroPath || missionFourIntroPath || missionFiveIntroPath || missionSixIntroPath || missionCoinHuntIntro || missionSharpshooterIntro || missionAirportHopIntro || missionCaptureIntroPath || missionCombatIntroPath) && matchMedia('(prefers-reduced-motion: reduce)').matches) completeFlightLaunchCinematic();
 }
@@ -5918,7 +5851,9 @@ function clearFlightLaunchPresentation(): void {
   missionSixIntroPath = undefined;
   missionCoinHuntIntro=false;coinHuntIntro=undefined;coinTrailView?.restoreCounter();
   flightGameRoot.classList.remove('coin-hunt-intro','coin-hunt-intro-details');
+  const endedTargetOneIntro = missionSharpshooterIntro && journeyAttempt?.missionId === journeyDallasSharpshooter01.id;
   missionSharpshooterIntro = false;
+  if (endedTargetOneIntro) applyMissionFocus(journeyAttempt);
   sharpshooterIntroPresentation?.dispose();sharpshooterIntroPresentation=undefined;
   flightGameRoot.classList.remove('sharpshooter-intro', 'sharpshooter-aim-intro');
   missionAirportHopIntro = false;
@@ -5935,7 +5870,7 @@ function clearFlightLaunchPresentation(): void {
   cameraOrbitRecenterAt = null;
   cameraRelativeOffsetInitialized = false;
   flightLaunchTitle.classList.remove('is-visible','is-monster-arrival','is-ring-mission-info','is-mission-intro-summary','is-story-continuation');
-  missionIntroSkip.hidden = true;
+  if (!transportView?.arrivalActive) missionIntroSkip.hidden = true;
   flightGameRoot.classList.remove('golden-gates-intro', 'airport-hop-intro', 'capture-intro-row', 'twin-hunters-intro', 'territory-defense-intro');
   if (journeyAttempt?.missionId === journeyDallasCapture01.id) updateTerritoryPanel();
   else if((journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)))refreshTerritoryBorders();
@@ -5952,7 +5887,6 @@ function completeFlightLaunchCinematic(): void {
   if (flightLaunchState !== 'active') return;
   const wasGoldenGateIntro = Boolean(missionOneIntroPath || missionTwoIntroPath || missionThreeIntroPath || missionFourIntroPath || missionFiveIntroPath || missionSixIntroPath || missionCoinHuntIntro || missionSharpshooterIntro || missionAirportHopIntro || missionCaptureIntroPath || missionCombatIntroPath);
   flightLaunchState = 'complete';
-  if(missionCaptureIntroPath?.departures&&journeyAttempt)dominationDepartureHandoff={attemptId:journeyAttempt.attemptId,presentation:missionCaptureIntroPath.departures,durationMs:missionCaptureIntroPath.durationMs};
   clearFlightLaunchPresentation();
   runStarted = !missionStartCountdownPending;
   if (missionStartCountdownPending) beginMissionStartCountdown();
@@ -5984,7 +5918,7 @@ function requestFlightLaunchSkip(): void {
   if (missionCaptureIntroPath) updateTerritoryPanel(false);
   if (flightLaunchState !== 'active' || flightLaunchSkipStartedAt !== undefined) return;
   const now = performance.now();
-  if (!missionOneIntroPath && !missionTwoIntroPath && !missionThreeIntroPath && !missionFourIntroPath && !missionFiveIntroPath && !missionSixIntroPath && !missionCoinHuntIntro && !missionSharpshooterIntro && !missionAirportHopIntro && !missionCaptureIntroPath && !missionCombatIntroPath && now - flightLaunchStartedAt < FLIGHT_LAUNCH_MIN_SKIP_MS) return;
+  if (missionIntroSkip.hidden && now - flightLaunchStartedAt < FLIGHT_LAUNCH_MIN_SKIP_MS) return;
   audioManager.cancelAudioScope('cinematic');
   missionStoryAudio?.dispose();
   missionStoryAudio = undefined;
@@ -6119,8 +6053,9 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
       }
       if (missionImageStory) {
         const fadeElapsed = elapsed - m19StoryOffsetMs;
-        if (fadeElapsed >= IMAGE_STORY_FADE_MS) stopMissionStory();
-        else missionImageStory.fadeOut(fadeElapsed);
+        const fadeMs = missionCombatIntroPath?.finalIntro ? M24_INTRO_PHOTO_DISSOLVE_MS : IMAGE_STORY_FADE_MS;
+        if (fadeElapsed >= fadeMs) stopMissionStory();
+        else missionImageStory.fadeOut(fadeElapsed, fadeMs);
       }
     }
     elapsed=Math.max(0,elapsed-m19StoryOffsetMs);
@@ -6130,8 +6065,6 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
       const text = missionCaptureIntroPath.text(elapsed);
       if (flightLaunchTitle.classList.contains('is-mission-intro-summary')) {
         renderMissionIntroSummary(missionCaptureIntroPath.sequence ? text : undefined);
-      } else if (missionCaptureIntroPath.defense) {
-        setMissionInstructions(flightLaunchTitle, territoryDefenseInstructions.map(line=>`• ${line}`).join('\n'));
       } else if (!missionCaptureIntroPath.sequence) {
         if (!flightLaunchTitle.querySelector('.capture-intro-instructions')) {
           const list = document.createElement('ul');
@@ -6148,8 +6081,11 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
         setMissionInstructions(flightLaunchTitle, text.split('\n').map(line=>`• ${line}`).join('\n'));
       }
     }
+    const drBossRunwayGlide=missionCombatIntroPath?.pursuitIntro;
+    const huntingTiming=missionCombatIntroPath?.finalIntro?M24_INTRO:drBossRunwayGlide?M23_INTRO:M21_INTRO;
     if((missionCombatIntroPath?.arrivalIntro||missionCombatIntroPath?.strikingIntro||missionCombatIntroPath?.huntingIntro)&&!skipped){
-      const cut=missionCombatIntroPath.huntingIntro?(elapsed>=(missionCombatIntroPath.finalIntro?M24_INTRO.runway*1000:24000)&&m19IntroSceneryCut<(missionCombatIntroPath.finalIntro?M24_INTRO.runway*1000:24000)?(missionCombatIntroPath.finalIntro?M24_INTRO.runway*1000:24000):0):missionCombatIntroPath.strikingIntro?(elapsed>=23000&&m19IntroSceneryCut<23000?23000:0):elapsed>=14000&&m19IntroSceneryCut<14000?14000:elapsed>=4000&&m19IntroSceneryCut<4000?4000:0;
+      const runwaySceneryAt=1000*(drBossRunwayGlide?huntingTiming.handoff:huntingTiming.runway);
+      const cut=missionCombatIntroPath.huntingIntro?(elapsed>=runwaySceneryAt&&m19IntroSceneryCut<runwaySceneryAt?runwaySceneryAt:0):missionCombatIntroPath.strikingIntro?(elapsed>=23000&&m19IntroSceneryCut<23000?23000:0):elapsed>=14000&&m19IntroSceneryCut<14000?14000:elapsed>=4000&&m19IntroSceneryCut<4000?4000:0;
       if(cut){
         if(!m19IntroSceneryReady(missionCombatIntroPath.streamingPosition(cut),now)){
           if(flightLaunchState!=='active')return true;
@@ -6166,9 +6102,7 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
     } else if(missionCombatIntroPath?.missionNumber===19){
       if(!skipped||!(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro))monsterView?.setIntroTime(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro?elapsed/1000:elapsed<6000?elapsed/1000:null);
       if(missionCombatIntroPath.pursuitIntro || missionCombatIntroPath.finalIntro){
-        const text=missionCombatIntroPath.finalIntro?m24IntroText(elapsed/1000):'';
-        flightLaunchTitle.textContent=text;
-        flightLaunchTitle.classList.toggle('is-visible',!skipped&&Boolean(text));
+        flightLaunchTitle.classList.remove('is-visible');
       } else if(missionCombatIntroPath.arrivalIntro||missionCombatIntroPath.strikingIntro||missionCombatIntroPath.huntingIntro){
         const text=missionCombatIntroPath.huntingIntro?(missionCombatIntroPath.showdownIntro?m22IntroText(elapsed/1000):m21IntroText(elapsed/1000)):missionCombatIntroPath.strikingIntro?m20IntroText(elapsed/1000):m19IntroText(elapsed/1000);
         if(flightLaunchTitle.textContent!==text){
@@ -6183,9 +6117,9 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
       if(flightLaunchState!=='active')return true;
       flightLaunchSkipStartedAt=now-FLIGHT_LAUNCH_SKIP_BLEND_MS*.5;transition=.5;
     }
-    const cutToChase = skipped ? transition >= .5 : elapsed >= (missionCombatIntroPath?.arrivalIntro||missionCombatIntroPath?.strikingIntro||missionCombatIntroPath?.huntingIntro?durationMs:sweepMs + 500);
+    const cutToChase = skipped ? transition >= .5 : elapsed >= (missionCaptureIntroPath||missionCombatIntroPath?.arrivalIntro||missionCombatIntroPath?.strikingIntro||missionCombatIntroPath?.huntingIntro?durationMs:sweepMs + 500);
     const wipe = skipped ? transition < .5 ? transition * 2 : (1 - transition) * 2
-      : missionCaptureIntroPath ? missionCaptureIntroPath.wipe(elapsed)
+      : missionCaptureIntroPath ? 0
       : missionCombatIntroPath ? missionCombatIntroPath.wipe(elapsed)
       : elapsed < sweepMs ? 0
       : elapsed < sweepMs + 500 ? (elapsed - sweepMs) / 500
@@ -6205,15 +6139,16 @@ function applyFlightLaunchCamera(chasePosition: THREE.Vector3, chaseTarget: THRE
     camera.lookAt(flightLaunchCurrentTarget);
     const fov = cutToChase ? chaseFov : runwayGateIntroPath.fov(elapsed, chaseFov);
     if (Math.abs(camera.fov - fov) >= .01) { camera.fov = fov; camera.updateProjectionMatrix(); }
-    const huntingTiming=missionCombatIntroPath?.finalIntro?M24_INTRO:M21_INTRO;
-    const runwayCut = missionCombatIntroPath?.huntingIntro ? huntingTiming.runway * 1000 : 14_000;
-    if (drBossStoryLaunch && !skipped && !drBossHandoffPlayed && elapsed >= runwayCut
-      && m19IntroSceneryCut >= runwayCut) {
+    const runwayAudioAt = missionCombatIntroPath?.finalIntro ? M24_INTRO.runwayAudio * 1000
+      : missionCombatIntroPath?.huntingIntro ? huntingTiming.runway * 1000 : 14_000;
+    if (drBossStoryLaunch && !skipped && !drBossHandoffPlayed && elapsed >= runwayAudioAt
+      && (drBossRunwayGlide || m19IntroSceneryCut >= runwayAudioAt)) {
       drBossHandoffPlayed = true;
       const remaining = (durationMs - elapsed) / 1000;
       if (remaining > 0) audioManager.startCinematicCue(gameplayStoryHandoff(remaining), 0, 'cinematic');
     }
-    if(missionCombatIntroPath?.huntingIntro)flightLaunchEngineLift=elapsed>=huntingTiming.runway*1000?.14*(1-THREE.MathUtils.smoothstep(elapsed/1000,huntingTiming.handoff,huntingTiming.duration)):0;
+    if(missionCombatIntroPath?.huntingIntro)flightLaunchEngineLift=elapsed>=runwayAudioAt?.14*(1-THREE.MathUtils.smoothstep(elapsed/1000,huntingTiming.handoff,huntingTiming.duration)):0;
+    if(missionCombatIntroPath?.finalIntro)flightLaunchEngineLift*=THREE.MathUtils.smoothstep(elapsed,runwayAudioAt,runwayAudioAt+1000);
     if(missionCombatIntroPath?.strikingIntro)flightLaunchEngineLift=elapsed>=23000?.14*(1-THREE.MathUtils.smoothstep(elapsed/1000,M20_INTRO.handoff,M20_INTRO.duration)):0;
     if(missionCombatIntroPath?.arrivalIntro)flightLaunchEngineLift=elapsed>=14000?.14*(1-THREE.MathUtils.smoothstep(elapsed/1000,M19_INTRO.handoff,M19_INTRO.duration)):0;
     setFlightLaunchChrome(missionCombatIntroPath?.huntingIntro&&!skipped?THREE.MathUtils.smoothstep(elapsed/1000,huntingTiming.handoff,huntingTiming.duration):missionCombatIntroPath?.strikingIntro&&!skipped?THREE.MathUtils.smoothstep(elapsed/1000,M20_INTRO.handoff,M20_INTRO.duration):missionCombatIntroPath?.arrivalIntro&&!skipped?THREE.MathUtils.smoothstep(elapsed/1000,M19_INTRO.handoff,M19_INTRO.duration):cutToChase ? 1 : 0);
@@ -10302,7 +10237,7 @@ function focusedTerritoryTargetId(): string | null {
     }
     return nearest;
   }
-  return (journeyAttempt?.missionId === journeyDallasCapture01.id||journeyAttempt?.missionId===journeyDallasTerritoryDefense01.id) &&
+  return journeyAttempt?.missionId === journeyDallasCapture01.id &&
     (journeyAttempt.status === 'APPROACH' || journeyAttempt.status === 'RACING') ? journeyDallasCapture01.territoryId : null;
 }
 function updateRemotePlayers(delta: number): void {
@@ -11216,6 +11151,7 @@ function updateFlight(delta: number): void {
       beginFlightRecap();
       handleContractTakeoff(getAirportAtPosition(airplane.position));
       onGround = false;
+      audioManager.playRegisteredEvent('22A');
       takeoffThrustBlend = 0;
       contextualHints.trigger('worldMap');
       // Release the wheels without an artificial upward impulse. The next
@@ -11705,7 +11641,8 @@ function updateCamera(delta: number): void {
   skyDome.position.copy(camera.position);
   const altitudeFactor = THREE.MathUtils.clamp(altitudeAboveTerrain() / 6000, 0, 1);
   const captureOverview = launchCameraApplied && (missionCoinHuntIntro || missionSharpshooterIntro || missionAirportHopIntro || missionCaptureIntroPath &&
-    flightLaunchSkipStartedAt === undefined && missionCaptureIntroPath.showsTerritory(performance.now() - flightLaunchStartedAt));
+    flightLaunchSkipStartedAt === undefined && (journeyAttempt?.missionId === journeyDallasCapture01.id || missionCaptureIntroPath.sequence?.combinedOverview ||
+      missionCaptureIntroPath.showsTerritory(performance.now() - flightLaunchStartedAt)));
   const overviewDistance = captureOverview ? camera.position.distanceTo(flightLaunchCurrentTarget) : 0;
   const targetFar = Math.max(THREE.MathUtils.lerp(CAMERA_BASE_FAR, CAMERA_HIGH_FAR, altitudeFactor), overviewDistance * 2);
   if ((!portalInTransit || portalTransition?.revealingAt !== undefined) && scene.fog instanceof THREE.Fog) {
@@ -12080,7 +12017,8 @@ function finishPortal(): void {
     portalWindStop?.();
     portalWindStop = undefined;
     audioManager.setLoop('portalHum',0);
-    audioManager.cancelAudioScope('portal');
+    // On arrival the one-shot can finish naturally while the ambience fades.
+    if (!arrived) audioManager.cancelAudioScope('portal');
     adPlacementManager.setEnabled(true);
     portalInTransit = false;
     refreshPortalGate();
@@ -12151,8 +12089,10 @@ function updateIntercity(delta: number): void {
     }
     else if (portalGate && !onGround && !crashed && connectionReady()) {
         const distance = Math.hypot(airplane.position.x - portalGate.x, airplane.position.z - portalGate.z);
-        if (distance < 4500 && !portalPreload)
+        if (distance < 4500 && !portalPreload) {
             portalPreload = getCity(portalGate.destination)?.loadWorld?.().catch(() => { });
+            void audioManager.prepareEvents(['28A']);
+        }
         if (now - portalRequestAt > 3000 && sweptPortalCrossing(portalGate, portalPreviousPosition, airplane.position)) {
             sendLocalState();
             socket.send(JSON.stringify({ type: 'portalEnter' }));
@@ -12371,17 +12311,8 @@ function animate(): void {
     const wasVisible = airplane.visible;
     // Overview shots show the objective, not a miniature or relocated preview aircraft.
     if (!missionCaptureIntroPath.defense && missionCaptureIntroPath.showsTerritory(performance.now() - flightLaunchStartedAt) && flightLaunchSkipStartedAt === undefined) airplane.visible = false;
-    const departureElapsed=flightLaunchSkipStartedAt===undefined?performance.now()-flightLaunchStartedAt:missionCaptureIntroPath.durationMs;
-    if(missionCaptureIntroPath.departures){
-      airplane.visible=missionCaptureIntroPath.showsTerritory(departureElapsed)?false:wasVisible;
-      missionCaptureIntroPath.departures.beginRender(departureElapsed,departureElapsed>=missionCaptureIntroPath.durationMs-2200,camera,window.innerHeight,window.innerWidth);
-    }
     try { renderer.render(scene, camera); }
-    finally { missionCaptureIntroPath.departures?.endRender(); airplane.visible = wasVisible; }
-  } else if (dominationDepartureHandoff&&journeyAttempt?.attemptId===dominationDepartureHandoff.attemptId&&journeyAttempt.status==='APPROACH') {
-    const handoff=dominationDepartureHandoff;
-    handoff.presentation.beginRender(handoff.durationMs,true,camera,window.innerHeight,window.innerWidth);
-    try {renderer.render(scene,camera);} finally {handoff.presentation.endRender();}
+    finally { airplane.visible = wasVisible; }
   } else if (!renderSkyDuelRunwayIntro()) renderer.render(scene, camera);
   if (stabilityQaTiming) {
     const renderMs = performance.now() - qaRenderStartedAt;
@@ -13245,6 +13176,7 @@ async function retryJourneyMission(): Promise<void> {
     if (!result.attempt?.attemptId) throw new Error('Retry attempt was missing');
     audioManager.resetGameplayAudio();
     resetCrashPresentation();
+    latestMonsterState = undefined;
     journeyAttemptId = result.attempt.attemptId;
     championshipLandingIntentPending = undefined;
     const url = new URL(window.location.href);
@@ -13274,6 +13206,7 @@ async function retryJourneyMission(): Promise<void> {
     document.body.classList.add('launch-cinematic-pending');
     restartGame(false);
     runStarted = false;
+    void audioManager.prepareFlightAudio();
     await replaceRealtimeSocket('Journey retry');
     updateJourneyHud();
   } catch {
@@ -13473,9 +13406,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       if (journeyAttempt.status === 'RACING' && !journeyPreflightActive()) {
         for (const cue of message.fireballAudio ?? []) {
           const options = { ...positionedCue(cue.position), eventKey: cue.id };
-          if (cue.type === 'release') {
-            if (!audioManager.playRegisteredEvent('10', options)) audioManager.playMonster('fireball');
-          } else audioManager.playCue('11', options, 'heavyHit');
+          audioManager.playRegisteredEvent(cue.type === 'release' ? '10' : '11', options);
         }
       }
       monsterView?.setState(message);
@@ -13561,7 +13492,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
   }
   if (message.type === 'journeyAttempt') {
     if (!journeyMode || message.attempt.attemptId !== journeyAttemptId) return;
-    if ((message.attempt.missionId === journeyDallasTerritoryDefense01.id || message.attempt.missionId === journeyDallas13.id) && message.attempt.firstContactSupported !== true) {
+    if (message.attempt.missionId === journeyDallas13.id && message.attempt.firstContactSupported !== true) {
       blockProtocolConnection('Mission 7 needs a server update. Return to Journey.');
       return;
     }
@@ -13663,22 +13594,16 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       const attempt = message.attempt;
       const victory = attempt.status === 'COMPLETED';
       const active = attempt.status === 'RACING';
-      const capture = attempt.missionId === journeyDallasCapture01.id ? journeyDallasCapture01
-        : attempt.missionId === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01 : undefined;
-      if (capture && active) {
-        if (previousAttempt.captureMs < capture.captureDurationMs && attempt.captureMs >= capture.captureDurationMs)
-          audioManager.playCue('19A', { eventKey: attempt.attemptId }, 'checkpoint');
-        playCaptureMilestone(attempt.attemptId, attempt.captureMs / capture.captureDurationMs * 100,
-          previousAttempt.captureMs / capture.captureDurationMs * 100);
+      if (attempt.missionId === journeyDallasCapture01.id) {
+        presentSingleTerritoryCaptureAudio(previousAttempt, attempt);
+      } else if (active || victory) {
+        for (const territory of attempt.captureTerritories ?? [])
+          presentTerritoryAudio(previousAttempt.captureTerritories?.find(item => item.id === territory.id),
+            territory, attempt.attemptId + ':' + territory.id, victory,
+            attempt.missionId === journeyDallasTerritoryDefense01.id || attempt.missionId === journeyDallasCaptureThree01.id ||
+            attempt.missionId === journeyDallasTerritoryHold01.id);
       }
-      if (active || victory) for (const territory of attempt.captureTerritories ?? [])
-        presentTerritoryAudio(previousAttempt.captureTerritories?.find(item => item.id === territory.id),
-          territory, attempt.attemptId + ':' + territory.id, victory);
 
-      const defense = journeyDallasTerritoryDefense01.defenseDurationMs;
-      if (active && attempt.missionId === journeyDallasTerritoryDefense01.id
-        && (previousAttempt.defenseMs ?? 0) < defense && (attempt.defenseMs ?? 0) >= defense)
-        audioManager.playCue('19D', { eventKey: attempt.attemptId }, 'checkpoint');
       if (active && (attempt.airportHopStage ?? 0) > (previousAttempt.airportHopStage ?? 0))
         audioManager.playCue('20B', { eventKey: attempt.attemptId + ':' + attempt.airportHopStage }, 'checkpoint');
       if (active && attempt.invaderInside && !previousAttempt.invaderInside) audioManager.playWarning('incoming', 'territory-danger');
@@ -13726,7 +13651,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
               return escort;
             }) : [];
         missionStartCountdownWaitingForTransport = missionStartCountdownPending && message.attempt.status === 'APPROACH';
-        view.onCrashImpact=()=>audioManager.playEnemyDestroyed('giantExplosion');view.onHit=()=>{showHitMarker();audioManager.playEnemyHit(true);};view.onWarning=()=>{if(!audioManager.playWarning())audioManager.playTone(500,.25,'triangle',.08,300,0,'weapons');};
+        view.onCrashImpact=()=>audioManager.playEnemyDestroyed();view.onHit=()=>{showHitMarker();audioManager.playEnemyHit();};view.onWarning=()=>{if(!audioManager.playWarning())audioManager.playTone(500,.25,'triangle',.08,300,0,'weapons');};
         Promise.allSettled([view.ready, ...arrivalEscorts.map(escort => escort.userData.assetReady as Promise<unknown>)]).then(async results=>{
           if (results[0]?.status === 'rejected') throw results[0].reason;
           if(transportView!==view||journeyAttempt?.attemptId!==message.attempt.attemptId)return;
@@ -13740,7 +13665,6 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
                 message.attempt.missionId === journeyDallas08.id ? 'BLUEJAY ESCORT' : 'ESCORT', Math.floor(index / 2));
             });
             const arrival=view.beginArrival(arrivalEscorts, message.attempt.missionId === journeyDallas12.id ? 'ARMORED GIANT PLANE & TWO ESCORTS' : message.attempt.missionId === journeyDallas11.id ? 'ARMORED GIANT PLANE' : message.attempt.missionId === journeyDallas10.id ? 'GIANT PLANE & FOUR ESCORTS' : message.attempt.missionId === journeyDallas09.id ? 'GIANT PLANE & THREE ESCORTS' : message.attempt.missionId === journeyDallas08.id ? 'GIANT PLANE & TWO ESCORTS' : undefined, message.attempt.missionId, message.attempt.missionId === journeyDallas07.id ? journeyDallas07.timeLimitMs : message.attempt.missionId === journeyDallas08.id ? journeyDallas08.timeLimitMs : undefined);
-            missionIntroSkip.setAttribute('aria-label', `Skip Mission ${journeyCategorySlot(message.attempt.missionId)?.categoryNumber ?? 1} intro`);
             missionIntroSkip.hidden=false;
             await arrival;
             if(transportView===view){missionIntroSkip.hidden=true;clearMissionCombatIntroAircraft();}
@@ -13772,49 +13696,45 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         const liveMonster = () => journeyAttempt?.status === 'RACING' && !journeyPreflightActive();
         const drBossContinuation = () => drBossStoryLaunch && flightLaunchSkipStartedAt === undefined
           && flightLaunchState === 'active' && !missionStoryAudio && !missionDirectedStory;
-        monsterView.onRoar = () => {
-          if (!liveMonster() && !drBossContinuation()) { audioManager.playMonster('roar'); return; }
-          if (!audioManager.playRegisteredEvent('13', drBossContinuation() ? { scope: 'cinematic' } : positionedCue(latestMonsterState)))
-            audioManager.playMonster('roar');
-        };
+        monsterView.onRoar = (gain) => audioManager.playRegisteredEvent('13',
+          liveMonster() ? positionedCue(latestMonsterState) : { scope: 'cinematic', gain });
         monsterView.onFootfall = () => {
           const state = latestMonsterState;
           const continuation = drBossContinuation();
           const running = continuation || state?.titan?.locomotion === 'run' || state?.titan?.locomotion === 'charge';
-          const options = continuation ? { scope: 'cinematic' } : positionedCue(state);
-          if ((!liveMonster() && !continuation) || !audioManager.playRegisteredEvent('14', { ...options, ...(running ? { rate: 1.1, gain: .78 } : {}) }))
-            audioManager.playMonster('footstep');
+          const options = liveMonster() ? positionedCue(state) : { scope: 'cinematic' };
+          audioManager.playRegisteredEvent('14', { ...options, ...(running ? { rate: 1.1, gain: .78 } : {}) });
         };
         monsterView.onLandingSound=()=>audioManager.playMonster('landing');
         const m1Victory = message.attempt.missionId === journeyDallas23.id;
-        let defeatCuePlayed = false;
+        const drBoss = m1Victory || message.attempt.missionId === journeyDallas19.id;
         monsterView.onDefeatSound = () => {
-          const cue = { eventKey: message.attempt.attemptId, scope: 'result', rate: 1 };
           if (m1Victory) {
             clearProjectileVisuals();
             clearHeldActions();
             mobileInput.reset();
-            defeatCuePlayed = audioManager.playRegisteredEvent('15', cue);
-          } else if (!audioManager.playCue('15', cue, 'roar')) audioManager.playMonster('roar');
-        };
-        if (m1Victory) monsterView.onVictoryBlast = () => {
-          if (!defeatCuePlayed) audioManager.playMonster('smash');
+          }
+          audioManager.playRegisteredEvent('15', { eventKey: message.attempt.attemptId, scope: 'result', rate: 1 });
         };
         monsterView.onAbilitySound=(id)=>audioManager.playMonster(id.includes('beam')?'beam':id.includes('clap')?'clap':id.includes('shockwave')?'shockwave':id.includes('smash')?'smash':'attack');
-        monsterView.onWarning = () => audioManager.playMonster('growl');
+        if (!drBoss) monsterView.onWarning = () => audioManager.playMonster('growl');
         monsterView.onProjectile = position => {
-          if (!position || !liveMonster() || !audioManager.playRegisteredEvent('10', positionedCue(position)))
-            audioManager.playMonster('fireball');
+          if (!position || liveMonster())
+            audioManager.playRegisteredEvent('10', position ? positionedCue(position) : { scope: 'cinematic', rate: 1 });
         };
         monsterView.onFireballImpact = (eventKey, position) => {
-          if (liveMonster()) audioManager.playCue('11', { ...positionedCue(position), eventKey }, 'heavyHit');
+          if (liveMonster()) audioManager.playRegisteredEvent('11', { ...positionedCue(position), eventKey });
         };
-        monsterView.onTimeoutVolleyImpact = () => audioManager.playCue('11', { scope: 'cinematic', rate: 1 }, 'heavyExplosion');
+        monsterView.onTimeoutVolleyImpact = () => audioManager.playRegisteredEvent('11', { scope: 'cinematic', rate: 1 });
         monsterView.onHit = position => {
           showHitMarker();
-          if (!audioManager.playRegisteredEvent('12', positionedCue(position))) audioManager.playHitConfirm();
+          audioManager.playRegisteredEvent('12', positionedCue(position));
         };
-        monsterView.onDestruction = () => audioManager.playMonster('smash');
+        monsterView.onDestruction = () => {
+          if (drBossContinuation()) audioManager.playRegisteredEvent('11',
+            { scope: 'cinematic', rate: 1, eventKey: message.attempt.attemptId + ':intro-volley' });
+          else if (!drBoss) audioManager.playMonster('smash');
+        };
       }
     } else if (monsterView && (((message.attempt.missionId!==journeyDallas19.id&&message.attempt.missionId!==journeyDallas25.id&&message.attempt.missionId!==journeyDallas21.id&&message.attempt.missionId!==journeyDallas22.id&&message.attempt.missionId!==journeyDallas23.id)&&message.attempt.missionId!==journeyDallas20.id) ||
       message.attempt.status === 'READY')) { monsterView.dispose(); monsterView = undefined; }
@@ -13919,7 +13839,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     missionObjectiveGuidance?.setObjective(missionObjective);
 
     syncTransportEscortObjective();
-    if (message.attempt.missionId === journeyDallasAceIntercept01.id || message.attempt.missionId === journeyDallas15.id || message.attempt.missionId === journeyDallasTerritoryDefense01.id || message.attempt.missionId === journeyDallas13.id || message.attempt.missionId === journeyDallas14.id || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id || message.attempt.missionId===journeyDallas16.id) syncAceObjective();
+    if (message.attempt.missionId === journeyDallasAceIntercept01.id || message.attempt.missionId === journeyDallas15.id || message.attempt.missionId === journeyDallas13.id || message.attempt.missionId === journeyDallas14.id || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id || message.attempt.missionId===journeyDallas16.id) syncAceObjective();
 
     if (message.attempt.missionId === journeyDallas24.id) {
       syncLegendaryObjective();
@@ -13946,15 +13866,18 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         missionAirportHopPresentation = new AirportHopIntro(airports, getTerrainHeight, flightGameRoot);
         flightGameRoot.classList.add('airport-hop-intro');
         beginFlightLaunchCinematic();
-      } else if (message.attempt.missionId === journeyDallasTerritoryDomination01.id && message.attempt.status === 'APPROACH') {
-        void prepareDominationDepartureIntro(message.attempt.attemptId);
-      } else if (journeyCompetitiveCaptureMission(message.attempt.missionId) && message.attempt.status === 'APPROACH') {
-        const sequence=journeyCompetitiveCaptureMission(message.attempt.missionId)!.territoryIds.map(id=>territoryDefinitions.find(item=>item.id===id)!);
-        missionCaptureIntroPath=new MissionCaptureIntroPath(sequence[0]!,journeyDallasCaptureThree01.captureDurationMs,getTerrainHeight,undefined,{player:airplane,territories:sequence,instructions:message.attempt.missionId===journeyDallasTerritoryDomination01.id?territoryDominationInstructions:message.attempt.missionId===journeyDallasTerritoryHold01.id?territoryHoldInstructions:captureThreeInstructions,owners:journeyCompetitiveCaptureMission(message.attempt.missionId)!.owners.filter(owner=>owner.initiallyOwned!==false),showNeutralOwnership:message.attempt.missionId===journeyDallasTerritoryDomination01.id});
-        beginFlightLaunchCinematic();
       } else if (message.attempt.missionId === journeyDallasCapture01.id && message.attempt.status === 'APPROACH') {
         const territory = territoryDefinitions.find(item => item.id === journeyDallasCapture01.territoryId)!;
         missionCaptureIntroPath = new MissionCaptureIntroPath(territory, journeyDallasCapture01.captureDurationMs, getTerrainHeight);
+        beginFlightLaunchCinematic();
+      } else if (journeyCompetitiveCaptureMission(message.attempt.missionId) && message.attempt.status === 'APPROACH') {
+        const mission = journeyCompetitiveCaptureMission(message.attempt.missionId)!;
+        const territories = mission.territoryIds.map(id => territoryDefinitions.find(item => item.id === id)!);
+        const instructions = mission.id === journeyDallasTerritoryDefense01.id ? territoryDefenseInstructions
+          : mission.id === journeyDallasCaptureThree01.id ? captureThreeInstructions
+          : mission.id === journeyDallasTerritoryHold01.id ? territoryHoldInstructions : territoryDominationInstructions;
+        missionCaptureIntroPath = new MissionCaptureIntroPath(territories[0]!, mission.captureDurationMs, getTerrainHeight, undefined,
+          {player: airplane, territories, instructions, combinedOverview: true});
         beginFlightLaunchCinematic();
       } else if (message.attempt.missionId === journeyDallas01.id && message.attempt.status === 'APPROACH' && message.attempt.gateIndex === 0) {
         missionOneIntroPath = new MissionOneIntroPath(airplane.position, journeyDallas01.gates, getTerrainHeight);
@@ -13980,7 +13903,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         missionSixIntroPath = new MissionSixIntroPath(airplane.position, journeyDallas06.gates, getTerrainHeight);
         journeyGates?.setCoursePreview(true);
         beginFlightLaunchCinematic();
-      } else if ((message.attempt.missionId === journeyDallasTerritoryDefense01.id || message.attempt.missionId === journeyDallas13.id || message.attempt.missionId === journeyDallas14.id || message.attempt.missionId === journeyDallasAceIntercept01.id || message.attempt.missionId === journeyDallas15.id || Boolean(journeyCrossfireMission(message.attempt.missionId)) || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id) && message.attempt.status === 'APPROACH') {
+      } else if ((message.attempt.missionId === journeyDallas13.id || message.attempt.missionId === journeyDallas14.id || message.attempt.missionId === journeyDallasAceIntercept01.id || message.attempt.missionId === journeyDallas15.id || Boolean(journeyCrossfireMission(message.attempt.missionId)) || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id) && message.attempt.status === 'APPROACH') {
         void prepareMissionCombatIntro(message.attempt.attemptId, message.attempt.missionId);
       } else if([journeyDallas25.id,journeyDallas20.id,journeyDallas21.id,journeyDallas22.id,journeyDallas23.id,journeyDallas19.id].includes(message.attempt.missionId as typeof journeyDallas19.id)&&message.attempt.status==='APPROACH'){
         void prepareMonsterMissionIntro(message.attempt.attemptId).catch(()=>{if(journeyAttempt?.attemptId!==message.attempt.attemptId)return;if(message.attempt.missionId===journeyDallas25.id||message.attempt.missionId===journeyDallas20.id||message.attempt.missionId===journeyDallas21.id){monsterView?.setIntroTime(null);cancelPendingFlightLaunch();}showProgressMessage('Boss could not load. Exit and retry.');});
@@ -14596,7 +14519,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     if (firstImpact) {
       if (impactId) rememberProjectileId(confirmedProjectileHits, impactId);
       // A confirmed hit must sound even if the tracer is recycled before contact is rendered.
-      if (localShot) audioManager.playEnemyHit(remotePlayers.get(message.playerId)?.aircraftType === 'cargo');
+      if (localShot) audioManager.playEnemyHit();
       // The authoritative final hit is sufficient even if the later signal is lost.
       if (localShot && message.playerId === tutorialTargetId && message.health === 0) completeTrainingTargetHit();
       const position = message.impactPosition ?? (incoming
@@ -14636,7 +14559,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     if (incoming) {
       applyLocalHull(message.health, message.maxHealth);
       if (firstImpact && !feedbackDeferred) {
-        if (message.monsterFireball) audioManager.playCue('11', { ...positionedCue(message.impactPosition), eventKey: impactId }, 'heavyHit');
+        if (message.monsterFireball) audioManager.playRegisteredEvent('11', { ...positionedCue(message.impactPosition), eventKey: impactId });
         showLocalProjectileDamage(message.damage, message.health);
       }
       else updateHealthDisplay();
@@ -14701,7 +14624,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
 
     const localKill = message.playerId !== localPlayerId && message.killerId === localPlayerId && message.cause === 'combat';
     if (localKill && !aircraftVictoryDestruction)
-      audioManager.playEnemyDestroyed(destroyedType === 'cargo' ? 'heavyExplosion' : 'explosion');
+      audioManager.playEnemyDestroyed();
 
     if (destroyedType) {
       const sourcePosition = message.position && [message.position.x, message.position.y, message.position.z].every(Number.isFinite)
@@ -14713,8 +14636,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
           createDestructionEffect(destructionPosition, destroyedType);
         if (!aircraftVictoryDestruction && !localKill && message.playerId !== localPlayerId) {
           const distance=destructionPosition.distanceTo(airplane.position);
-          if (distance < 2500) { const point = destructionPosition.clone().project(camera);
-            if(!audioManager.playRegisteredEvent('04', positionedCue(destructionPosition)) && !audioManager.playExplosion(destroyedType==='cargo'?'heavy':'normal',point.x,Math.max(.15,.8*(1-distance/3000))))playDestructionSound();}
+          if (distance < 2500) audioManager.playRegisteredEvent('04', positionedCue(destructionPosition));
         }
       }
     }

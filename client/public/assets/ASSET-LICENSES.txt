@@ -1,4 +1,4 @@
-Airport Chaos third-party 3D assets
+Airport Chaos third-party assets
 
 Aircraft GLBs
 - Skyrift Scout, Gravitas Cargo, Wayfarer Jet and Redspear Fighter are original
@@ -15,3 +15,19 @@ Instanced tree GLB
 - Kenney Nature Kit 2.1 — https://kenney.nl/assets/nature-kit
 License: Creative Commons Zero 1.0 (CC0)
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Portal travel audio
+- "Velvet Wind Transition" by Zeno Sounds (zenosounds)
+  https://freesound.org/people/zenosounds/sounds/877678/
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Modifications: Reduced level by 12 dB and encoded to AAC/M4A and Ogg Vorbis.
+The full stereo recording is used without trimming.
+
+Dr. Boss M1 drinking and swallowing audio (33A)
+- "Swallowing Liquid 3, high pitched.mp3" by UnderASpell
+  https://freesound.org/people/UnderASpell/sounds/693250/
+License: Creative Commons Zero 1.0 (CC0)
+https://creativecommons.org/publicdomain/zero/1.0/
+Modifications: Isolated one swallow from 1.560 to 2.130 seconds, converted to mono,
+filtered and level-matched, faded the edges, and encoded to AAC/M4A and Ogg Vorbis.

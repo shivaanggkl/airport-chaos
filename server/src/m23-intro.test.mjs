@@ -14,8 +14,11 @@ import {M24_INTRO,m24IntroMotion,m24Travel} from '../../client/src/m24-intro.js'
 import {generateDallasSkyline,inDallasCore} from '../../shared/dallas-skyline.mjs';
 import {DALLAS_DOWNTOWN_GROUP,addDowntownDistrict} from '../../client/src/dallas-skyline.ts';
 import {DALLAS_WORLD_SCALE} from '../../shared/dallas-world-scale.mjs';
-import {journeyDallas23} from '../../shared/journey-mission.mjs';
-import {pursuitWarlordSpecies as huntingWarlordSpecies} from './pursuit-warlord.js';
+import {journeyDallas19,journeyDallas23} from '../../shared/journey-mission.mjs';
+import {createPursuitWarlordEncounter,pursuitWarlordSpecies as huntingWarlordSpecies} from './pursuit-warlord.js';
+import {createFinalWarlordEncounter} from './final-warlord.js';
+import {pursuitWarlordDowntownYaw} from '../../shared/pursuit-warlord.mjs';
+import {disposeM19} from './m19-titan.js';
 import {loadMonsterDistrictBuildings} from './monster-arrival.js';
 const bytes=readFileSync(new URL('../../client/public/assets/models/monsters/ashen-warlord.glb',import.meta.url));
 const loader=new GLTFLoader();loader.register(()=>({name:'HEADLESS_TEXTURES',loadTexture:async()=>new THREE.Texture()}));
@@ -35,15 +38,20 @@ test('M23 walk/roar/shoot scene boundaries and authored motions',()=>{
  for(const [start,end,key] of [[8,8+model.clips.roar.duration,'roar'],[timing.shoot,timing.shoot+model.clips.shoot.duration,'shoot']])for(const t of [start+.01,(start+end)/2,end-.01]){
    assert.equal(m23IntroMotion(t).key,key);assert(Math.abs(m23IntroMotion(t).time-(t-start))<1e-9);
  }
- assert(Math.abs(m23IntroMotion(3).time-m23IntroMotion(2).time-.65*.15)<1e-9,'M1 walk plays at the configured rate');
+ assert(Math.abs(m23IntroMotion(3).time-m23IntroMotion(2).time-.65*.60)<1e-9,'M1 walk plays at twice its previous rate');
  assert.equal(m23IntroMotion(5).key,'walk');assert.equal(m23IntroMotion(7.5).key,'idle');assert.equal(m23IntroMotion(9.4).yawOffset,0);
  for(let t=.4;t<7;t+=.01){const a=m23GaitTimes(t),b=m23GaitTimes(t+.001);assert((b.walk-a.walk)/.001<=1.001);assert((b.run-a.run)/.001<=1.001);assert(b.run>=a.run-1e-9);}
  assert(m23IntroMotion(5.5).lookUp>.9);assert.equal(m23IntroMotion(24).key,'idle');assert.equal(timing.duration,28);
 });
 test('M23 uses a real collision-checked Dallas walk/roar/shoot, stays grounded, and releases one harmless hand-origin six-fireball volley',async()=>{
  const view=create();await view.ready;const actor=view.creature,origin=actor.root.position.clone(),yaw=actor.root.rotation.y;
- let roars=0,shots=0,steps=0,punches=0,casts=0;const impacts=[];view.onCasting=()=>casts++;view.onWarning=()=>punches++;view.onRoar=()=>roars++;view.onProjectile=()=>shots++;view.onFootfall=()=>{steps++;impacts.push(view.introTime);};
+ let shots=0,steps=0,punches=0,casts=0;const impacts=[],roars=[];view.onCasting=()=>casts++;view.onWarning=()=>punches++;view.onRoar=(gain)=>roars.push({time:view.introTime,gain});view.onProjectile=()=>shots++;view.onFootfall=()=>{steps++;impacts.push(view.introTime);};
  view.prepareHuntingIntro(buildings,false,true);const intro=actor.strikingIntro,start=actor.root.position.clone();assert(start.distanceTo(origin)>250);
+ const downtownYaw=pursuitWarlordDowntownYaw(origin.x,origin.z);
+ const encounter=createPursuitWarlordEncounter('m1','pilot',0,ground,loadMonsterDistrictBuildings());
+ assert.equal(yaw,downtownYaw,'countdown faces downtown');
+ assert.equal(intro.walk.yaw,downtownYaw,'cinematic faces downtown');
+ assert.equal(encounter.frame.yaw,downtownYaw,'live encounter starts with the same facing');
  let previous=start.clone(),sawShot=false;const clips=new Set();
  for(let frame=0;frame<=1120;frame++){
    const t=frame/40;view.setIntroTime(t);view.update(.025);const motion=m23IntroMotion(t,intro.walk.startTime);clips.add(motion.key);
@@ -56,7 +64,9 @@ test('M23 uses a real collision-checked Dallas walk/roar/shoot, stays grounded, 
    if(view.pool[0].group.visible){sawShot=true;assert.equal(view.pool[0].id,null);assert(view.pool[0].direction.dot(new THREE.Vector3(0,0,1).applyQuaternion(actor.root.quaternion))>.85);assert(view.pool.filter(shot=>shot.group.visible).length>=1);}
    assert.equal(actor.frame,null);assert.equal(view.damagedDowntown,false);
  }
- assert.deepEqual([...clips].sort(),['idle','walk','roar','shoot'].sort());assert.equal(roars,1);assert.equal(punches,0);assert.equal(casts,1);assert.equal(impacts.filter(t=>t>=7).length,0);assert.equal(shots,1);assert(sawShot);assert(steps>0);
+ assert.deepEqual([...clips].sort(),['idle','walk','roar','shoot'].sort());
+ assert.deepEqual(roars,[{time:timing.walkRoar,gain:.30},{time:timing.roar,gain:undefined}]);
+ assert.equal(punches,0);assert.equal(casts,1);assert.equal(impacts.filter(t=>t>=7).length,0);assert.equal(shots,1);assert(sawShot);assert(steps>0);
  assert(impacts.some(t=>t>=1.1&&t<7),'the slower walk still produces a planted footfall after accelerating');
  const player=new THREE.Group();player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));
  const path=new CombatMissionIntroPath(actor.root,player,19,false,false,view.introFistPosition,view.introProjectilePosition,true,false,true,()=>view.introFootstepTime),camera=new THREE.PerspectiveCamera(48,1280/589,1,20000),position=new THREE.Vector3(),target=new THREE.Vector3();
@@ -76,7 +86,23 @@ test('M23 skip at every scene, retry, disposal and obstruction restore the autho
 test('M23 camera hands off to the actual Love Field plane at 28s and preserves M19/M20/other boss durations',()=>{
  const root=new THREE.Group(),player=new THREE.Group();root.add(new THREE.Mesh(new THREE.BoxGeometry(600,1920,600)));player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));player.position.set(7000,450,-38000);
  const path=new CombatMissionIntroPath(root,player,19,false,false,new THREE.Vector3(),new THREE.Vector3(),true,false,true),position=new THREE.Vector3(),target=new THREE.Vector3(),chase=new THREE.Vector3(7000,455,-37980),look=new THREE.Vector3(7000,451,-38000);
- assert.equal(path.durationMs,28000);assert.equal(path.wipe(24000),1);assert.equal(path.streamingPosition(24000),player.position);path.sample(28000,position,target,chase,look);assert.deepEqual(position,chase);assert.deepEqual(target,look);assert.equal(path.fov(28000,58),58);
+ assert.equal(path.durationMs,28000);
+ assert.equal(path.wipe(20000),0);assert.equal(path.wipe(24000),0);
+ assert(path.streamingPosition(24000).distanceTo(player.position)<player.position.length());
+ assert.equal(path.streamingPosition(timing.handoff*1000),player.position);
+ const previous=new THREE.Vector3(),forward=new THREE.Vector3(),previousForward=new THREE.Vector3();
+ const start=timing.runwayGlide*1000-25;
+ for(let t=start;t<=28000;t+=25){
+   path.sample(t,position,target,chase,look);
+   forward.subVectors(target,position).normalize();
+   assert(position.y>=chase.y,'the glide stays above runway height');
+   if(t>start){
+     assert(position.distanceTo(previous)<350,'no camera cut on the way to the runway');
+     assert(forward.dot(previousForward)>.98,'no abrupt view change on the approach');
+   }
+   previous.copy(position);previousForward.copy(forward);
+ }
+ assert.deepEqual(position,chase);assert.deepEqual(target,look);assert.equal(path.fov(28000,58),58);
  assert.equal(new CombatMissionIntroPath(root,player,19,true).durationMs,20000);assert.equal(new CombatMissionIntroPath(root,player,19,false,true).durationMs,28000);assert.equal(new CombatMissionIntroPath(root,player,19).durationMs,12000);
  for(const group of [root,player]){group.children[0].geometry.dispose();group.children[0].material.dispose();}
 });
@@ -88,6 +114,12 @@ test('M23 remains EASY without punching, Love Field selection, and existing post
  assert.equal(fireball.warning+fireball.windup+fireball.active+fireball.recovery+fireball.cooldown,6);
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');assert(main.includes('const pursuitIntro=journeyAttempt.missionId===journeyDallas23.id'));assert(main.includes('if(pursuitIntro)view.prepareHuntingIntro(obstacleBounds,false,true)'));assert(main.includes('clearFlightLaunchPresentation();'));
  const complete=main.slice(main.indexOf('function completeFlightLaunchCinematic'),main.indexOf('function abortFlightLaunchCinematic'));assert(complete.includes('clearFlightLaunchPresentation()'));assert(complete.includes('beginMissionStartCountdown()'));
+ const countdown=main.slice(main.indexOf('function updateMissionStartCountdown'),main.indexOf('function clearMissionCombatIntroAircraft'));
+ const go=countdown.indexOf("textContent = 'GO!'");
+ const postGo=countdown.indexOf('missionStartCountdownGoTimeout = window.setTimeout',go);
+ assert.match(countdown,/journeyDallas23\.id \? 'Stop Dr\. Boss\. Save Dallas\.'/);
+ assert.match(countdown,/journeyDallas19\.id \? 'He’s stronger now\. Make this his last fight\.'/);
+ assert(postGo>go&&countdown.indexOf('missionStartCountdownNumber.textContent = callout')>postGo);
  const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');const spawn=server.slice(server.indexOf('const spawnAirportId ='),server.indexOf('const airborneSpawn = authorizedJourneyAirborneSpawn'));
  assert(spawn.includes('journeyDallas23.id'));
 });
@@ -169,6 +201,25 @@ test('M2 intro uses only Run, Roar, Shoot and brief Idle transitions with M1-siz
   assert.equal(view.damagedDowntown,false,'the intro does not destroy the actual mission city');
   view.setIntroTime(null);assert(rounds.every(round=>!round.group.visible&&round.group.scale.x===1));
  }finally{view.dispose();}
+});
+
+test('M2 keeps facing downtown from the opening through the countdown and first live pose',async()=>{
+ const view=create(false);
+ const encounter=createFinalWarlordEncounter('m2','pilot',0,ground,loadMonsterDistrictBuildings());
+ try{
+  await view.ready;
+  view.prepareHuntingIntro(buildings,false,true,true);
+  view.setIntroTime(M24_INTRO.secondRoar);
+  view.update(.025);
+  const root=view.introRoot;
+  const introYaw=Math.atan2(M2_TIMEOUT.downtown.x-root.position.x,M2_TIMEOUT.downtown.z-root.position.z);
+  assert(Math.cos(root.rotation.y-introYaw)>.999,'the last monster shot faces downtown');
+  view.setIntroTime(null);
+  const spawn=journeyDallas19.monster;
+  const countdownYaw=Math.atan2(M2_TIMEOUT.downtown.x-spawn.x,M2_TIMEOUT.downtown.z-spawn.z);
+  assert.equal(root.rotation.y,countdownYaw);
+  assert.equal(encounter.frame.yaw,countdownYaw);
+ }finally{view.dispose();disposeM19(encounter);}
 });
 
 test('both Dr. Boss missions use body-sized hit smoke and the pool stays bounded',async()=>{
@@ -396,8 +447,8 @@ test('M2 approved intro motions stay grounded, frame the running monster, and ha
     for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){const point=new THREE.Vector3(x,y,z).project(camera);assert(Math.abs(point.x)<1&&Math.abs(point.y)<1,`monster remains framed at ${t}s`);}
    }
   }
-  assert.equal(punchSounds,0);assert.equal(roars,2);assert.equal(path.durationMs,28000);assert.equal(path.streamingPosition(24000),player.position);
-  path.sample(28000,position,target,chase,look);assert.deepEqual(position,chase);assert.deepEqual(target,look);
+  assert.equal(punchSounds,0);assert.equal(roars,2);assert.equal(path.durationMs,M24_INTRO.duration*1000);assert.equal(path.streamingPosition(path.sweepMs),player.position);
+  path.sample(path.durationMs,position,target,chase,look);assert.deepEqual(position,chase);assert.deepEqual(target,look);
   view.setIntroTime(null);assert.deepEqual(actor.root.position,origin);assert.equal(actor.root.rotation.y,yaw);assert(view.pool.every(shot=>!shot.group.visible));
  }finally{player.children[0].geometry.dispose();player.children[0].material.dispose();view.dispose();}
 });
@@ -435,7 +486,7 @@ test('M2 approved intro motions stay grounded, frame the running monster, and ha
   }finally{view.dispose();}
  });
 
- test('M2 final roar continues the firing camera smoothly before the plane reveal',async()=>{
+ test('M2 camera follows the volley and final roar, then eases into the gameplay view',async()=>{
   const view=create(false);await view.ready;view.prepareHuntingIntro(buildings,false,true,true);
   const player=new THREE.Group();player.position.set(7000,450,-38000);player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));
   const path=new CombatMissionIntroPath(view.creature.root,player,19,false,false,view.introFistPosition,view.introProjectilePosition,true,false,true,()=>view.introFootstepTime,true);
@@ -444,6 +495,10 @@ test('M2 approved intro motions stay grounded, frame the running monster, and ha
   try{
    for(let i=0;i<480;i++){
     const t=i*.05;view.setIntroTime(t);view.update(.05);path.sample(t*1000,position,target,chase,look);
+    if(Math.abs(t-M24_INTRO.release)<.001){
+     assert(position.distanceTo(previousPosition)<.01,'the camera stays in place at release');
+     assert(target.distanceTo(previousTarget)<.01,'the aim stays in place at release');
+    }
     if(t>=M24_INTRO.secondRoar&&t<M24_INTRO.secondRoar+model.clips.roar.duration){
      assert.equal(m24IntroMotion(t).key,'roar');
      assert(position.distanceTo(previousPosition)<40,'the firing view continues without a camera jump');
@@ -456,8 +511,28 @@ test('M2 approved intro motions stay grounded, frame the running monster, and ha
     previousPosition=position.clone();previousTarget=target.clone();
    }
    assert.equal(roars,2,'each roar plays once');
-   assert.equal(path.streamingPosition(M24_INTRO.runway*1000),player.position);
-   path.sample(28000,position,target,chase,look);assert(position.equals(chase));assert(target.equals(look));
+   const glide=M24_INTRO.runwayGlide*1000;
+   assert(path.streamingPosition(glide+1000).distanceTo(player.position)<view.introRoot.position.distanceTo(player.position));
+   assert.equal(path.streamingPosition(path.sweepMs),player.position);
+   const direction=new THREE.Vector3(),previousDirection=previousTarget.clone().sub(previousPosition).normalize();
+   const initial=previousPosition.clone();
+   assert(initial.distanceTo(chase)>10_000);
+   for(let time=glide;time<=path.durationMs;time+=25){
+    path.sample(time,position,target,chase,look);
+    direction.subVectors(target,position).normalize();
+    assert.equal(path.wipe(time),0,'no blackout during the glide');
+    assert(position.distanceTo(previousPosition)<550,`no camera jump at ${time}ms`);
+    assert(direction.dot(previousDirection)>.995,`no sudden pan at ${time}ms`);
+    assert(position.y>=chase.y,'the camera stays above the runway');
+    previousPosition.copy(position);previousDirection.copy(direction);
+    camera.fov=path.fov(time,62);camera.updateProjectionMatrix();
+    camera.position.copy(position);camera.lookAt(target);camera.updateMatrixWorld();
+    if(time>=path.sweepMs){
+     const screen=player.position.clone().project(camera);
+     assert(Math.abs(screen.x)<.5&&Math.abs(screen.y)<.5&&screen.z<1,'the aircraft stays centered before the countdown');
+    }
+   }
+   assert(position.equals(chase));assert(target.equals(look));assert.equal(camera.fov,62);
    view.setIntroTime(null);view.prepareHuntingIntro(buildings,false,true,true);view.setIntroTime(0);view.update(.05);
    assert.equal(roars,3,'retry resets the opening roar');
   }finally{view.dispose();player.children[0].geometry.dispose();player.children[0].material.dispose();}

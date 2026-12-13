@@ -32,6 +32,17 @@ function fixture() {
   return {players,transportEncounters,monsterEncounters,api};
 }
 
+test('Territory M2–M4 ignore old rival checkpoints without the current competition roster',()=>{
+  for (const mission of [missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]) {
+    const f=fixture(), attempt={missionId:mission.id,attemptId:'territory'};
+    const recovery=f.api.captureJourneyRecovery('owner',attempt,5000,false);
+    assert.ok(recovery);
+    assert.equal(recovery.bots.length,0);
+    f.api.restoreJourneyRecovery('owner',attempt,{...recovery,bots:[{id:'retired-rival'}]});
+    assert.equal(f.players.has('retired-rival'),false);
+  }
+});
+
 test('Golden Gates recovery uses the next accepted objective for all six races',()=>{
   for (const mission of [missions.journeyDallas01,missions.journeyDallas02,missions.journeyDallas03,missions.journeyDallas04,missions.journeyDallas05,missions.journeyDallas06]) {
     const f=fixture(),a={attemptId:'a',missionId:mission.id,gateIndex:4};

@@ -47,13 +47,15 @@ test('local Free Fly and networked missions share the same registered gunfire cu
   assert.match(main, /audioManager\.updateEngine\([\s\S]*profile\.base \+ engineAmount \* profile\.range/);
 });
 
-test('the same playlist continues into Free Fly and fades for missions and training', () => {
+test('launching or retrying gameplay never resets or toggles the shared playlist by mode', () => {
   assert.match(bootstrap, /audioManager\.setMenuMusicDesired\(true\)/);
   assert.match(bootstrap, /function showHome[\s\S]*audioManager\.setMenuMusicDesired\(true\)/);
   assert.match(bootstrap, /function showSelector[\s\S]*audioManager\.setMenuMusicDesired\(true\)/);
-  assert.match(bootstrap, /const continuePlaylist = !trainingSession && isFreeFlyLaunchMode\(resolvedLaunchMode\)/);
-  assert.match(bootstrap, /entryState = 'FLIGHT';\s*audioManager\.setPlaylistMusicDesired\(continuePlaylist\)/);
-  assert.match(main, /audioManager\.setPlaylistMusicDesired\(!trainingRequested && isFreeFlyLaunchMode\(launchMode\)\)/);
+  const enterCity = bootstrap.slice(bootstrap.indexOf('async function enterCity('), bootstrap.indexOf("await import('./main')"));
+  assert.match(enterCity, /entryState = 'FLIGHT'[\s\S]*audioManager\.setPlaylistInGameplay\(true\)/);
+  assert.doesNotMatch(enterCity, /setPlaylistMusicDesired|setMenuMusicDesired/);
+  assert.doesNotMatch(main, /setPlaylistMusicDesired|setMenuMusicDesired/);
+  assert.match(manager, /private playlistMusicDesired = true/);
   assert.match(manager, /if \(this\.playlistMusicDesired === desired\) return/);
   assert.match(manager, /exponentialRampToValueAtTime\(desired \? 1 : 0\.0001/);
 });
@@ -67,9 +69,8 @@ test('FLY confirmation is layered, music-ducked, and guarded against stacking', 
   assert.match(manager, /scheduleConfirmHeroicSting\(now \+ 0\.54\)/);
 });
 
-test('back, destroy, and engine sounds retain their synthesis paths', () => {
+test('back and presentation engine retain their synthesis paths', () => {
   assert.match(manager, /playBack\(\)[\s\S]*playPitchDrop\('ui', 185, 88, 0\.11, 0\.085/);
-  assert.match(manager, /playDestroyConfirm\(\)[\s\S]*playPitchDrop\('impacts', 82, 29, 0\.52, 0\.42/);
   assert.match(main, /audioManager\.updateEngine/);
 });
 
@@ -80,11 +81,11 @@ test('hub playlist uses 75 percent of the prior gain on the shared music bus', (
 });
 
 test('canonical final cue family covers hit, reward, and purchase without retrigger spam', () => {
-  assert.match(manager, /playHitConfirm\(gainScale = 1\)[\s\S]*if \(now < this\.hitActiveUntil\) return/);
+  assert.match(manager, /playEnemyHit\(\): void \{\s* this\.playRegisteredEvent\('02'\)/);
   assert.match(manager, /playReward\(\)[\s\S]*scheduleRewardRise\(now\)/);
   assert.match(manager, /playPurchaseSuccess\(\)[\s\S]*schedulePurchaseFinish/);
   assert.doesNotMatch(main, /function playHitSound/);
-  assert.match(main, /audioManager\.playHitConfirm\(\)/);
+  assert.match(main, /audioManager\.playRegisteredEvent\('12', positionedCue\(position\)\)/);
   assert.match(main, /audioManager\.playRegisteredEvent\('04', positionedCue\(destructionPosition\)\)/);
 });
 

@@ -981,7 +981,7 @@ export class PilotMenu {
         account.append(notice, logout);
       } else account.append(textElement('p', 'Playing as Guest — progress is saved on this device. Sign in to protect it.'));
       if (this.options.appShell) {
-        const profileAction = actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'PROTECT PROGRESS', run: () => this.switchTo('PROFILE') });
+        const profileAction = actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'LOGIN', run: () => this.switchTo('PROFILE') });
         profileAction.classList.add('context-action'); account.append(profileAction);
       }
       content.append(account);

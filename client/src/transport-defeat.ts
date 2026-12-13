@@ -30,11 +30,13 @@ export class TransportDefeatSequence {
   private readonly fireTexture: THREE.DataTexture;
   private readonly puffs: Puff[] = [];
   private readonly impactBlast:CinematicImpactBlast;
+  private readonly impactScale: number;
   private readonly contact = new THREE.Vector3();
   onImpact?: () => void;
 
   constructor(private readonly scene: THREE.Scene, private readonly aircraft: THREE.Group,
-    velocity: {x:number;y:number;z:number}, private readonly terrain: (x:number,z:number)=>number) {
+    velocity: {x:number;y:number;z:number}, private readonly terrain: (x:number,z:number)=>number, blastSizeMultiplier = 1) {
+    this.impactScale = IMPACT_SCALE * blastSizeMultiplier;
     this.framingScale=Math.max(1,aircraft.scale.x/8);
     this.start.copy(aircraft.position);
     this.forward.set(velocity.x, 0, velocity.z).normalize();
@@ -57,7 +59,7 @@ export class TransportDefeatSequence {
       sprite.visible=false;this.effects.add(sprite);
       this.puffs.push({sprite,age:0,duration:0,size:0,velocity:new THREE.Vector3()});
     }
-    this.impactBlast=new CinematicImpactBlast(IMPACT_SCALE,{fire:this.fireTexture,smoke:this.smokeTexture});
+    this.impactBlast=new CinematicImpactBlast(this.impactScale,{fire:this.fireTexture,smoke:this.smokeTexture});
     this.effects.add(this.impactBlast.root);
     scene.add(this.effects);
   }
@@ -65,10 +67,10 @@ export class TransportDefeatSequence {
   get impacted(): boolean { return this.impactAt>=0; }
   private puff(position:THREE.Vector3, dust=false):void{
     const p=this.puffs[this.cursor++%this.puffs.length]!;
-    p.sprite.position.copy(position);p.age=0;p.duration=dust?2.2:3.2;p.size=dust?42*IMPACT_SCALE:30;
+    p.sprite.position.copy(position);p.age=0;p.duration=dust?2.2:3.2;p.size=dust?42*this.impactScale:30;
     p.sprite.material.color.setHex(dust?0x85735f:0x44464a);
     p.sprite.material.rotation=Math.random()*Math.PI*2;p.sprite.visible=true;
-    p.velocity.set((Math.random()-.5)*(dust?65*IMPACT_SCALE:14),dust?12*IMPACT_SCALE:22+Math.random()*15,(Math.random()-.5)*(dust?65*IMPACT_SCALE:14));
+    p.velocity.set((Math.random()-.5)*(dust?65*this.impactScale:14),dust?12*this.impactScale:22+Math.random()*15,(Math.random()-.5)*(dust?65*this.impactScale:14));
   }
   update(delta:number):void{
     if(this.ended)return;

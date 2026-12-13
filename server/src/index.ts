@@ -1,4 +1,4 @@
-import { territoryDeparturePose, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
+import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
 import { enforceCaptureAssignments, advanceCaptureCompetition, advanceCaptureRespawn, newCaptureCompetition, releaseCaptureActor, type CaptureActor, type CaptureCompetition, type CaptureOpponent } from './capture-competition.js';
 import { defeatSurvivalHunter, insideSurvivalArea, survivalOutcome, survivalReplacement, survivalSteering, type SurvivalHunter, type SurvivalState } from './most-wanted-survival.js';
 import { aceInterceptDistance, insideAceInterceptAirspace, updateAceIntercept, type AceInterceptState } from './ace-intercept.js';
@@ -3334,8 +3334,8 @@ function sendJourneyState(playerId: string, attempt: JourneyAttempt): void {
     ? attempt.legendaryPhase === 'ACE' ? attempt.targetId : null
     : attempt.missionId === journeyDallas23.id
     ? attempt.doublePhase === 'FINAL_FIGHT' ? attempt.secondaryTargetId : attempt.doublePhase === 'FIRST_FIGHT' ? attempt.targetId : null
-    : attempt.targetId;
-  if (missionFocusedPlayers.has(playerId) && (attempt.missionId === journeyDallasAceIntercept01.id || attempt.missionId === journeyDallasTerritoryDefense01.id || attempt.missionId === journeyDallas13.id || attempt.missionId === journeyDallas14.id || attempt.missionId === journeyDallas17.id || attempt.missionId === journeyDallas18.id || attempt.missionId === journeyDallas15.id || (attempt.missionId===journeyDallas19.id||attempt.missionId===journeyDallas25.id||attempt.missionId===journeyDallas21.id||attempt.missionId===journeyDallas22.id||attempt.missionId===journeyDallas23.id) || attempt.missionId === journeyDallas23.id || attempt.missionId === journeyDallas24.id) && focusedTargetId)
+    : journeyCompetitiveCaptureMission(attempt.missionId) ? null : attempt.targetId;
+  if (missionFocusedPlayers.has(playerId) && (attempt.missionId === journeyDallasAceIntercept01.id || attempt.missionId === journeyDallas13.id || attempt.missionId === journeyDallas14.id || attempt.missionId === journeyDallas17.id || attempt.missionId === journeyDallas18.id || attempt.missionId === journeyDallas15.id || (attempt.missionId===journeyDallas19.id||attempt.missionId===journeyDallas25.id||attempt.missionId===journeyDallas21.id||attempt.missionId===journeyDallas22.id||attempt.missionId===journeyDallas23.id) || attempt.missionId === journeyDallas23.id || attempt.missionId === journeyDallas24.id) && focusedTargetId)
     missionFocusHunterTargets.set(playerId, focusedTargetId);
   else missionFocusHunterTargets.delete(playerId);
   if (missionFocusedPlayers.has(playerId) && (journeyCrossfireMission(attempt.missionId) || attempt.missionId === journeyDallas17.id || attempt.missionId === journeyDallas18.id || attempt.missionId === journeyDallas08.id || attempt.missionId === journeyDallas09.id || attempt.missionId === journeyDallas10.id || attempt.missionId === journeyDallas12.id))
@@ -3347,11 +3347,11 @@ function sendJourneyState(playerId: string, attempt: JourneyAttempt): void {
   else missionFocusCrossfireTargets.delete(playerId);
   const target = focusedTargetId ? players.get(focusedTargetId) : undefined;
   sendToPlayer(playerId, { type: 'journeyAttempt', attempt: {
-    ...attempt, captureTerritories: journeyCompetitiveCaptureMission(attempt.missionId) ? captureCompetitionSnapshot(playerId, attempt) : undefined,
+    ...attempt, targetId: attempt.missionId === journeyDallasTerritoryDefense01.id ? null : attempt.targetId,
+    captureTerritories: journeyCompetitiveCaptureMission(attempt.missionId) ? captureCompetitionSnapshot(playerId, attempt) : undefined,
     captureOpponentIds: journeyCompetitiveCaptureMission(attempt.missionId) ? captureCompetitions.get(attempt.attemptId)?.opponents.filter(enemy => enemy.health > 0).map(enemy => enemy.id) : undefined,
     mostWanted:undefined, captureFlight:undefined, aceIntercept: undefined, canContinueAfterAd: attempt.status === 'FAILED' && Boolean(journeyStore.continuation(attempt.pilotId, attempt.attemptId)), aiIsolated: missionFocusedPlayers.has(playerId),
-    ...(attempt.missionId===journeyDallasTerritoryDefense01.id ? {defenseEligible:attempt.status==='RACING'&&attempt.pausedAt===null&&territoryDefensePresence(playerId,players.get(playerId)!,Date.now()).eligible,invaderInside:target?.lifeState==='alive'&&territoryContains(territoriesForCity('dallas').find(item=>item.id===journeyDallasTerritoryDefense01.territoryId)!,target.position)} : {}),
-    firstContactSupported: attempt.missionId === journeyDallasAceIntercept01.id || attempt.missionId === journeyDallasTerritoryDefense01.id || attempt.missionId === journeyDallas13.id ? true : undefined,
+    firstContactSupported: attempt.missionId === journeyDallasAceIntercept01.id || attempt.missionId === journeyDallas13.id ? true : undefined,
     chapterOneComplete: journeyCatalog.find(slot => slot.chapter === 1 && slot.number === 9)?.id === attempt.missionId && attempt.status === 'COMPLETED'
       && journeyStore.chapterOneComplete(attempt.pilotId),
     bestTimeMs: (attempt.status === 'COMPLETED' || attempt.status === 'FAILED') ? journeyCompetitiveCaptureMission(attempt.missionId) ? journeyStore.progress(attempt.pilotId,attempt.missionId).bestTimeMs : attempt.missionId === journeyDallas01.id
@@ -3437,7 +3437,7 @@ function skyHunterDepartureReady(playerId: string, pilot: PlayerState, missionId
 }
 
 function ensureFirstContact(playerId: string, pilot: PlayerState, active: JourneyAttempt, now: number): void {
-  if ((active.missionId !== journeyDallasTerritoryDefense01.id && active.missionId !== journeyDallas13.id && active.missionId !== journeyDallas14.id && active.missionId !== journeyDallas17.id && active.missionId !== journeyDallas18.id) || pilot.lifeState !== 'alive' ||
+  if ((active.missionId !== journeyDallas13.id && active.missionId !== journeyDallas14.id && active.missionId !== journeyDallas17.id && active.missionId !== journeyDallas18.id) || pilot.lifeState !== 'alive' ||
     (active.status !== 'APPROACH' && active.status !== 'RACING')) return;
   const squad = active.missionId === journeyDallas17.id || active.missionId === journeyDallas18.id;
   for (const ordinal of (active.missionId === journeyDallas18.id ? [1, 2, 3, 4] : squad ? [1, 2, 3] : [1]) as (1 | 2 | 3 | 4)[]) {
@@ -3814,11 +3814,11 @@ function captureJourneyRecovery(playerId: string, attempt: JourneyAttempt, now: 
       bot, opponent: opponent && { definition: opponent.definition, detectedAt: opponent.detectedAt, detectedTarget: opponent.detectedTarget,
         dodgeAt: Number.isFinite(opponent.dodgeAt) ? opponent.dodgeAt : 0, dodgeUntil: opponent.dodgeUntil, tactics: opponent.tactics } });
   }
-  const fighterIds: readonly string[] = [journeyDallasAceIntercept01.id,journeyDallasTerritoryDefense01.id,journeyDallas13.id,journeyDallas14.id,journeyDallas15.id,journeyDallasTwinHunters01.id,journeyDallas16.id,journeyDallas17.id,journeyDallas18.id];
+  const fighterIds: readonly string[] = [journeyDallasAceIntercept01.id,journeyDallas13.id,journeyDallas14.id,journeyDallas15.id,journeyDallasTwinHunters01.id,journeyDallas16.id,journeyDallas17.id,journeyDallas18.id];
   const transportIds: readonly string[] = [journeyDallas07.id,journeyDallas08.id,journeyDallas09.id,journeyDallas10.id,journeyDallas11.id,journeyDallas12.id];
   const fighterIndex = fighterIds.indexOf(attempt.missionId);
   const transportIndex = transportIds.indexOf(attempt.missionId);
-  const count = fighterIndex >= 0 ? [1,1,1,1,1,2,2,3,4][fighterIndex]! : transportIndex >= 0 ? [0,2,3,4,0,2][transportIndex]! : 0;
+  const count = fighterIndex >= 0 ? [1,1,1,1,2,2,3,4][fighterIndex]! : transportIndex >= 0 ? [0,2,3,4,0,2][transportIndex]! : 0;
   const defeated = fighterIndex >= 0 ? attempt.crossfireKills ?? 0 : attempt.rearGuardKills ?? 0;
   const remaining = Array.from({length:count},(_,i)=>i).filter(i=>(defeated & (1<<i))===0).length;
   if ((fighterIndex >= 0 || transportIndex >= 0) && bots.length !== remaining) return undefined;
@@ -3855,7 +3855,9 @@ function captureJourneyRecovery(playerId: string, attempt: JourneyAttempt, now: 
 
 function restoreJourneyRecovery(playerId: string, attempt: JourneyAttempt, recovery: JourneyRecovery): void {
   const pilot = players.get(playerId)!;
-  for (const saved of recovery.bots) {
+  const captureMission = journeyCompetitiveCaptureMission(attempt.missionId);
+  const staleCaptureRoster = captureMission && attempt.captureFlight?.competition?.opponents.length !== captureMission.opponentCount;
+  for (const saved of staleCaptureRoster ? [] : recovery.bots) {
     const live = players.get(saved.id);
     if (live) {
       if(live.bot?.journeyAceIntercept&&saved.bot.journeyAceIntercept){
@@ -4916,44 +4918,22 @@ function updateTerritoryDefense(territory: TerritoryRuntime, attackerId: string 
   else territory.defenseMissingSince = undefined;
 }
 
-function territoryDefensePresence(playerId:string,player:PlayerState,now:number):{eligible:boolean;fresh:boolean} {
-  const mission=journeyDallasTerritoryDefense01,territory=territoriesForCity(mission.cityId).find(item=>item.id===mission.territoryId)!;
-  const fresh=hasOpenPlayerSocket(playerId)&&player.hasRespawnTransform&&!player.portalTransit&&now-player.lastAcceptedTransformAt<=800&&player.lastAcceptedTransformAt>(player.journeyDefenseRejectedAt ?? 0);
-  return {fresh,eligible:fresh&&player.cityId===mission.cityId&&player.lifeState==='alive'&&player.health>0&&
-    territoryCaptureFlightEligible(territory,player.lastAcceptedPosition,botTerrainHeight(player.cityId,player.lastAcceptedPosition.x,player.lastAcceptedPosition.z),
-      Math.hypot(player.velocity.x,player.velocity.y,player.velocity.z),landingFlightState.get(playerId)?.airborne===true,Infinity)};
-}
-
-function updateJourneyTerritoryDefense(now:number):void {
-  const mission=journeyDallasTerritoryDefense01;
-  const territory=territoriesForCity(mission.cityId).find(item=>item.id===mission.territoryId)!;
-  for(const [playerId,attemptId] of playerJourneyAttempts){
-    const player=players.get(playerId);if(!player)continue;
-    const attempt=journeyStore.activeSnapshot(player.pilotId,attemptId);
-    if(attempt?.missionId!==mission.id||attempt.status!=='RACING'||pausedJourneyAttempts.has(attemptId))continue;
-    if(attempt.deadlineAt!==null&&now>=attempt.deadlineAt){failPlayerJourney(playerId,'TIME_UP',now);continue;}
-    const enemy=attempt.targetId?players.get(attempt.targetId):undefined;
-    const {fresh,eligible}=territoryDefensePresence(playerId,player,now);
-    const invading=enemy?.bot?.journeyAttemptId===attemptId&&enemy.bot.journeyTargetPlayerId===playerId&&enemy.lifeState==='alive'&&enemy.health>0&&territoryContains(territory,enemy.position);
-    const updated=journeyStore.advanceTerritoryDefense(player.pilotId,attemptId,eligible,Boolean(invading),now,!fresh);
-    if(!updated)continue;
-    if(updated.enemyCaptureMs>=mission.enemyCaptureDurationMs){failPlayerJourney(playerId,'TERRITORY_OVERRUN',now);}
-    else if(updated.status==='COMPLETED'){sendJourneyState(playerId,updated);sendProfile(playerId,profileStore.getOrCreate(player.pilotId,player.displayName),undefined,undefined,mission.name);removeJourneyHunter(updated);}
-    else sendJourneyState(playerId,updated);
-  }
-}
-
 const captureCompetitions = new Map<string, CaptureCompetition>();
 const captureOwnerColors = ['#ef5350','#f6a623','#a777ef','#4d8ffa','#f06eaa','#a4cc3b'];
 function ensureCaptureCompetition(playerId: string, attempt: JourneyAttempt): CaptureCompetition | undefined {
   const pilot = players.get(playerId);
   const mission = journeyCompetitiveCaptureMission(attempt.missionId);
   if (!pilot || !mission) return undefined;
+  const queuedDeparture = mission.id === journeyDallasTerritoryDomination01.id;
+  const airborneRivals = mission.opponentCount > 0 && !queuedDeparture;
   let state = captureCompetitions.get(attempt.attemptId);
   if (!state) {
     state = attempt.captureFlight?.competition && structuredClone(attempt.captureFlight.competition);
-    if (state && mission.id === journeyDallasTerritoryDomination01.id && attempt.status === 'APPROACH' && state.departurePending === undefined) state = undefined;
-    if(state && (state.opponents.length!==mission.opponentCount || state.opponents.some(enemy=>!enemy.role)))state=undefined;
+    if (state && queuedDeparture && attempt.status === 'APPROACH' && state.departurePending === undefined) state = undefined;
+    const previous = state;
+    if (state && (state.opponents.length !== mission.opponentCount ||
+      state.opponents.some(enemy => !enemy.role) ||
+      mission.territoryIds.some(id => !state!.territories.some(territory => territory.id === id)))) state = undefined;
     if (!state) {
       const opponents = Array.from({length:mission.opponentCount}, (_,slot): CaptureOpponent => {
         const territory = territoriesForCity('dallas').find(item => item.id === mission.territoryIds[slot % mission.territoryIds.length])!;
@@ -4967,7 +4947,7 @@ function ensureCaptureCompetition(playerId: string, attempt: JourneyAttempt): Ca
           health:maxHealthForAircraft(aircraft),goal:slot%mission.territoryIds.length,name:('opponentNames' in mission?mission.opponentNames[slot]:undefined)??mission.owners[slot]?.name??`FIREHAWK HUNTER ${slot-mission.owners.length+1}`,role:slot<mission.owners.length?'owner' as const:'attacker' as const};
       });
       state = newCaptureCompetition(opponents,Date.now(),mission.territoryIds);
-      if (mission.id === journeyDallasTerritoryDomination01.id) {
+      if (queuedDeparture) {
         state.departurePending = true;
         state.departureOrigin = {...pilot.position};
         for (const [slot, enemy] of opponents.entries()) {
@@ -4976,12 +4956,48 @@ function ensureCaptureCompetition(playerId: string, attempt: JourneyAttempt): Ca
           enemy.runwayStart = true;
         }
       }
-      state.territories.forEach((territory,index)=>{if(mission.owners[index]?.initiallyOwned!==false)territory.ownerId=opponents[index]!.id;});
+      state.territories.forEach((territory, index) => {
+        const owner = mission.owners[index];
+        if (owner && owner.initiallyOwned !== false) territory.ownerId = opponents[index]!.id;
+        // Preserve the pilot's progress when resuming a prior capture-only layout.
+        if (mission.opponentCount > 0 && (!airborneRivals || previous?.opponents.length)) return;
+        const saved = previous?.territories.find(item => item.id === territory.id);
+        if (saved?.ownerId === 'pilot' ||
+            (mission.id === journeyDallasTerritoryDefense01.id && !previous &&
+             territory.id === mission.territoryId && attempt.captureMs >= mission.defenseDurationMs)) {
+          territory.ownerId = 'pilot';
+        } else if (saved?.capturingId === 'pilot') {
+          territory.capturingId = 'pilot';
+          territory.captureMs = Math.min(saved.captureMs, mission.captureDurationMs);
+        }
+      });
     }
-    // Normalize saved M3 attempts to the current two-territory requirement.
+    // Discard territory IDs outside the current requirement on restored attempts.
     state.territories = state.territories.filter(territory => mission.territoryIds.some(candidate=>candidate===territory.id));
     for (const enemy of state.opponents) enemy.goal %= mission.territoryIds.length;
-    if (mission.id === journeyDallasTerritoryDomination01.id) enforceCaptureAssignments(state);
+    if (mission.id === journeyDallasCapture01.id) {
+      // Restore older M1 saves with the current guardian and the same health fraction.
+      const guardian = state.opponents[0]!;
+      const { aircraft } = mission.owners[0];
+      if (guardian.aircraft !== aircraft) {
+        guardian.health = Math.ceil(guardian.health * maxHealthForAircraft(aircraft) / maxHealthForAircraft(guardian.aircraft));
+        guardian.aircraft = aircraft;
+      }
+    }
+    if (airborneRivals && (!state.departureOrigin || state.departurePending)) {
+      const origin = state.departureOrigin ?? pilot.position;
+      const airborneAt = territoryDepartureTakeoffMs + (state.opponents.length - 1) * territoryDeparture.spacingMs
+        + territoryDeparture.rollMs + territoryDeparture.clearMs;
+      for (const [slot, enemy] of state.opponents.entries()) {
+        const pose = territoryDeparturePose(slot, airborneAt, origin);
+        pose.position.y = Math.max(pose.position.y, botSafeFloor('dallas', pose.position.x, pose.position.z, journeyAceClearance));
+        enemy.position = pose.position; enemy.rotation = pose.rotation; enemy.velocity = pose.velocity;
+        enemy.runwayStart = false;
+      }
+      state.departureOrigin = {...origin};
+      state.departurePending = false;
+    }
+    if (airborneRivals || queuedDeparture) enforceCaptureAssignments(state);
     // Never credit time spent paused, disconnected or restarting the server.
     state.updatedAt = Date.now();
     for(const enemy of state.opponents)if(enemy.health<=0)enemy.respawnUpdatedAt=state.updatedAt;
@@ -4989,6 +5005,10 @@ function ensureCaptureCompetition(playerId: string, attempt: JourneyAttempt): Ca
   }
   for (const [slot,enemy] of state.opponents.entries()) {
     const name = 'opponentNames' in mission ? mission.opponentNames[slot] : undefined;
+    if (mission.id === journeyDallasCapture01.id && enemy.name !== name && enemy.health <= 0 && enemy.respawnRemainingMs === 0) {
+      enemy.respawnRemainingMs = mission.opponentRespawnMs;
+      enemy.respawnUpdatedAt = Date.now();
+    }
     if (name) enemy.name = name;
     if (enemy.health <= 0) continue;
     const existing = players.get(enemy.id);
@@ -5011,7 +5031,7 @@ function reviveTerritoryHoldOpponent(playerId:string,pilot:PlayerState,attempt:J
   createBot('dallas',undefined,{attemptId:attempt.attemptId,targetPlayerId:playerId,target:pilot,captureOpponent:enemy,captureSlot:slot});
 }
 
-/** Intro movement is cosmetic; GO commits the same final poses once, before captures or weapons run. */
+/** Commit the rivals' airborne runway departure once at GO. */
 function completeDominationDepartures(playerId: string, attempt: JourneyAttempt): void {
   if (attempt.missionId !== journeyDallasTerritoryDomination01.id || attempt.status !== 'RACING') return;
   const state = captureCompetitions.get(attempt.attemptId);
@@ -5032,14 +5052,15 @@ function completeDominationDepartures(playerId: string, attempt: JourneyAttempt)
 function captureCompetitionSnapshot(playerId: string, attempt: JourneyAttempt) {
   const colors = attempt.missionId === journeyDallasTerritoryDomination01.id ? journeyDallasTerritoryDomination01.ownershipColors : undefined;
   const state = captureCompetitions.get(attempt.attemptId) ?? attempt.captureFlight?.competition;
-  return journeyCompetitiveCaptureMission(attempt.missionId)!.territoryIds.map(id => {
+  const mission = journeyCompetitiveCaptureMission(attempt.missionId)!;
+  return mission.territoryIds.map(id => {
     const territory = state?.territories.find(item => item.id === id);
     const slot = state?.opponents.findIndex(enemy => enemy.id === territory?.ownerId) ?? -1;
     return {id,controllerId:territory?.ownerId === 'pilot' ? playerId : territory?.ownerId,
       controllerName:territory?.ownerId === 'pilot' ? players.get(playerId)?.displayName : territory?.ownerId ? players.get(territory.ownerId)?.displayName : undefined,
       ownerColor:territory?.ownerId === 'pilot' ? colors?.pilot ?? '#35e0b7' : slot>=0 ? (colors?.opponents ?? captureOwnerColors)[slot] : undefined,
       capturingPlayerId:territory?.capturingId==='pilot'?playerId:territory?.capturingId,
-      captureProgress:(territory?.captureMs??0)*100/journeyDallasCaptureThree01.captureDurationMs,
+      captureProgress:Math.min(100,(territory?.captureMs??0)*100/mission.captureDurationMs),
       contested:territory?.contested??false};
   });
 }
@@ -5050,7 +5071,7 @@ function updateCompetitiveCapture(playerId: string, player: PlayerState, attempt
   if (state.departurePending) completeDominationDepartures(playerId, attempt);
   if (attempt.deadlineAt !== null && now >= attempt.deadlineAt) { failPlayerJourney(playerId,'TIME_UP',now); return; }
   const definitions = territoriesForCity('dallas').filter(item => journeyCompetitiveCaptureMission(attempt.missionId)!.territoryIds.some(candidate=>candidate===item.id));
-  const fresh = player.lifeState==='alive' && player.health>0 && hasOpenPlayerSocket(playerId) && player.hasRespawnTransform && !player.portalTransit && now-player.lastAcceptedTransformAt<=800 &&
+  const fresh = player.cityId === mission.cityId && player.lifeState==='alive' && player.health>0 && hasOpenPlayerSocket(playerId) && player.hasRespawnTransform && !player.portalTransit && now-player.lastAcceptedTransformAt<=800 &&
     now-player.lastStateAt<=1500 && player.lastAcceptedTransformAt>(player.journeyDefenseRejectedAt??0);
   const eligibleTerritory = (position: Vector3, velocity: Vector3, airborne: boolean) => definitions.find(territory =>
     territoryCaptureFlightEligible(territory,position,botTerrainHeight('dallas',position.x,position.z),Math.hypot(velocity.x,velocity.y,velocity.z),airborne,Infinity))?.id;
@@ -5069,14 +5090,16 @@ function updateCompetitiveCapture(playerId: string, player: PlayerState, attempt
         insideTerritoryId:enemy.role==='owner'&&!enemy.runwayStart&&territoryContains(definitions.find(item=>item.id===mission.territoryIds[holdSlot])!,live.position)?mission.territoryIds[holdSlot]:undefined,
         territoryId:enemy.role==='attacker'||enemy.runwayStart||territoryId!==mission.territoryIds[holdSlot]?undefined:territoryId});
     } else {
-      if(mission){
-        if(advanceCaptureRespawn(enemy,now,fresh,mission.opponentRespawnMs)){reviveTerritoryHoldOpponent(playerId,player,attempt,enemy,state.opponents.indexOf(enemy));continue;}
+      if(mission.opponentRespawnMs>0&&advanceCaptureRespawn(enemy,now,fresh,mission.opponentRespawnMs)){
+        reviveTerritoryHoldOpponent(playerId,player,attempt,enemy,state.opponents.indexOf(enemy));continue;
       }
       enemy.health=0;actors.push({id:enemy.id,alive:false,territoryId:undefined});
     }
   }
   if (!fresh) state.updatedAt=now;
-  advanceCaptureCompetition(state,actors,now,true,mission.id === journeyDallasTerritoryDomination01.id);
+  const assignedRivals = mission.opponentCount > 0;
+  advanceCaptureCompetition(state, actors, now, true, assignedRivals, mission.captureDurationMs,
+    mission.id === journeyDallasTerritoryDomination01.id ? .95 : 1);
   // Reuse the existing checkpoint JSON; balances and ownership outside M21 are untouched.
   const saved = attempt.captureFlight?.competition;
   if (now-(attempt.captureFlight?.updatedAt??0)>=1000 || !saved ||
@@ -5126,7 +5149,6 @@ function updateJourneyTerritoryCapture(now: number): void {
 
 function updateTerritories(now: number): void {
   updateJourneyTerritoryCapture(now);
-  updateJourneyTerritoryDefense(now);
   for (const cityId of cityIds) {
     const cityTerritories = territoryStates(cityId);
     const definitions = cityTerritories.map((territory) => territory.definition);
@@ -8077,7 +8099,7 @@ function updateBots(now: number, expertOnly = false): void {
       if (pausedJourneyAttempts.has(attemptId)) continue;
       const pilot = players.get(playerId);
       const active = pilot && journeyStore.activeSnapshot(pilot.pilotId, attemptId);
-      if (pilot && (active?.missionId === journeyDallasTerritoryDefense01.id || active?.missionId === journeyDallas13.id || active?.missionId === journeyDallas14.id || active?.missionId === journeyDallas17.id || active?.missionId === journeyDallas18.id)) ensureFirstContact(playerId, pilot, active, now);
+      if (pilot && (active?.missionId === journeyDallas13.id || active?.missionId === journeyDallas14.id || active?.missionId === journeyDallas17.id || active?.missionId === journeyDallas18.id)) ensureFirstContact(playerId, pilot, active, now);
       if (pilot && active?.missionId===journeyDallasMostWantedSurvival01.id)ensureMostWantedSurvival(playerId,pilot,active,now);
       if (pilot && active?.missionId === journeyDallasAceIntercept01.id) ensureAceIntercept(playerId,pilot,active,now);
       if (pilot && active?.missionId === journeyDallas15.id) ensureJourneyAce(playerId, pilot, active, now);
@@ -9324,7 +9346,7 @@ server.on('connection', (socket, request) => {
     if(journeyAttempt.missionId===journeyDallasMostWantedSurvival01.id)players.get(playerId)!.journeySurvivalAttemptId=journeyAttempt.attemptId;
     if(resumingBonus)journeyCountdownComplete.add(journeyAttempt.attemptId);
     if (missionFocusForAttempt(journeyAttempt)) missionFocusedPlayers.add(playerId);
-    if (missionFocusedPlayers.has(playerId) && (journeyAttempt.missionId === journeyDallasAceIntercept01.id || journeyAttempt.missionId === journeyDallasTerritoryDefense01.id || journeyAttempt.missionId === journeyDallas13.id || journeyAttempt.missionId === journeyDallas14.id || journeyAttempt.missionId === journeyDallas17.id || journeyAttempt.missionId === journeyDallas18.id || journeyAttempt.missionId === journeyDallas15.id || (journeyAttempt.missionId===journeyDallas19.id||journeyAttempt.missionId===journeyDallas25.id||journeyAttempt.missionId===journeyDallas21.id||journeyAttempt.missionId===journeyDallas22.id||journeyAttempt.missionId===journeyDallas23.id)) && journeyAttempt.targetId)
+    if (missionFocusedPlayers.has(playerId) && (journeyAttempt.missionId === journeyDallasAceIntercept01.id || journeyAttempt.missionId === journeyDallas13.id || journeyAttempt.missionId === journeyDallas14.id || journeyAttempt.missionId === journeyDallas17.id || journeyAttempt.missionId === journeyDallas18.id || journeyAttempt.missionId === journeyDallas15.id || (journeyAttempt.missionId===journeyDallas19.id||journeyAttempt.missionId===journeyDallas25.id||journeyAttempt.missionId===journeyDallas21.id||journeyAttempt.missionId===journeyDallas22.id||journeyAttempt.missionId===journeyDallas23.id)) && journeyAttempt.targetId)
       missionFocusHunterTargets.set(playerId, journeyAttempt.targetId);
     if (missionFocusedPlayers.has(playerId) && (journeyCrossfireMission(journeyAttempt.missionId) || journeyAttempt.missionId === journeyDallas17.id || journeyAttempt.missionId === journeyDallas18.id || journeyAttempt.missionId === journeyDallas08.id || journeyAttempt.missionId === journeyDallas09.id || journeyAttempt.missionId === journeyDallas10.id))
       missionFocusCrossfireTargets.set(playerId, new Set([journeyAttempt.targetId, journeyAttempt.secondaryTargetId, ...(journeyAttempt.missionId === journeyDallas17.id || journeyAttempt.missionId === journeyDallas18.id ? [journeyAttempt.rearGuardThirdId] : []), ...(journeyAttempt.missionId === journeyDallas18.id ? [journeyAttempt.rearGuardFourthId] : [])].filter((id): id is string => Boolean(id))));
@@ -10384,7 +10406,7 @@ server.on('connection', (socket, request) => {
           : active?.missionId === journeyDallas08.id || active?.missionId === journeyDallas12.id || active?.missionId === journeyDallas14.id || active?.missionId === journeyDallas15.id || active?.missionId === journeyDallas16.id || active?.missionId === journeyDallas20.id || active?.missionId === journeyDallas21.id || active?.missionId === journeyDallas23.id || active?.missionId === journeyDallas24.id
             ? playerJourneyLoveTakeoff.has(playerId) : playerJourneyDfwTakeoff.has(playerId);
         if (!tookOffFromMissionAirport) { /* Wait for an authorized runway takeoff. */ }
-        else if ((active?.missionId === journeyDallasAceIntercept01.id || active?.missionId === journeyDallasTerritoryDefense01.id || active?.missionId === journeyDallas13.id || active?.missionId === journeyDallas14.id || active?.missionId === journeyDallas17.id || active?.missionId === journeyDallas18.id) && active.status === 'APPROACH' && journeyCountdownComplete.has(journeyAttemptId)) {
+        else if ((active?.missionId === journeyDallasAceIntercept01.id || active?.missionId === journeyDallas13.id || active?.missionId === journeyDallas14.id || active?.missionId === journeyDallas17.id || active?.missionId === journeyDallas18.id) && active.status === 'APPROACH' && journeyCountdownComplete.has(journeyAttemptId)) {
           const started = journeyStore.startFirstContact(player.pilotId, journeyAttemptId, stateNow);
           if (started) sendJourneyState(playerId, started);
         }

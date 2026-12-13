@@ -75,10 +75,14 @@ export class ImageStorySequence {
       const previous=this.currentSlot;
       this.current=index;this.currentSlot=slotIndex;
       const scene = this.scenes[index]!;
-      if (!scene.direction) this.caption.textContent = scene.narration;
+      if (!scene.direction) {
+        this.caption.textContent = scene.narration;
+        this.caption.hidden = !scene.narration;
+      }
       this.effects?.reset();
       this.effects?.canvas.classList.toggle('is-contained', scene.direction?.fit === 'contain');
       this.element.classList.toggle('is-hard-cut', scene.direction?.cut === 'hard');
+      this.element.classList.toggle('is-dissolve', scene.direction?.cut === 'dissolve');
       const image=this.slots[slotIndex]!.image;
       image.style.zIndex='1';image.classList.add('is-active','is-current');
       if (previous >= 0) {
@@ -98,10 +102,18 @@ export class ImageStorySequence {
       this.slots[this.currentSlot]!.image.style.transform = frame;
       this.effects.canvas.style.transform = frame;
       const holdFade = direction.blackHoldSeconds ? Math.min(1, Math.max(0, (shotElapsed - scene.durationSeconds * 1000) / BLACK_HOLD_FADE_MS)) : 0;
-      const exitFade = index === this.scenes.length - 1 ? Math.max(0, (elapsedMs - this.durationMs + 350) / 350) : 0;
+      if (direction.cut === 'dissolve') {
+        const opacity = index === 0 ? '1' : String(Math.min(1, shotElapsed / IMAGE_STORY_FADE_MS));
+        this.slots[this.currentSlot]!.image.style.setProperty('--story-opacity', opacity);
+        this.effects.canvas.style.opacity = opacity;
+      } else {
+        this.effects.canvas.style.opacity = '';
+      }
+      const exitFade = direction.fadeToBlack !== false && index === this.scenes.length - 1
+        ? Math.max(0, (elapsedMs - this.durationMs + 350) / 350) : 0;
       this.frame.style.setProperty('--story-blackout', String(Math.max(holdFade, exitFade)));
       this.element.classList.toggle('is-black-hold', holdFade === 1);
-      if (holdFade < 1) this.effects.draw(direction.details ?? [], seconds);
+      if (holdFade < 1) this.effects.draw(direction.details ?? [], seconds, direction.trails);
       const range = direction.subtitle;
       const subtitle = !range || seconds >= range[0] && seconds < range[1] ? scene.narration : '';
       if (this.caption.textContent !== subtitle) this.caption.textContent = subtitle;
@@ -117,12 +129,13 @@ export class ImageStorySequence {
       void this.load(this.slots[1-this.currentSlot]!,index+1);
     return true;
   }
-  fadeOut(elapsedMs = 0):void {
+  fadeOut(elapsedMs = 0, durationMs = IMAGE_STORY_FADE_MS):void {
     if(this.disposed)return;
     if (!this.leaving) {
       this.leaving=true;this.caption.hidden=true;this.element.classList.add('is-leaving');
     }
-    this.element.style.setProperty('--story-exit-opacity', String(Math.max(0, 1 - elapsedMs / IMAGE_STORY_FADE_MS)));
+    const progress = Math.min(1, Math.max(0, elapsedMs / durationMs));
+    this.element.style.setProperty('--story-exit-opacity', String(1 - progress * progress * (3 - 2 * progress)));
   }
   dispose():void {
     if(this.disposed)return;this.disposed=true;

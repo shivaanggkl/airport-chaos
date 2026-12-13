@@ -9,39 +9,50 @@ import { dallasElevationAt } from './dallas-elevation.js';
 
 const territory = territoriesForCity('dallas').find(item => item.id === mission.territoryId)!;
 
-test('M05 camera lesson uses real Las Colinas, clear capture instructions, and unchanged chase handoff', () => {
+test('Territory M1 opens over Las Colinas and eases continuously into the DFW chase camera', () => {
   const intro = new MissionCaptureIntroPath(territory, mission.captureDurationMs, dallasElevationAt);
-  const chase = new THREE.Vector3(-68150, 1000, -28000), aim = new THREE.Vector3(-67000, 950, -28050);
+  const runwayHeight = dallasElevationAt(-68400, -36900);
+  const chase = new THREE.Vector3(-68400, runwayHeight + 8, -36875);
+  const aim = new THREE.Vector3(-68400, runwayHeight + 3, -36910);
   const position = new THREE.Vector3(), target = new THREE.Vector3();
-  const original = chase.clone();
-  for (const elapsed of [0, 2499, 14500, 15000]) {
+  const originalChase = chase.clone(), originalAim = aim.clone();
+  for (let elapsed = 0; elapsed < 10000; elapsed += 100) {
     intro.sample(elapsed, position, target, chase, aim);
-    assert.deepEqual(position, chase); assert.deepEqual(target, aim);
-    assert.equal(intro.fov(elapsed, 67), 67);
-  }
-  for (let elapsed = 2500; elapsed < 14500; elapsed += 100) {
-    intro.sample(elapsed, position, target, chase, aim);
+    assert(intro.showsTerritory(elapsed));
     assert.ok(position.toArray().every(Number.isFinite));
     assert.ok(position.y - dallasElevationAt(position.x, position.z) > 4000);
-    assert.ok(target.x > territory.bounds.minX && target.x < territory.bounds.maxX);
-    assert.ok(position.distanceTo(target) > 1000);
-    assert.ok(intro.wipe(elapsed) >= 0 && intro.wipe(elapsed) <= 1);
+    assert.equal(target.x, territory.center.x);
+    assert.equal(target.z, territory.center.z);
+    assert.equal(intro.fov(elapsed, 67), 58);
   }
-  assert.deepEqual(chase, original, 'preview never changes authoritative spawn or chase');
-  for (const [start, end, text] of [
-    [0, 2999, 'CAPTURE 1 TERRITORY'],
-    [3000, 14999, 'Fly inside the marked TERRITORY.\nStay inside TERRITORY to capture it until: LAS COLINAS CAPTURING 100%.'],
-  ] as const) for (const elapsed of [start, end]) assert.equal(intro.text(elapsed), text);
-  for (const elapsed of [0, 2999, 15000]) {
+  let remaining = Infinity;
+  const previousDirection = target.clone().sub(position).normalize();
+  for (let elapsed = 10000; elapsed <= intro.durationMs; elapsed += 100) {
+    intro.sample(elapsed, position, target, chase, aim);
+    assert(!intro.showsTerritory(elapsed));
+    assert(position.y > dallasElevationAt(position.x, position.z));
+    assert(position.distanceTo(chase) < remaining);
+    remaining = position.distanceTo(chase);
+    const direction = target.clone().sub(position).normalize();
+    assert(direction.angleTo(previousDirection) < .06, 'look direction never snaps');
+    previousDirection.copy(direction);
+  }
+  assert.deepEqual(position, chase);
+  assert.deepEqual(target, aim);
+  assert.equal(intro.fov(intro.durationMs, 67), 67);
+  assert.deepEqual(intro.streamingPosition(), aim);
+  assert.deepEqual(chase, originalChase);
+  assert.deepEqual(aim, originalAim);
+  assert.equal(intro.text(0), 'Capture 1 TERRITORY before time ends');
+  for (const elapsed of [0, 2999, 10000, 15000]) {
     assert.equal(intro.showsCaptureRow(elapsed), false);
     assert.equal(intro.demonstrationPercent(elapsed), undefined);
   }
-  for (const elapsed of [3000, 7000, 12000, 14999]) assert.equal(intro.showsCaptureRow(elapsed), true);
+  for (const elapsed of [3000, 7000, 9500, 9999]) assert.equal(intro.showsCaptureRow(elapsed), true);
   assert.equal(intro.demonstrationPercent(3000), 45);
-  assert.equal(intro.demonstrationPercent(12350), 45);
-  assert.equal(intro.demonstrationPercent(13340), 78);
-  assert.equal(intro.demonstrationPercent(14000), 100);
-  assert.equal(intro.wipe(2500), 1); assert.equal(intro.wipe(14500), 1);
+  assert.equal(intro.demonstrationPercent(7850), 45);
+  assert.equal(intro.demonstrationPercent(8840), 78);
+  assert.equal(intro.demonstrationPercent(9500), 100);
 });
 
 test('M05 uses shared intro lifecycle, skip, retry and countdown protections without Golden Gates aircraft previews', () => {
@@ -68,7 +79,7 @@ test('M05 uses shared intro lifecycle, skip, retry and countdown protections wit
   const position = new THREE.Vector3(), target = new THREE.Vector3();
   for (const aspect of [0.5, 0.75, 1, 16 / 9, 2.4]) {
     const camera = new THREE.PerspectiveCamera(58, aspect, 0.1, 300000);
-    for (const elapsed of [2500, 7000, 11000, 14000]) {
+    for (const elapsed of [0, 2500, 7000, 9999]) {
       intro.sample(elapsed, position, target, position, target, aspect);
       camera.position.copy(position); camera.lookAt(target); camera.updateMatrixWorld();
       for (const x of [minX, maxX]) for (const z of [minZ, maxZ]) for (const height of [0, 914.4]) {

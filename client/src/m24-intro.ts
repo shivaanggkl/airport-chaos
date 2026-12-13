@@ -1,9 +1,7 @@
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {M23_INTRO,m23IntroMotion,m23GaitTimes,m23GaitDistance} from './m23-intro';
-export const M24_INTRO=Object.freeze({...M23_INTRO,firingDistances:Object.freeze([18000,20000,22000]),outskirtsDistance:12500,roar:0,run:4,runEnd:11,secondRoar:20,monsterEnd:24,runway:24,objective:26.5,handoff:26.5,duration:28});
-export function m24IntroText(t:number):string {
-  return t<4?'His roar shakes Dallas.':t<12?'Dr. Boss charges toward downtown!':t<20?'Fireballs strike outside downtown!':t<24?'Downtown is next. Stop him!':t<28?'Pilot, defeat Dr. Boss. Save Dallas!':'';
-}
+export const M24_INTRO=Object.freeze({...M23_INTRO,firingDistances:Object.freeze([18000,20000,22000]),outskirtsDistance:12500,roar:0,run:4,runEnd:11,secondRoar:20,monsterEnd:24,runwayGlide:24,runway:24,runwayAudio:27.5,objective:30,handoff:30,duration:31.5});
+export const M24_INTRO_PHOTO_DISSOLVE_MS = 700;
 function runTime(t:number,phase:number):number {
   const elapsed=Math.max(0,Math.min(M24_INTRO.runEnd-M24_INTRO.run,t-M24_INTRO.run));
   return phase/model.clips.walk!.duration*model.clips.run!.duration+m23GaitTimes(elapsed,phase).walk-phase;

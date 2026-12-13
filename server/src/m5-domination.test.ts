@@ -109,12 +109,14 @@ test('all six guardians defend and recapture their assigned district; all three 
   if(slot<6){assert.equal(saved.goal,slot);pilot.position={...territoriesForCity('dallas').find(t=>t.id===mission.territoryIds[slot])!.center,y:2000};ctx.hunterNavigationTarget(saved.id,enemy,bot,2000);assert.equal(plan.objective,undefined);}
  }
 });
-test('M5 uses shared instructions and a six-stop overview with all districts unassigned',()=>{
+test('M5 preview and mission card share the six-territory objective',()=>{
  const detail=missionJourneyDetails.find(m=>m.id===mission.id)!;assert.equal(detail.title,'CAPTURE 6 TERRITORIES');assert.equal(detail.timeLimit,'9:00');assert.equal(detail.rewardCredits,3000);assert.equal(detail.description,territoryDominationInstructions.join('\n'));assert.doesNotMatch(detail.description,/hold|respawn|aggressive|hunter/i);
  const territories=mission.territoryIds.map(id=>territoriesForCity('dallas').find(t=>t.id===id)!);
- const intro=new MissionCaptureIntroPath(territories[0]!,15000,()=>0,undefined,{player:new THREE.Group(),territories,instructions:territoryDominationInstructions,owners:mission.owners.filter(o=>o.initiallyOwned),showNeutralOwnership:true});
- for(let i=0;i<6;i++){const time=3000+i*2000;assert.equal(intro.territoryAt(time)?.id,mission.territoryIds[i]);assert.match(intro.text(time),/UNASSIGNED/);assert.doesNotMatch(intro.text(time),/hold|respawn|aggressive/i);}
- assert.equal(intro.durationMs,17000);
+ const intro=new MissionCaptureIntroPath(territories[0]!,mission.captureDurationMs,()=>0,undefined,
+  {player:new THREE.Group(),territories,instructions:territoryDominationInstructions,combinedOverview:true});
+ assert.equal(intro.text(0),detail.description);
+ assert.equal(intro.showsTerritory(0),true);
+ assert.equal(intro.durationMs,15000);
 });
 
 test('legacy three-territory databases upgrade atomically without losing attempts, continuations or credits',async()=>{

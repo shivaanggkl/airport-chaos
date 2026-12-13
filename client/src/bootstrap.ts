@@ -1011,7 +1011,7 @@ let hubSponsorExpiresAt = 0;
 let hubSponsorTimer: ReturnType<typeof setTimeout> | undefined;
 let hubSponsorRequest = 0;
 const homeHangar = new HomeHangar(homeHangarElement, {
-  explore: () => { void requestHubFly('solo-free-fly'); },
+  explore: () => { hapticsManager.emit('selection'); void requestHubFly('solo-free-fly'); },
   missions: () => { hapticsManager.emit('selection'); recordProductIntent('fly_clicked'); void requestHubFly('missions'); },
   multiplayer: mode => { selectedHomeMultiplayerMode = mode; hapticsManager.emit('selection'); recordProductIntent('fly_clicked'); showSelector('', { mode: 'multiplayer', preferDallas: true }); },
   store: () => { hapticsManager.emit('selection'); void openGameStore(); },
@@ -2292,7 +2292,6 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   missionJourneyReturnPending = false;
 
   const resolvedLaunchMode = modeOverride ?? cityJourneyMode;
-  const continuePlaylist = !trainingSession && isFreeFlyLaunchMode(resolvedLaunchMode);
   if (!gameRoot.hidden) {
     missionJourney.hide();
     appHeader.hide();
@@ -2305,13 +2304,11 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
     window.history.replaceState(null, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
     citySelector.hidden = true;
     entryState = 'FLIGHT';
-    audioManager.setPlaylistMusicDesired(continuePlaylist);
     window.dispatchEvent(new CustomEvent('airport-chaos-time-change', { detail: timePreset }));
     return;
   }
 
   entryState = 'FLIGHT';
-  audioManager.setPlaylistMusicDesired(continuePlaylist);
   garage.close();
   garage.hideShowcase();
   homeHangar.hide();
@@ -2329,6 +2326,7 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 
   await city.loadWorld();
+  audioManager.setPlaylistInGameplay(true);
   await import('./main');
   notifySharedMenuPreferences();
   gameRoot.hidden = false;

@@ -17,6 +17,7 @@ export class CombatMissionIntroPath {
   private readonly offset = new THREE.Vector3();
   private readonly shotPosition = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
+  private readonly runwayStreamingFocus = new THREE.Vector3();
   private readonly opponentRadius: number;
   private readonly opponentHeight:number;
   private readonly strikingCameraYaw:number;
@@ -43,8 +44,8 @@ export class CombatMissionIntroPath {
   get durationMs():number{if(this.missionNumber===26)return 12000;if(this.missionNumber===20)return 10000;if(this.missionNumber===15)return 10000;if(this.finalIntro)return M24_INTRO.duration*1000;if(this.huntingIntro)return M21_INTRO.duration*1000;if(this.strikingIntro)return M20_INTRO.duration*1000;if(this.arrivalIntro)return M19_INTRO.duration*1000;return this.missionNumber===19?12000:MISSION_COMBAT_INTRO_DURATION_MS;}
   wipe(elapsed: number): number {
     if(this.missionNumber===26||this.missionNumber===15||this.missionNumber===20)return 0;
-    if(this.finalIntro){for(const cut of [M24_INTRO.runway*1000])if(Math.abs(elapsed-cut)<200)return 1-Math.abs(elapsed-cut)/200;return 0;}
-    if(this.huntingIntro){if((this.showdownIntro||this.pursuitIntro)&&Math.abs(elapsed-20000)<150)return 1-Math.abs(elapsed-20000)/150;return Math.max(0,1-Math.abs(elapsed-24000)/250);}
+    if(this.pursuitIntro)return 0;
+    if(this.huntingIntro){if(this.showdownIntro&&Math.abs(elapsed-20000)<150)return 1-Math.abs(elapsed-20000)/150;return Math.max(0,1-Math.abs(elapsed-24000)/250);}
     if(this.strikingIntro)return Math.max(0,1-Math.abs(elapsed-23000)/250);
     if(this.arrivalIntro){for(const cut of [4000,14000])if(Math.abs(elapsed-cut)<250)return 1-Math.abs(elapsed-cut)/250;return 0;}
     if(this.missionNumber===19){if(elapsed<5500)return 0;if(elapsed<6000)return(elapsed-5500)/500;if(elapsed<6500)return 1-(elapsed-6000)/500;return elapsed<11000?0:elapsed<11500?(elapsed-11000)/500:(12000-elapsed)/500;}
@@ -123,39 +124,72 @@ export class CombatMissionIntroPath {
   }
   private samplePursuit(elapsed:number,position:THREE.Vector3,target:THREE.Vector3,chasePosition:THREE.Vector3,chaseTarget:THREE.Vector3):void {
     const t=elapsed/1000,h=this.opponentHeight,root=this.opponent,timing=this.finalIntro?M24_INTRO:M23_INTRO;
-    if(t>=timing.runway){
-      const orbit=THREE.MathUtils.smoothstep(t,timing.runway,timing.handoff),angle=THREE.MathUtils.lerp(1.4,.2,orbit);
-      this.offset.set(Math.sin(angle)*this.playerRadius,this.playerRadius*.3,Math.cos(angle)*this.playerRadius).applyAxisAngle(THREE.Object3D.DEFAULT_UP,this.player.rotation.y);
-      position.copy(this.player.position).add(this.offset);target.copy(this.player.position);
-      const blend=THREE.MathUtils.smoothstep(t,timing.handoff,timing.duration);
-      position.lerp(chasePosition,blend);target.lerp(chaseTarget,blend);return;
-    }
-    if(t>=timing.release&&this.introShot){
-      // Follow the harmless volley across downtown, widening for its expanding ring.
-      // Ease the travelling shot to a stop, then continue the same composition for the final roar.
-      let age=t-timing.release;
-      if(this.finalIntro){
-        const end=M24_INTRO.secondRoar,x=THREE.MathUtils.clamp((t-(end-2))/2,0,1);
-        age=Math.min(t,end)-timing.release-2*(x*x*x-.5*x*x*x*x);
-      }
-      const radius=Math.max(h*1.6,age*pursuitWarlord.fireball.speed*Math.tan(pursuitWarlord.fireball.spread)*3.8);
-      this.offset.copy(this.downtown).sub(root.position);this.offset.y=0;this.offset.normalize();
-      position.copy(this.introShot);position.x+=(-this.offset.x+this.offset.z*.4)*radius;
-      position.z+=(-this.offset.z-this.offset.x*.4)*radius;position.y+=radius*.45;
-      target.copy(this.introShot);
-      if(this.finalIntro&&t>=M24_INTRO.secondRoar){
-        const settle=THREE.MathUtils.smoothstep(t,M24_INTRO.secondRoar,M24_INTRO.secondRoar+3);
-        this.shotTarget.copy(root.position);this.shotTarget.y+=h*.65;
-        target.lerp(this.shotTarget,settle*.6);
-      }
-      return;
-    }
-    // Over-shoulder approach keeps downtown ahead; the roar gets a closer front view.
+    // Over-shoulder approach keeps downtown ahead; the first roar gets a front view.
     const roar=t>=timing.roar&&t<(this.finalIntro?M24_INTRO.run:timing.shoot);
     const orbit=this.finalIntro?THREE.MathUtils.smoothstep(t,M24_INTRO.run-.5,M24_INTRO.run+1):roar?0:1;
     const angle=THREE.MathUtils.lerp(.45,2.65,orbit),radius=h*THREE.MathUtils.lerp(this.finalIntro?1.75:1.3,2.3,orbit);
     this.offset.set(Math.sin(angle)*radius,h*THREE.MathUtils.lerp(this.finalIntro?.85:.7,1.05,orbit),Math.cos(angle)*radius).applyAxisAngle(THREE.Object3D.DEFAULT_UP,root.rotation.y);
     position.copy(root.position).add(this.offset);target.copy(root.position);target.y+=h*.6;
+    if(t>=timing.release&&this.introShot){
+      // Follow the volley toward the outskirts, widening for its expanding ring.
+      // Ease the widening shot to a stop before the next camera beat.
+      let age=t-timing.release;
+      if(this.finalIntro){
+        const end=M24_INTRO.secondRoar,x=THREE.MathUtils.clamp((t-(end-2))/2,0,1);
+        age=Math.min(t,end)-timing.release-2*(x*x*x-.5*x*x*x*x);
+      }else{
+        const end=M23_INTRO.runwayGlide,x=THREE.MathUtils.clamp(t-(end-1),0,1);
+        age=Math.min(t,end)-timing.release-(x*x*x-.5*x*x*x*x);
+      }
+      const radius=Math.max(h*1.6,age*pursuitWarlord.fireball.speed*Math.tan(pursuitWarlord.fireball.spread)*3.8);
+      this.offset.copy(this.downtown).sub(root.position);this.offset.y=0;this.offset.normalize();
+      this.shotPosition.copy(this.introShot);this.shotPosition.x+=(-this.offset.x+this.offset.z*.4)*radius;
+      this.shotPosition.z+=(-this.offset.z-this.offset.x*.4)*radius;this.shotPosition.y+=radius*.45;
+      this.shotTarget.copy(this.introShot);
+      if(this.finalIntro&&t>=M24_INTRO.secondRoar){
+        const settle=THREE.MathUtils.smoothstep(t,M24_INTRO.secondRoar,M24_INTRO.secondRoar+3);
+        this.offset.copy(root.position);this.offset.y+=h*.65;
+        this.shotTarget.lerp(this.offset,settle*.6);
+      }
+      const follow=this.finalIntro ? THREE.MathUtils.smoothstep(t,timing.release,timing.release+.85) : 1;
+      position.lerp(this.shotPosition,follow);
+      target.lerp(this.shotTarget,follow);
+    }
+    if(t>=timing.runwayGlide){
+      const blend=THREE.MathUtils.smoothstep(t,timing.runwayGlide,timing.duration);
+      if(blend===0)return;
+      if(blend===1){position.copy(chasePosition);target.copy(chaseTarget);return;}
+      this.offset.subVectors(target,position);
+      this.shotTarget.subVectors(chaseTarget,chasePosition);
+      let runwayPitch=Math.atan2(this.shotTarget.y,Math.hypot(this.shotTarget.x,this.shotTarget.z));
+      const align=this.finalIntro?THREE.MathUtils.smoothstep(blend,.50,.88):0;
+      const span=position.distanceTo(chasePosition);
+      // Keep the sweep above the city, then descend into the live chase view.
+      position.lerp(chasePosition,blend);
+      position.y+=h*1.4*Math.sin(Math.PI*blend)**2;
+      if(align>0){
+        // Finish along the runway heading so the plane stays framed during descent.
+        const remaining=(1-blend)**2;
+        this.shotPosition.set(-this.shotTarget.x,0,-this.shotTarget.z).normalize()
+          .multiplyScalar(span*remaining).add(chasePosition);
+        this.shotPosition.y+=h*.75*remaining;
+        position.lerp(this.shotPosition,align);
+        if(align===1){target.copy(chaseTarget);return;}
+        this.shotPosition.subVectors(chaseTarget,this.shotPosition);
+        const descentPitch=Math.atan2(this.shotPosition.y,Math.hypot(this.shotPosition.x,this.shotPosition.z));
+        runwayPitch=THREE.MathUtils.lerp(runwayPitch,descentPitch,align);
+      }
+      const fromYaw=Math.atan2(this.offset.x,this.offset.z),toYaw=Math.atan2(this.shotTarget.x,this.shotTarget.z);
+      const turn=Math.atan2(Math.sin(toYaw-fromYaw),Math.cos(toYaw-fromYaw));
+      const aim=THREE.MathUtils.lerp(blend,1,align);
+      const yaw=fromYaw+turn*aim;
+      const pitch=THREE.MathUtils.lerp(
+        Math.atan2(this.offset.y,Math.hypot(this.offset.x,this.offset.z)),
+        runwayPitch,aim);
+      const distance=THREE.MathUtils.lerp(this.offset.length(),chasePosition.distanceTo(chaseTarget),blend);
+      target.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+        .multiplyScalar(distance).add(position);
+    }
   }
   private sampleHunting(elapsed:number,position:THREE.Vector3,target:THREE.Vector3,chasePosition:THREE.Vector3,chaseTarget:THREE.Vector3):void {
     if(this.pursuitIntro){this.samplePursuit(elapsed,position,target,chasePosition,chaseTarget);return;}
@@ -242,7 +276,7 @@ export class CombatMissionIntroPath {
   fov(elapsed: number, chaseFov: number): number {
     if(this.missionNumber===26)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed,10000,12000));
     if(this.missionNumber===15||this.missionNumber===20)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed,8000,10000));
-    if(this.finalIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M24_INTRO.handoff,M24_INTRO.duration));
+    if(this.finalIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M24_INTRO.runwayGlide,M24_INTRO.duration));
     if(this.huntingIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M21_INTRO.handoff,M21_INTRO.duration));
     if(this.strikingIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M20_INTRO.handoff,M20_INTRO.duration));
     if(this.arrivalIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M19_INTRO.handoff,M19_INTRO.duration));
@@ -251,8 +285,18 @@ export class CombatMissionIntroPath {
   streamingPosition(elapsed: number): THREE.Vector3 {
     if(this.missionNumber===20)return elapsed<3000||elapsed>=5000&&elapsed<8000?this.opponent.position:this.player.position;
     if(this.missionNumber===15)return elapsed<2500?this.opponent.position:elapsed<5500?this.secondOpponent!.position:this.player.position;
-    if(this.finalIntro&&elapsed>=M24_INTRO.secondRoar*1000&&elapsed<M24_INTRO.runway*1000)return this.opponent.position;
-    if(this.pursuitIntro){const timing=this.finalIntro?M24_INTRO:M23_INTRO;return elapsed<timing.release*1000?this.opponent.position:elapsed<timing.runway*1000?(this.introShot??this.downtown):this.player.position;}
+    if(this.pursuitIntro){
+      const timing=this.finalIntro?M24_INTRO:M23_INTRO;
+      const t=elapsed/1000;
+      if(t>=timing.handoff)return this.player.position;
+      if(t>=timing.runwayGlide){
+        const blend=THREE.MathUtils.smoothstep(t,timing.runwayGlide,timing.handoff);
+        const from=this.finalIntro?this.opponent.position:this.introShot??this.downtown;
+        return this.runwayStreamingFocus.lerpVectors(from,this.player.position,blend);
+      }
+      if(t<timing.release||this.finalIntro&&t>=M24_INTRO.secondRoar)return this.opponent.position;
+      return this.introShot??this.downtown;
+    }
     if(this.finalIntro)return elapsed<M24_INTRO.runway*1000?this.opponent.position:this.player.position;
     if(this.huntingIntro)return elapsed<24000?this.opponent.position:this.player.position;
     if(this.strikingIntro)return elapsed<23000?this.opponent.position:this.player.position;

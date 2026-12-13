@@ -106,3 +106,10 @@ export function calibrateTitanGait(asset,clipName,feet){
  return{stride,distanceCurve:curve};
 }
 export function titanGaitTime(clip,distancePhase){const p=(distancePhase%1+1)%1,c=clip.distanceCurve;if(!c)return p*clip.duration;let lo=0,hi=c.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(c[m]>p)hi=m;else lo=m;}return(lo+(p-c[lo])/Math.max(1e-9,c[hi]-c[lo]))/(c.length-1)*clip.duration;}
+
+export function titanGaitDistancePhase(clip,time){
+ const phase=((time/clip.duration)%1+1)%1,curve=clip.distanceCurve;
+ if(!curve)return phase;
+ const sample=phase*(curve.length-1),index=Math.floor(sample);
+ return curve[index]+(curve[index+1]-curve[index])*(sample-index);
+}

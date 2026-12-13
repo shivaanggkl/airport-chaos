@@ -5,6 +5,7 @@ import {journeyDisplayGroups} from '../../shared/journey-categories.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {ImageStorySequence,imageStorySceneAt,IMAGE_STORY_FADE_MS} from '../../client/src/image-story.js';
 import { ImageStoryPlayback, shotTransform } from '../../client/src/image-story-cinematic.js';
 import {M19_ORIGIN_STORY as scenes, M19_STORY_AUDIO} from '../../client/src/m19-origin-story.js';
@@ -24,15 +25,18 @@ class StoryImage extends Element {
 globalThis.document=new EventTarget();document.createElement=()=>new Element();globalThis.Image=StoryImage;
 const flush=async()=>{await Promise.resolve();await Promise.resolve();};
 const reset=()=>{StoryImage.loads=[];StoryImage.failures.clear();StoryImage.blocked=false;};
-test('M1 gives all 19 storyboard shots five seconds in their established order',()=>{
- const ids=['storyboard-01','storyboard-02','storyboard-03','1','1','2','3','3','storyboard-09','storyboard-10','storyboard-11','4','5','6','6','7','8','8','citywide-alert'];
- const lengths=Array(19).fill(5);
+const m1DurationMs=77508;
+const blackHolds=new Map([[10,1.079],[11,1.079],[12,3]]);
+const shotDurationMs=(scene)=>scene.durationSeconds*1000+(scene.direction.blackHoldSeconds?450+scene.direction.blackHoldSeconds*1000:0);
+test('M1 keeps the revised 15 shots in order and times the transformation cuts',()=>{
+ const ids=['storyboard-01','storyboard-02','storyboard-03','1','2','3','storyboard-10','storyboard-11','4','5','6','7','8','8','citywide-alert'];
+ const lengths=[3,3,5,5,5,5,5,5,5,5,5,5,5,5,5];
  assert.deepEqual(scenes.map(scene=>scene.durationSeconds),lengths);
  const expected=[
-  [4, 'If I got this right, it’ll turn green.', [.90,2.75]],
-  [8, 'Wait… red? Where did I go wrong?', [.16,1.87]],
-  [9, 'Where’s all that energy coming from?', [.18,1.62]],
-  [13, 'Aah! What’s happening to me?', [.72,2.19]],
+  [4, 'If I got this right, it’ll turn green.', [.90,3.12]],
+  [7, 'What is happening? This is not what I expected.', [.16,2.85]],
+  [8, 'Where’s all that energy coming from?', [.18,1.90]],
+  [10, 'What’s happening to me?', [1.78,3.55]],
  ];
  const dialogue=scenes.flatMap((scene,index)=>scene.narration?[[index+1,scene.narration,scene.direction.subtitle]]:[]);
  assert.deepEqual(dialogue,expected);
@@ -40,27 +44,33 @@ test('M1 gives all 19 storyboard shots five seconds in their established order',
  for(const [index,scene] of scenes.entries()){
    assert.equal(scene.src,`/media/stories/m19-dr-boss/${ids[index]}.jpg`);
    assert.equal(imageStorySceneAt(scenes,start),index);
-   if (index !== 17) assert.notDeepEqual(scene.direction.from,scene.direction.to);
+   if (index !== 13) assert.notDeepEqual(scene.direction.from,scene.direction.to);
    if (scene.src === scenes[index-1]?.src)
      assert.equal(shotTransform(scene.direction,0),shotTransform(scenes[index-1].direction,1));
    if(scene.narration) {
      const [from,to]=scene.direction.subtitle;
      assert(from>=0&&to>from&&to<=scene.durationSeconds);
    }
-   start+=scene.durationSeconds*1000+(scene.direction.blackHoldSeconds?3450:0);
+   assert.equal(scene.direction.blackHoldSeconds,blackHolds.get(index+1));
+   start+=shotDurationMs(scene);
    assert.equal(imageStorySceneAt(scenes,start-1),index);
    assert.equal(readFileSync(new URL('../../client/public'+scene.src,import.meta.url)).readUInt16BE(0),0xffd8);
  }
- assert.equal(imageStorySceneAt(scenes,55000),11);
- assert.equal(imageStorySceneAt(scenes,60000),12);
- const finalShot = scenes[17];
+ assert.equal(imageStorySceneAt(scenes,36000),8);
+ assert.equal(imageStorySceneAt(scenes,41000),9);
+ assert.equal(imageStorySceneAt(scenes,47529),10);
+ assert.equal(imageStorySceneAt(scenes,52528),10);
+ assert.equal(imageStorySceneAt(scenes,54057),10);
+ assert.equal(imageStorySceneAt(scenes,54058),11);
+ assert(scenes[10].direction.cameraBeats.length > 0);
+ const finalShot = scenes[13];
  assert.equal(finalShot.direction.fit, 'contain');
  assert.deepEqual(finalShot.direction.from, [50,50,1]);
  assert.deepEqual(finalShot.direction.to, [50,50,1]);
- assert.equal(start,98450);
- assert.equal(imageStorySceneAt(scenes,93449),17);
- assert.equal(imageStorySceneAt(scenes,93450),18);
- const alert=scenes[18];
+ assert.equal(start,m1DurationMs);
+ assert.equal(imageStorySceneAt(scenes,72507),13);
+ assert.equal(imageStorySceneAt(scenes,72508),14);
+ const alert=scenes[14];
  assert.equal(alert.direction.fit,'contain');
  assert(alert.direction.details.some(([kind])=>kind==='alarm'));
  assert(alert.direction.details.some(([kind])=>kind==='radar'));
@@ -82,34 +92,35 @@ test('the lab drifts before the camera pushes into the formula and holds for rea
  assert.equal(scale(book,.99),1.78);
 });
 test('two decoded layers play the directed shots with timed captions, ordered loads, stable outgoing frames, then fade and release',async()=>{
- reset();const parent=new Element(),story=new ImageStorySequence(parent,scenes);assert(await story.prepare());assert.equal(story.durationMs,98450);
+ reset();const parent=new Element(),story=new ImageStorySequence(parent,scenes);assert(await story.prepare());assert.equal(story.durationMs,m1DurationMs);
  assert.equal(StoryImage.loads.length,2);let elapsed=0;
  for(let index=0;index<scenes.length;index++){
    const previous=story.currentSlot;assert(story.update(elapsed));assert.equal(story.caption.hidden,scenes[index].direction.subtitle?.[0] !== 0);
    assert.equal(story.frame.children.filter(c=>c instanceof StoryImage).length,2);
    if(previous>=0){const outgoing=story.slots[previous];assert.equal(outgoing.image.values.has('is-current'),scenes[index].direction.fit !== 'contain');const old=outgoing.image.src;story.update(elapsed+IMAGE_STORY_FADE_MS-1);assert.equal(outgoing.image.src,old);}
-   if(scenes[index].narration){story.update(elapsed+scenes[index].direction.subtitle[0]*1000+1);assert.equal(story.caption.textContent,scenes[index].narration);}
-   story.update(elapsed+IMAGE_STORY_FADE_MS);await flush();
-   if(index===15){
-    assert.equal(story.update(80225),true);
-    assert.equal(story.frame.style['--story-blackout'],'0.5');
-    for(const time of [80450,82000,83449]){
-     assert.equal(story.update(time),true);
-     assert(story.element.values.has('is-black-hold'));
-     assert.equal(story.frame.style['--story-blackout'],'1');
-     assert.equal(story.current,15);
-    }
-   }
-   if(index===16){
-    assert.equal(elapsed,83450);
-    assert.equal(story.current,16);
+   if(blackHolds.has(index)){
+    assert.equal(story.current,index);
     assert.equal(story.frame.style['--story-blackout'],'0');
     assert(!story.element.values.has('is-black-hold'));
    }
-   elapsed+=scenes[index].durationSeconds*1000+(scenes[index].direction.blackHoldSeconds?3450:0);
+   if(scenes[index].narration){story.update(elapsed+scenes[index].direction.subtitle[0]*1000+1);assert.equal(story.caption.textContent,scenes[index].narration);}
+   story.update(elapsed+IMAGE_STORY_FADE_MS);await flush();
+   const holdSeconds=blackHolds.get(index+1);
+   if(holdSeconds){
+    const fadeStart=elapsed+scenes[index].durationSeconds*1000;
+    assert.equal(story.update(fadeStart+225),true);
+    assert.equal(story.frame.style['--story-blackout'],'0.5');
+    for(const time of [fadeStart+450,fadeStart+450+holdSeconds*1000-1]){
+     assert.equal(story.update(time),true);
+     assert(story.element.values.has('is-black-hold'));
+     assert.equal(story.frame.style['--story-blackout'],'1');
+     assert.equal(story.current,index);
+    }
+   }
+   elapsed+=shotDurationMs(scenes[index]);
  }
- assert.deepEqual(StoryImage.loads,scenes.map(s=>s.src));assert.equal(story.update(98450),false);
- story.fadeOut();assert(story.element.values.has('is-leaving'));assert(story.caption.hidden);assert.equal(story.update(98450),false);
+ assert.deepEqual(StoryImage.loads,scenes.map(s=>s.src));assert.equal(story.update(m1DurationMs),false);
+ story.fadeOut();assert(story.element.values.has('is-leaving'));assert(story.caption.hidden);assert.equal(story.update(m1DurationMs),false);
  story.dispose();story.dispose();assert.equal(parent.children.length,0);assert.equal(story.pending.size,0);
 });
 test('first/upcoming decode failures bypass safely; cancellation releases pending decodes and a retry starts fresh',async()=>{
@@ -119,6 +130,9 @@ test('first/upcoming decode failures bypass safely; cancellation releases pendin
  reset();const retry=new ImageStorySequence(parent,scenes);assert(await retry.prepare());assert(retry.update(0));assert.equal(retry.caption.textContent,scenes[0].narration);retry.dispose();
 });
 test('story precedes the first Dr. Boss mission, shares the launch clock, keeps skip/countdown cleanup, and preserves mobile compositions',()=>{
+ const soundtrack=new URL('../../client/public'+M19_STORY_AUDIO,import.meta.url);
+ const digest=createHash('sha256').update(readFileSync(soundtrack)).digest('hex');
+ assert.equal(soundtrack.searchParams.get('v'),digest.slice(0,16),'the runtime URL identifies the current voice mix');
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const prepare=main.slice(main.indexOf('async function prepareMonsterMissionIntro'),main.indexOf('function beginFlightLaunchCinematic'));
  assert(prepare.includes('const arrivalIntro=journeyAttempt.missionId===journeyDallas25.id'));assert(prepare.includes('if(arrivalIntro||pursuitIntro||finalIntro){'));assert(prepare.includes('if (!ready) stopMissionStory();'));
@@ -138,7 +152,7 @@ test('M1 directed story hands off to the live scene at zero without skipping, in
  const body=main.slice(start,main.indexOf('  if(missionCoinHuntIntro',start));
  const sample=ts.transpile(body+"  return 'city';\n}",{target:ts.ScriptTarget.ES2022});
  for(const failed of [false,true]){
-   const now=120000,duration=98450;
+   const now=120000,duration=m1DurationMs;
    let stopped=false,pause,cleared=false;
    const context=vm.createContext({
      flightLaunchState:'active', missionCombatIntroPath:{pursuitIntro:true},
@@ -174,7 +188,7 @@ test('both Dr. Boss missions prepare their own photo stories before the existing
    await vm.runInContext(prepare+'\nprepareMonsterMissionIntro("test")',context);
    assert.equal(launches,1);assert.equal(cameraCalls.length,1);
    assert.equal(context.missionCombatIntroPath.args[3],false,'story must not change the camera to the old arrival intro');
-   assert.equal(context.missionImageStory?.durationMs,index===0?98450:31000);
+   assert.equal(context.missionImageStory?.durationMs,index===0?m1DurationMs:31000);
    assert(context.missionImageStory.update(0));assert.equal(context.missionImageStory.caption.textContent,index===0?scenes[0].narration:sequel[0].narration);context.missionImageStory.dispose();context.missionDirectedStory?.dispose();
  }
 });
@@ -199,23 +213,26 @@ test('restarting Dr. Boss launches the same internal mission and resets the comp
 });
 
 
-test('Mission 2 plays the five supplied photos in order with short captions using the shared story renderer',async()=>{
+test('Mission 2 dissolves through all five directed photos without captions or a black frame before the 3D handoff',async()=>{
  reset();assert.equal(sequel.length,5);
- assert.deepEqual(sequel.map(scene=>scene.narration),[
-  'Defeated, Dr. Boss returned to his lab.',
-  'He drank more of the strange liquid.',
-  'Power surged through his body.',
-  'He became stronger than ever.',
-  'Dr. Boss returned to Dallas to destroy the city.',
- ]);
  const parent=new Element(),story=new ImageStorySequence(parent,sequel);assert(await story.prepare());assert.equal(story.durationMs,31000);
  let elapsed=0;
  for(const [index,scene] of sequel.entries()){
   assert.equal(scene.src,`/media/stories/m2-dr-boss-return/${index+1}.jpg`);
   const data=readFileSync(new URL('../../client/public'+scene.src,import.meta.url));assert.equal(data.readUInt16BE(0),0xffd8);assert(data.length<400000);
-  assert(story.update(elapsed));assert.equal(story.caption.textContent,scene.narration);
+  assert(story.update(elapsed));assert.equal(story.caption.textContent,'');assert(story.caption.hidden);
+  assert(scene.direction.trails.some(trail=>trail.kind==='energy'));
+  const image=story.slots[story.currentSlot].image;
+  const startTransform=image.style.transform;
+  assert.equal(image.style['--story-opacity'],index===0?'1':'0');
+  assert(story.update(elapsed+IMAGE_STORY_FADE_MS/2));
+  assert.equal(image.style['--story-opacity'],index===0?'1':'0.5');
+  assert.equal(story.effects.canvas.style.transform,image.style.transform);
+  assert.notEqual(image.style.transform,startTransform);
   story.update(elapsed+IMAGE_STORY_FADE_MS);await flush();elapsed+=scene.durationSeconds*1000;
  }
+ assert(sequel[1].direction.trails.some(trail=>trail.kind==='liquid'));
+ assert(story.update(elapsed-1));assert.equal(story.frame.style['--story-blackout'],'0');
  assert.deepEqual(StoryImage.loads,sequel.map(scene=>scene.src));assert.equal(story.update(elapsed),false);story.fadeOut();story.dispose();assert.equal(parent.children.length,0);
 });
 

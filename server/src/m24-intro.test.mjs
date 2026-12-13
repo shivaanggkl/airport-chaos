@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {MonsterArrivalView} from '../../client/src/monster-arrival.js';
 import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.js';
-import {M24_INTRO as timing,m24IntroText,m24IntroMotion,m24Travel} from '../../client/src/m24-intro.js';
+import {M24_INTRO as timing,m24IntroMotion,m24Travel} from '../../client/src/m24-intro.js';
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {DALLAS_WORLD_SCALE} from '../../shared/dallas-world-scale.mjs';
 import {journeyDallas19,journeyDallas25,journeyMissionSlot} from '../../shared/journey-mission.mjs';
@@ -25,8 +25,7 @@ const ground=(wx,wz)=>{
 const buildings=[];loadMonsterDistrictBuildings().query(-8500*DALLAS_WORLD_SCALE,-2500*DALLAS_WORLD_SCALE,-5000*DALLAS_WORLD_SCALE,500*DALLAS_WORLD_SCALE,b=>{buildings.push({x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2,halfX:(b.maxX-b.minX)/2,halfZ:(b.maxZ-b.minZ)/2,height:b.top});return false;});
 
 const create=()=>new MonsterArrivalView(new THREE.Scene(),ground(journeyDallas19.monster.x,journeyDallas19.monster.z),0,undefined,source,ground,()=>390,model,false,true,true,true);
-test('M24 captions match roar, approach, firing and hero scenes with normal authored motions',()=>{
- for(const [t,text] of [[0,'His roar shakes Dallas.'],[4,'Dr. Boss charges toward downtown!'],[12,'Fireballs strike outside downtown!'],[20,'Downtown is next. Stop him!'],[24,'Pilot, defeat Dr. Boss. Save Dallas!'],[28,'']])assert.equal(m24IntroText(t),text);
+test('M24 roar, approach and firing use normal authored motions',()=>{
  for(const [start,end,key] of [[timing.roar,timing.roar+model.clips.roar.duration,'roar'],[timing.shoot,Math.min(timing.secondRoar,timing.shoot+model.clips.shoot.duration),'shoot'],[timing.secondRoar,timing.secondRoar+model.clips.roar.duration,'roar']])for(const t of [start+.01,(start+end)/2,end-.01]){
   assert.equal(m24IntroMotion(t).key,key);assert(Math.abs(m24IntroMotion(t).time-(t-start))<1e-9);
  }
@@ -68,10 +67,10 @@ test('M24 skip at every scene, retry, disposal and obstruction restore the autho
  }
  const view=create();await view.ready;const saved=view.creature.root.position.clone();assert.throws(()=>view.prepareHuntingIntro([{x:saved.x,z:saved.z,halfX:10000,halfZ:10000,height:10000}],false,true,true),/obstructed/);assert.deepEqual(view.creature.root.position,saved);view.dispose();
 });
-test('M24 camera hands off to the actual Love Field plane at 28s and preserves M19/M20/other boss durations',()=>{
+test('M24 camera glides to the actual Love Field plane and preserves M19/M20/other boss durations',()=>{
  const root=new THREE.Group(),player=new THREE.Group();root.add(new THREE.Mesh(new THREE.BoxGeometry(600,1920,600)));player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));player.position.set(7000,450,-38000);
  const path=new CombatMissionIntroPath(root,player,19,false,false,new THREE.Vector3(),new THREE.Vector3(),true,false,true,undefined,true),position=new THREE.Vector3(),target=new THREE.Vector3(),chase=new THREE.Vector3(7000,455,-37980),look=new THREE.Vector3(7000,451,-38000);
- assert.equal(path.durationMs,28000);assert.equal(path.wipe(24000),1);assert.equal(path.wipe(20000),0);assert.equal(path.streamingPosition(0),root.position);assert.equal(path.streamingPosition(24000),player.position);path.sample(28000,position,target,chase,look);assert.deepEqual(position,chase);assert.deepEqual(target,look);assert.equal(path.fov(28000,58),58);
+ assert.equal(path.durationMs,31500);assert.equal(path.wipe(24000),0);assert.equal(path.wipe(20000),0);assert.equal(path.streamingPosition(0),root.position);assert(path.streamingPosition(24000).equals(root.position));assert.equal(path.streamingPosition(path.sweepMs),player.position);path.sample(path.durationMs,position,target,chase,look);assert.deepEqual(position,chase);assert.deepEqual(target,look);assert.equal(path.fov(path.durationMs,58),58);
  assert.equal(new CombatMissionIntroPath(root,player,19,true).durationMs,20000);assert.equal(new CombatMissionIntroPath(root,player,19,false,true).durationMs,28000);assert.equal(new CombatMissionIntroPath(root,player,19).durationMs,12000);
  for(const group of [root,player]){group.children[0].geometry.dispose();group.children[0].material.dispose();}
 });

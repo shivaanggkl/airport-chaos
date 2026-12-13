@@ -23,13 +23,15 @@ test('mission panels, map and border labels use the canonical shared territory n
  }
  assert.equal(captureMissionTerritoryName,expected.get('las-colinas'));
 });
-test('the three screenplay ownership cards show the same names as the territory HUD',()=>{
+test('the capture-only preview uses its numbered overview and a single matching objective',()=>{
  const selected=mission.territoryIds.map(id=>territories.find(t=>t.id===id)!);
- const intro=new MissionCaptureIntroPath(selected[0]!,15000,()=>0,undefined,{player:new THREE.Group(),territories:selected,owners:mission.owners});
- for(const elapsed of [4000,7000,9000]){
-  const territory=intro.territoryAt(elapsed)!;
-  assert.ok(intro.text(elapsed).startsWith(expected.get(territory.id!)+' · '));
-  assert.doesNotMatch(intro.text(elapsed),/CANAL DISTRICT|CENTRAL DISTRICT|LOVE FIELD AIRPORT/);
+ const instruction=`Capture ${selected.length} TERRITORIES before time ends`;
+ const intro=new MissionCaptureIntroPath(selected[0]!,15000,()=>0,undefined,
+  {player:new THREE.Group(),territories:selected,combinedOverview:true,instructions:[instruction]});
+ for(const elapsed of [0,4000,9000]){
+  assert.equal(intro.showsTerritory(elapsed),true);
+  assert.equal(intro.territoryAt(elapsed),undefined);
+  assert.equal(intro.text(elapsed),instruction);
  }
 });
 test('legacy region identities and mission identities retain canonical visible territory names',()=>{

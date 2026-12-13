@@ -190,13 +190,13 @@ test('M1 turns to a pilot circling inside 12 km and fights in place near 3 km',(
  }finally{disposeM19(e);}
 });
 
-test('M2 fires twelve at downtown while grounded or beyond 30 km, then targets the pilot in range',()=>{
+test('M2 fires twelve at downtown while grounded or beyond 45 km, then targets the pilot in range',()=>{
  const e=createFinal('m2-city','pilot',0,()=>135,[]);
  const area=e.roamBoundary;
  assert.deepEqual(area,{...pursuitWarlord.downtown,radius:30_000});
  assert.equal(e.frame.health,10000);
  const runway={x:e.frame.position.x-2200,y:135,z:e.frame.position.z};
- const outside={x:area.x+area.radius+1,y:1800,z:area.z};
+ const outside={x:area.x+45_001,y:1800,z:area.z};
  const inside={x:area.x+20_000,y:2500,z:area.z};
  const hits=[0,0],releases=[new Map(),new Map()];
  let airDamage=0;
@@ -219,6 +219,46 @@ test('M2 fires twelve at downtown while grounded or beyond 30 km, then targets t
   assert(releases.every(stage=>stage.size>0&&[...stage.values()].every(count=>count===12)));
   assert(e.destroyedSites.size>0);
   assert(airDamage>0,'hits the pilot 20 km from downtown after reentry');
+ }finally{disposeM19(e);}
+});
+
+test('M2 targets airborne pilots up to 45 km from downtown while keeping its 30 km movement boundary',()=>{
+ const e=createFinal('m2-detection','pilot',0,()=>135,[]),area=e.roamBoundary;
+ const step=e.engine.step.bind(e.engine),targets=[];
+ e.engine.step=(dt,input,threats)=>{
+  targets.push(input[0].id);
+  return step(dt,input,threats);
+ };
+ try{
+  for(const [i,[distance,airborne]] of [[40_000,true],[45_000,true],[45_001,true],[40_000,false]].entries()){
+   stepM19(e,{x:area.x+distance,y:2000,z:area.z},zero,100,(i+1)*50,[],airborne);
+  }
+  assert.deepEqual(targets,['pilot','pilot','downtown','downtown']);
+  assert.equal(area.radius,30_000);
+ }finally{disposeM19(e);}
+});
+
+test('M2 can start and release a volley within 18 km but holds fire outside it',()=>{
+ const e=createFinal('m2-firing-range','pilot',0,()=>135,[]);
+ try{
+  let released=0,withdrewAt=0;
+  for(let i=1;i<=260;i++){
+   const {position,yaw}=e.frame;
+   const withdrawing=withdrewAt>0&&i<=withdrewAt+20;
+   const range=withdrawing?18_200:i<=60?18_050:17_900;
+   const target={x:position.x+Math.sin(yaw)*range,y:2100,z:position.z+Math.cos(yaw)*range};
+   stepM19(e,target,zero,100,i*50);
+   if(i<=60)assert.equal(e.frame.ability,null,'no windup from beyond the firing limit');
+   if(!withdrewAt&&e.frame.ability?.stage==='WARNING')withdrewAt=i;
+   const shots=e.events.filter(event=>event.type==='release').length;
+   if(withdrawing){
+    assert(Math.hypot(target.x-e.frame.position.x,target.z-e.frame.position.z)>18_000);
+    assert.equal(shots,0,'crossing the limit during the windup prevents release');
+   }
+   released+=shots;
+  }
+  assert(withdrewAt>60,'a pilot inside the limit triggers a windup');
+  assert(released>=12,'volleys can fire beyond the previous 13.6 km range');
  }finally{disposeM19(e);}
 });
 
