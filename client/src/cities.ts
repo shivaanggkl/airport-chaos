@@ -1,5 +1,7 @@
 import type { CityTimeOfDay } from './city-visuals';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
+import { normalizeCityId } from '../../shared/city-registry.mjs';
 
 export type CityId = 'milwaukee' | 'dallas';
 export type CityStatus = 'available' | 'coming-soon';
@@ -50,7 +52,7 @@ export const CITY_QUERY_PARAM = 'city';
 export const cities: readonly CityDefinition[] = [
   {
     id: 'milwaukee',
-    displayName: 'Milwaukee',
+    displayName: cityDisplayNames.milwaukee,
     status: 'available',
     spawn: { airportId: 'central' },
     bounds: { minX: -6000, maxX: 6000, minZ: -6000, maxZ: 6000 },
@@ -59,7 +61,7 @@ export const cities: readonly CityDefinition[] = [
   },
   {
     id: 'dallas',
-    displayName: 'Dallas',
+    displayName: cityDisplayNames.dallas,
     status: 'available',
     spawn: { airportId: 'dfw' },
     spawnBrandPlacement: { forwardDistance: 3000 * DALLAS_WORLD_SCALE, clearanceAgl: 50 * DALLAS_WORLD_SCALE, width: 420 * DALLAS_WORLD_SCALE, height: 144 * DALLAS_WORLD_SCALE, campaignId: 'airport-chaos' },
@@ -70,7 +72,8 @@ export const cities: readonly CityDefinition[] = [
 ];
 
 export function getCity(cityId: string | null): CityDefinition | undefined {
-  return cities.find((city) => city.id === cityId);
+  const id = cityId && normalizeCityId(cityId);
+  return cities.find((city) => city.id === id);
 }
 
 export function resolveCityTimePreset(city: CityDefinition, value: unknown): CityTimeOfDay {

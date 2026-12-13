@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as THREE from 'three';
+import {cityDisplayNames} from '../../shared/city-display-names.mjs';
 import {DALLAS_FINALE,DALLAS_VICTORY_WORD,createFinaleFlights,finalePhase} from '../../client/src/dallas-finale-paths.ts';
 import {cinematicImpactTexture} from '../../client/src/cinematic-impact.ts';
 
@@ -18,7 +19,7 @@ class Element{
 }
 function fixture(reduced=false){
  const document={hidden:false,activeElement:null,createElement:()=>new Element()},listeners=new Map();
- const context=vm.createContext({THREE,exports:{},DALLAS_FINALE,createFinaleFlights,finalePhase,cinematicImpactTexture,document,HTMLElement:Element,
+ const context=vm.createContext({THREE,cityDisplayNames,exports:{},DALLAS_FINALE,createFinaleFlights,finalePhase,cinematicImpactTexture,document,HTMLElement:Element,
   window:{matchMedia:()=>({matches:reduced}),addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)}});
  vm.runInContext(compiled,context);const planes=[],disposed=[];let completions=0,renders=0;
  const scene=new THREE.Scene(),city=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());scene.add(city);
@@ -45,7 +46,7 @@ test('smoke becomes solid crimson then gold, celebration covers the screen, and 
  for(let i=0;i<110;i++)f.finale.update(.05);
  assert(f.finale.wordMaterial.color.equals(new THREE.Color(0xffd44d)));assert(f.finale.sprinkles.visible);assert(f.finale.stars.visible);
  for(let i=0;i<75;i++)f.finale.update(.05);
- assert.equal(finalePhase(f.finale.age),'achievement');assert(f.finale.achievement.children.some(e=>e.textContent==='DALLAS SAVED'));assert(f.finale.achievement.children.some(e=>e.textContent==='See you in California.'));
+ assert.equal(finalePhase(f.finale.age),'achievement');assert(f.finale.achievement.children.some(e=>e.textContent==='SKY PLAINS SAVED'));assert(f.finale.achievement.children.some(e=>e.textContent==='See you in Palm Cliff.'));
  for(let i=0;i<90;i++)f.finale.update(.05);
  assert.equal(f.completions,1);assert.equal(f.finale.active,false);assert.equal(f.disposed.length,3);assert.equal(f.listeners.size,0);assert.deepEqual(f.scene.children,[f.city]);assert.equal(f.prepared,f.renders);
  f.finale.update(.05);f.finale.dispose();assert.equal(f.completions,1);

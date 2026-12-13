@@ -367,7 +367,7 @@ test('Dallas missions stay locked for unfinished Milwaukee training, including o
   db.close();
   assert.equal(store.getOrCreate(legacy.pilotId,'Pilot').tutorial.dallasUnlocked,false);
   const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
-  assert.match(server,/if \(!dallasUnlocked\) \{ jsonResponse\(response, 403, \{ error: 'Complete Milwaukee training to unlock Dallas\.'/);
+  assert.match(server,/if \(!dallasUnlocked\) \{ jsonResponse\(response, 403, \{ error: `Complete \$\{cityDisplayNames\.milwaukee\} training to unlock \$\{cityDisplayNames\.dallas\}\.`/);
   assert.match(server,/requestedJourneyAttemptId && cityId === 'dallas' && !entryProfile\.tutorial\.dallasUnlocked/);
   assert.match(server,/!portalModeAllowed\(connectionParams\.get\('launchMode'\)\?\?''\) && !skyDuelMode && !airAssaultMode && !soloExploreMode && cityCapabilities\(cityId\)\?\.tutorialEnabled/);
   const entry=readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');

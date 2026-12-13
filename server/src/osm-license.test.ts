@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,17 +16,29 @@ const milwaukeePublic = JSON.parse(read('client/public/data/milwaukee/city-osm.j
 
 test('Pilot Menu exposes the two required licenses and the data notice', () => {
   assert.match(menu, /'DATA LICENSES'/);
-  assert.match(menu, /OpenStreetMap-derived geographic data for Dallas and Milwaukee/);
+  assert.match(menu, /© OpenStreetMap contributors/);
+  assert.match(menu, /Capacitor\.isNativePlatform\(\) \? apiUrl\(path\).href : path/);
   assert.match(menu, /https:\/\/www\.openstreetmap\.org\/copyright/);
   assert.match(menu, /https:\/\/opendatacommons\.org\/licenses\/odbl\/1-0\//);
   assert.match(menu, /\/osm-data-license\.txt/);
 });
 
 test('published notice covers both cities, ODbL, provenance gaps, and data availability', () => {
-  for (const text of ['Dallas-Fort Worth', 'Milwaukee', '© OpenStreetMap contributors', 'Open Database License (ODbL) 1.0', '/data/dallas/manifest.json', '/data/milwaukee/city-osm.json']) {
+  for (const text of ['Sky Plains', 'Brick Shore', 'Dallas-Fort Worth', 'Milwaukee', '© OpenStreetMap contributors', 'Open Database License (ODbL) 1.0', '/data/dallas/manifest.json', '/data/dallas/map.json', '/data/milwaukee/city-osm.json']) {
     assert.match(notice, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
   assert.match(notice, /not record/i);
+});
+
+test('all published world-data links and streamed files resolve to bundled data', () => {
+  const publicRoot = new URL('../../client/public/', import.meta.url);
+  for (const path of ['/data/dallas/manifest.json', '/data/dallas/map.json', '/data/milwaukee/city-osm.json']) {
+    assert.ok(menu.includes(path) && notice.includes(path), path);
+    assert.ok(existsSync(new URL(path.slice(1), publicRoot)), path);
+  }
+  for (const { filename } of dallas.chunks) {
+    assert.ok(existsSync(new URL(`data/dallas/${filename}`, publicRoot)), filename);
+  }
 });
 
 test('checked-in Dallas and Milwaukee datasets contain factual provenance', () => {

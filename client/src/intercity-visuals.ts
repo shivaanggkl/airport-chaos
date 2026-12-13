@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import * as THREE from 'three';
 import { disposeOsmGroups } from './osm-city';
 import { type PortalGate } from '../../shared/intercity-portals.mjs';
@@ -188,7 +189,7 @@ export class IntercityVisuals {
             const distance = Math.hypot(position.x - this.gate.x, position.z - this.gate.z);
             if (distance < 5000) {
                 this.title.hidden = false;
-                this.title.textContent = `ENTER ${this.gate.destination.toUpperCase()} · ${(distance / 1000).toFixed(1)} KM`;
+                this.title.textContent = `ENTER ${cityDisplayNames[this.gate.destination].toUpperCase()} · ${(distance / 1000).toFixed(1)} KM`;
             }
             else
                 this.title.hidden = true;

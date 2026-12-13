@@ -53,7 +53,7 @@ export type ObstacleBounds = { x: number; z: number; halfX: number; halfZ: numbe
 export type MountainBounds = { x: number; z: number; radius: number; height: number; baseY?: number };
 export type WaterBounds = { minX: number; maxX: number; minZ: number; maxZ: number; surfaceY: number; polygon?: ReadonlyArray<readonly [number, number]> };
 export type RegionName = string;
-export const regionBounds: ReadonlyArray<{ name: RegionName; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+export const regionBounds: ReadonlyArray<{ name: RegionName; label?: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
   { name: 'CITY', minX: -3100, maxX: 2200, minZ: -4300, maxZ: 1700 },
   { name: 'MOUNTAINS', minX: -6000, maxX: -1500, minZ: -6000, maxZ: -2200 },
   { name: 'COAST', minX: 2200, maxX: 6000, minZ: -2700, maxZ: 5000 },

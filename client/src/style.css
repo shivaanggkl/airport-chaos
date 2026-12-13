@@ -4852,6 +4852,33 @@ body:has(.app-shell-header:not([hidden]))::before { opacity: 0; }
 .home-hangar-sponsor span { display: grid; gap: 2px; min-width: 0; }
 .home-hangar-sponsor small { color: var(--ui-bright-gold); font: 800 clamp(8px, 1vw, 11px)/1 var(--font-display); letter-spacing: .12em; white-space: nowrap; }
 .home-hangar-sponsor strong { font: 900 clamp(11px, 2.2vw, 22px)/1 var(--font-display); letter-spacing: .04em; white-space: nowrap; }
+.home-hangar-sponsor.is-sliding { overflow: hidden; }
+.home-hangar-sponsor.is-airport-chaos-promo {
+  justify-content: center;
+  padding-inline: clamp(6px, 2vw, 24px);
+  border-color: #ffce64;
+  background:
+    radial-gradient(ellipse at center, rgb(17 21 44 / 90%) 0%, rgb(17 21 44 / 72%) 38%, transparent 83%),
+    url('/media/hub/dallas-sunset.avif') center 70% / cover #221732;
+}
+.home-hangar-sponsor.is-airport-chaos-promo img {
+  filter: drop-shadow(0 2px 5px #11152c);
+}
+.home-hangar-sponsor.is-airport-chaos-promo strong {
+  color: #fff4db;
+  text-shadow: 0 2px 3px #11152c;
+}
+.home-hangar-sponsor.is-airport-chaos-promo small {
+  color: #ffd478;
+  text-shadow: 0 1px 3px #11152c;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-hangar-sponsor.is-sliding > * { animation: home-sponsor-slide 350ms ease-out both; }
+  @keyframes home-sponsor-slide {
+    from { transform: translateX(28px); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+}
 .home-hangar-sponsor.is-sponsored strong,.home-hangar-sponsor.is-sponsored em{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .home-hangar-sponsor.is-sponsored em{font:600 clamp(8px,1vw,11px)/1.1 var(--font-display);font-style:normal;color:#dcf4ff}
 .home-hangar-sponsor.is-sponsored{overflow:hidden;justify-content:flex-start}
@@ -7103,6 +7130,9 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub :is(.app-shel
 }
 .city-mission-count::before { border-radius: 10px; }
 .home-mode-flag.is-unavailable { color: #414b56; }
+.city-journey-card:is(.city-journey-california, .city-journey-new-york) .city-journey-full-card-image {
+  filter: grayscale(.5) brightness(.9);
+}
 .home-mode-flag.is-unavailable::before {
   background: linear-gradient(#e1e4e8, #a9afb8); border-top-color: #f0f2f4;
 }

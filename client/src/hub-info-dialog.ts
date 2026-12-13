@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { SPONSOR_CONTACT_EMAIL } from './company-contact';
 import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 
@@ -120,10 +121,10 @@ export class HubInfoDialog {
   }
 
   openDallasLocked(trigger: HTMLElement, explore: () => void, goBack: () => void): void {
-    this.heading.textContent = 'DALLAS MISSIONS LOCKED';
+    this.heading.textContent = `${cityDisplayNames.dallas.toUpperCase()} MISSIONS LOCKED`;
     this.lead.textContent = '';
-    this.description.textContent = 'Complete TRAINING CITY training to unlock DALLAS missions.';
-    this.showAction(trigger, 'EXPLORE DALLAS', explore);
+    this.description.textContent = `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas} missions.`;
+    this.showAction(trigger, `EXPLORE ${cityDisplayNames.dallas.toUpperCase()}`, explore);
     this.actionClose.textContent = 'GO BACK';
     this.onDismiss = goBack;
   }

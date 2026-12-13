@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { audioManager } from './audio-manager';
 import {showDallasJourneyCelebration} from './dallas-journey-celebration';
 import {journeyDallas19} from '../../shared/journey-mission.mjs';
@@ -65,8 +66,8 @@ export class MissionJourney {
   private stopDallasCelebration:(()=>void)|undefined;
   constructor(private readonly element: HTMLElement, onPlayMission: () => void, _onPanelOpen: () => void, _onPanelClose: () => void) {
     element.classList.add('mission-journey');
-    element.setAttribute('aria-label', 'Dallas Mission Journey');
-    element.innerHTML = `<div class="mission-journey-heading"><button type="button" data-journey-back class="mission-journey-special-back" hidden>‹ BACK TO JOURNEY</button></div><div class="mission-journey-viewport" tabindex="0" aria-label="Dallas mission categories, swipe or use arrow keys"><div class="mission-journey-track"></div></div><input type="range" class="mission-journey-scroll-position" aria-label="Scroll mission categories" min="0" max="1000" step="1" value="0">      <div class="mission-journey-detail" aria-label="Selected mission details" aria-live="polite">
+    element.setAttribute('aria-label', `${cityDisplayNames.dallas} Mission Journey`);
+    element.innerHTML = `<div class="mission-journey-heading"><button type="button" data-journey-back class="mission-journey-special-back" hidden>‹ BACK TO JOURNEY</button></div><div class="mission-journey-viewport" tabindex="0" aria-label="${cityDisplayNames.dallas} mission categories, swipe or use arrow keys"><div class="mission-journey-track"></div></div><input type="range" class="mission-journey-scroll-position" aria-label="Scroll mission categories" min="0" max="1000" step="1" value="0">      <div class="mission-journey-detail" aria-label="Selected mission details" aria-live="polite">
     <div class="mission-journey-detail-copy"><span class="mission-journey-detail-heading"><span data-mission-index>MISSION 01</span><span data-mission-bonus hidden>${bonusRibbonMarkup}</span></span><strong data-mission-title></strong><p data-mission-objective></p></div>
     <div class="mission-journey-detail-facts">
      <div class="mission-journey-reward" data-mission-reward><img src="/media/hub/credits.avif" alt="" aria-hidden="true"><span data-mission-reward-label>REWARD</span><strong data-mission-reward-amount></strong></div>
@@ -76,7 +77,7 @@ export class MissionJourney {
    </div>`;
     this.headerContent = document.createElement('span');
     this.headerContent.className = 'mission-journey-header-copy';
-    this.headerContent.textContent = 'DALLAS·MISSION';
+    this.headerContent.textContent = `${cityDisplayNames.dallas.toUpperCase()}·MISSION`;
     this.detail = element.querySelector('.mission-journey-detail')!;
     this.viewport = element.querySelector('.mission-journey-viewport')!;
     this.scrollPosition = element.querySelector('.mission-journey-scroll-position')!;

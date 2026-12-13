@@ -233,7 +233,7 @@ export const journeyDallasSharpshooter05: Readonly<Omit<typeof journeyDallasShar
 export function journeySharpshooterMission(id:string|undefined): typeof journeyDallasSharpshooter01 | typeof journeyDallasSharpshooter02 | typeof journeyDallasSharpshooter03 | typeof journeyDallasSharpshooter04 | typeof journeyDallasSharpshooter05 | undefined;
 
 export const journeyDallasCoinHunt01: Readonly<{
- id:'journey-dallas-coin-hunt-01'; cityId:'dallas'; name:'DALLAS COIN HUNT'; difficulty:'MEDIUM';
+ id:'journey-dallas-coin-hunt-01'; cityId:'dallas'; name:string; difficulty:'MEDIUM';
  objective:string; timeLimitMs:number; firstClearCredits:number; coinCount:number;
  creditsPerCoin:number; pickupRadius:number;
  airborneSpawn:Readonly<{x:number;z:number;altitude:number;heading:number;speed:number}>;

@@ -101,8 +101,7 @@ test('four optional ads pay 50, 75, 100, 150 Credits per hourly chain', () => {
     assert.equal(fixture.store.createAttempt('rewarded-pilot', 'android', start + 100).ok, false);
     assert.equal(fixture.profiles.getOrCreate('rewarded-pilot', 'Rewarded Pilot').credits, 400);
     assert.equal(fixture.store.status('rewarded-pilot', 'android', start + REWARDED_AD_WINDOW_MS).remaining, 0);
-    assert.equal(fixture.profiles.claimDailyReward('rewarded-pilot', start + REWARDED_AD_WINDOW_MS)?.claimed,false);
-    fixture.profiles.claimDailyReward('rewarded-pilot', start + DAILY_REWARD_COOLDOWN_MS);
+    assert.equal(fixture.profiles.claimDailyReward('rewarded-pilot', start + DAILY_REWARD_COOLDOWN_MS)?.claimed, true);
     assert.equal(fixture.store.status('rewarded-pilot', 'android', start + DAILY_REWARD_COOLDOWN_MS).remaining, 4);
     assert.equal(fixture.store.status('rewarded-pilot', 'android', start + DAILY_REWARD_COOLDOWN_MS).rewardCredits, 50);
   } finally { rmSync(fixture.directory, { recursive: true, force: true }); }

@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import * as THREE from 'three';
 import type {AircraftType} from './aircraft';
 import {cinematicImpactTexture} from './cinematic-impact';
@@ -42,13 +43,13 @@ export class DallasFinale {
  private previousFocus:HTMLElement|null=null;
  private readonly keydown=(event:KeyboardEvent)=>{event.stopImmediatePropagation();if(event.code==='Escape'){event.preventDefault();this.finish();}};
  constructor(private readonly renderer:THREE.WebGLRenderer,private readonly scene:THREE.Scene,anchor:THREE.Vector3,private readonly prepareWorld:(camera:THREE.PerspectiveCamera,delta:number)=>void,private readonly host:HTMLElement,createAircraft:(type:AircraftType)=>THREE.Group,private readonly disposeAircraft:(plane:THREE.Group)=>void,private readonly complete:()=>void){
-  this.element.className='dallas-finale';this.element.setAttribute('role','dialog');this.element.setAttribute('aria-modal','true');this.element.setAttribute('aria-label','Dallas victory celebration');
-  const heading=document.createElement('p');heading.className='dallas-finale__heading';heading.textContent='DALLAS • LEGENDARY VICTORY';
+  this.element.className='dallas-finale';this.element.setAttribute('role','dialog');this.element.setAttribute('aria-modal','true');this.element.setAttribute('aria-label',`${cityDisplayNames.dallas} victory celebration`);
+  const heading=document.createElement('p');heading.className='dallas-finale__heading';heading.textContent=`${cityDisplayNames.dallas.toUpperCase()} • LEGENDARY VICTORY`;
   this.caption.className='dallas-finale__caption';this.caption.setAttribute('aria-live','polite');
   this.achievement.className='dallas-finale__achievement';
-  const title=document.createElement('h1');title.textContent='DALLAS SAVED';
+  const title=document.createElement('h1');title.textContent=`${cityDisplayNames.dallas.toUpperCase()} SAVED`;
   const detail=document.createElement('p');detail.textContent='You defeated Dr. Boss. You saved the city.';
-  const next=document.createElement('p');next.className='dallas-finale__next';next.textContent='See you in California.';
+  const next=document.createElement('p');next.className='dallas-finale__next';next.textContent=`See you in ${cityDisplayNames.california}.`;
   this.achievement.append(title,detail,next);
   this.skip.type='button';this.skip.className='dallas-finale__skip';this.skip.textContent='SKIP';this.skip.setAttribute('aria-label','Skip celebration and show mission result');this.skip.onclick=()=>this.finish();
   this.element.append(heading,this.caption,this.achievement,this.skip);
@@ -115,7 +116,7 @@ export class DallasFinale {
    this.sprinkles.instanceMatrix.needsUpdate=true;this.starGeometry.attributes.position!.needsUpdate=true;
   }
   const phase=finalePhase(t);
-  if(phase!==this.lastPhase){this.lastPhase=phase;this.caption.textContent=phase==='arrival'?'Dallas skies belong to its heroes.':phase==='writing'?'Bluejay. Nightowl. Firehawk. One victory.':phase==='crimson'||phase==='gold'?'A legendary victory.':'';}
+  if(phase!==this.lastPhase){this.lastPhase=phase;this.caption.textContent=phase==='arrival'?`The skies over ${cityDisplayNames.dallas} belong to its heroes.`:phase==='writing'?'Bluejay. Nightowl. Firehawk. One victory.':phase==='crimson'||phase==='gold'?'A legendary victory.':'';}
   this.achievement.classList.toggle('is-visible',phase==='achievement');this.caption.hidden=phase==='achievement';
   this.prepareWorld(this.camera,delta);
   this.renderer.render(this.scene,this.camera);

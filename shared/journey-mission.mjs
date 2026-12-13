@@ -1,4 +1,5 @@
 import { COMBAT_RANGE } from './protocol.mjs';
+import { cityDisplayNames } from './city-display-names.mjs';
 import { dallasDisplayNames as airportName } from './dallas-display-names.mjs';
 import { sharpshooterPlacements, doubleTroublePlacements, precisionFirePlacements, targetMasterPlacements } from './sharpshooter-target.mjs';
 import { territoriesForCity } from './city-territories.mjs';
@@ -518,7 +519,7 @@ export function journeyCrossfireMission(missionId) {
 
 const captureTerritory = territoriesForCity('dallas').find(territory => territory.id === 'las-colinas');
 export const journeyDallasCoinHunt01 = Object.freeze({
-  id: 'journey-dallas-coin-hunt-01', cityId: 'dallas', name: 'DALLAS COIN HUNT', difficulty: 'MEDIUM',
+  id: 'journey-dallas-coin-hunt-01', cityId: 'dallas', name: `${cityDisplayNames.dallas.toUpperCase()} COIN HUNT`, difficulty: 'MEDIUM',
   objective: 'Fly through as many golden coins as you can!',
   timeLimitMs: 124_000, firstClearCredits: 1000, coinCount: 1000,
   creditsPerCoin: 1, pickupRadius: 260,
@@ -573,7 +574,7 @@ export const journeyDallasAirportHop01 = Object.freeze({
 export const journeyDallasCapture01 = Object.freeze({
   id: 'journey-dallas-capture-01', cityId: 'dallas', name: 'CAPTURE 1 TERRITORY', difficulty: 'EASY',
   runwayStart: true, startAirportId: 'dfw',
-  objective: 'Stay inside Las Colinas for 30 seconds.\nShoot down Noodle if he claims the zone.',
+  objective: 'Stay inside Canal District for 30 seconds.\nShoot down Noodle if he claims the zone.',
   territoryId: captureTerritory.id, territoryIds: Object.freeze(['las-colinas']), captureDurationMs: 30_000,
   holdDurationMs: 0, opponentRespawnMs: territoryRivalRespawnMs, opponentCount: 2,
   opponentNames: Object.freeze([territoryNoodle.name, territoryPickle]),
@@ -689,7 +690,7 @@ export const journeyCatalog = Object.freeze([
   [7, 'Giant Plane'],
   [4, 'Downtown Slalom'],
   [15, 'Hot Pursuit'],
-  [journeyDallasCoinHunt01.id, 'Dallas Coin Hunt'],
+  [journeyDallasCoinHunt01.id, `${cityDisplayNames.dallas} Coin Hunt`],
   [8, 'Giant Plane & Two Escorts'],
   [5, 'Needle Rush'],
   [journeyDallasTwinHunters01.id, 'Twin Hunters'],

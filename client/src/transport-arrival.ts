@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import * as THREE from 'three';
 import { journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
 import { missionJourneyDetails } from './mission-journey-content';
@@ -28,17 +29,17 @@ export class TransportArrivalSequence {
     this.alert.className='transport-arrival-alert';
     this.alert.setAttribute('role','status');
     this.alert.innerHTML=missionName === 'GIANT PLANE & TWO ESCORTS'
-      ? '<span>⚠ DALLAS ALERT</span><strong>GIANT PLANE & TWO ESCORTS</strong><p>Shoot Down the GIANT PLANE And Both ESCORT Planes Before Time Runs Out.</p>'
+      ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>GIANT PLANE & TWO ESCORTS</strong><p>Shoot Down the GIANT PLANE And Both ESCORT Planes Before Time Runs Out.</p>`
       : missionName === 'GIANT PLANE & THREE ESCORTS'
-      ? '<span>⚠ DALLAS ALERT</span><strong>GIANT PLANE & THREE ESCORTS</strong><p>Shoot Down the GIANT PLANE And All Three ESCORT Planes Before Time Runs Out.</p>'
+      ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>GIANT PLANE & THREE ESCORTS</strong><p>Shoot Down the GIANT PLANE And All Three ESCORT Planes Before Time Runs Out.</p>`
       : missionName === 'GIANT PLANE & FOUR ESCORTS'
-      ? '<span>⚠ DALLAS ALERT</span><strong>GIANT PLANE & FOUR ESCORTS</strong><p>Shoot Down the GIANT PLANE And All Four ESCORT Planes Before Time Runs Out.</p>'
+      ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>GIANT PLANE & FOUR ESCORTS</strong><p>Shoot Down the GIANT PLANE And All Four ESCORT Planes Before Time Runs Out.</p>`
       : missionName === 'ARMORED GIANT PLANE & TWO ESCORTS'
-        ? '<span>⚠ DALLAS ALERT</span><strong>STOP THE GIANT PLANE</strong><p>Shoot Down Both ESCORT Planes And Destroy the GIANT PLANE’s Two WINGS And ENGINE Before Time Runs Out.</p>'
+        ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>STOP THE GIANT PLANE</strong><p>Shoot Down Both ESCORT Planes And Destroy the GIANT PLANE’s Two WINGS And ENGINE Before Time Runs Out.</p>`
       : missionName === 'ARMORED GIANT PLANE'
-        ? '<span>⚠ DALLAS ALERT</span><strong>STOP THE GIANT PLANE</strong><p>Destroy the GIANT PLANE’s Two WINGS And Its ENGINE Before Time Runs Out.</p>'
+        ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>STOP THE GIANT PLANE</strong><p>Destroy the GIANT PLANE’s Two WINGS And Its ENGINE Before Time Runs Out.</p>`
       : escorts.length
-        ? `<span>⚠ DALLAS ALERT</span><strong>${missionName === 'GIANT PLANE & FOUR ESCORTS' ? 'GIANT PLANE & FOUR ESCORTS' : missionName === 'GIANT PLANE & THREE ESCORTS' ? 'GIANT PLANE & THREE ESCORTS' : 'GIANT PLANE & TWO ESCORTS'}</strong><p>Destroy the ${missionName === 'GIANT PLANE & FOUR ESCORTS' ? 'gunship' : 'transport'} to win. Escorts are optional.</p>`
+        ? `<span>⚠ ${cityDisplayNames.dallas.toUpperCase()} ALERT</span><strong>${missionName === 'GIANT PLANE & FOUR ESCORTS' ? 'GIANT PLANE & FOUR ESCORTS' : missionName === 'GIANT PLANE & THREE ESCORTS' ? 'GIANT PLANE & THREE ESCORTS' : 'GIANT PLANE & TWO ESCORTS'}</strong><p>Destroy the ${missionName === 'GIANT PLANE & FOUR ESCORTS' ? 'gunship' : 'transport'} to win. Escorts are optional.</p>`
         : '<strong>GIANT PLANE</strong><p>SHOOT IT DOWN</p>';
     if(missionId===journeyDallas07.id || missionId===journeyDallas08.id || missionId===journeyDallas09.id || missionId===journeyDallas10.id || missionId===journeyDallas11.id || missionId===journeyDallas12.id){
       this.alert.classList.add('is-m9-instructions');

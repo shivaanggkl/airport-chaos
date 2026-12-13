@@ -3,6 +3,7 @@ export type CityCapabilities={tutorialEnabled:boolean;practiceMode:boolean;progr
 export type IntercityRoute={routeId:string;fromCityId:RegistryCityId;toCityId:RegistryCityId;distanceLabel:string;rewardProfile?:{credits:number};sponsorSlotId?:string;enabled:boolean};
 export declare const cityRegistry:Readonly<Record<RegistryCityId,Readonly<Record<string,unknown>>>>;
 export declare const cityAliases:Readonly<Record<string,RegistryCityId>>;
+export declare const cityPublicSlugs:Readonly<Record<RegistryCityId,string>>;
 export declare function normalizeCityId(value:string):RegistryCityId|undefined;
 export declare function cityDefinition(value:string):(Readonly<Record<string,unknown>> & {briefing?:Readonly<{title:string;summary:string}>})|undefined;
 export declare function cityCapabilities(value:string):Readonly<CityCapabilities>|undefined;

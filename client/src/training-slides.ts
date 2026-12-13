@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { trainingSlideIds } from '../../shared/training-slides.mjs';
 import type { TutorialLessonStep } from '../../shared/tutorial-flight-rules.mjs';
 import './training-slides.css';
@@ -88,7 +89,7 @@ export class TrainingSlides {
     this.root.hidden = true;
     this.root.setAttribute('role', 'status');
     this.root.setAttribute('aria-live', 'polite');
-    this.root.innerHTML = '<header><small>FLIGHT INSTRUCTOR · MILWAUKEE</small><span data-scene-count></span></header><h2 data-scene-detail></h2><ol data-scene-instructions hidden></ol><div class="training-screenplay-progress" data-scene-progress></div><p data-scene-status></p><div class="training-screenplay-time" data-scene-time role="progressbar" aria-label="Task progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i data-scene-time-fill></i></div>';
+    this.root.innerHTML = `<header><small>FLIGHT INSTRUCTOR · ${cityDisplayNames.milwaukee.toUpperCase()}</small><span data-scene-count></span></header><h2 data-scene-detail></h2><ol data-scene-instructions hidden></ol><div class="training-screenplay-progress" data-scene-progress></div><p data-scene-status></p><div class="training-screenplay-time" data-scene-time role="progressbar" aria-label="Task progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i data-scene-time-fill></i></div>`;
     this.detail = this.root.querySelector('[data-scene-detail]')!;
     this.instructions=this.root.querySelector('[data-scene-instructions]')!;
     this.count = this.root.querySelector('[data-scene-count]')!;

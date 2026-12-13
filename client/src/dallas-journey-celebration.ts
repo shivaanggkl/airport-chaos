@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './dallas-journey-celebration.css';
 
 /** Presentation only: credits have already been committed and their flight has finished. */
@@ -5,7 +6,7 @@ export function showDallasJourneyCelebration():()=>void {
   const element=document.createElement('section');
   element.className='dallas-journey-celebration';
   element.setAttribute('role','status');element.setAttribute('aria-live','polite');
-  const title=document.createElement('strong');title.textContent='DALLAS COMPLETED';
+  const title=document.createElement('strong');title.textContent=`${cityDisplayNames.dallas.toUpperCase()} COMPLETED`;
   const subtitle=document.createElement('p');subtitle.textContent='You saved the city!';
   const message=document.createElement('div');message.className='dallas-journey-celebration__message';message.append(title,subtitle);
   const rain=document.createElement('div');rain.className='dallas-journey-celebration__rain';rain.setAttribute('aria-hidden','true');

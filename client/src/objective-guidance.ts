@@ -340,7 +340,7 @@ export function territoryGuidance(grounded: boolean, inside: boolean, owned: boo
   captureProgress: number, defenderId: string | undefined, defenderVisible: boolean, hadControl: boolean): TerritoryGuidance {
   if (grounded) return { phase: 'NAVIGATE', instruction: 'TAKE OFF — FOLLOW THE GOLD ARROW', target: 'territory' };
   if (!inside) return hadControl
-    ? { phase: owned ? 'RETURN' : 'RECAPTURE', instruction: owned ? 'RETURN TO WHITE ROCK' : 'RECAPTURE WHITE ROCK', target: 'territory' }
+    ? { phase: owned ? 'RETURN' : 'RECAPTURE', instruction: owned ? 'RETURN TO THE TERRITORY' : 'RECAPTURE THE TERRITORY', target: 'territory' }
     : { phase: 'NAVIGATE', instruction: 'FLY INTO THE HIGHLIGHTED AREA', target: 'territory' };
   if (contested) return { phase: 'CONTESTED', instruction: 'TERRITORY CONTESTED — DEFEND IT', target: null };
   if (owned) return { phase: 'DEFENDING', instruction: 'HOLD THE AREA FOR 30 SECONDS', target: null };
@@ -348,7 +348,7 @@ export function territoryGuidance(grounded: boolean, inside: boolean, owned: boo
     ? { phase: 'BLOCKED', instruction: 'DEFEAT THE MARKED DEFENDER', target: 'defender' }
     : { phase: 'BLOCKED', instruction: 'DEFENDER ACTIVE — LOCATING TARGET', target: null };
   if (captureProgress >= 95) return { phase: 'BLOCKED', instruction: 'CAPTURE BLOCKED — DEFENSE ACTIVE', target: null };
-  if (hadControl && captureProgress === 0) return { phase: 'RECAPTURE', instruction: 'RECAPTURE WHITE ROCK', target: 'territory' };
+  if (hadControl && captureProgress === 0) return { phase: 'RECAPTURE', instruction: 'RECAPTURE THE TERRITORY', target: 'territory' };
   return { phase: 'CAPTURING', instruction: 'STAY INSIDE TO CAPTURE', target: null };
 }
 

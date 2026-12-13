@@ -1,6 +1,5 @@
-import { territoriesForCity } from './city-territories.mjs';
 /* Shared client/server discovery locations. Keep gameplay validation and display on one manifest. */
-import { dallasDisplayNames as airportName } from './dallas-display-names.mjs';
+import { dallasDisplayNames as place } from './dallas-display-names.mjs';
 import { DALLAS_WORLD_SCALE, scaleDallasPoint } from './dallas-world-scale.mjs';
 export const cityDiscoveries = Object.freeze({
   "milwaukee": [
@@ -133,7 +132,7 @@ export const cityDiscoveries = Object.freeze({
   "dallas": [
     {
       "id": "dfw-international",
-      "name": airportName.dfw,
+      "name": place.dfw,
       "type": "airport",
       "x": -22800,
       "z": -13600,
@@ -146,7 +145,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "love-field",
-      "name": airportName.love,
+      "name": place.love,
       "type": "airport",
       "x": -5140,
       "z": -7780,
@@ -159,7 +158,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "addison-airport",
-      "name": airportName.addison,
+      "name": place.addison,
       "type": "airport",
       "x": -3700,
       "z": -21100,
@@ -172,7 +171,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "dallas-executive",
-      "name": airportName.executive,
+      "name": place.executive,
       "type": "airstrip",
       "x": -6700,
       "z": 10600,
@@ -185,7 +184,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "reunion-tower",
-      "name": "SKYLINE TOWER",
+      "name": place.reunion,
       "type": "downtown",
       "x": -1120,
       "z": 130,
@@ -224,7 +223,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "las-colinas",
-      "name": territoriesForCity('dallas').find(territory => territory.id === 'las-colinas').displayName,
+      "name": place.lasColinas,
       "type": "landmark",
       "x": -13500,
       "z": -9350,
@@ -235,7 +234,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "white-rock-lake",
-      "name": "White Rock Lake",
+      "name": place.eastLake,
       "type": "water",
       "x": 5200,
       "z": -8500,
@@ -246,7 +245,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "trinity-corridor",
-      "name": "Trinity River Corridor",
+      "name": place.riverBend,
       "type": "water",
       "x": -4100,
       "z": 2300,
@@ -257,7 +256,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "trinity-crossing",
-      "name": "Trinity Crossing",
+      "name": place.riverBridge,
       "type": "bridge",
       "x": -2380,
       "z": 720,
@@ -268,7 +267,7 @@ export const cityDiscoveries = Object.freeze({
     },
     {
       "id": "i35e-overlook",
-      "name": "I-35E Overlook",
+      "name": place.westOverlook,
       "type": "bridge",
       "x": -9100,
       "z": -7000,

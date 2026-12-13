@@ -33,7 +33,7 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
   const context = vm.createContext({ ...missions, missionJourneyDetails, dallasAirportNames: dallasDisplayNames,
     competitiveCaptureHandoff: undefined, territoryCaptureCelebrationMs: 2800, performance: {now:()=>1000},
     celebrateMissionTerritoryCapture(index){ bars.push(['celebrate',index]); },
-    captureMissionTerritoryName: 'LAS COLINAS', journeyMode: true, flightLaunchState:'complete',
+    captureMissionTerritoryName: 'CANAL DISTRICT TERRITORY', journeyMode: true, flightLaunchState:'complete',
     journeyAttempt: { attemptId: 'attempt', missionId: mission.id, status: 'RACING', captureStage: 0, captureMs: 7500 },
     territoryDefinitions, territoryContains, territoryState:new Map(), localPlayerId: 'pilot', neutralTerritoryColor: '#ffffff',
     airplane: { position: { ...territoryDefinitions.find(t => t.id === 'las-colinas').center, y: 1000 } },
@@ -110,7 +110,7 @@ test('M5 uses M5 numbering, all six territory rows, and capture progress with no
  assert.equal(c.journeyHudProgress.hidden,true);assert.equal(c.journeyHudProgress.textContent,'');
  assert.equal(c.journeyHudObjective.textContent,'• Capture all 6 TERRITORIES\n• Defend them from rivals\n• Own all 6 together to win');
  c.journeyAttempt.captureMs=7500;c.journeyAttempt.captureTerritories[2].capturingPlayerId='pilot';c.journeyAttempt.captureTerritories[2].captureProgress=50;c.render();
- assert.deepEqual(bars.at(-1),['WHITE ROCK TERRITORY',50,false]);
+ assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',50,false]);
  c.journeyAttempt.captureTerritories.forEach(t=>{t.controllerId='pilot';t.capturingPlayerId=undefined;t.captureProgress=0;});c.journeyAttempt.captureStage=6;c.journeyAttempt.captureMs=0;c.journeyAttempt.status='COMPLETED';c.render();c.performance.now=()=>4000;c.render();
  assert.deepEqual(bars.at(-1),['ALL TERRITORIES',0,true]);assert.equal(bars.some(call=>Array.isArray(call)&&call[0]==='hold'),false);
 });
@@ -150,18 +150,18 @@ test('M5 explains a rival first claim immediately without presenting rival progr
  const territory=c.territoryDefinitions.find(t=>t.id==='white-rock');c.airplane.position={...territory.center,y:1000};
  c.journeyAttempt.captureMs=0;
  c.journeyAttempt.captureTerritories=mission.territoryIds.map(id=>({id,captureProgress:id===territory.id?40:0,capturingPlayerId:id===territory.id?'rival':undefined,contested:false}));
- c.render();assert.deepEqual(bars.at(-1),['WHITE ROCK TERRITORY',0,false,false,false,true]);
+ c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',0,false,false,false,true]);
  c.journeyAttempt.captureTerritories[2].contested=false;c.journeyAttempt.captureTerritories[2].capturingPlayerId='pilot';c.journeyAttempt.captureTerritories[2].captureProgress=3;c.journeyAttempt.captureMs=450;
- c.render();assert.deepEqual(bars.at(-1),['WHITE ROCK TERRITORY',3,false]);
+ c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',3,false]);
 });
 
 test('M5 explains a paused neutral contest but still allows progress against a living territory owner',()=>{
  const mission=missions.journeyDallasTerritoryDomination01,{context:c,bars}=fixture(mission);
  const target=c.journeyAttempt.captureTerritories[0];c.airplane.position={...c.territoryDefinitions.find(t=>t.id===target.id).center,y:1000};
  target.captureProgress=40;target.contested=true;c.journeyAttempt.captureMs=6000;
- c.render();assert.deepEqual(bars.at(-1),['LOVE FIELD TERRITORY',40,false,false,true]);
- target.controllerId='rival';c.render();assert.deepEqual(bars.at(-1),['LOVE FIELD TERRITORY',40,false]);
- target.captureProgress=95;c.render();assert.deepEqual(bars.at(-1),['LOVE FIELD TERRITORY',95,false,true]);
+ c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false,false,true]);
+ target.controllerId='rival';c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false]);
+ target.captureProgress=95;c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',95,false,true]);
  c.airplane.position={x:999999,y:1000,z:999999};target.controllerId=undefined;target.capturingPlayerId='rival';c.journeyAttempt.captureMs=0;c.render();assert.equal(bars.at(-1),'hidden','a contest in a territory the player left must not show a capture bar');
 });
 
@@ -170,6 +170,6 @@ test('a capture celebration never hides fresh progress after the player enters t
  c.render();const first=c.journeyAttempt.captureTerritories[0];first.controllerId='pilot';first.capturingPlayerId=undefined;first.captureProgress=0;c.journeyAttempt.captureMs=0;c.render();
  assert.deepEqual(bars.at(-1),['celebrate',0]);
  const next=c.journeyAttempt.captureTerritories[2];next.capturingPlayerId='pilot';next.captureProgress=10;c.journeyAttempt.captureMs=1500;c.airplane.position={...c.territoryDefinitions.find(t=>t.id===next.id).center,y:1000};c.performance.now=()=>1300;
- c.render();assert.deepEqual(bars.at(-1),['WHITE ROCK TERRITORY',10,false]);
+ c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',10,false]);
  assert.equal(bars.filter(call=>Array.isArray(call)&&call[0]==='celebrate').length,1,'the confirmed ownership animation still runs once');
 });

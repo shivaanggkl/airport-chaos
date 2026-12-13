@@ -15,6 +15,7 @@ import { DallasChunkStreamer } from './dallas-streamer';
 import type { ImportedObstacle, ImportedRoadSegment, ImportedWater } from './osm-city';
 import type { WorldMapLayer } from './world-map';
 import type { NavigationDestination } from './navigation-beacons';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
 import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFlybyGates, addisonClimbGates } from '../../shared/city-challenges.mjs';
 import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
@@ -526,7 +527,7 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
     gates: downtownPrecisionGates,
   },
   {
-    id: 'trinity-inverted', name: 'TRINITY INVERTED', type: 'inverted', reward: 340, timeLimit: 54,
+    id: 'trinity-inverted', name: `${place.riverBend} INVERTED`, type: 'inverted', reward: 340, timeLimit: 54,
     gates: [
       { x: -4_100, z: 2_300, altitude: 460, radius: 56, inverted: true },
       { x: -2_250, z: 1_050, altitude: 510, radius: 52, inverted: true },
@@ -534,11 +535,11 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
     ],
   },
   {
-    id: 'white-rock-low', name: 'WHITE ROCK LOW RUN', type: 'lowAltitude', reward: 240, timeLimit: 64,
+    id: 'white-rock-low', name: `${place.eastLake} LOW RUN`, type: 'lowAltitude', reward: 240, timeLimit: 64,
     gates: whiteRockLowGates,
   },
   {
-    id: 'trinity-dive', name: 'TRINITY DIVE RECOVERY', type: 'dive', reward: 310, timeLimit: 58,
+    id: 'trinity-dive', name: `${place.riverBend} DIVE RECOVERY`, type: 'dive', reward: 310, timeLimit: 58,
     gates: [
       { x: -5_000, z: 2_900, altitude: 1_050, radius: 78, minDescentRate: -3 },
       { x: dallasLocations.trinityNorth.x, z: dallasLocations.trinityNorth.z, altitude: 690, radius: 72, minDescentRate: -3 },
@@ -570,8 +571,8 @@ export const mapLayer: WorldMapLayer = {
   landmarks: [
     { id: 'downtown', label: place.downtown, ...dallasLocations.downtown },
     { id: 'las-colinas', label: place.lasColinas, ...dallasLocations.lasColinas },
-    { id: 'white-rock', label: 'WHITE ROCK LAKE', ...dallasLocations.whiteRock },
-    { id: 'trinity', label: 'TRINITY CORRIDOR', ...dallasLocations.trinity },
+    { id: 'white-rock', label: place.eastLake, ...dallasLocations.whiteRock },
+    { id: 'trinity', label: place.riverBend, ...dallasLocations.trinity },
     { id: 'metro-arena', label: 'METRO ARENA', ...dallasLocations.metroArena },
   ],
 };
@@ -582,12 +583,12 @@ function qaFlightLeg(id: string, label: string, from: { x: number; z: number }, 
 export const visualQaPresets = [
   // Localhost-only production soak launch points. The aircraft then moves
   // under normal flight physics and streamer updates between each waypoint.
-  qaFlightLeg('SOAK_DFW_CANAL', 'SOAK DFW → CANAL', centralAirport, dallasLocations.lasColinas, 1_035),
-  qaFlightLeg('SOAK_CANAL_CENTRAL', 'SOAK CANAL → CENTRAL', dallasLocations.lasColinas, dallasLocations.downtown, 1_420),
-  qaFlightLeg('SOAK_CENTRAL_LOVE', 'SOAK CENTRAL → LOVE', dallasLocations.downtown, airports[1], 1_035),
-  qaFlightLeg('SOAK_LOVE_ADDISON', 'SOAK LOVE → ADDISON', airports[1], airports[2], 1_420),
-  qaFlightLeg('SOAK_ADDISON_EXECUTIVE', 'SOAK ADDISON → EXECUTIVE', airports[2], airports[3], 1_035),
-  qaFlightLeg('SOAK_EXECUTIVE_DFW', 'SOAK EXECUTIVE → DFW', airports[3], centralAirport, 1_420),
+  qaFlightLeg('SOAK_DFW_CANAL', `SOAK ${place.airportDistrict} → ${place.lasColinas}`, centralAirport, dallasLocations.lasColinas, 1_035),
+  qaFlightLeg('SOAK_CANAL_CENTRAL', `SOAK ${place.lasColinas} → ${place.downtown}`, dallasLocations.lasColinas, dallasLocations.downtown, 1_420),
+  qaFlightLeg('SOAK_CENTRAL_LOVE', `SOAK ${place.downtown} → ${place.love}`, dallasLocations.downtown, airports[1], 1_035),
+  qaFlightLeg('SOAK_LOVE_ADDISON', `SOAK ${place.love} → ${place.addison}`, airports[1], airports[2], 1_420),
+  qaFlightLeg('SOAK_ADDISON_EXECUTIVE', `SOAK ${place.addison} → ${place.executive}`, airports[2], airports[3], 1_035),
+  qaFlightLeg('SOAK_EXECUTIVE_DFW', `SOAK ${place.executive} → ${place.airportDistrict}`, airports[3], centralAirport, 1_420),
   { id: 'DFW_RUNWAY', label: `${place.dfw} RUNWAY`, x: centralAirport.x, z: centralAirport.z + centralAirport.spawnOffset, altitude: 0, heading: centralAirport.heading, onGround: true },
   { id: 'DFW_500M', label: `${place.dfw} 500M`, x: centralAirport.x - 260, z: centralAirport.z, altitude: 500, heading: -Math.PI / 2 },
   { id: 'DOWNTOWN_300M', label: `${place.downtown} 300M`, x: dallasLocations.downtown.x + 520, z: dallasLocations.downtown.z + 420, altitude: 300, heading: 0.89 },
@@ -595,58 +596,58 @@ export const visualQaPresets = [
   { id: 'DOWNTOWN_CACHE_STATIC', label: 'CENTRAL CACHE STATIC', x: dallasLocations.downtown.x + 700, z: dallasLocations.downtown.z + 560, altitude: 800, heading: 0.89, speed: 0 },
   { id: 'CENTRAL_SILHOUETTE', label: 'CENTRAL SILHOUETTE', x: -3_100, z: -3_750, altitude: 160, heading: -2.48 },
   { id: 'REDSPEAR_BOOST_STREAM', label: 'REDSPEAR BOOST STREAM', x: -18_000, z: -10_500, altitude: 900, heading: -2.08, speed: 1_420 },
-  { id: 'DALLAS_1500M', label: 'DALLAS 1500M', x: dallasLocations.lasColinas.x + 1800, z: dallasLocations.lasColinas.z + 1200, altitude: 1500, heading: 0.98 },
-  { id: 'WHITE_ROCK_500M', label: 'WHITE ROCK 500M', x: dallasLocations.whiteRock.x - 350, z: dallasLocations.whiteRock.z + 300, altitude: 500, heading: -0.86 },
-  { id: 'TRINITY_500M', label: 'TRINITY 500M', x: dallasLocations.trinity.x - 350, z: dallasLocations.trinity.z + 480, altitude: 500, heading: -0.63 },
+  { id: 'DALLAS_1500M', label: `${cityDisplayNames.dallas.toUpperCase()} 1500M`, x: dallasLocations.lasColinas.x + 1800, z: dallasLocations.lasColinas.z + 1200, altitude: 1500, heading: 0.98 },
+  { id: 'WHITE_ROCK_500M', label: `${place.eastLake} 500M`, x: dallasLocations.whiteRock.x - 350, z: dallasLocations.whiteRock.z + 300, altitude: 500, heading: -0.86 },
+  { id: 'TRINITY_500M', label: `${place.riverBend} 500M`, x: dallasLocations.trinity.x - 350, z: dallasLocations.trinity.z + 480, altitude: 500, heading: -0.63 },
   { id: 'LAS_COLINAS_500M', label: `${place.lasColinas} 500M`, x: dallasLocations.lasColinas.x + 360, z: dallasLocations.lasColinas.z + 420, altitude: 500, heading: 0.71 },
   { id: 'METRO_ARENA_300M', label: 'METRO ARENA 300M', x: dallasLocations.metroArena.x + 650, z: dallasLocations.metroArena.z + 520, altitude: 300, heading: 0.92, pitch: -0.12 },
-  { id: 'ADS_DFW_RING', label: 'ADS DFW RING', x: -21_400, z: -10_420, altitude: 380, heading: -1.88 },
-  { id: 'ADS_I35E_SIGN', label: 'ADS I-35E SIGN', x: -9_145, z: -6_560, altitude: 100, heading: 0 },
-  { id: 'ADS_DFW_TERMINAL', label: 'ADS DFW TERMINAL', x: -22_650, z: -13_600, altitude: 20, heading: -Math.PI / 2 },
-  { id: 'P1_DFW_NEAR', label: 'P1 DFW SIGN NEAR', x: -22_360, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_DFW_MEDIUM', label: 'P1 DFW SIGN MEDIUM', x: -22_650, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_DFW_FAR', label: 'P1 DFW SIGN FAR', x: -23_600, z: -13_495, altitude: 60, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_DFW_OBLIQUE', label: 'P1 DFW SIGN ANGLE', x: -22_360, z: -13_570, altitude: 25, heading: -1.89, speed: 0 },
-  { id: 'P1_DFW_ARRIVAL_NEAR', label: 'P1 DFW ARRIVAL NEAR', x: -20_950, z: -11_350, altitude: 35, heading: Math.PI, speed: 0 },
-  { id: 'P1_DFW_ARRIVAL_MEDIUM', label: 'P1 DFW ARRIVAL MEDIUM', x: -20_950, z: -11_750, altitude: 35, heading: Math.PI, speed: 0 },
-  { id: 'P1_DFW_ARRIVAL_FAR', label: 'P1 DFW ARRIVAL FAR', x: -20_950, z: -12_630, altitude: 70, heading: Math.PI, speed: 0 },
-  { id: 'P1_DFW_ARRIVAL_OBLIQUE', label: 'P1 DFW ARRIVAL ANGLE', x: -20_850, z: -11_350, altitude: 35, heading: 2.72, speed: 0 },
-  { id: 'QA_LOGO_DFW_TERMINAL', label: 'QA LOGO DFW TERMINAL', x: -22_520, z: -14_095, altitude: 27, heading: -Math.PI / 2, speed: 0 },
-  { id: 'ADS_LOVE_TERMINAL', label: 'ADS LOVE TERMINAL', x: -5_400, z: -7_780, altitude: 50, heading: -Math.PI / 2 },
-  { id: 'P1_LOVE_NEAR', label: 'P1 LOVE SIGN NEAR', x: -5_210, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_LOVE_MEDIUM', label: 'P1 LOVE SIGN MEDIUM', x: -5_400, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_LOVE_FAR', label: 'P1 LOVE SIGN FAR', x: -6_500, z: -7_780, altitude: 80, heading: -Math.PI / 2, speed: 0 },
-  { id: 'P1_LOVE_OBLIQUE', label: 'P1 LOVE SIGN ANGLE', x: -5_210, z: -7_710, altitude: 30, heading: -1.24, speed: 0 },
-  { id: 'ADS_ADDISON_TERMINAL', label: 'ADS ADDISON TERMINAL', x: -3_950, z: -21_100, altitude: 45, heading: -Math.PI / 2 },
-  { id: 'ADS_EXECUTIVE_TERMINAL', label: 'ADS EXECUTIVE TERMINAL', x: -6_950, z: 10_600, altitude: 45, heading: -Math.PI / 2 },
-  { id: 'ADS_LAS_WRAP', label: 'ADS LAS WRAP', x: -13_353, z: -9_200, altitude: 120, heading: 0 },
+  { id: 'ADS_DFW_RING', label: `ADS ${place.airportDistrict} RING`, x: -21_400, z: -10_420, altitude: 380, heading: -1.88 },
+  { id: 'ADS_I35E_SIGN', label: `ADS ${place.westOverlook} SIGN`, x: -9_145, z: -6_560, altitude: 100, heading: 0 },
+  { id: 'ADS_DFW_TERMINAL', label: `ADS ${place.airportDistrict} TERMINAL`, x: -22_650, z: -13_600, altitude: 20, heading: -Math.PI / 2 },
+  { id: 'P1_DFW_NEAR', label: `P1 ${place.airportDistrict} SIGN NEAR`, x: -22_360, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_MEDIUM', label: `P1 ${place.airportDistrict} SIGN MEDIUM`, x: -22_650, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_FAR', label: `P1 ${place.airportDistrict} SIGN FAR`, x: -23_600, z: -13_495, altitude: 60, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_OBLIQUE', label: `P1 ${place.airportDistrict} SIGN ANGLE`, x: -22_360, z: -13_570, altitude: 25, heading: -1.89, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_NEAR', label: `P1 ${place.airportDistrict} ARRIVAL NEAR`, x: -20_950, z: -11_350, altitude: 35, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_MEDIUM', label: `P1 ${place.airportDistrict} ARRIVAL MEDIUM`, x: -20_950, z: -11_750, altitude: 35, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_FAR', label: `P1 ${place.airportDistrict} ARRIVAL FAR`, x: -20_950, z: -12_630, altitude: 70, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_OBLIQUE', label: `P1 ${place.airportDistrict} ARRIVAL ANGLE`, x: -20_850, z: -11_350, altitude: 35, heading: 2.72, speed: 0 },
+  { id: 'QA_LOGO_DFW_TERMINAL', label: `QA LOGO ${place.airportDistrict} TERMINAL`, x: -22_520, z: -14_095, altitude: 27, heading: -Math.PI / 2, speed: 0 },
+  { id: 'ADS_LOVE_TERMINAL', label: `ADS ${place.love} TERMINAL`, x: -5_400, z: -7_780, altitude: 50, heading: -Math.PI / 2 },
+  { id: 'P1_LOVE_NEAR', label: `P1 ${place.love} SIGN NEAR`, x: -5_210, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_MEDIUM', label: `P1 ${place.love} SIGN MEDIUM`, x: -5_400, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_FAR', label: `P1 ${place.love} SIGN FAR`, x: -6_500, z: -7_780, altitude: 80, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_OBLIQUE', label: `P1 ${place.love} SIGN ANGLE`, x: -5_210, z: -7_710, altitude: 30, heading: -1.24, speed: 0 },
+  { id: 'ADS_ADDISON_TERMINAL', label: `ADS ${place.addison} TERMINAL`, x: -3_950, z: -21_100, altitude: 45, heading: -Math.PI / 2 },
+  { id: 'ADS_EXECUTIVE_TERMINAL', label: `ADS ${place.executive} TERMINAL`, x: -6_950, z: 10_600, altitude: 45, heading: -Math.PI / 2 },
+  { id: 'ADS_LAS_WRAP', label: `ADS ${place.lasColinas} WRAP`, x: -13_353, z: -9_200, altitude: 120, heading: 0 },
   { id: 'ADS_DOWNTOWN_ROOF', label: 'ADS DOWNTOWN ROOF', x: -650, z: -150, altitude: 145, heading: -0.64 },
   { id: 'QA_LOGO_ROOFTOP', label: 'QA LOGO ROOFTOP', x: -420, z: 360, altitude: 330, heading: 0, speed: 0 },
   { id: 'ADS_HERO_CORNER', label: 'ADS HERO CORNER', x: -610, z: -655, altitude: 250, heading: -2.32 },
   { id: 'P1_TOWER_NEAR', label: 'P1 TOWER SOUTH NEAR', x: -610, z: -655, altitude: 250, heading: -2.32, speed: 0 },
   { id: 'P1_TOWER_MEDIUM', label: 'P1 TOWER SOUTH MEDIUM', x: -850, z: -850, altitude: 300, heading: -2.2, speed: 0 },
-  { id: 'ADS_LAS_GROUND', label: 'ADS LAS GROUND', x: -13_255, z: -9_950, altitude: 360, heading: 0, pitch: -0.16 },
-  { id: 'ADS_DFW_GROUND', label: 'ADS DFW GROUND', x: -23_320, z: -12_350, altitude: 330, heading: 0, pitch: -0.14 },
-  { id: 'ADS_EXEC_GROUND', label: 'ADS EXEC GROUND', x: -6_845, z: 11_250, altitude: 310, heading: 0, pitch: -0.14 },
-  { id: 'ADS_I35_ROOF', label: 'ADS I-35 ROOF', x: -9_480, z: -6_560, altitude: 240, heading: -0.35 },
-  { id: 'ADS_DFW_RING_ENTRY', label: 'ADS DFW RING ENTRY', x: -20_600, z: -10_160, altitude: 380, heading: -1.88 },
-  { id: 'ADS_SKYBOARD_DFW_LAS', label: 'ADS SKYBOARD DFW-LAS', x: -19_750, z: -11_750, altitude: 780, heading: -1.88 },
+  { id: 'ADS_LAS_GROUND', label: `ADS ${place.lasColinas} GROUND`, x: -13_255, z: -9_950, altitude: 360, heading: 0, pitch: -0.16 },
+  { id: 'ADS_DFW_GROUND', label: `ADS ${place.airportDistrict} GROUND`, x: -23_320, z: -12_350, altitude: 330, heading: 0, pitch: -0.14 },
+  { id: 'ADS_EXEC_GROUND', label: `ADS ${place.executive} GROUND`, x: -6_845, z: 11_250, altitude: 310, heading: 0, pitch: -0.14 },
+  { id: 'ADS_I35_ROOF', label: `ADS ${place.westOverlook} ROOF`, x: -9_480, z: -6_560, altitude: 240, heading: -0.35 },
+  { id: 'ADS_DFW_RING_ENTRY', label: `ADS ${place.airportDistrict} RING ENTRY`, x: -20_600, z: -10_160, altitude: 380, heading: -1.88 },
+  { id: 'ADS_SKYBOARD_DFW_LAS', label: `ADS SKYBOARD ${place.airportDistrict}–CANAL`, x: -19_750, z: -11_750, altitude: 780, heading: -1.88 },
   { id: 'QA_LOGO_SKYBOARD', label: 'QA LOGO SKYBOARD', x: -24_150, z: -10_000, altitude: 850, heading: 1.08, speed: 0 },
-  { id: 'ADS_SKYGATE_DFW_LAS', label: 'ADS SKYGATE DFW-LAS', x: -17_550, z: -9_900, altitude: 650, heading: -2.12 },
+  { id: 'ADS_SKYGATE_DFW_LAS', label: `ADS SKYGATE ${place.airportDistrict}–CANAL`, x: -17_550, z: -9_900, altitude: 650, heading: -2.12 },
   { id: 'ADS_SKYBOARD_DOWNTOWN', label: 'ADS SKYBOARD DOWNTOWN', x: -4_600, z: -3_300, altitude: 1_200, heading: -2.19 },
-  { id: 'ADS_BLIMP_LAS', label: 'ADS BLIMP LAS', x: -7_500, z: -8_100, altitude: 1_180, heading: Math.PI },
-  { id: 'ADS_SKYBOARD_EXEC', label: 'ADS SKYBOARD EXEC', x: -9_100, z: 6_300, altitude: 780, heading: -2.14 },
+  { id: 'ADS_BLIMP_LAS', label: `ADS BLIMP ${place.lasColinas}`, x: -7_500, z: -8_100, altitude: 1_180, heading: Math.PI },
+  { id: 'ADS_SKYBOARD_EXEC', label: `ADS SKYBOARD ${place.executive}`, x: -9_100, z: 6_300, altitude: 780, heading: -2.14 },
 ] as const;
-export const regionBounds: ReadonlyArray<{ name: RegionName; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+export const regionBounds: ReadonlyArray<{ name: RegionName; label?: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
   // Region names are saved exploration identifiers; visible territory labels come from shared territory data.
   // These areas drive exploration credits and sightseeing contracts.  They
   // intentionally exclude DFW's spawn corridor; an airport takeoff is not a
   // discovery of an unrelated fictional biome.
   { name: 'CENTRAL DISTRICT', minX: -3_500, maxX: 1_800, minZ: -3_100, maxZ: 2_500 },
   { name: 'CANAL DISTRICT', minX: -17_000, maxX: -10_000, minZ: -12_000, maxZ: -5_000 },
-  { name: 'WHITE ROCK LAKE', minX: 3_000, maxX: 8_500, minZ: -11_500, maxZ: -5_000 },
-  { name: 'TRINITY CORRIDOR', minX: -6_000, maxX: 1_500, minZ: 0, maxZ: 4_500 },
-  { name: place.executive, minX: -9_500, maxX: -4_000, minZ: 7_000, maxZ: 13_500 },
+  { name: 'WHITE ROCK LAKE', label: place.eastLake, minX: 3_000, maxX: 8_500, minZ: -11_500, maxZ: -5_000 },
+  { name: 'TRINITY CORRIDOR', label: place.riverBend, minX: -6_000, maxX: 1_500, minZ: 0, maxZ: 4_500 },
+  { name: 'DALLAS EXECUTIVE AIRPORT', label: place.executive, minX: -9_500, maxX: -4_000, minZ: 7_000, maxZ: 13_500 },
 ];
 
 export const getTerrainHeight = createDallasTerrain(airports);

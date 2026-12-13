@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import { journeyDallas19, journeyMissionOrder, journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { createMenuCarouselCard, createMenuCarouselArtwork, setMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
@@ -30,7 +31,8 @@ import { SkyTokenStore, type SkyTokenOffer } from './sky-token-store';
 import { PLAYER_STORAGE_KEY } from './player-storage';
 import { takeJourneyCompletionReceipt } from './journey-reward-receipt';
 import { setFlightLaunchAircraft } from './flight-launch-aircraft';
-import { cityCapabilities } from '../../shared/city-registry.mjs';
+import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
+import { cityCapabilities, cityPublicSlugs } from '../../shared/city-registry.mjs';
 import { beginFirehawkCheckout, restoreFirehawkPurchase, verifyCheckoutReturn } from './firehawk-checkout';
 import { apiFetch, apiOrigin, apiUrl } from './transport';
 import { loadNativeFirehawkOffer, loadNativeSkyTokenOffers, nativePurchaseProvider, purchaseNativeFirehawk, purchaseNativeSkyTokenPack, recoverNativeSkyTokenPurchases, restoreNativeFirehawk } from './native-purchases';
@@ -535,7 +537,7 @@ function showAppHeader(active: AppShellActive): void {
   }
   const pageTitle = skyTokenStore.isOpen() ? 'GET SKY TOKENS'
     : advertiseOverlay ? (advertiseOverlay.dataset.businessRoute === 'sponsors' ? 'SPONSORS' : advertiseOverlay.dataset.businessRoute === 'details' ? 'SPONSOR DETAILS' : 'ADVERTISE')
-    : !citySelector.hidden && citySelector.dataset.view === 'multiplayer' ? 'DALLAS MULTIPLAYER'
+    : !citySelector.hidden && citySelector.dataset.view === 'multiplayer' ? `${cityDisplayNames.dallas.toUpperCase()} MULTIPLAYER`
     : !citySelector.hidden && citySelector.dataset.view === 'time' ? 'CHOOSE TIME'
     : entryState === 'CITY_SELECTION' ? citySelectionPageTitle()
     : entryState === 'MISSION_JOURNEY' ? `${missionJourneyCity.displayName.toUpperCase()} JOURNEY`
@@ -680,8 +682,8 @@ let cityJourneyMode: CityJourneyMode = (() => {
 })();
 const cityJourneyEntries: readonly CityJourneyEntry[] = Object.freeze([
   ...cities.map((city, index) => ({ id: city.id, title: city.displayName.toUpperCase(), subtitle: city.id === 'milwaukee' ? 'TRAINING CITY' : `CITY ${String(index).padStart(2, '0')}`, artImage: city.id === 'milwaukee' ? milwaukeeJourneyImage : `/media/city-journey/${city.id}.jpg`, artPosition: city.id === 'milwaukee' ? 'center 46%' : 'center', cityId: city.id })),
-  { id: 'california', title: 'CALIFORNIA', subtitle: 'COMING SOON', artImage: '/media/cities/california-coming-soon.svg', artPosition: 'center' },
-  { id: 'new-york', title: 'NEW YORK', subtitle: 'COMING SOON', artImage: '/media/cities/new-york-coming-soon.svg', artPosition: 'center' },
+  { id: 'california', title: cityDisplayNames.california.toUpperCase(), subtitle: 'COMING SOON', artImage: '/media/cities/california-coming-soon.svg', artPosition: 'center' },
+  { id: 'new-york', title: cityDisplayNames['new-york'].toUpperCase(), subtitle: 'COMING SOON', artImage: '/media/cities/new-york-coming-soon.svg', artPosition: 'center' },
 ]);
 let cityJourneyIndex = 0;
 let missionJourneyCity = getCity('dallas')!;
@@ -707,7 +709,7 @@ function cityJourneyState(entry: CityJourneyEntry): { detail: string; status: st
   const city = journeyCity(entry);
   if (!city) return { detail: 'COMING SOON', status: 'CITY LOCKED', cta: 'LOCKED', disabled: true };
   if (cityJourneyMode === 'solo-free-fly') return city.id === 'dallas'
-    ? {city,detail:'SOLO EXPLORATION',status:'NO MISSIONS · NO COMBAT',cta:'EXPLORE DALLAS'}
+    ? {city,detail:'SOLO EXPLORATION',status:'NO MISSIONS · NO COMBAT',cta:`EXPLORE ${cityDisplayNames.dallas.toUpperCase()}`}
     : city.id === 'milwaukee'
       ? {city,detail:'PRACTICE FREE FLY',status:'TRAINING CITY',cta:'EXPLORE TRAINING CITY'}
       : {city,detail:'FREE FLY',status:'UNAVAILABLE IN THIS CITY',cta:'UNAVAILABLE',disabled:true};
@@ -730,7 +732,7 @@ function cityJourneyState(entry: CityJourneyEntry): { detail: string; status: st
   const detail = cityJourneyMode === 'missions'
     ? `${missionJourneyStages.filter(stage => stage.kind !== 'special').length} MISSIONS`
     : cityJourneyMode === 'multiplayer' ? homeMultiplayerModes.find(mode=>mode.id===selectedHomeMultiplayerMode)!.title : capabilities?.competitiveEnabled ? 'MULTIPLAYER FREE FLY' : 'PRACTICE FREE FLY';
-  return { city, detail, status: unlocked ? 'AVAILABLE' : 'COMPLETE MILWAUKEE TRAINING FIRST', cta: unlocked ? cityJourneyMode === 'missions' ? 'VIEW MISSIONS' : 'CONTINUE' : 'LOCKED', locked: !unlocked, disabled: !unlocked && cityJourneyMode !== 'missions' };
+  return { city, detail, status: unlocked ? 'AVAILABLE' : `COMPLETE ${cityDisplayNames.milwaukee.toUpperCase()} TRAINING FIRST`, cta: unlocked ? cityJourneyMode === 'missions' ? 'VIEW MISSIONS' : 'CONTINUE' : 'LOCKED', locked: !unlocked, disabled: !unlocked && cityJourneyMode !== 'missions' };
 }
 
 function preferredCityJourneyIndex(preferDallas = false): number {
@@ -758,8 +760,7 @@ function activateCityJourneyCard(index: number): void {
 
 
 function cityJourneyFullCardSrc(entry: CityJourneyEntry): string {
-  if (entry.id === 'dallas' || entry.id === 'california' || entry.id === 'new-york' || entry.id === 'milwaukee') return `/media/city-journey/${entry.id}-card.jpg`;
-  return `/media/city-journey/${entry.id}-card.png`;
+  return `/media/city-journey/${entry.title.toLowerCase().replaceAll(' ', '-')}-card.jpg`;
 }
 
 function createCityJourneyCards(): void {
@@ -854,13 +855,12 @@ function renderCityJourney(): void {
       if (image && image.getAttribute('src') !== src) setMenuCarouselArtwork(image, src);
     }
     view.card.tabIndex = fullCardDisplay && offset === 0 && !state.disabled ? 0 : -1;
+    const cityName = cityDisplayNames[entry.id];
     if (dallasFullCard) view.card.setAttribute('aria-label', cityJourneyMode === 'missions'
-      ? `Dallas, Single Player, ${missionJourneyStages.filter(stage => stage.kind !== 'special').length} missions`
-      : cityJourneyMode === 'solo-free-fly' || selectedHomeMultiplayerMode==='assault' ? 'Dallas, Single Player' : 'Dallas, Multiplayer');
-    else if (entry.id === 'milwaukee') view.card.setAttribute('aria-label', 'Milwaukee, Training City');
-    else if (entry.id === 'california') view.card.setAttribute('aria-label', cityJourneyMode === 'missions' ? 'California, Single Player, Coming Soon' : 'California, Multiplayer, Coming Soon');
-    else if (newYorkFullCard) view.card.setAttribute('aria-label', cityJourneyMode === 'missions' ? 'New York, Single Player, Coming Soon' : 'New York, Multiplayer, Coming Soon');
-    else view.card.removeAttribute('aria-label');
+      ? `${cityName}, Single Player, ${missionJourneyStages.filter(stage => stage.kind !== 'special').length} missions`
+      : `${cityName}, ${cityJourneyMode === 'solo-free-fly' || selectedHomeMultiplayerMode === 'assault' ? 'Single Player' : 'Multiplayer'}`);
+    else if (entry.id === 'milwaukee') view.card.setAttribute('aria-label', `${cityName}, Training City`);
+    else view.card.setAttribute('aria-label', `${cityName}, ${cityJourneyMode === 'missions' ? 'Single Player' : 'Multiplayer'}, Coming Soon`);
     view.card.classList.toggle('is-locked', unlocking || state.locked === true || state.disabled === true);
     view.detail.textContent = state.detail === cityJourneyEntries[index]!.subtitle ? '' : state.detail;
     view.status.textContent = unlocking ? 'TRAINING COMPLETE' : state.status;
@@ -2120,10 +2120,10 @@ function showSelector(message = '', options: { preferDallas?: boolean; mode?: Ci
   cityOptions.setAttribute('aria-label', cityJourneyMode === 'missions' ? 'Mission cities' : cityJourneyMode === 'multiplayer' ? 'Multiplayer cities' : 'Free Fly cities');
   cityHelp.setAttribute('aria-label', `${cityJourneyMode === 'missions' ? 'Missions' : cityJourneyMode === 'multiplayer' ? 'Multiplayer' : 'Free Fly'} help`);
   cityHelpCopy.textContent = cityJourneyMode === 'missions'
-    ? 'Use the arrows, swipe, or tap a nearby city. View Dallas’s journey at any time. Complete Milwaukee training to unlock its missions.'
-    : cityJourneyMode === 'solo-free-fly' ? 'Explore Dallas on your own. Start at DFW. No missions or combat.'
-    : cityJourneyMode === 'multiplayer' ? selectedHomeMultiplayerMode==='assault'?'Choose Dallas for Air Assault. Destroy 30 enemies or survive eight minutes. Free entry.':'Choose Dallas for Sky Duel. Other battle modes are coming soon.'
-      : 'Use the arrows, swipe, or tap a nearby city. Choose Continue, pick a time, and fly freely. Milwaukee is a training city; Dallas supports multiplayer. Locked cities cannot launch.';
+    ? `Use the arrows, swipe, or tap a nearby city. View ${cityDisplayNames.dallas}’s journey at any time. Complete ${cityDisplayNames.milwaukee} training to unlock its missions.`
+    : cityJourneyMode === 'solo-free-fly' ? `Explore ${cityDisplayNames.dallas} on your own. Start at ${place.dfw}. No missions or combat.`
+    : cityJourneyMode === 'multiplayer' ? selectedHomeMultiplayerMode==='assault'?`Choose ${cityDisplayNames.dallas} for Air Assault. Destroy 30 enemies or survive eight minutes. Free entry.`:`Choose ${cityDisplayNames.dallas} for Sky Duel. Other battle modes are coming soon.`
+      : `Use the arrows, swipe, or tap a nearby city. Choose Continue, pick a time, and fly freely. ${cityDisplayNames.milwaukee} is a training city. ${cityDisplayNames.dallas} supports multiplayer. Locked cities cannot launch.`;
   cityJourneyIndex = pendingDallasUnlock && cityJourneyMode === 'missions'
     ? Math.max(0, cityJourneyEntries.findIndex(entry => entry.id === 'milwaukee'))
     : preferredCityJourneyIndex(options.preferDallas === true);
@@ -2270,7 +2270,7 @@ async function startTrainingFromHub(replayConfirmed = false): Promise<void> {
     await enterCity(city, 'day', true);
   } catch (error) {
     console.error('[tutorial-entry] Unable to create training session.', error);
-    showSelector('Unable to start Milwaukee training. Please try again.', { mode: 'missions' });
+    showSelector(`Unable to start ${cityDisplayNames.milwaukee} training. Please try again.`, { mode: 'missions' });
   }
 }
 
@@ -2278,7 +2278,7 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   if (pendingAircraftSelection && !await pendingAircraftSelection) throw new Error('Aircraft change was not confirmed');
   if (city.status !== 'available' || !city.loadWorld) return;
   const timePreset = resolveCityTimePreset(city, modeOverride === 'air-assault' ? 'day' : modeOverride === 'sky-duel' ? 'evening' : requestedTimePreset);
-  if (cityJourneyMode === 'missions' && city.id === 'dallas' && !dallasUnlocked()) { showSelector('Complete Milwaukee training to unlock Dallas.'); return; }
+  if (cityJourneyMode === 'missions' && city.id === 'dallas' && !dallasUnlocked()) { showSelector(`Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.`); return; }
   const launchProgress = authoritativeHomeProfile?.pilotProgress;
   setFlightLaunchAircraft(authoritativeHomeProfile ? {
     pilotId: garageIdentity.pilotId,
@@ -2315,7 +2315,7 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   homeHangar.hide();
   citySelectionError.hidden = true;
   const url = new URL(window.location.href);
-  url.searchParams.set(CITY_QUERY_PARAM, city.id);
+  url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[city.id]);
   url.searchParams.set('time', timePreset);
   url.searchParams.set(LAUNCH_MODE_PARAM,resolvedLaunchMode);
   if(isFreeFlyLaunchMode(resolvedLaunchMode)){if(!resumeExistingFlight)url.searchParams.set('newFreeFly','1');}
@@ -2552,6 +2552,11 @@ async function start(): Promise<void> {
   await Promise.all([brandTask, profileTask]);
   homeHangar.update(homeHangarData());
   const url = new URL(window.location.href);
+  const linkedCity = getCity(url.searchParams.get(CITY_QUERY_PARAM));
+  if (linkedCity && url.searchParams.get(CITY_QUERY_PARAM) !== cityPublicSlugs[linkedCity.id]) {
+    url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[linkedCity.id]);
+    history.replaceState(history.state, '', url);
+  }
   const authResult = url.searchParams.get('auth');
   const invitePathCode = /^\/invite\/([^/]+)\/?$/.exec(url.pathname)?.[1];
   const incomingInviteCode = invitePathCode ?? url.searchParams.get('ref');

@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { audioManager } from './audio-manager';
 import { animateCreditFlight } from './credit-flight';
 import { CombatStatsHeader } from './combat-stats-header';
@@ -28,7 +29,7 @@ const entryCredits = competitiveModes.skyDuel.entryCredits;
 const prizeCredits = competitiveModes.skyDuel.prizeCredits;
 const creditCollectionDurationMs = 1_900;
 const creditCollectionStaggerMs = 100;
-const skyDuelHeaderTitle = 'DALLAS·SKYDUEL';
+const skyDuelHeaderTitle = `${cityDisplayNames.dallas.toUpperCase()}·SKYDUEL`;
 const roundWinAudioScope = 'duel-round-win';
 const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -628,7 +629,7 @@ export class SkyDuelUi {
     this.panel.classList.remove('is-awaiting-welcome');
     this.summaryCard.hidden = !summary;
     this.panel.classList.toggle('is-matchmaking', !summary);
-    this.headerElement.querySelector<HTMLElement>('.app-shell-page-title')!.textContent = summary ? 'DALLAS' : skyDuelHeaderTitle;
+    this.headerElement.querySelector<HTMLElement>('.app-shell-page-title')!.textContent = summary ? cityDisplayNames.dallas.toUpperCase() : skyDuelHeaderTitle;
     this.headerElement.querySelector<HTMLButtonElement>('.app-shell-page-back')!.hidden = Boolean(this.matchId);
     if (summary) this.summaryCard.append(this.heading, this.resultPilots, this.copy, this.actions);
     else {

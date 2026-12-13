@@ -12,7 +12,7 @@ class Element{
  append(...nodes:Element[]){this.children.push(...nodes);}setAttribute(){}
 }
 test('common artwork renderer fills one frame and gives every hub card exactly one dynamic ribbon',()=>{
- for(const src of ['/media/hub/missions-card.jpg','/media/hub/free-fly-card.jpg','/media/multiplayer/air-assault-card.jpg','/media/multiplayer/sky-duel-card.png','/media/city-journey/dallas-card.png']){
+ for(const src of ['/media/hub/missions-card.jpg','/media/hub/free-fly-card.jpg','/media/multiplayer/air-assault-card.jpg','/media/multiplayer/sky-duel-card.png','/media/city-journey/sky-plains-card.jpg']){
   const context={document:{createElement:()=>new Element()},image:new Element(),visual:null as Element|null};
   runInNewContext(code+`\nvisual=createMenuCarouselArtwork(${JSON.stringify(src)},'test-image','SINGLE PLAYER');`,context);
   const visual=context.visual!,frame=visual.children[0],image=frame.children[0];
@@ -23,7 +23,7 @@ test('common artwork renderer fills one frame and gives every hub card exactly o
 });
 test('changing city artwork resets old source bounds without adding another image or frame',()=>{
  const context={document:{createElement:()=>new Element()},image:new Element()};
- runInNewContext(code+"\nsetMenuCarouselArtwork(image,'/media/hub/free-fly-card.jpg');setMenuCarouselArtwork(image,'/media/city-journey/dallas-card.png');",context);
+ runInNewContext(code+"\nsetMenuCarouselArtwork(image,'/media/hub/free-fly-card.jpg');setMenuCarouselArtwork(image,'/media/city-journey/sky-plains-card.jpg');",context);
  assert.equal(context.image.style.left,'0%');assert.equal(context.image.style.top,'0%');assert.equal(context.image.style.width,'100%');assert.equal(context.image.style.height,'100%');
  const home=readFileSync('client/src/home-hangar.ts','utf8'),city=readFileSync('client/src/bootstrap.ts','utf8'),css=readFileSync('client/src/style.css','utf8');
  assert.match(home,/card.append\(createMenuCarouselArtwork/);assert.match(city,/card.append\(createMenuCarouselArtwork/);

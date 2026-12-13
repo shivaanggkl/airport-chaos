@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { bonusRoundLabelMarkup } from './bonus-badge';
 import { setMissionInstructions } from './mission-instructions';
 import { observeMissionCopyFit } from './fit-mission-copy';
@@ -17,6 +19,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { legalPolicyHref } from './brand';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
+import { apiUrl } from './transport';
 export type PilotMenuAction = { label: string; run: () => void; disabled?: boolean; title?: string; intent?: 'primary' | 'danger' };
 export type PilotMenuSection = 'MISSION' | 'PROFILE' | 'ACCOUNT' | 'MISSIONS' | 'REWARDS' | 'MAP' | 'PLAYERS' | 'TERRITORIES' | 'PROGRESS' | 'GARAGE' | 'CONTROLS' | 'AUDIO' | 'HELP' | 'WORLD / CITIES' | 'LEGAL / SUPPORT' | 'DATA LICENSES';
 const hubSettingsSections: readonly PilotMenuSection[] = ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'];
@@ -1129,7 +1132,7 @@ export class PilotMenu {
     }
 
     if (this.activeSection === 'REWARDS' && data.rewards) {
-      const rewards = rewardSection('DAILY REWARD', 'Claim free Credits every 20 hours.', '/media/hub/rewards.png');
+      const rewards = rewardSection('HOURLY REWARD', 'Claim free Credits every hour.', '/media/hub/rewards.png');
       rewards.classList.add('pilot-rewards');
       const state = data.rewards.state;
       const remaining = Math.max(0, state.nextEligibleAt - state.serverNow - Math.max(0, Date.now() - state.serverNow));
@@ -1228,7 +1231,7 @@ export class PilotMenu {
         });
         watch.append(steps);
         const availability = !state.supported ? 'Rewarded videos are unavailable right now.'
-          : !hasCycle ? data.rewards.state.claimable ? 'Claim your Daily Reward to unlock videos.' : 'Reward time has ended.'
+          : !hasCycle ? data.rewards.state.claimable ? 'Claim your hourly reward to unlock videos.' : 'Reward time has ended.'
             : capped ? 'All available video rewards claimed.' : `Ad ${completed + 1} of ${state.maxRewards} is ready`;
         if (!hasCycle || !state.supported || capped) watch.append(textElement('p', availability, 'pilot-watch-availability'));
         if (watchData.notice) watch.append(textElement('p', watchData.notice, 'pilot-watch-status'));
@@ -1550,15 +1553,20 @@ export class PilotMenu {
     if (this.activeSection === 'DATA LICENSES') {
       const licenses = section('DATA LICENSES');
       licenses.append(
-        textElement('p', 'Airport Chaos uses OpenStreetMap-derived geographic data for Dallas and Milwaukee.'),
+        textElement('p', `The maps for ${cityDisplayNames.dallas} and ${cityDisplayNames.milwaukee} use data from © OpenStreetMap contributors.`),
         textElement('p', 'OpenStreetMap data is licensed under the Open Database License (ODbL) 1.0.', 'pilot-menu-muted'),
       );
       const links = document.createElement('div');
       links.className = 'pilot-menu-license-links';
+      const dataLink = (label: string, path: string) =>
+        externalLink(label, Capacitor.isNativePlatform() ? apiUrl(path).href : path);
       links.append(
         externalLink('OpenStreetMap copyright', 'https://www.openstreetmap.org/copyright'),
         externalLink('ODbL 1.0 license', 'https://opendatacommons.org/licenses/odbl/1-0/'),
-        externalLink('Data provenance and availability', '/osm-data-license.txt'),
+        dataLink('Data sources and downloads', '/osm-data-license.txt'),
+        dataLink(`${cityDisplayNames.dallas} world data`, '/data/dallas/manifest.json'),
+        dataLink(`${cityDisplayNames.dallas} overview map`, '/data/dallas/map.json'),
+        dataLink(`${cityDisplayNames.milwaukee} world data`, '/data/milwaukee/city-osm.json'),
       );
       licenses.append(links);
       content.append(licenses);

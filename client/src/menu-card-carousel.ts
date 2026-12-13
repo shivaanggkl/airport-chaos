@@ -65,7 +65,6 @@ export function installMenuCarouselSwipe(container: HTMLElement, onGestureEnd: (
 type ArtworkBounds = readonly [x: number, y: number, width: number, height: number, sourceWidth: number, sourceHeight: number];
 // Source artwork bounds only. Frame dimensions and layout are shared by all cards.
 const artworkBounds: Readonly<Record<string, ArtworkBounds>> = {
-  '/media/city-journey/california-single-player-card.png': [8, 8, 1264, 1059, 1280, 1075],
   '/media/hub/missions-card.jpg': [102, 24, 1076, 804, 1280, 853],
   '/media/multiplayer/air-assault-card.jpg': [102, 22, 1076, 806, 1280, 853],
 };

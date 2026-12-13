@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { bindGameplayTap } from './gameplay-tap';
 import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
 import { bonusRibbonMarkup } from './bonus-badge';
@@ -83,7 +84,7 @@ import { ContextualHintSystem, contextualHintDefinitions, type ContextualHintId 
 import { PilotMenu, type PilotMenuAction, type PilotMenuData, type PilotMenuSection } from './pilot-menu';
 import { HubInfoDialog } from './hub-info-dialog';
 import { productAnalyticsSessionId } from './product-analytics';
-import { cityCapabilities, cityDefinition, routesFromCity, routeDefinition, nearestCityAirport } from '../../shared/city-registry.mjs';
+import { cityPublicSlugs, cityCapabilities, cityDefinition, routesFromCity, routeDefinition, nearestCityAirport } from '../../shared/city-registry.mjs';
 import { MobileInputControls, mobileIdleBrakeRequested, pinchZoomFactor, preferredGraphicsQuality, resolvedGraphicsQuality, type GraphicsQualityMode, type MobileControlId, type MobileControlPlacement } from './mobile-input';
 import {TUTORIAL_VERSION,tutorialSteps,nextTutorialStep,tutorialInstruction,tutorialLockPreviewInstruction,tutorialDetectedInstruction,tutorialLandingCoachStage,tutorialLandingCoachInstruction,tutorialTakeoffRecoveryInstruction,tutorialTurnProgress,type TutorialBindings,type TutorialLandingCoachStage,type TutorialLessonStep,type TutorialStepStatus}from'../../shared/tutorial-flight-rules.mjs';
 import { PlayersPanel, CityTerritoriesPanel, type CityTerritoryEntry, type HumanRosterEntry } from './players-panel';
@@ -1635,7 +1636,10 @@ const missionCaptureBar = new TerritoryCaptureBar(territoryCaptureElement);
 let competitiveCaptureHandoff: {attemptId: string; owned: Set<string>; active?: {id: string; until: number}} | undefined;
 territoryCaptureElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
 territoryDefenseAlertElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
-document.querySelector<HTMLElement>('#practice-mode-label')!.hidden = !cityRules.practiceMode;
+const practiceModeLabel = document.querySelector<HTMLElement>('#practice-mode-label')!;
+const practiceModeCityLabel = practiceModeLabel.querySelector<HTMLElement>('[data-practice-mode-city]')!;
+practiceModeCityLabel.textContent = cityDisplayNames[cityId].toUpperCase();
+practiceModeLabel.hidden = !cityRules.practiceMode;
 document.querySelector<HTMLElement>('#tutorial-help')!.hidden = !cityRules.tutorialEnabled;
 contractPanelElement.classList.add('hidden');
 const contractTypeElement = document.querySelector<HTMLElement>('#contract-type')!;
@@ -3551,11 +3555,11 @@ function updateJourneyHud(): void {
     if (journeyHudObjective) journeyHudObjective.textContent = phase === 'GATES'
       ? onGround ? 'Pass 3 gates, defeat ace, land perfectly' : `Fly through gate ${journeyAttempt.gateIndex + 1}`
       : phase === 'ACE' ? aimed ? 'Fire at the ace' : ace ? 'Get behind the ace' : 'Defeat the ace'
-      : distance !== null && distance < 900 ? 'Land perfectly' : 'Fly to DFW and land perfectly';
+      : distance !== null && distance < 900 ? 'Land perfectly' : `Fly to ${dallasAirportNames.dfw} and land perfectly`;
     if (journeyHudProgress) journeyHudProgress.textContent = phase === 'GATES' ? `GATES ${journeyAttempt.gateIndex}/3 · PHASE 1/3`
       : phase === 'ACE' ? `ACE ${journeyAttempt.targetHealth}/300 HP · PHASE 2/3`
       : 'LANDING · PHASE 3/3';
-    if (journeyHudTarget) journeyHudTarget.textContent = `${phase === 'GATES' ? `GATE ${journeyAttempt.gateIndex + 1}` : phase === 'ACE' ? 'LEGENDARY ACE' : 'DFW RUNWAY'} · ${distance === null ? 'LOCATING' : formatObjectiveDistance(distance)}`;
+    if (journeyHudTarget) journeyHudTarget.textContent = `${phase === 'GATES' ? `GATE ${journeyAttempt.gateIndex + 1}` : phase === 'ACE' ? 'LEGENDARY ACE' : `${dallasAirportNames.dfw} RUNWAY`} · ${distance === null ? 'LOCATING' : formatObjectiveDistance(distance)}`;
     if (journeyHudTimer) journeyHudTimer.textContent = `HEALTH ${Math.round(health / maxHealth * 100)}%`;
     if (journeyHudEnemy) journeyHudEnemy.style.setProperty('--enemy-health', `${journeyAttempt.targetHealth / 3}%`);
     return;
@@ -3587,7 +3591,7 @@ function updateJourneyHud(): void {
     const boss=journeyAttempt.missionId===journeyDallas23.id?journeyDallas23:journeyAttempt.missionId===journeyDallas22.id?journeyDallas22:journeyAttempt.missionId===journeyDallas21.id?journeyDallas21:journeyAttempt.missionId===journeyDallas25.id?journeyDallas25:journeyAttempt.missionId===journeyDallas20.id?journeyDallas20:journeyDallas19;
     monsterBossHud.querySelector('strong')!.textContent=(journeyAttempt.missionId===journeyDallas19.id||journeyAttempt.missionId===journeyDallas25.id||journeyAttempt.missionId===journeyDallas21.id||journeyAttempt.missionId===journeyDallas22.id||journeyAttempt.missionId===journeyDallas23.id)?'MONSTER':boss.name;
     if (journeyHudObjective && (journeyAttempt.missionId===journeyDallas23.id || journeyAttempt.missionId===journeyDallas19.id)) setMissionInstructions(journeyHudObjective,missionJourneyDetails.find(mission=>mission.id===journeyAttempt?.missionId)!.description.split('\n').map(line=>`• ${line}`).join('\n'));
-    else if (journeyHudObjective) journeyHudObjective.textContent = journeyAttempt.missionId===journeyDallas25.id ? m19MissionObjective : (journeyAttempt.missionId===journeyDallas20.id||journeyAttempt.missionId===journeyDallas21.id||journeyAttempt.missionId===journeyDallas22.id||journeyAttempt.missionId===journeyDallas23.id||journeyAttempt.missionId===journeyDallas19.id)?'DEFEAT THE MONSTER':journeyAttempt.status==='APPROACH'?'TAKE OFF FROM DFW':'DESTROY THE MONSTER';
+    else if (journeyHudObjective) journeyHudObjective.textContent = journeyAttempt.missionId===journeyDallas25.id ? m19MissionObjective : (journeyAttempt.missionId===journeyDallas20.id||journeyAttempt.missionId===journeyDallas21.id||journeyAttempt.missionId===journeyDallas22.id||journeyAttempt.missionId===journeyDallas23.id||journeyAttempt.missionId===journeyDallas19.id)?'DEFEAT THE MONSTER':journeyAttempt.status==='APPROACH'?`TAKE OFF FROM ${dallasAirportNames.dfw}`:'DESTROY THE MONSTER';
     if (journeyHudProgress) journeyHudProgress.textContent = '';
     if (journeyHudTarget) journeyHudTarget.hidden = true;
     const health=Math.max(0,Math.min(boss.bossHealth,journeyAttempt.monsterHealth??journeyAttempt.targetHealth??boss.bossHealth));
@@ -3912,7 +3916,7 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
       : elevatorMission && attempt.failureReason==='TIME_UP' ? `${gunshipMission ? 'Gunship' : 'Transport'} escaped`
       : elevatorMission && (attempt.failureReason==='CRASHED'||attempt.failureReason==='MONSTER_KILLED') ? 'Aircraft destroyed'
       : attempt.failureReason === 'LANDING_TOO_ROUGH' ? 'SMOOTH LANDING REQUIRED'
-      : attempt.failureReason === 'WRONG_AIRPORT' ? 'LAND AT DFW TO WIN'
+      : attempt.failureReason === 'WRONG_AIRPORT' ? `LAND AT ${dallasAirportNames.dfw} TO WIN`
       : attempt.failureReason === 'PURSUIT_INTERRUPTED' ? 'PURSUIT INTERRUPTED'
       : attempt.failureReason==='TERRITORY_OVERRUN'?'TERRITORY OVERRUN': attempt.failureReason === 'DOUBLE_INTERRUPTED' ? 'ENCOUNTER INTERRUPTED'
       : attempt.failureReason === 'ACE_INTERRUPTED' ? 'ACE ENCOUNTER INTERRUPTED'
@@ -4080,12 +4084,12 @@ function showTrainingResult(): void {
   journeyResultElement.classList.add('is-terminal', 'is-success', 'is-training');
   journeyResultCard.classList.add('game-card-frame');
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!.textContent = 'TUTORIAL FINISHED';
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = 'MILWAUKEE TRAINING';
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = `${cityDisplayNames.milwaukee.toUpperCase()} TRAINING`;
   const detail = journeyResultElement.querySelector<HTMLElement>('[data-journey-result-detail]')!;
   detail.classList.remove('has-metrics');
   detail.textContent = '11 / 11 FLIGHT LESSONS COMPLETE';
   detail.hidden = false;
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-reward-copy]')!.textContent = 'DALLAS CITY IS NEXT';
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-reward-copy]')!.textContent = `${cityDisplayNames.dallas.toUpperCase()} IS NEXT`;
   journeyResultElement.querySelector<HTMLElement>('[data-journey-loss-copy]')!.hidden = true;
   journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-primary]')!.textContent = 'CONTINUE';
   journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-exit]')!.hidden = true;
@@ -4512,11 +4516,15 @@ function generateContract(): void {
   updateContractPanel();
 }
 
+function contractRegionLabel(name: RegionName): string {
+  return regionBounds.find(region => region.name === name)?.label ?? name;
+}
+
 function contractDetail(contract: ContractDefinition): string {
   const origin = airportById(contract.originAirportId).name;
   const destination = airportById(contract.destinationAirportId).name;
   if (contract.type === 'sightseeing') {
-    return `Visit ${contract.regionNames.join(', ')}, then land at ${destination}.`;
+    return `Visit ${contract.regionNames.map(contractRegionLabel).join(', ')}, then land at ${destination}.`;
   }
   if (contract.type === 'intercept') {
     return `Destroy one multiplayer aircraft, then land at ${destination}.`;
@@ -4570,7 +4578,7 @@ function updateActiveContractHud(): void {
   } else if (contract.type === 'sightseeing') {
     route.textContent = `Final landing: ${destination}`;
     activeContractElement.append(route);
-    for (const region of contract.regionNames) addTask(activeContract.visitedRegions.has(region), region);
+    for (const region of contract.regionNames) addTask(activeContract.visitedRegions.has(region), contractRegionLabel(region));
     addTask(false, `Land at ${destination}`);
   } else {
     route.textContent = `Final landing: ${destination}`;
@@ -5531,7 +5539,7 @@ function updateMissionStartCountdown(): void {
     socket.send(JSON.stringify({ type: 'journeyCountdownComplete', attemptId: journeyAttempt.attemptId }));
   sendLocalState();
   const countdownAttemptId = journeyAttempt?.attemptId;
-  const callout = journeyAttempt?.missionId === journeyDallas23.id ? 'Stop Dr. Boss. Save Dallas.'
+  const callout = journeyAttempt?.missionId === journeyDallas23.id ? `Stop Dr. Boss. Save ${cityDisplayNames.dallas}.`
     : journeyAttempt?.missionId === journeyDallas19.id ? 'He’s stronger now. Make this his last fight.'
     : undefined;
   missionStartCountdownGoTimeout = window.setTimeout(() => {
@@ -7346,7 +7354,7 @@ function updateWorldMap(direction: THREE.Vector3): void {
       })() : []),
     ]:[],
     discoveries:worldDiscoveries?discoverySystem?.getMapMarkers():[],
-    discoveryProgress:worldDiscoveries?(()=>{const progress=discoverySystem?.getProgress();return progress?{cityName:cityId==='dallas'?'Dallas':'Milwaukee',...progress}:undefined;})():undefined,
+    discoveryProgress:worldDiscoveries?(()=>{const progress=discoverySystem?.getProgress();return progress?{cityName:cityDisplayNames[cityId],...progress}:undefined;})():undefined,
     territories:!cityRules.territoriesEnabled||skyDuelMode||airAssaultMode||soloExploreMode||trainingRequested?[]:territoryDefinitions.filter(definition=>context.territoryIds===undefined||context.territoryIds.includes(definition.id)).map(definition=>{
       const state=displayedTerritoryState(definition.id);
       return {id:definition.id,label:territoryDisplayName(definition),bounds:definition.bounds,
@@ -7449,7 +7457,7 @@ function playerFacingEventDetail(event: NetworkCityEvent): string {
     case 'skyRush': return 'Fly the temporary gate route fastest for the top reward.';
     case 'riskZone': return 'Build a bonus inside the zone, then leave safely to bank it.';
     case 'emergencyEscort': return 'Fly near the event aircraft until it reaches its destination.';
-    case 'cargoConvoy': return 'Escort the Dallas cargo convoy to build shared progress.';
+    case 'cargoConvoy': return `Escort the ${cityDisplayNames.dallas} cargo convoy to build shared progress.`;
     case 'aceIntercept': return 'Track and destroy the elite event aircraft; Score scales with your contribution.';
     case 'vipEscort': return 'Stay near the VIP aircraft until it reaches the city center for a shared reward.';
     case 'goldenSkyRun': return 'Race the rare high-value gate route before time expires.';
@@ -7504,7 +7512,7 @@ tutorialMapCoach.className='tutorial-map-coach';tutorialMapCoach.hidden=true;
 tutorialMapCoach.tabIndex=-1;tutorialMapCoach.setAttribute('role','region');tutorialMapCoach.setAttribute('aria-label','City map training');
 tutorialMapCoach.innerHTML=`<small>NAVIGATION 2 / 4</small><strong>CITY MAP</strong><ul>
   <li>Markers show pilots, airports, and places to fly.</li>
-  <li>Territory borders show controlled areas in Dallas.</li>
+  <li>Territory borders show controlled areas in capture zones.</li>
   <li>Choose a marker or tap the map to set a waypoint.</li>
   </ul><button type="button" data-navigation-continue>CONTINUE</button>`;
 worldMapOverlayElement.querySelector('.world-map-card')!.append(tutorialMapCoach);
@@ -7518,7 +7526,7 @@ function syncTutorialNavigationMap():void{
   gameplayInfoElement.classList.toggle('has-tutorial', guidedTutorialActive);
   gameplayInfoCard.setMode(panelStage?'multiplayer':guidedTutorialActive?'tutorial':journeyMode?(journeyAttempt?.missionId===journeyDallasCapture01.id?'mission-territories':'mission'):showInfoCard?'multiplayer':'none');
   if(tutorialNavigationCoach==='players'||tutorialNavigationCoach==='territories')gameplayInfoCard.setTab(tutorialNavigationCoach);
-  cityTerritoriesPanel.setEmptyMessage(guidedTutorialActive&&!cityRules.territoriesEnabled?'AVAILABLE IN DALLAS':'');
+  cityTerritoriesPanel.setEmptyMessage(guidedTutorialActive&&!cityRules.territoriesEnabled?`AVAILABLE IN ${cityDisplayNames.dallas.toUpperCase()}`:'');
 }
 function setTutorialNavigationCoach(stage:TutorialNavigationCoach):void{
   tutorialNavigationCoach=stage;syncTutorialNavigationMap();renderTutorialPanel();
@@ -7902,7 +7910,7 @@ function renderTutorialPanel(): void {
   const navigationCopy:Partial<Record<TutorialNavigationCoach,{title:string;explanation:string;instruction:string;progress:string}>>={
     radar:{title:'NAVIGATION RADAR',explanation:'You are in the center. Radar shows aircraft, airports, and goals near you.',instruction:mode==='touch'?'TAP RADAR TO OPEN THE MAP.':'CLICK RADAR TO OPEN THE MAP.',progress:'NAVIGATION 1 / 4'},
     players:{title:'PLAYERS',explanation:'See the real pilots flying in this city.',instruction:'This list shows who is flying.',progress:'NAVIGATION 3 / 4'},
-    territories:{title:'TERRITORIES',explanation:'See who controls city areas. Territories are active in cities such as Dallas.',instruction:'Milwaukee training has no territory data.',progress:'NAVIGATION 4 / 4'},
+    territories:{title:'TERRITORIES',explanation:`See who controls territory in ${cityDisplayNames.dallas}.`,instruction:`${cityDisplayNames.milwaukee} training has no territory data.`,progress:'NAVIGATION 4 / 4'},
   };
   const coached=navigationStage?navigationCopy[navigationStage]:undefined;
   const title=coached?.title??guidance.title;
@@ -8214,7 +8222,7 @@ function missionProgress(definition: CityMission, attempt: NetworkMissionAttempt
     const steps = requirements.steps ?? [];
     const stepIndex = Math.min(steps.length, attempt.sequenceIndex ?? 0);
     const step = steps[stepIndex];
-    const prefix = `DALLAS GRAND TOUR — STEP ${Math.min(steps.length, stepIndex + 1)}/${steps.length}`;
+    const prefix = `${cityDisplayNames.dallas.toUpperCase()} GRAND TOUR — STEP ${Math.min(steps.length, stepIndex + 1)}/${steps.length}`;
     if (!step) return { text: prefix, value: attempt.progress, target: steps.length || 1 };
     if (step.kind === 'altitude') {
       const currentFeet = Math.max(0, Math.round(altitudeAboveTerrain() * METERS_TO_FEET));
@@ -8557,8 +8565,8 @@ function pilotMenuData(): PilotMenuData {
       changeName: (pilotName) => accountRequest('pilot-name', { pilotName }),
       providerAuth: providerAccountRequest,
     },
-    city: { name: cityId === 'dallas' ? 'Dallas' : 'Milwaukee', timePreset: worldTimeOfDay.toUpperCase(), changeCity: openWorldSelector },
-    intercity:{routes:portalNavigationState?[{routeId:portalNavigationState.gate.routeId,destination:portalNavigationState.gate.destination.toUpperCase(),distanceLabel:'Intercity travel',available:!portalInTransit,start:setPortalWaypoint}]:[]},
+    city: { name: cityDisplayNames[cityId], timePreset: worldTimeOfDay.toUpperCase(), changeCity: openWorldSelector },
+    intercity:{routes:portalNavigationState?[{routeId:portalNavigationState.gate.routeId,destination:cityDisplayNames[portalNavigationState.gate.destination].toUpperCase(),distanceLabel:'Intercity travel',available:!portalInTransit,start:setPortalWaypoint}]:[]},
     missions: {
       practice: cityRules.practiceMode,
       activeId: profileActiveMissionAttempt(serverProfile)?.missionId,
@@ -8600,12 +8608,12 @@ function pilotMenuData(): PilotMenuData {
         neededCredits: Math.max(0, aircraftDefinitions[type].creditsRequired - credits),
       })),
     },
-    players: { city: cityId === 'dallas' ? 'Dallas' : 'Milwaukee', entries: players },
-    territories: { enabled: cityRules.territoriesEnabled, city: cityId === 'dallas' ? 'Dallas' : 'Milwaukee', entries: territories,
+    players: { city: cityDisplayNames[cityId], entries: players },
+    territories: { enabled: cityRules.territoriesEnabled, city: cityDisplayNames[cityId], entries: territories,
       legend: territoryDefinitions.map(({ displayName, fixedColor, colorName }) => ({ name: displayName, color: fixedColor, colorName })),
       neutralColor: neutralTerritoryColor },
     objectives: { daily: objectiveItems(objectiveCycle?.daily), weekly: objectiveItems(objectiveCycle?.weekly), dailyId: objectiveCycle?.dailyId, weeklyId: objectiveCycle?.weeklyId },
-    mastery: { city: cityId === 'dallas' ? 'Dallas' : 'Milwaukee', level: mastery.level, xp: mastery.xp,
+    mastery: { city: cityDisplayNames[cityId], level: mastery.level, xp: mastery.xp,
       levelStartXp: masteryThreshold(mastery.level), nextXp: masteryThreshold(Math.min(25, mastery.level + 1)), rewards: mastery.unlockedRewards },
     leaderboards: weeklyLeaderboards.map((board) => ({ category: board.category, weekId: board.weekId, localRank: board.localRank, entries: board.top.map((entry) => ({ name: entry.pilotName, value: entry.value, you: entry.pilotId === localPlayerId })) })),
     activities,
@@ -10168,7 +10176,7 @@ function legendaryLandingObjective(attempt: JourneyAttemptState): MissionObjecti
   const along = -airport.runwayLength * .5 + 180;
   const x = airport.x + Math.sin(airport.heading) * along;
   const z = airport.z + Math.cos(airport.heading) * along;
-  return { id: `${attempt.attemptId}:${attempt.approachCycle}:dfw-legendary`, label: 'DFW RUNWAY',
+  return { id: `${attempt.attemptId}:${attempt.approachCycle}:dfw-legendary`, label: `${dallasAirportNames.dfw} RUNWAY`,
     position: new THREE.Vector3(x, getTerrainHeight(x, z) + 80, z), radius: airport.runwayWidth * .5 };
 }
 function syncLegendaryObjective(): void {
@@ -11804,14 +11812,14 @@ function refreshPortalGate(): void {
     portalMapRoute.hidden = !portalNavigationState;
     if (portalNavigationState) {
         const status = 'Intercity travel';
-        portalMapLabel.textContent = `${cityId.toUpperCase()} → ${portalNavigationState.gate.destination.toUpperCase()} · ${status}`;
+        portalMapLabel.textContent = `${cityDisplayNames[cityId].toUpperCase()} → ${cityDisplayNames[portalNavigationState.gate.destination].toUpperCase()} · ${status}`;
         portalMapButton.disabled = portalInTransit;
     }
 }
 function setPortalWaypoint(): void {
     if (!portalGate)
         return;
-    waypoint = { x: portalGate.x, z: portalGate.z, label: `${portalGate.destination.toUpperCase()} GATE` };
+    waypoint = { x: portalGate.x, z: portalGate.z, label: `${cityDisplayNames[portalGate.destination].toUpperCase()} GATE` };
     updateNavigationHud();
     worldMap.setOpen(false);
     pilotMenu.close();
@@ -11871,7 +11879,8 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
     cityWorld = module;
     isDallas = cityId === 'dallas';
     ({ airports, centralAirport, createWorld, getTerrainHeight, regionBounds, WORLD_METERS_PER_UNIT, WORLD_SIZE } = module);
-    document.querySelector<HTMLElement>('#practice-mode-label')!.hidden = soloExploreMode || !cityCapabilities(cityId)!.practiceMode;
+    practiceModeCityLabel.textContent = cityDisplayNames[cityId].toUpperCase();
+    practiceModeLabel.hidden = soloExploreMode || !cityCapabilities(cityId)!.practiceMode;
     CAMERA_BASE_FAR = isDallas ? 42_000 * DALLAS_WORLD_SCALE : WORLD_SIZE > 20000 ? 30000 : 22000;
     CAMERA_HIGH_FAR = isDallas ? 50_000 * DALLAS_WORLD_SCALE : WORLD_SIZE > 20000 ? 44000 : 32000;
     ({ spawnAirport, adPlacements } = resolveActiveCityAds());
@@ -11914,7 +11923,7 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
     cityEvent = null;
     joinedEventId = null;
     const url = new URL(location.href);
-    url.searchParams.set('city', cityId);
+    url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[cityId]);
     url.searchParams.set('time', worldTimeOfDay);
     history.replaceState(null, '', url);
     flightLaunchTitle.textContent = definition.displayName.toUpperCase();
@@ -12003,7 +12012,7 @@ async function handlePortalTransition(message: PortalMessage): Promise<void> {
             removeRemotePlayer(id);
         cityHumanRoster.clear();humanRadarTracks.clear();
         socket.send(JSON.stringify({ type: 'portalTransit', transitionId: message.id }));
-        portalVisuals?.setTransit(true, message.to);
+        portalVisuals?.setTransit(true, cityDisplayNames[message.to]);
         portalWindStop?.();
         audioManager.playCue('28A', { scope: 'portal', gain: .6 }, 'portalEntry');
         audioManager.setLoop('portalHum',.12);
@@ -13272,7 +13281,7 @@ window.addEventListener('airport-chaos-city-exit', (event) => {
   cityWorld.disposeWorldStreaming?.();
   socket?.close(1000,'Change city');
   const url = new URL(window.location.href);
-  url.searchParams.set(CITY_QUERY_PARAM, destination.cityId);
+  url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[destination.cityId]);
   url.searchParams.set('time', resolveCityTimePreset(getCity(destination.cityId)!, destination.timePreset));
   window.location.assign(`${url.pathname}${url.search}${url.hash}`);
 });

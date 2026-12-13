@@ -45,6 +45,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { PlayerProfileStore, normalizePilotName, type LegacyProfileImport, type ObjectiveActivity, type PlayerProfile, type ProfileProgress, type WeeklyLeaderboardCategory } from './player-profiles.js';
 import type { XpAwardResult } from './pilot-xp-ledger.js';
 import { PilotProfileSummaryStore } from './pilot-profile-summary.js';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { cityRegistry, cityCapabilities, routeDefinition, nearestCityAirport } from '../../shared/city-registry.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { cityDiscoveries } from '../../shared/city-discoveries.mjs';
@@ -2477,7 +2478,7 @@ const httpServer = createServer(async (request, response) => {
     const payload = await readJson(request);
     if (journeyAction?.[2] === 'launch') {
       if (!payload || Object.keys(payload).some(key=>key!=='bonusSlotId') || ('bonusSlotId' in payload && (journeyAction[1]!=='mission-coin-hunt-01' || typeof payload.bonusSlotId!=='string' || journeyCategorySlot(payload.bonusSlotId)?.kind!=='bonus'))) { jsonResponse(response, 400, { error: 'Invalid mission launch.' }); return; }
-      if (!dallasUnlocked) { jsonResponse(response, 403, { error: 'Complete Milwaukee training to unlock Dallas.' }); return; }
+      if (!dallasUnlocked) { jsonResponse(response, 403, { error: `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.` }); return; }
       const limit = limitedBy('journey-launch-pilot', identity.pilotId, securityLimits.journeyLaunchPilot);
       if (limit.limited) { rateLimited(response, limit.retryAfterMs); return; }
       if (!journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft)) { jsonResponse(response, 403, { error: 'Aircraft is unavailable.' }); return; }
@@ -2636,7 +2637,7 @@ const httpServer = createServer(async (request, response) => {
         if(action==='start'){
           profileStore.getOrCreate(identity.pilotId,identity.pilotName);
           if(profileStore.startTrainingSlides(identity.pilotId))profile=profileStore.getOrCreate(identity.pilotId,identity.pilotName);
-          else error='Start Milwaukee training before opening the guide.';
+          else error=`Start ${cityDisplayNames.milwaukee} training before opening the guide.`;
         }else if(action==='advance'){
           if(typeof slideRequest.slideIndex==='number'&&typeof slideRequest.slideId==='string'&&
             profileStore.advanceTrainingSlide(identity.pilotId,slideRequest.slideIndex,slideRequest.slideId)){
@@ -2660,14 +2661,14 @@ const httpServer = createServer(async (request, response) => {
           }
         }else error='Invalid training slide action';
       } else if(payload?.tutorialFilm){
-        error='Update the QA app to use the Milwaukee training slides.';
+        error=`Update the QA app to use the ${cityDisplayNames.milwaukee} training slides.`;
       } else if(payload?.tutorialState&&typeof payload.tutorialState==='object'){
         const tutorialState=payload.tutorialState as {version?:unknown;status?:unknown;freshRun?:unknown};
         if(tutorialState.version==='tutorial_v1'&&(tutorialState.status==='started'||tutorialState.status==='completed'||tutorialState.status==='skipped')){
           const sessions=[...players.entries()].filter(([,player])=>player.pilotId===identity.pilotId&&player.tutorialMode);
           if(tutorialState.status==='completed'&&(!profileStore.tutorialStepsResolved(identity.pilotId)||
               (!profileStore.dallasUnlocked(identity.pilotId)&&!profileStore.trainingCompletionVerified(identity.pilotId)))){
-            response.writeHead(400,{'Content-Type':'application/json'});response.end(JSON.stringify({error:'Finish Milwaukee training, including a verified landing.'}));return;
+            response.writeHead(400,{'Content-Type':'application/json'});response.end(JSON.stringify({error:`Finish ${cityDisplayNames.milwaukee} training, including a verified landing.`}));return;
           }
           if(tutorialState.status!=='started')for(const [id,player] of sessions){
             removeTrainingTarget(id);removePlayerProjectiles(id);
@@ -3082,7 +3083,7 @@ const dallasEventTemplates: ReadonlyArray<CityEventTemplate> = ([
     routeSpeed: 170,
   },
   {
-    type: 'supplyDrop', name: 'SUPPLY DROP · TRINITY', rewardScore: 350, rewardCredits: 0,
+    type: 'supplyDrop', name: `SUPPLY DROP · ${place.riverBend}`, rewardScore: 350, rewardCredits: 0,
     objective: { x: -2_400, y: 360, z: 1_100 }, routeSpeed: 0,
   },
   {
@@ -3096,7 +3097,7 @@ const dallasEventTemplates: ReadonlyArray<CityEventTemplate> = ([
     eventRouteIds: ['civilian-dfw-love'],
   },
   {
-    type: 'cargoConvoy', name: 'CARGO CONVOY · DALLAS CROSSING', rewardScore: 380, rewardCredits: 0,
+    type: 'cargoConvoy', name: `CARGO CONVOY · ${cityDisplayNames.dallas.toUpperCase()} CROSSING`, rewardScore: 380, rewardCredits: 0,
     objective: { x: -20_000, y: 300, z: -10_850 },
     route: [
       { x: -20_000, y: 300, z: -10_850 }, { x: -15_000, y: 1_000, z: -7_500 },
@@ -3119,7 +3120,7 @@ const dallasEventTemplates: ReadonlyArray<CityEventTemplate> = ([
     objective: { x: -600, y: 650, z: -450 }, routeSpeed: 0,
   },
   {
-    type: 'aceIntercept', name: 'ACE INTERCEPT · DALLAS AIRSPACE', rewardScore: 900, rewardCredits: 0,
+    type: 'aceIntercept', name: `ACE INTERCEPT · ${cityDisplayNames.dallas.toUpperCase()} AIRSPACE`, rewardScore: 900, rewardCredits: 0,
     objective: { x: -8_800, y: 1_450, z: -5_800 },
     route: [
       { x: -15_400, y: 1_120, z: -10_900 }, { x: -8_800, y: 1_450, z: -5_800 },
@@ -3150,7 +3151,7 @@ const dallasEventTemplates: ReadonlyArray<CityEventTemplate> = ([
     routeSpeed: 225, rarity: 'rare', weight: 4,
   },
   {
-    type: 'cityEmergency', name: 'CITY EMERGENCY · TRINITY STORM CORRIDOR', rewardScore: 620, rewardCredits: 0,
+    type: 'cityEmergency', name: `CITY EMERGENCY · ${place.riverBend} STORM CORRIDOR`, rewardScore: 620, rewardCredits: 0,
     objective: { x: -2_600, y: 680, z: 950 },
     route: [{ x: -7_400, y: 640, z: 3_000 }, { x: -2_600, y: 680, z: 950 }, { x: 2_000, y: 590, z: -1_600 }],
     routeSpeed: 42, rarity: 'rare', weight: 5,
@@ -9103,14 +9104,14 @@ server.on('connection', (socket, request) => {
   if(recoveredPortal?.phase==='COMMITTED'){recoveredPortal.phase='ARRIVED';portalStore.save(recoveredPortal);}
   const portalRestore=recoveredPortal&&recoveredPortal.mode===connectionParams.get('launchMode')?recoveredPortal:undefined;
   if(portalRestore){cityId=['COMMITTED','ARRIVED'].includes(portalRestore.phase)?portalRestore.to:portalRestore.from;}
-  if(soloExploreMode && ((cityId!=='dallas'&&!portalRestore)||connectionParams.has('journeyAttempt'))){socket.close(4003,'Solo Free Fly is available only in Dallas without a mission');return;}
+  if(soloExploreMode && ((cityId!=='dallas'&&!portalRestore)||connectionParams.has('journeyAttempt'))){socket.close(4003,`Solo Free Fly is available in ${cityDisplayNames.dallas} without a mission`);return;}
   const airAssaultMode=cityId==='dallas'&&connectionParams.get('launchMode')==='air-assault';
   const reconnectingAssaultPlayerId=airAssaultMode?[...players.entries()].find(([,p])=>p.airAssaultId&&!p.isBot&&p.pilotId===identity.pilotId&&p.sessionTokenHash===identity.session.tokenHash&&airAssaultEncounters.get(p.airAssaultOwnerId!)?.phase!=='finished'&&(!airAssaultEncounters.get(p.airAssaultOwnerId!)?.disconnectedAt||Date.now()-airAssaultEncounters.get(p.airAssaultOwnerId!)!.disconnectedAt!<30000)&&airAssaultEncounters.has(p.airAssaultOwnerId!))?.[0]:undefined;
   if(reconnectingAssaultPlayerId)playerId=reconnectingAssaultPlayerId;
   const skyDuelMode = cityId === 'dallas' && connectionParams.get('launchMode') === 'sky-duel';
   const requestedJourneyAttemptId = connectionParams.get('journeyAttempt');
   if (requestedJourneyAttemptId && cityId === 'dallas' && !entryProfile.tutorial.dallasUnlocked) {
-    sendSocketMessage(socket, { type: 'journeyUnavailable', reason: 'Complete Milwaukee training to unlock Dallas.' });
+    sendSocketMessage(socket, { type: 'journeyUnavailable', reason: `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.` });
     socket.close(4003, 'Training required');
     return;
   }

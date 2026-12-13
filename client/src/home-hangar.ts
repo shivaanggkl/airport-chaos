@@ -1,3 +1,4 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import {SkyDuelPresenceBadge} from './sky-duel-presence';
 import { audioManager } from './audio-manager';
 import { createMenuCarouselCard, createMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
@@ -41,6 +42,9 @@ export class HomeHangar {
   private readonly aircraft: HTMLElement;
   private readonly sponsor: HTMLButtonElement;
   private readonly houseSponsor: Node[];
+  private readonly airportChaosPromo: Node[];
+  private showingAirportChaosPromo = false;
+  private sponsorRotationTimer: ReturnType<typeof setInterval> | undefined;
   private readonly sponsorEpisode = new SponsorExposureEpisode();
   private sponsorObserver: IntersectionObserver;
   private sponsorVisible = false;
@@ -95,7 +99,7 @@ export class HomeHangar {
       }); modes.append(card);
     };
     addMode('Single Player', '/media/hub/missions-card.jpg', handlers.missions);
-    addMode('Free Fly, Single Player, Explore Dallas', '/media/hub/free-fly-card.jpg', handlers.explore);
+    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.jpg', handlers.explore);
     for (const mode of homeMultiplayerModes.filter((mode): boolean => mode.playable)) addMode(
       `${mode.title}${mode.playable ? ', 1 versus 1' : ', coming soon'}`,
       `/media/multiplayer/${mode.artwork}-card.${mode.id === 'assault' ? 'jpg' : 'png'}`,
@@ -123,15 +127,26 @@ export class HomeHangar {
     element.querySelector('[data-home-store]')!.addEventListener('click', handlers.store);
     this.sponsor = element.querySelector<HTMLButtonElement>('[data-home-sponsor]')!;
     carousel.append(this.sponsor);
-    this.houseSponsor = Array.from(this.sponsor.childNodes, node => node.cloneNode(true));
-    this.sponsor.addEventListener('click', () => handlers.sponsor(this.sponsor));
+    this.houseSponsor = Array.from(this.sponsor.children);
+    const promoImage = document.createElement('img');
+    promoImage.src = '/brand/airport-chaos-logo-transparent.avif';
+    promoImage.alt = '';
+    promoImage.onerror = () => { promoImage.hidden = true; };
+    const promoCopy = document.createElement('span');
+    promoCopy.innerHTML = '<strong>AIRPORT CHAOS</strong><small>FLY • FIGHT • EXPLORE</small>';
+    this.airportChaosPromo = [promoImage, promoCopy];
+    this.sponsor.addEventListener('click', () => {
+      if (this.showingAirportChaosPromo) handlers.explore();
+      else handlers.sponsor(this.sponsor);
+    });
     element.querySelector('[data-home-settings]')!.addEventListener('click', handlers.settings);
     this.sponsorObserver = new IntersectionObserver(entries => {
       this.sponsorVisible = (entries[0]?.intersectionRatio ?? 0) >= 0.5;
       this.measureSponsor();
+      this.syncSponsorRotation();
     }, { threshold: [0, 0.5, 1] });
     this.sponsorObserver.observe(this.sponsor);
-    const syncVisibility = (): void => { element.classList.toggle('is-backgrounded', document.hidden); this.measureSponsor();this.syncDuelPresence(); };
+    const syncVisibility = (): void => { element.classList.toggle('is-backgrounded', document.hidden); this.measureSponsor();this.syncDuelPresence(); this.syncSponsorRotation(); };
     document.addEventListener('visibilitychange', syncVisibility);
     syncVisibility();
     this.renderIdentity();
@@ -145,17 +160,21 @@ export class HomeHangar {
     this.element.hidden = false;
     this.refreshModes();
     this.measureSponsor();
+    this.syncSponsorRotation();
   }
 
-  hide(): void { this.element.hidden = true;this.syncDuelPresence(); this.measureSponsor(); void flushSponsorMeasurements(); }
+  hide(): void { this.element.hidden = true;this.syncDuelPresence(); this.measureSponsor(); this.syncSponsorRotation(); void flushSponsorMeasurements(); }
 
   setSponsor(value: PublicSponsor | null, measurementAllowed = false): void {
     this.measuredSponsor = value;
     this.measurementAllowed = measurementAllowed;
     this.sponsorImageLoaded = false;
     this.measureSponsor();
+    this.showingAirportChaosPromo = false;
+    this.sponsor.classList.remove('is-sliding', 'is-airport-chaos-promo');
+    this.syncSponsorRotation();
     if (!value) {
-      this.sponsor.replaceChildren(...this.houseSponsor.map(node => node.cloneNode(true)));
+      this.sponsor.replaceChildren(...this.houseSponsor);
       this.sponsor.setAttribute('aria-label', 'Advertise in Airport Chaos');
       this.sponsor.classList.remove('is-sponsored');
       return;
@@ -164,7 +183,7 @@ export class HomeHangar {
     image.src = sponsorshipApi(value.logoUrl);
     image.alt = '';
     image.onload = () => { if (this.measuredSponsor === value) { this.sponsorImageLoaded = true; this.measureSponsor(); } };
-    image.onerror = () => this.setSponsor(null);
+    image.onerror = () => { if (this.measuredSponsor === value) this.setSponsor(null); };
     const copy = document.createElement('span');
     const label = document.createElement('small'); label.textContent = 'SPONSORED';
     const name = document.createElement('strong'); name.textContent = value.name;
@@ -173,6 +192,23 @@ export class HomeHangar {
     this.sponsor.replaceChildren(image, copy);
     this.sponsor.setAttribute('aria-label', `View sponsor details for ${value.name}`);
     this.sponsor.classList.add('is-sponsored');
+  }
+
+  private syncSponsorRotation(): void {
+    if (this.measuredSponsor || !this.sponsorVisible || this.element.hidden || document.hidden) {
+      clearInterval(this.sponsorRotationTimer);
+      this.sponsorRotationTimer = undefined;
+      return;
+    }
+    this.sponsorRotationTimer ??= setInterval(() => {
+      if (this.sponsor.matches(':focus-visible, :active') ||
+        (matchMedia('(hover: hover)').matches && this.sponsor.matches(':hover'))) return;
+      this.showingAirportChaosPromo = !this.showingAirportChaosPromo;
+      this.sponsor.classList.add('is-sliding');
+      this.sponsor.classList.toggle('is-airport-chaos-promo', this.showingAirportChaosPromo);
+      this.sponsor.replaceChildren(...(this.showingAirportChaosPromo ? this.airportChaosPromo : this.houseSponsor));
+      this.sponsor.setAttribute('aria-label', this.showingAirportChaosPromo ? 'Play Airport Chaos Free Fly' : 'Advertise in Airport Chaos');
+    }, 6000);
   }
 
   update(data: HomeHangarData): void {

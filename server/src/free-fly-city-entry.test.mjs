@@ -3,12 +3,13 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {cityDisplayNames} from '../../shared/city-display-names.mjs';
 const source=readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('bootstrap.ts',source,ts.ScriptTarget.Latest,true);
 const code=['cityJourneyState','activateCityJourneyCard','chooseCity'].map(name=>ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText(ast)).join('\n');
 function fixture(cityId,mode='solo-free-fly'){
  const city={id:cityId,status:cityId==='dallas'||cityId==='milwaukee'?'available':'coming-soon'},entries=[{id:cityId}],calls=[];
- const ctx=vm.createContext({cityJourneyMode:mode,journeyCity:()=>city,cityJourneyEntries:entries,cityJourneyIndex:0,cityJourneyLaunching:false,pendingDallasUnlock:false,
+ const ctx=vm.createContext({cityDisplayNames,cityJourneyMode:mode,journeyCity:()=>city,cityJourneyEntries:entries,cityJourneyIndex:0,cityJourneyLaunching:false,pendingDallasUnlock:false,
   cityJourneyClickBlockedUntil:0,performance:{now:()=>100},hapticsManager:{emit(){}},recordProductIntent(){},abandonPendingJourneyLaunch(){},
   enterCity:async(...args)=>calls.push(args),showSelector(){assert.fail('unexpected launch error');},startTrainingFromHub:()=>calls.push('training'),
   authoritativeHomeProfile:{tutorial:{}},cityCapabilities:()=>({tutorialEnabled:cityId==='milwaukee'}),city});
