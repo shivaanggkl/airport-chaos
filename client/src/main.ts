@@ -955,7 +955,7 @@ function loadPlayerProgress(): PersistedPlayer {
       ? Math.floor(value.credits)
       : fallbackCredits;
     // Local storage is a cache, never aircraft entitlement authority.
-    const storedAircraft = flightTestMode && isAircraftType(value.selectedAircraft) ? value.selectedAircraft : 'trainer';
+    const storedAircraft = flightTestMode && isAircraftType(value.selectedAircraft) && aircraftDisplayOrder.includes(value.selectedAircraft) ? value.selectedAircraft : 'trainer';
     const discoveries: Partial<Record<CityId, string[]>> = {};
     if (value.discoveries && typeof value.discoveries === 'object') {
       for (const city of ['milwaukee', 'dallas'] as const) {
@@ -5096,7 +5096,7 @@ function openGarage(): boolean {
     credits,
     skyTokens,
     selectedAircraft: aircraftType,
-    unlockedAircraft: flightTestMode ? (Object.keys(aircraftDefinitions) as AircraftType[]) : serverProfile.unlockedAircraft,
+    unlockedAircraft: flightTestMode ? [...aircraftDisplayOrder] : serverProfile.unlockedAircraft,
     economyVersion: serverProfile.economyVersion,
     aircraftEntitlements: serverProfile.aircraftEntitlements,
     testerCodeEnabled: serverProfile.testerCodeEnabled,

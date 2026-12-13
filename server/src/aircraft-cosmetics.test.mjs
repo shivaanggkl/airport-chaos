@@ -24,8 +24,8 @@ const expected = [
   ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
-  ['firehawk-neon-venom', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, 0x7139d5, 0xb9f12e, 0x261a53],
-  ['firehawk-crimson-royale', 'CRIMSON ROYALE', 'fighter', 'tokens', 0, 2_400, 0x800d2d, 0xf5f0e6, 0xe9aa32],
+  ['firehawk-neon-venom', 'FIREHAWK', 'fighter', 'tokens', 0, 2_400, 0x7139d5, 0xb9f12e, 0x261a53],
+  ['firehawk-crimson-royale', 'FIREHAWK', 'fighter', 'tokens', 0, 2_400, 0x800d2d, 0xf5f0e6, 0xe9aa32],
 ];
 
 test('catalog contains four purchasable Nightowl airliner paints and retained legacy entitlements', () => {
@@ -33,10 +33,10 @@ test('catalog contains four purchasable Nightowl airliner paints and retained le
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
-  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 4, cargo: 3, privateJet: 4, fighter: 5 });
-  assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet']);
+  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 4, fighter: 4 });
+  assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['bluejay-classic', 'nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet', 'firehawk-inferno']);
   assert.deepEqual(defaultCosmeticIds, ['bluejay-skybolt']);
-  assert.deepEqual(fallbackLiveryIds, { trainer: 'bluejay-skybolt', cargo: undefined, privateJet: undefined, fighter: undefined });
+  assert.deepEqual(fallbackLiveryIds, { trainer: 'bluejay-skybolt', cargo: undefined, privateJet: undefined, fighter: 'firehawk-midnight-black' });
 });
 
 test('all palettes and premium finishes apply through the shared local, preview, and remote material path', () => {

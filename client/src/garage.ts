@@ -13,7 +13,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, isStandaloneFirehawkPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
 import { confirmCatalogPurchase } from './purchase-confirmation';
 import { showFlightDialog } from './flight-dialog';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
@@ -507,7 +507,7 @@ export class AircraftGarage {
     const missing = Math.max(0, price - (this.profile.skyTokens ?? 0));
     if (missing) { this.onGetTokens?.(missing); return; }
     const aircraft = this.selected;
-    confirmCatalogPurchase('FIREHAWK + 3 APPEARANCES', 'SKY_TOKENS', price, this.profile.skyTokens ?? 0, () => {
+    confirmCatalogPurchase('FIREHAWK + 2 APPEARANCES', 'SKY_TOKENS', price, this.profile.skyTokens ?? 0, () => {
       if (this.actionPending || this.isPermanentlyOwned(aircraft)) return;
       this.actionPending = true; this.actionMessage = 'UNLOCKING AIRCRAFT…'; this.renderDetails();
       this.onTokenPurchase?.(aircraft);
@@ -599,7 +599,7 @@ export class AircraftGarage {
     tokenBuy.disabled = this.loadingProfile || this.actionPending || this.tokenCommercePreview;
     tokenBuy.onclick = () => this.requestTokenUnlock();
     this.element.querySelector<HTMLElement>('[data-garage-action-note]')!.textContent = this.selected === 'fighter' && !owned
-      ? '3 FIREHAWK APPEARANCES INCLUDED' : '';
+      ? '2 FIREHAWK APPEARANCES INCLUDED' : '';
     this.element.querySelector('[data-garage-message]')!.textContent = this.actionMessage;
     const tester = this.element.querySelector<HTMLElement>('[data-garage-tester]')!;
     const premium = this.element.querySelector<HTMLElement>('[data-garage-premium]')!;
@@ -659,7 +659,7 @@ export class AircraftGarage {
 
   private selectedAppearance() {
     const appearances = cosmeticCatalog.filter(item => item.aircraftRestriction === this.selected &&
-      (!item.retired || this.profile.cosmetics?.ownedIds.includes(item.id)));
+      !isWithdrawnAppearance(item.id) && (!item.retired || this.profile.cosmetics?.ownedIds.includes(item.id)));
     const equippedId = this.profile.cosmetics?.equipped?.[`livery:${this.selected}`];
     return appearances.find(item => item.id === this.previewCosmetic)
       ?? appearances.find(item => item.id === equippedId)
@@ -675,7 +675,7 @@ export class AircraftGarage {
       if (!item || price === undefined) return;
       if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCommerceEnabled) this.onGetTokens?.(price - balance); return; }
       const name = item.aircraftRestriction === 'trainer' || isStandaloneFirehawkPaint(item.id) ? item.displayName
-        : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
+        : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
           : `${aircraftDefinitions[item.aircraftRestriction as AircraftType].callsign} + ${item.displayName}`;
       confirmCatalogPurchase(name, currency, price, balance, () => this.submitCosmeticAction(id, currency));
       return;
@@ -725,7 +725,7 @@ export class AircraftGarage {
     const list = document.createElement('div'); list.className = 'garage-cosmetic-list';
     root.append(heading, list);
     const appearances = cosmeticCatalog.filter(entry => entry.aircraftRestriction === this.selected &&
-      (!entry.retired || this.profile.cosmetics?.ownedIds.includes(entry.id)));
+      !isWithdrawnAppearance(entry.id) && (!entry.retired || this.profile.cosmetics?.ownedIds.includes(entry.id)));
     if (appearances.length > 3) {
       list.classList.add('is-many');
       list.style.setProperty('--garage-cosmetic-count', String(appearances.length));

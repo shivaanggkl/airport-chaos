@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, firehawkCrimsonRoyaleId, firehawkNeonVenomId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, defaultFirehawkAppearanceId, firehawkCrimsonRoyaleId, firehawkNeonVenomId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -32,19 +32,21 @@ export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
   };
 });
 
-export const storePaints = paintOrder.map((id): StoreItem => {
-  const paint = cosmeticCatalog.find(item => item.id === id)!;
-  const aircraftType = paint.aircraftRestriction as AircraftType;
-  return {
-    id, kind: 'paint', aircraftType, name: paint.displayName,
-    subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
-      : isStandaloneFirehawkPaint(paint.id) ? 'FIREHAWK APPEARANCE'
-        : aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
-        : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
-    colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
-    included: paint.unlockType === 'included',
-  };
-});
+export const storePaints = paintOrder
+  .map(id => cosmeticCatalog.find(item => item.id === id)!)
+  .filter(paint => !paint.retired && aircraftDisplayOrder.includes(paint.aircraftRestriction as AircraftType))
+  .map((paint): StoreItem => {
+    const aircraftType = paint.aircraftRestriction as AircraftType;
+    return {
+      id: paint.id, kind: 'paint', aircraftType, name: paint.displayName,
+      subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
+        : isStandaloneFirehawkPaint(paint.id) ? 'FIREHAWK APPEARANCE'
+          : aircraftType === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
+          : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
+      colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
+      included: paint.unlockType === 'included',
+    };
+  });
 
 const featuredIds = ['fighter', 'firehawk-stealth-gray'];
 export const storeFeatured = featuredIds.map(id => [...storeAircraft, ...storePaints].find(item => item.id === id)!);
@@ -56,7 +58,7 @@ export function storePurchaseTarget(item: StoreItem): StoreItem {
   if (item.kind !== 'aircraft') return item;
   const includedPaintId = item.aircraftType === 'cargo' ? 'mammoth-sand'
     : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : undefined;
-  return includedPaintId ? storePaints.find(paint => paint.id === includedPaintId)! : item;
+  return storePaints.find(paint => paint.id === includedPaintId) ?? item;
 }
 
 export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): boolean {
@@ -65,9 +67,9 @@ export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): b
     : type === 'trainer' || profile.unlockedAircraft.includes(type);
 }
 
-/** Aircraft offers keep their current paint, except the red Firehawk offer shown in Featured. */
+/** Aircraft offers keep their current paint, except the Firehawk offer shown in Featured. */
 export function storeEquipAppearanceId(item: StoreItem): string | undefined {
-  return item.kind === 'paint' ? item.id : item.aircraftType === 'fighter' ? 'firehawk-inferno' : undefined;
+  return item.kind === 'paint' ? item.id : item.aircraftType === 'fighter' ? defaultFirehawkAppearanceId : undefined;
 }
 
 export function isStoreItemEquipped(item: StoreItem, profile: GarageProfile): boolean {

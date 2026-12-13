@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { aircraftDefinitions, aircraftPresentationDimensions } from './aircraft';
 import { attachAircraftAsset } from './assets';
 import type { StoreItem } from './store-catalog';
-import { newPilotLiveryIds } from '../../shared/cosmetics.mjs';
+import { defaultFirehawkAppearanceId, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
 import { aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
 
 type Preview = { scene: THREE.Scene; aircraft: THREE.Group; size: THREE.Vector3 };
@@ -16,9 +16,8 @@ const manualRotationPauseMs = 2_000;
 
 function appearanceId(item: StoreItem): string {
   if (item.kind === 'paint') return item.id;
-  return item.aircraftType === 'fighter' ? 'firehawk-inferno'
-    : item.aircraftType === 'cargo' ? 'mammoth-sand'
-      : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : newPilotLiveryIds.trainer;
+  return item.aircraftType === 'fighter' ? defaultFirehawkAppearanceId
+    : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : newPilotLiveryIds.trainer;
 }
 
 export class StoreAircraftPreviews {

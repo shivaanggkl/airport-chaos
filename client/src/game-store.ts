@@ -14,7 +14,7 @@ import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { storeAircraft, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePaints, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
-import { isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, defaultFirehawkAppearanceId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 
 type Currency = 'CREDITS' | 'SKY_TOKENS';
 type ActionResult = { ok: boolean; message: string };
@@ -265,25 +265,27 @@ export class GameStore {
     const aircraftDetail = document.createElement('div'); aircraftDetail.className = 'store-card-detail';
     const name = document.createElement('strong'); name.textContent = item.kind === 'aircraft' || standaloneFirehawkPaint ? item.name : aircraft?.name ?? item.name;
     aircraftDetail.append(name); copy.append(aircraftDetail);
+    const firehawkPaint = item.aircraftType === 'fighter'
+      ? cosmeticCatalog.find(paint => paint.id === defaultFirehawkAppearanceId) : undefined;
     const appearance = item.kind === 'paint' ? item
-      : item.aircraftType === 'fighter' ? storePaints.find(paint => paint.id === 'firehawk-inferno')
-        : purchaseItem !== item ? purchaseItem : undefined;
+      : firehawkPaint ? {
+        name: firehawkPaint.displayName,
+        colors: [firehawkPaint.visualConfig.base, firehawkPaint.visualConfig.primary, firehawkPaint.visualConfig.accent],
+      } : purchaseItem !== item ? purchaseItem : undefined;
     if (appearance) {
       const included = document.createElement('div'); included.className = 'store-card-detail store-card-detail--appearance';
       const swatches = document.createElement('div'); swatches.className = 'store-appearance-swatches';
       swatches.setAttribute('role', 'img'); swatches.setAttribute('aria-label', appearance.name);
-      if (appearance.kind === 'paint') {
-        for (const value of appearance.colors) {
-          const dot = document.createElement('i');
-          dot.style.backgroundColor = `#${value.toString(16).padStart(6, '0')}`;
-          swatches.append(dot);
-        }
+      for (const value of appearance.colors) {
+        const dot = document.createElement('i');
+        dot.style.backgroundColor = `#${value.toString(16).padStart(6, '0')}`;
+        swatches.append(dot);
       }
       included.append(swatches); copy.append(included);
     }
     if (firehawkBundle && !owned) {
       const bundle = document.createElement('span'); bundle.className = 'store-card-includes';
-      bundle.textContent = '3 FIREHAWK APPEARANCES INCLUDED'; copy.append(bundle);
+      bundle.textContent = '2 FIREHAWK APPEARANCES INCLUDED'; copy.append(bundle);
     }
     const footer = document.createElement('div'); footer.className = 'store-card-footer';
     if (state === 'REQUIRES AIRCRAFT' || (item.included && !this.profile)) {
@@ -409,7 +411,7 @@ export class GameStore {
     if (missing) { if (currency === 'SKY_TOKENS') this.handlers.getTokens(missing); return; }
     if (!this.profile || (currency === 'SKY_TOKENS' && !this.tokenSpendingAvailable)) return;
     const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
-    const name = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
+    const name = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${storeAircraft.find(aircraft => aircraft.aircraftType === item.aircraftType)?.name} + ${item.name}` : item.name;
     confirmCatalogPurchase(name, currency, price, balance, () => { void this.submitUnlock(item, currency); });
