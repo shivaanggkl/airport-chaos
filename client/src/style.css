@@ -7130,9 +7130,6 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub :is(.app-shel
 }
 .city-mission-count::before { border-radius: 10px; }
 .home-mode-flag.is-unavailable { color: #414b56; }
-.city-journey-card:is(.city-journey-california, .city-journey-new-york) .city-journey-full-card-image {
-  filter: grayscale(.5) brightness(.9);
-}
 .home-mode-flag.is-unavailable::before {
   background: linear-gradient(#e1e4e8, #a9afb8); border-top-color: #f0f2f4;
 }
