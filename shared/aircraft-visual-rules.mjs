@@ -21,6 +21,8 @@ export const aircraftVisualConfig = Object.freeze({
     effectAnchors: Object.freeze([
       Object.freeze({ x: -2.026, y: -1.536, z: -0.132, radius: 0.47 }),
       Object.freeze({ x: 2.026, y: -1.536, z: -0.132, radius: 0.47 }),
+      Object.freeze({ x: -3.468, y: -1.389, z: 0.635, radius: 0.47 }),
+      Object.freeze({ x: 3.468, y: -1.389, z: 0.635, radius: 0.47 }),
     ]),
     groundContacts: Object.freeze([
       Object.freeze({ x: -0.936, y: -1.923, z: 0.700 }),

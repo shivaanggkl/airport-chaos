@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { Raycaster, Vector3 } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { aircraftDefinitions } from '../../client/src/aircraft.js';
 import { aircraftMuzzleSockets } from '../../shared/aircraft-muzzles.mjs';
 import { aircraftVisualConfig } from '../../shared/aircraft-visual-rules.mjs';
 import { aircraftHitRadii } from '../../shared/remote-aircraft-visual-rules.mjs';
 import { aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
+
+const nightowlPath = '../../client/public/assets/models/aircraft/private-jet.glb';
+const exhaustSockets = ['ExhaustSocket_Left', 'ExhaustSocket_Right', 'ExhaustSocket_Left_Outer', 'ExhaustSocket_Right_Outer'];
 
 function readGlb(path) {
   const binary = readFileSync(new URL(path, import.meta.url));
@@ -27,7 +32,7 @@ function renderedDimensions(type, path) {
 }
 
 test('active Nightowl is the compact airliner with authored flight anchors', () => {
-  const { binary, model } = readGlb('../../client/public/assets/models/aircraft/private-jet.glb');
+  const { binary, model } = readGlb(nightowlPath);
   const primitives = model.meshes.flatMap(mesh => mesh.primitives);
   const triangles = primitives.reduce((sum, primitive) => sum +
     model.accessors[primitive.indices].count / 3, 0);
@@ -48,12 +53,29 @@ test('active Nightowl is the compact airliner with authored flight anchors', () 
   assert.ok(length / span > 0.98 && length / span < 1.13);
   assert.equal(model.images?.length ?? 0, 0);
   for (const name of [
-    'ExhaustSocket_Left', 'ExhaustSocket_Right',
+    ...exhaustSockets,
     'GroundContact_Main_Left', 'GroundContact_Main_Right',
     'GroundContact_Nose_Left', 'GroundContact_Nose_Right',
     'NoseReference', 'CameraFrameCenter',
   ]) {
     assert.equal(model.nodes.filter(node => node.name === name).length, 1, `missing ${name}`);
+  }
+});
+
+test('all four Nightowl engines have separate intake lips and recessed hubs', async () => {
+  const { binary } = readGlb(nightowlPath);
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(binary).buffer, '');
+  scene.updateMatrixWorld(true);
+  const forward = new Vector3(0, 0, 1);
+  for (const name of exhaustSockets) {
+    const { x, y, z } = scene.getObjectByName(name).position;
+    const trace = offset => new Raycaster(new Vector3(x + offset, y, z - 6), forward).intersectObject(scene)[0];
+    const lip = trace(0.84);
+    const hub = trace(0);
+    assert.equal(lip?.object.material.name, 'N2_BRUSHED_METAL', name);
+    assert.equal(hub?.object.material.name, 'N2_DARK_METAL', name);
+    assert.ok(hub.distance - lip.distance > 0.75, `${name} must have a recessed intake`);
+    assert.equal(trace(Math.sign(x) * 1.3), undefined, `${name} must have clearance to the next engine or wingtip`);
   }
 });
 
@@ -70,7 +92,7 @@ test('original aircraft models remain outside the game asset path for future reu
 
 test('Bluejay, Nightowl and Firehawk keep distinct, consistent game-scale proportions', () => {
   const bluejay = renderedDimensions('trainer', '../../client/public/assets/models/aircraft/trainer.glb');
-  const nightowl = renderedDimensions('privateJet', '../../client/public/assets/models/aircraft/private-jet.glb');
+  const nightowl = renderedDimensions('privateJet', nightowlPath);
   const firehawk = renderedDimensions('fighter', '../../client/public/assets/models/aircraft/fighter.glb');
   const mammoth = renderedDimensions('cargo', '../../client/public/assets/models/aircraft/cargo.glb');
   assert.ok(bluejay.length < firehawk.length && firehawk.length < nightowl.length);
@@ -82,13 +104,18 @@ test('Bluejay, Nightowl and Firehawk keep distinct, consistent game-scale propor
 });
 
 test('resized Nightowl wheels, exhausts and muzzle match authored model anchors', () => {
-  const { model, min, max, scale } = renderedDimensions('privateJet', '../../client/public/assets/models/aircraft/private-jet.glb');
+  const { model, scale } = renderedDimensions('privateJet', nightowlPath);
   const center = model.scenes[model.scene ?? 0].extras.aircraftNormalizationCenter;
   const at = name => model.nodes.find(node => node.name === name).translation.map((value, axis) => (value - center[axis]) * scale);
   const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.02, `${actual} misses ${expected}`);
-  const exhaust = at('ExhaustSocket_Left');
-  const effect = aircraftVisualConfig.privateJet.effectAnchors[0];
-  close(effect.x, exhaust[0]); close(effect.y, exhaust[1]); close(effect.z, exhaust[2]);
+  const effects = aircraftVisualConfig.privateJet.effectAnchors;
+  assert.equal(effects.length, exhaustSockets.length);
+  for (const [index, name] of exhaustSockets.entries()) {
+    const [x, y, z] = at(name);
+    close(effects[index].x, x);
+    close(effects[index].y, y);
+    close(effects[index].z, z);
+  }
   const main = at('GroundContact_Main_Left');
   const noseWheel = at('GroundContact_Nose_Left');
   const contacts = aircraftVisualConfig.privateJet.groundContacts;
@@ -100,7 +127,7 @@ test('resized Nightowl wheels, exhausts and muzzle match authored model anchors'
 });
 
 test('Nightowl vertical stabilizer is half size without shifting its authored origin', () => {
-  const { model, max } = renderedDimensions('privateJet', '../../client/public/assets/models/aircraft/private-jet.glb');
+  const { model, max } = renderedDimensions('privateJet', nightowlPath);
   assert.deepEqual(model.scenes[model.scene ?? 0].extras.aircraftNormalizationCenter, [0, 2.325, 0]);
   assert.ok(Math.abs(max[1] - (.9 + (8.6 - .9) / 2)) < .0001);
   const tail = model.nodes.find(node => node.name === 'TailReference').translation;

@@ -416,34 +416,23 @@ def tube(name, a, b, radius_value, mat, vertices=12):
     return mesh(name, verts, faces, [mat])
 
 
-def nacelle(side):
-    cx = side * 6.6
-    cy = -2.68
+def nacelle(name, cx, cy, dz, pylon_y):
+    def rings(part, profile, paint, **options):
+        ring_loft(f"{part} {name}", [(z + dz, cx, cy, r, r) for z, r in profile],
+                  [paint], **options)
+
     profile = [
         (-5.80, 0.82), (-5.65, 1.01), (-5.34, 1.11), (-4.78, 1.15),
         (-3.60, 1.15), (-2.35, 1.08), (-1.40, 0.89), (-0.82, 0.65),
     ]
-    ring_loft(f"Underwing turbofan nacelle {side}",
-              [(z, cx, cy, r, r) for z, r in profile], [WHITE], steps=48,
-              cap_start=False)
+    rings("Underwing turbofan nacelle", profile, WHITE, cap_start=False)
     # Hollow intake throat, wrapped lip and recessed fan.
-    ring_loft(f"Rounded metallic intake lip {side}",
-              [(-5.88, cx, cy, 0.79, 0.79),
-               (-5.80, cx, cy, 0.90, 0.90),
-               (-5.65, cx, cy, 1.01, 1.01)], [METAL], steps=48,
-              cap_start=False, cap_end=False)
-    ring_loft(f"Dark recessed inlet {side}",
-              [(-5.89, cx, cy, 0.76, 0.76),
-               (-5.18, cx, cy, 0.73, 0.73),
-               (-4.72, cx, cy, 0.67, 0.67)], [DARK], steps=48,
-              cap_start=False, cap_end=False)
-    ring_loft(f"Rear hot section {side}",
-              [(-0.81, cx, cy, 0.63, 0.63),
-               (-0.49, cx, cy, 0.56, 0.56),
-               (-0.43, cx, cy, 0.49, 0.49)], [METAL], steps=48)
-    ring_loft(f"Rear exhaust cavity {side}",
-              [(-0.38, cx, cy, 0.43, 0.43), (-0.72, cx, cy, 0.41, 0.41)],
-              [DARK], steps=32)
+    rings("Rounded metallic intake lip", [(-5.88, 0.79), (-5.80, 0.90), (-5.65, 1.01)],
+          METAL, cap_start=False, cap_end=False)
+    rings("Dark recessed inlet", [(-5.89, 0.76), (-5.18, 0.73), (-4.72, 0.67)],
+          DARK, cap_start=False, cap_end=False)
+    rings("Rear hot section", [(-0.81, 0.63), (-0.49, 0.56), (-0.43, 0.49)], METAL)
+    rings("Rear exhaust cavity", [(-0.38, 0.43), (-0.72, 0.41)], DARK, steps=32)
     blade_verts = []
     blade_faces = []
     for j in range(18):
@@ -452,25 +441,25 @@ def nacelle(side):
         k = len(blade_verts)
         for r, angle, z in [(0.13, a, -4.64), (0.65, a + 0.15, -4.56),
                             (0.66, b + 0.08, -4.61), (0.14, b, -4.67)]:
-            blade_verts.append((cx + r * math.cos(angle), cy + r * math.sin(angle), z))
+            blade_verts.append((cx + r * math.cos(angle), cy + r * math.sin(angle), z + dz))
         blade_faces.append((k, k + 1, k + 2, k + 3))
-    mesh(f"Recessed fan blades {side}", blade_verts, blade_faces, [METAL], smooth=False)
-    ring_loft(f"Fan hub {side}",
-              [(-4.82, cx, cy, 0.12, 0.12), (-4.62, cx, cy, 0.20, 0.20),
-               (-4.47, cx, cy, 0.10, 0.10)], [DARK], steps=24)
-    # Swept wing pylon, with a broader root blended into the underside.
-    mesh(f"Engine pylon {side}",
-         [(cx - 0.40, -0.85, -2.20), (cx + 0.40, -0.85, -2.20),
-          (cx + 0.25, -2.03, -4.31), (cx - 0.25, -2.03, -4.31),
-          (cx - 0.36, -0.85, 0.20), (cx + 0.36, -0.85, 0.20),
-          (cx + 0.22, -2.02, -1.88), (cx - 0.22, -2.02, -1.88)],
+    mesh(f"Recessed fan blades {name}", blade_verts, blade_faces, [METAL], smooth=False)
+    rings("Fan hub", [(-4.82, 0.12), (-4.62, 0.20), (-4.47, 0.10)], DARK, steps=24)
+    # The broad pylon root sits inside the wing at its mounting station.
+    mesh(f"Engine pylon {name}",
+         [(cx - 0.40, pylon_y, -2.20 + dz), (cx + 0.40, pylon_y, -2.20 + dz),
+          (cx + 0.25, cy + 0.65, -4.31 + dz), (cx - 0.25, cy + 0.65, -4.31 + dz),
+          (cx - 0.36, pylon_y, 0.20 + dz), (cx + 0.36, pylon_y, 0.20 + dz),
+          (cx + 0.22, cy + 0.66, -1.88 + dz), (cx - 0.22, cy + 0.66, -1.88 + dz)],
          [(0, 1, 2, 3), (0, 4, 5, 1), (3, 2, 6, 7),
           (0, 3, 7, 4), (1, 5, 6, 2), (4, 7, 6, 5)], [WHITE], smooth=False)
-    empty(f"ExhaustSocket_{'Left' if side < 0 else 'Right'}", (cx, cy, -0.43))
+    empty(f"ExhaustSocket_{name}", (cx, cy, -0.43 + dz))
 
 
-for side in (-1, 1):
-    nacelle(side)
+for name, side in (("Left", -1), ("Right", 1)):
+    nacelle(name, side * 6.6, -2.68, 0, -1.03)
+    # Stagger the outer pair aft and up with the wing's sweep and dihedral.
+    nacelle(f"{name}_Outer", side * 11.3, -2.20, 2.50, -0.54)
 
 
 def wheel(name, center, radius_value, width):

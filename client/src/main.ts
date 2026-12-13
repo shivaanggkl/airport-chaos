@@ -1216,7 +1216,11 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
   } else if (type === 'privateJet') {
     for (const side of [-1, 1]) {
       addBox(definition.wingSpan * 0.55, 0.12, definition.wingDepth, side * definition.wingSpan * 0.23, 0, -0.05, accentMaterial, side * 0.3);
-      addEngine(side * definition.wingSpan * 0.31, -0.38, 0.65, 1.75, 0.31);
+    }
+    for (const { x, y, z } of aircraftEffectAnchors.privateJet) {
+      const length = 1.65;
+      addEngine(x, y, z - length / 2, length, 0.35);
+      addBox(0.21, -y, 0.45, x, y / 2, z - 0.35, bodyMaterial);
     }
     addBox(definition.tailSpan, 0.12, 0.68, 0, 1.15, definition.bodyLength * 0.41, accentMaterial);
     addBox(0.07, 1.125, 0.525, 0, 0.5375, definition.bodyLength * 0.4, accentMaterial);

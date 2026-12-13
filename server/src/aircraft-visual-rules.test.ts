@@ -37,7 +37,7 @@ test('Bluejay boost uses the normalized aft-fuselage center instead of the old b
   assert.deepEqual(aircraftVisualConfig.trainer.effectAnchors, [
     { x: 0, y: -0.35, z: 3.25, radius: 0.575, boostLength: 3.2 },
   ]);
-  assert.equal(aircraftVisualConfig.privateJet.effectAnchors.length, 2);
+  assert.equal(aircraftVisualConfig.privateJet.effectAnchors.length, 4);
   assert.equal(aircraftVisualConfig.cargo.effectAnchors.length, 4);
   assert.equal(aircraftVisualConfig.fighter.effectAnchors.length, 1);
 });
