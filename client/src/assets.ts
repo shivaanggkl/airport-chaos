@@ -49,6 +49,7 @@ const urls: Record<AssetKey, string> = {
 
 const loader = new GLTFLoader();
 const cache = new Map<AssetKey, Promise<THREE.Group>>();
+const bluejayAssetVersion = 'bluejay-royal-sky-v10';
 const aircraftAssetVersion = 'bluejay-premium-v9';
 const fighterAssetVersion = 'firehawk-neon-venom-v23';
 const nightowlAssetVersion = 'nightowl-half-size-stabilizer-v3';
@@ -70,7 +71,7 @@ function loadAsset(key: AssetKey): Promise<THREE.Group> {
   const cached = cache.get(key);
   if (cached) return cached;
   const assetUrl = key === 'trainer' || key === 'privateJet' || key === 'cargo' || key === 'fighter'
-    ? `${urls[key]}?v=${key === 'fighter' ? fighterAssetVersion : key === 'privateJet' ? nightowlAssetVersion : aircraftAssetVersion}`
+    ? `${urls[key]}?v=${key === 'trainer' ? bluejayAssetVersion : key === 'fighter' ? fighterAssetVersion : key === 'privateJet' ? nightowlAssetVersion : aircraftAssetVersion}`
     : urls[key];
   const request = loader.loadAsync(assetUrl).then((gltf) => {
     markSharedAsset(gltf.scene);

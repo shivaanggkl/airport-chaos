@@ -40,6 +40,20 @@ test('baked Bluejay remains a compact shared airframe with paint slots and two p
   assert.ok(Math.max(...bladePositions.map(vertex => vertex[1])) > 0.8);
 });
 
+test('Royal Sky uses paint coordinates on the shared skin, wheel and propeller meshes', () => {
+  const texture = readFileSync(new URL('../../client/public/assets/models/aircraft/bluejay-royal-sky.png', import.meta.url));
+  assert.equal(texture.subarray(1, 4).toString(), 'PNG');
+  assert.equal(texture.readUInt32BE(16), 512);
+  assert.equal(texture.readUInt32BE(20), 512);
+  const paintSlots = new Set(['AC_LIVERY_BASE', 'AC_LIVERY_PRIMARY', 'AC_LIVERY_ACCENT', 'AC_DARK']);
+  const mapped = model.meshes.flatMap(mesh => mesh.primitives)
+    .filter(primitive => paintSlots.has(model.materials[primitive.material].name));
+  assert.equal(mapped.length, 5);
+  for (const { attributes } of mapped) {
+    assert.equal(model.accessors[attributes.TEXCOORD_0].count, model.accessors[attributes.POSITION].count);
+  }
+});
+
 test('Bluejay tire, nose and aft-effect anchors match its normalized baked geometry', () => {
   const bounds = model.meshes.flatMap(mesh => mesh.primitives.map(primitive =>
     model.accessors[primitive.attributes.POSITION])).reduce((result, accessor) => {

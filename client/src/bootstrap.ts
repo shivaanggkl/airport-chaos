@@ -24,7 +24,7 @@ import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotM
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { SkyTokenStore, type SkyTokenOffer } from './sky-token-store';
 import { PLAYER_STORAGE_KEY } from './player-storage';
@@ -1982,7 +1982,8 @@ async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic'
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? 'COSMETIC UPDATE FAILED');
     applyAuthoritativeHomeProfile(result as RemoteGarageProfile); garage.updateProfile(garageProfile);
-    garage.showActionResult(action === 'equipCosmetic' ? 'COSMETIC EQUIPPED' : 'PAINT UNLOCKED AND EQUIPPED');
+    garage.showActionResult(action === 'equipCosmetic' ? 'COSMETIC EQUIPPED'
+      : id === bluejayRoyalSkyId ? 'PAINT UNLOCKED' : 'PAINT UNLOCKED AND EQUIPPED');
     if (action === 'purchaseCosmetic') { audioManager.playPurchaseSuccess(); hapticsManager.emit('rewardSuccess', `cosmetic:${id}`); }
     else hapticsManager.emit('confirmation');
   } catch (error) { garage.showActionResult(error instanceof Error ? error.message : 'SERVER UNAVAILABLE'); }

@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { cosmeticCatalog, defaultCosmeticIds, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -16,7 +16,7 @@ export type StoreItem = {
 
 // Store visibility only: all cosmetics and existing entitlements remain registered.
 const paintOrder = [
-  'bluejay-classic',
+  'bluejay-classic', bluejayRoyalSkyId,
   'nightowl-sunset-red',
   'mammoth-sand',
   'firehawk-inferno', 'firehawk-stealth-gray', firehawkNeonVenomId,

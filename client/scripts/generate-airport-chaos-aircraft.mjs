@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildRoyalSkyAtlas, royalSkyPaint } from './bluejay-royal-sky-paint.mjs';
 
 // Node does not expose FileReader, but GLTFExporter only needs these two
 // asynchronous Blob conversions for a texture-free binary GLB.
@@ -35,6 +36,12 @@ function cleanGeometry(source, position = vector(), rotation = euler(), scale = 
   geometry.applyMatrix4(matrix);
   if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
   return geometry;
+}
+
+function assignPaintCoordinates(geometry, project) {
+  const coordinates = [], positions = geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) coordinates.push(...project(positions.getX(i), positions.getY(i), positions.getZ(i)));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coordinates, 2));
 }
 
 function wingGeometry(halfSpan, rootChord, tipChord, sweep, thickness) {
@@ -106,30 +113,35 @@ function createMaterials(palette) {
 }
 
 class AirframeBuilder {
-  constructor(name, palette) {
+  constructor(name, palette, royalSky = false) {
     this.name = name;
     this.materials = createMaterials(palette);
     this.parts = new Map(Object.keys(this.materials).map((key) => [key, []]));
     this.dynamic = [];
+    this.royalSky = royalSky;
   }
-  add(slot, geometry, position = vector(), rotation = euler(), scale = vector(1, 1, 1)) {
-    this.parts.get(slot).push(cleanGeometry(geometry, position, rotation, scale));
+  add(slot, geometry, position = vector(), rotation = euler(), scale = vector(1, 1, 1), paint) {
+    const part = cleanGeometry(geometry, position, rotation, scale);
+    if (this.royalSky && slot !== 'glass' && slot !== 'metal') {
+      assignPaintCoordinates(part, paint ?? (slot === 'dark' ? royalSkyPaint.charcoal : royalSkyPaint.pearl));
+    }
+    this.parts.get(slot).push(part);
   }
   box(slot, size, position, rotation = euler()) {
     this.add(slot, new THREE.BoxGeometry(1, 1, 1), position, rotation, size);
   }
-  capsule(slot, radius, straightLength, position, scale = vector(1, 1, 1)) {
-    this.add(slot, new THREE.CapsuleGeometry(radius, straightLength, 3, 12), position, euler(Math.PI * 0.5, 0, 0), scale);
+  capsule(slot, radius, straightLength, position, scale = vector(1, 1, 1), paint) {
+    this.add(slot, new THREE.CapsuleGeometry(radius, straightLength, 3, 12), position, euler(Math.PI * 0.5, 0, 0), scale, paint);
   }
-  sphere(slot, scale, position, rotation = euler()) {
-    this.add(slot, new THREE.SphereGeometry(1, 12, 7), position, rotation, scale);
+  sphere(slot, scale, position, rotation = euler(), paint) {
+    this.add(slot, new THREE.SphereGeometry(1, 12, 7), position, rotation, scale, paint);
   }
-  cylinder(slot, radiusFront, radiusRear, length, position, rotation = euler(Math.PI * 0.5, 0, 0)) {
+  cylinder(slot, radiusFront, radiusRear, length, position, rotation = euler(Math.PI * 0.5, 0, 0), paint) {
     // After X rotation, CylinderGeometry's -Y end is the forward (-Z) end.
-    this.add(slot, new THREE.CylinderGeometry(radiusRear, radiusFront, length, 12, 1, false), position, rotation);
+    this.add(slot, new THREE.CylinderGeometry(radiusRear, radiusFront, length, 12, 1, false), position, rotation, undefined, paint);
   }
-  cone(slot, radius, length, position, forward = true) {
-    this.add(slot, new THREE.ConeGeometry(radius, length, 12), position, euler(forward ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0));
+  cone(slot, radius, length, position, forward = true, paint) {
+    this.add(slot, new THREE.ConeGeometry(radius, length, 12), position, euler(forward ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0), undefined, paint);
   }
   wing(slot, halfSpan, rootChord, tipChord, sweep, thickness, position, rotation = euler()) {
     this.add(slot, wingGeometry(halfSpan, rootChord, tipChord, sweep, thickness), position, rotation);
@@ -161,7 +173,8 @@ class AirframeBuilder {
     root.userData.liverySlots = Object.values(materialSlots);
     for (const [slot, geometries] of this.parts) {
       if (geometries.length === 0) continue;
-      const geometry = mergeGeometries(geometries, false);
+      const merged = mergeGeometries(geometries, false);
+      const geometry = this.royalSky ? mergeVertices(merged, 1e-6) : merged;
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, this.materials[slot]);
@@ -203,9 +216,11 @@ function scoutBodySection(sections, z) {
 function scoutFuselage(sections) {
   const vertices = [], indices = [], parameters = [];
   const heights = [0, 0.16, 0.32, 0.47, 0.62, 0.70, 0.78, 0.84, 0.90, 0.95, 0.97, 1];
+  // Keep each authored section and cabin corner. The intermediate rings only
+  // smooth the curves between them and can be spaced out after paint clipping.
   const stations = [...new Set([...sections.map(section => section.z),
     ...scoutCabinStations.map(section => section.z),
-    ...Array.from({ length: 47 }, (_, i) => -2.04 + i * (3.59 / 46))])].sort((a, b) => a - b);
+    ...Array.from({ length: 15 }, (_, i) => -2.04 + i * (3.59 / 14))])].sort((a, b) => a - b);
   const lowerSteps = 24, perimeter = lowerSteps + heights.length * 2 - 2;
   for (const z of stations) {
     const section = scoutBodySection(sections, z);
@@ -276,7 +291,6 @@ function scoutBodyMaterials(skin, parameters) {
       [-0.10, 0.80], [-0.14, 0.77]],
   ];
   // One flush paint mask joins the rounded cowling to the two tapering stripes.
-  // Triangulating the concave outlines keeps all paint on the original skin.
   const paintOutlines = [
     [[-2.92, -.20], [-2.65, -.28], [-2.45, -.25], [-2.28, -.18],
       [-2.12, -.08], [-1.92, -.035], [-1.84, .10], [-1.89, .15],
@@ -288,30 +302,18 @@ function scoutBodyMaterials(skin, parameters) {
       [1.65, .075], [2.52, .185], [1.65, .12], [.75, .005],
       [-.55, -.075], [-1.65, -.11], [-2.24, -.12]],
   ];
-  const paint = paintOutlines.flatMap(outline => {
-    const points = outline.map(([x, y]) => new THREE.Vector2(x, y));
-    return THREE.ShapeUtils.triangulateShape(points, []).map(indices => {
-      const triangle = indices.map(index => outline[index]);
-      const [a,b,c] = triangle;
-      return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]) < 0 ? triangle.reverse() : triangle;
-    });
-  });
   const output = { base: { positions: [], normals: [] }, glass: { positions: [], normals: [] }, primary: { positions: [], normals: [] } };
   const position = skin.getAttribute('position'), normal = skin.getAttribute('normal');
-  const interpolate = (a, b, t) => ({ uv: a.uv.map((v, i) => THREE.MathUtils.lerp(v, b.uv[i], t)),
+  const interpolate = (a, b, t) => ({ cabin: a.cabin.map((v, i) => THREE.MathUtils.lerp(v, b.cabin[i], t)),
     p: a.p.map((v, i) => THREE.MathUtils.lerp(v, b.p[i], t)),
     n: a.n.map((v, i) => THREE.MathUtils.lerp(v, b.n[i], t)) });
-  const clip = (polygon, a, b, inside) => {
-    const result = [];
-    const distance = vertex => (b[0] - a[0]) * (vertex.uv[1] - a[1]) - (b[1] - a[1]) * (vertex.uv[0] - a[0]);
-    for (let i = 0; i < polygon.length; i++) {
-      const previous = polygon[(i + polygon.length - 1) % polygon.length], current = polygon[i];
-      const d0 = distance(previous), d1 = distance(current);
-      const keep0 = inside ? d0 >= 0 : d0 <= 0, keep1 = inside ? d1 >= 0 : d1 <= 0;
-      if (keep0 !== keep1) result.push(interpolate(previous, current, d0 / (d0 - d1)));
-      if (keep1) result.push(current);
+  const contains = (outline, [x, y]) => {
+    let inside = false;
+    for (let i = 0; i < outline.length; i++) {
+      const [ax, ay] = outline[i], [bx, by] = outline[(i + 1) % outline.length];
+      if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
     }
-    return result;
+    return inside;
   };
   const emit = (slot, polygon) => {
     for (let i = 1; i < polygon.length - 1; i++) {
@@ -324,40 +326,60 @@ function scoutBodyMaterials(skin, parameters) {
       }
     }
   };
-  const partition = (polygons, outlines, slot) => {
-    let remaining = polygons;
-    for (const outline of outlines) {
-      const bounds = [Math.min(...outline.map(p => p[0])), Math.max(...outline.map(p => p[0])),
-        Math.min(...outline.map(p => p[1])), Math.max(...outline.map(p => p[1]))];
-      const outside = [];
-      for (const polygon of remaining) {
-        // Avoid splitting triangles that cannot touch this outline.
-        if (polygon.every(v => v.uv[0] < bounds[0]) || polygon.every(v => v.uv[0] > bounds[1]) ||
-          polygon.every(v => v.uv[1] < bounds[2]) || polygon.every(v => v.uv[1] > bounds[3])) {
-          outside.push(polygon); continue;
+  const edgesFor = outlines => outlines.flatMap(outline => outline.map(([x, y], i) => {
+    const [bx, by] = outline[(i + 1) % outline.length];
+    return { x, y, dx: bx - x, dy: by - y, lengthSquared: (bx - x) ** 2 + (by - y) ** 2 };
+  }));
+  const split = (polygon, project, { x, y, dx, dy, lengthSquared }) => {
+    const points = polygon.map(project);
+    if (points.every(p => p[0] < Math.min(x, x + dx)) || points.every(p => p[0] > Math.max(x, x + dx))) return [polygon];
+    if (points.every(p => p[1] < Math.min(y, y + dy)) || points.every(p => p[1] > Math.max(y, y + dy))) return [polygon];
+    const distances = points.map(p => dx * (p[1] - y) - dy * (p[0] - x))
+      .map(value => Math.abs(value) < 1e-10 ? 0 : value);
+    if (!distances.some(d => d < 0) || !distances.some(d => d > 0)) return [polygon];
+    const front = [], back = [], along = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const j = (i + 1) % polygon.length;
+      const d0 = distances[i], d1 = distances[j];
+      if (d0 >= 0) front.push(polygon[i]);
+      if (d0 <= 0) back.push(polygon[i]);
+      const crosses = d0 * d1 < 0;
+      if (crosses || d0 === 0) {
+        const t = crosses ? d0 / (d0 - d1) : 0;
+        const [a, b] = points[i], [c, d] = points[j];
+        along.push(((THREE.MathUtils.lerp(a, c, t) - x) * dx + (THREE.MathUtils.lerp(b, d, t) - y) * dy) / lengthSquared);
+        if (crosses) {
+          const boundary = interpolate(polygon[i], polygon[j], t);
+          front.push(boundary);
+          back.push(boundary);
         }
-        let inner = polygon;
-        for (let edge = 0; edge < outline.length && inner.length >= 3; edge++) {
-          const a = outline[edge], b = outline[(edge + 1) % outline.length];
-          const piece = clip(inner, a, b, false);
-          if (piece.length >= 3) outside.push(piece);
-          inner = clip(inner, a, b, true);
-        }
-        if (inner.length >= 3) emit(slot, inner);
       }
-      remaining = outside;
     }
-    return remaining;
+    // The line crosses the patch, but only the real edge is a paint boundary.
+    return Math.max(...along) > 1e-8 && Math.min(...along) < 1 - 1e-8 ? [front, back] : [polygon];
+  };
+  const windowEdges = edgesFor(windows), paintEdges = edgesFor(paintOutlines);
+  const cabin = vertex => vertex.cabin, paint = vertex => [vertex.p[2], vertex.p[1]];
+  const partition = (polygon, project, edges, outlines, slot) => {
+    const boundaryPatches = edges.reduce((patches, edge) => patches.flatMap(patch => split(patch, project, edge)), [polygon]);
+    return boundaryPatches.filter(patch => {
+      const [x, y] = patch.map(project).reduce(([tx, ty], [vx, vy]) => [tx + vx, ty + vy], [0, 0]);
+      if (!outlines.some(outline => contains(outline, [x / patch.length, y / patch.length]))) return true;
+      emit(slot, patch);
+      return false;
+    });
   };
   for (let i = 0; i < skin.index.count; i += 3) {
     const triangle = [0, 1, 2].map(corner => {
       const index = skin.index.getX(i + corner);
-      return { uv: parameters[index], p: [position.getX(index), position.getY(index), position.getZ(index)],
+      return { cabin: parameters[index], p: [position.getX(index), position.getY(index), position.getZ(index)],
         n: [normal.getX(index), normal.getY(index), normal.getZ(index)] };
     });
-    const remaining = triangle.every(vertex => vertex.uv[1] >= 0) ? partition([triangle], windows, 'glass') : [triangle];
-    const paintSurface = remaining.map(polygon => polygon.map(vertex => ({ ...vertex, uv: [vertex.p[2], vertex.p[1]] })));
-    for (const polygon of partition(paintSurface, paint, 'primary')) emit('base', polygon);
+    const remaining = triangle.every(vertex => vertex.cabin[1] >= 0)
+      ? partition(triangle, cabin, windowEdges, windows, 'glass') : [triangle];
+    for (const polygon of remaining) {
+      for (const unpainted of partition(polygon, paint, paintEdges, paintOutlines, 'primary')) emit('base', unpainted);
+    }
   }
   skin.dispose();
   return Object.fromEntries(Object.entries(output).map(([slot, data]) => {
@@ -524,7 +546,9 @@ function scoutPropeller(builder) {
         a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
     }
   }
-  const blades = new THREE.Mesh(indexedGeometry(vertices, indices), builder.materials.dark);
+  const bladeGeometry = indexedGeometry(vertices, indices);
+  assignPaintCoordinates(bladeGeometry, royalSkyPaint.propeller);
+  const blades = new THREE.Mesh(bladeGeometry, builder.materials.dark);
   blades.name = 'Propeller_Main_Blades';
   pivot.add(blades);
   const blurMaterial = new THREE.MeshBasicMaterial({ color: 0xb8d7e6, transparent: true, opacity: 0.055,
@@ -540,7 +564,7 @@ function scoutPropeller(builder) {
 
 function buildScout() {
   const b = new AirframeBuilder('Skyrift_Scout', { base: 0xf4f5f1, primary: 0x1769b8,
-    accent: 0x79c9e8, glass: 0x102a42, dark: 0x202a31, metal: 0x87959c });
+    accent: 0x79c9e8, glass: 0x102a42, dark: 0x202a31, metal: 0x87959c }, true);
   const sections = [
     { z: -2.90, width: 0.34, height: 0.32, centerY: 0.04 },
     { z: -2.72, width: 0.43, height: 0.38, centerY: 0.04 },
@@ -555,17 +579,17 @@ function buildScout() {
     { z: 3.16, width: 0.015, height: 0.015, centerY: 0.27 },
   ];
   const fuselage = scoutFuselage(sections);
-  b.add('base', fuselage.base);
+  b.add('base', fuselage.base, undefined, undefined, undefined, royalSkyPaint.fuselage);
   b.add('glass', fuselage.glass);
-  b.add('primary', fuselage.primary);
+  b.add('primary', fuselage.primary, undefined, undefined, undefined, royalSkyPaint.fuselage);
   // Seal the aft ring so rear views cannot see through the fuselage.
   b.add('base', new THREE.CircleGeometry(1, 16), vector(0, 0.27, 3.162),
     euler(), vector(0.018, 0.018, 1));
   // The front face, dark propeller recess and pointed spinner form one cowl.
-  b.cylinder('primary', 0.33, 0.33, 0.06, vector(0, 0.04, -2.91));
+  b.cylinder('primary', 0.33, 0.33, 0.06, vector(0, 0.04, -2.91), undefined, royalSkyPaint.navy);
   b.cylinder('dark', 0.215, 0.215, 0.012, vector(0, 0.04, -2.95));
   b.add('dark', new THREE.TorusGeometry(0.23, 0.025, 5, 16), vector(0, 0.04, -2.965));
-  b.cone('primary', 0.19, 0.39, vector(0, 0.04, -3.14));
+  b.cone('primary', 0.19, 0.39, vector(0, 0.04, -3.14), true, royalSkyPaint.gold);
   b.materials.glass = new THREE.MeshStandardMaterial({ color: 0x10283e, roughness: 0.26,
     metalness: 0.08, side: THREE.DoubleSide });
   b.materials.glass.name = materialSlots.glass;
@@ -581,28 +605,29 @@ function buildScout() {
   }
 
   for (const side of [-1, 1]) {
-    b.add('base', scoutAirfoil(side, 4.20, 0, 0.86, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18));
-    b.add('primary', scoutAirfoil(side, 4.20, 0.86, 1, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18));
-    b.add('primary', scoutWingStripe(side));
+    b.add('base', scoutAirfoil(side, 4.20, 0, 0.86, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing);
+    b.add('primary', scoutAirfoil(side, 4.20, 0.86, 1, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing);
+    b.add('primary', scoutWingStripe(side), undefined, undefined, undefined, royalSkyPaint.wing);
     scoutBeam(b, 'base', vector(side * 0.54, -0.13, -0.06), vector(side * 2.63, 1.06, -0.05), 0.085);
     b.sphere('base', vector(0.12, 0.10, 0.14), vector(side * 0.54, -0.13, -0.06));
     b.sphere('base', vector(0.13, 0.08, 0.14), vector(side * 2.63, 1.06, -0.05));
-    b.add('primary', scoutAirfoil(side, 1.66, 0.83, 1, 2.23, 2.42, 0.83, 0.47, 0.30, 0.34, true));
+    b.add('primary', scoutAirfoil(side, 1.66, 0.83, 1, 2.23, 2.42, 0.83, 0.47, 0.30, 0.34, true), undefined, undefined, undefined, royalSkyPaint.tailplane);
     b.add('accent', scoutPanel([
       [side * 0.078, 0.46, 2.50], [side * 0.080, 1.04, 2.67],
       [side * 0.080, 1.25, 2.83], [side * 0.078, 0.60, 2.69],
-    ], side));
+    ], side), undefined, undefined, undefined, royalSkyPaint.fin);
   }
-  b.add('base', scoutTailplaneCenter());
-  b.add('primary', scoutFin());
+  b.add('base', scoutTailplaneCenter(), undefined, undefined, undefined, royalSkyPaint.tailplane);
+  b.add('primary', scoutFin(), undefined, undefined, undefined, royalSkyPaint.fin);
 
   // Fixed tricycle gear: tires remain the lowest geometry; fairings cover
   // their upper halves and the spring struts connect into the actual body.
   for (const [x, z, y] of [[-0.96, 0.61, -0.81], [0.96, 0.61, -0.81], [0, -2.28, -0.81]]) {
     scoutBeam(b, 'metal', vector(x * 0.38, -0.25, z), vector(x, y + 0.03, z), 0.06);
     b.wheel(vector(x, y, z), 0.22, 0.13);
-    b.capsule('base', 0.17, 0.33, vector(x, y + 0.10, z + 0.04), vector(1, 0.76, 1));
-    b.sphere('primary', vector(0.14, 0.055, 0.20), vector(x, y + 0.18, z - 0.07));
+    const wheelPaint = royalSkyPaint.wheelCover(y + .10, z + .04);
+    b.capsule('base', 0.17, 0.33, vector(x, y + 0.10, z + 0.04), vector(1, 0.76, 1), wheelPaint);
+    b.sphere('primary', vector(0.14, 0.055, 0.20), vector(x, y + 0.18, z - 0.07), undefined, wheelPaint);
   }
   scoutPropeller(b);
   return b.finish();
@@ -691,6 +716,7 @@ for (const [filename, root] of aircraft) {
   if (process.argv[2] && filename !== process.argv[2]) continue;
   const binary = await exportBinary(root);
   await fs.writeFile(path.join(outputDirectory, filename), Buffer.from(binary));
+  if (filename === 'trainer.glb') await fs.writeFile(path.join(outputDirectory, 'bluejay-royal-sky.png'), buildRoyalSkyAtlas());
   const bounds = new THREE.Box3().setFromObject(root);
   const size = bounds.getSize(new THREE.Vector3());
   console.log(`${filename}: ${Buffer.byteLength(binary)} bytes, ${root.children.length} nodes, bounds ${size.x.toFixed(2)} x ${size.y.toFixed(2)} x ${size.z.toFixed(2)}`);

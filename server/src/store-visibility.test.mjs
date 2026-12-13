@@ -4,17 +4,24 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {cosmeticCatalog,firehawkNeonVenomId,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
+import {bluejayRoyalSkyId,cosmeticCatalog,firehawkNeonVenomId,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
 import {storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
 import {firehawkProduct} from '../../shared/aircraft-economy.mjs';
 import {PlayerProfileStore} from './player-profiles.js';
 
 const hidden=['bluejay-skybolt','bluejay-aurora','mammoth-desert-sand','mammoth-arctic-rescue','nightowl-sky-blue','nightowl-forest-green','nightowl-premium-gold','firehawk-midnight-black'];
 test('Store hides only the requested paints; featured offers retain a visible, valid purchase target',()=>{
- assert.deepEqual(storePaints.map(p=>p.id),['bluejay-classic','nightowl-sunset-red','mammoth-sand','firehawk-inferno','firehawk-stealth-gray',firehawkNeonVenomId]);
+ assert.deepEqual(storePaints.map(p=>p.id),['bluejay-classic',bluejayRoyalSkyId,'nightowl-sunset-red','mammoth-sand','firehawk-inferno','firehawk-stealth-gray',firehawkNeonVenomId]);
  for(const id of hidden){assert.ok(cosmeticCatalog.some(p=>p.id===id),'cosmetic asset/config must remain');assert.equal(storePaints.some(p=>p.id===id),false);}
  for(const item of storeFeatured)assert.ok(storePurchaseTarget(item));
  assert.deepEqual(storeFeatured.map(item=>item.id),['fighter','firehawk-stealth-gray']);
+ const royal=storePaints.find(p=>p.id===bluejayRoyalSkyId);
+ const royalProfile={selectedAircraft:'trainer',unlockedAircraft:['trainer'],cosmetics:{ownedIds:[],equipped:{}}};
+ assert.equal(storeItemState(royal,royalProfile),'LOCKED');
+ royalProfile.cosmetics.ownedIds.push(bluejayRoyalSkyId);
+ assert.equal(storeItemState(royal,royalProfile),'OWNED');
+ royalProfile.cosmetics.equipped['livery:trainer']=bluejayRoyalSkyId;
+ assert.equal(storeItemState(royal,royalProfile),'EQUIPPED');
  const venom=storePaints.find(p=>p.id===firehawkNeonVenomId);
  const profile={selectedAircraft:'fighter',aircraftEntitlements:[],unlockedAircraft:['trainer'],cosmetics:{ownedIds:[],equipped:{}}};
  assert.equal(storeItemState(venom,profile),'REQUIRES AIRCRAFT');

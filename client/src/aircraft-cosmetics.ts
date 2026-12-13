@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
+import { applyRoyalSkyMaterial, isRoyalSkyMaterial } from './bluejay-royal-sky';
 
 const paintFinish = Object.freeze({
   AC_LIVERY_BASE: Object.freeze({ roughness: 0.24, metalness: 0.16 }),
@@ -36,6 +37,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
   root.userData.equippedCosmetics = { ...equipped };
   const definition = aircraftDefinitions[type];
   const item = cosmeticCatalog.find(entry => entry.id === equipped[`livery:${type}`] && entry.aircraftRestriction === type);
+  const royalSky = item?.id === bluejayRoyalSkyId;
   const midnightBlack = item?.id === 'firehawk-midnight-black';
   const stealthGray = item?.id === 'firehawk-stealth-gray';
   const neonVenom = item?.id === firehawkNeonVenomId;
@@ -56,7 +58,8 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
   root.traverse(object => {
     if (!(object instanceof THREE.Mesh)) return;
     const source = Array.isArray(object.material) ? object.material : [object.material];
-    if (!source.some(material => material.name in palette)) return;
+    if (!source.some(material => material.name in palette ||
+      (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isRoyalSkyMaterial(material.name)))) return;
     const venomPaint = type === 'fighter' ? object.geometry.getAttribute('_venom_color') : undefined;
     if (neonVenom && venomPaint && object.geometry.getAttribute('color') !== venomPaint) {
       object.geometry.setAttribute('color', venomPaint);
@@ -67,6 +70,10 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     }
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       const slot = material.name as keyof typeof palette;
+      if (type === 'trainer' && isRoyalSkyMaterial(slot)) {
+        const paintUVs = object.userData.sharedAsset === true && object.geometry.hasAttribute('uv');
+        if (applyRoyalSkyMaterial(material, royalSky, paintUVs) || !(slot in palette)) continue;
+      }
       const finish = neonVenom && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN' || slot === 'AC_LIVERY_ACCENT') ? firehawkVenomMetal
         : neonVenom && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkVenomMarking
         : midnightBlack && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkGoldFinish

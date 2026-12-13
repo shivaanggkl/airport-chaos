@@ -1,9 +1,11 @@
 export const firehawkNeonVenomId = 'firehawk-neon-venom';
+export const bluejayRoyalSkyId = 'bluejay-royal-sky';
 
 export const cosmeticCatalog = [
   ['bluejay-classic', 'livery', 'LEGACY WHITE', 'trainer', 'credits', 750, 75, { base: 0xf4f7fb, primary: 0x3d7be0, accent: 0x7fd8f6 }],
   ['bluejay-skybolt', 'livery', 'SKYWAVE BLUE', 'trainer', 'included', 0, 0, { base: 0x5aa9f4, primary: 0x77d8f2, accent: 0xc8d2dc }],
   ['bluejay-aurora', 'livery', 'AURORA ROSE', 'trainer', 'credits', 1_500, 125, { base: 0x9b7bea, primary: 0xf07cb4, accent: 0x67d6c7 }],
+  [bluejayRoyalSkyId, 'livery', 'ROYAL SKY', 'trainer', 'credits', 1_500, 125, { base: 0xf1f3f5, primary: 0x112d58, accent: 0xffd028 }],
   ['mammoth-sand', 'livery', 'LEGACY GOLD', 'cargo', 'credits', 15_000, 600, { base: 0xd8b76a, primary: 0xc7ccd2, accent: 0xa9783e }],
   ['mammoth-arctic-rescue', 'livery', 'ARCTIC RESCUE', 'cargo', 'credits', 15_000, 600, { base: 0xd9e1e8, primary: 0xf39a5a, accent: 0x5b7fa3 }],
   ['mammoth-desert-sand', 'livery', 'FOREST TITAN', 'cargo', 'credits', 15_000, 600, { base: 0x8fae73, primary: 0xc7b88c, accent: 0x626b73 }],
