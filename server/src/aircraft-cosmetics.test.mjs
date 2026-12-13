@@ -23,6 +23,7 @@ const expected = [
   ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x9baab6, 0x27323d, 0xdce3e8],
+  ['firehawk-neon-venom', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, 0x7139d5, 0xb9f12e, 0x261a53],
 ];
 
 test('catalog contains four purchasable Nightowl airliner paints and retained legacy entitlements', () => {
@@ -30,7 +31,7 @@ test('catalog contains four purchasable Nightowl airliner paints and retained le
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
-  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 4, fighter: 3 });
+  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 4, fighter: 4 });
   assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet']);
   assert.deepEqual(defaultCosmeticIds, ['bluejay-skybolt']);
   assert.deepEqual(fallbackLiveryIds, { trainer: 'bluejay-skybolt', cargo: undefined, privateJet: undefined, fighter: undefined });
@@ -49,12 +50,32 @@ test('all palettes and premium finishes apply through the shared local, preview,
     assert.equal(primaryMesh.material.color.getHex(), primary);
     assert.equal(accentMesh.material.color.getHex(), accent);
     assert.deepEqual([baseMesh.material.roughness, baseMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]);
+      id === 'firehawk-neon-venom' ? [0.36, 0.46] : id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]);
     assert.deepEqual([primaryMesh.material.roughness, primaryMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]);
+      id === 'firehawk-neon-venom' ? [0.42, 0.22] : id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]);
     assert.deepEqual([accentMesh.material.roughness, accentMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]);
+      id === 'firehawk-neon-venom' ? [0.36, 0.46] : id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]);
   }
+});
+
+test('Neon Venom region colors switch on independently across shared Firehawk instances', () => {
+  const geometry = new THREE.BoxGeometry();
+  const alternatePaint = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
+  geometry.setAttribute('_venom_color', alternatePaint);
+  const material = new THREE.MeshStandardMaterial();
+  material.name = 'AC_LIVERY_PRIMARY';
+  const preview = new THREE.Mesh(geometry, material);
+  const remote = new THREE.Mesh(geometry, material);
+  applyAircraftCosmetics(remote, 'fighter', { 'livery:fighter': 'firehawk-stealth-gray' });
+  applyAircraftCosmetics(preview, 'fighter', { 'livery:fighter': 'firehawk-neon-venom' });
+  assert.equal(preview.material.vertexColors, true);
+  assert.equal(preview.material.color.getHex(), 0xffffff);
+  assert.equal(geometry.getAttribute('color'), alternatePaint);
+  assert.equal(remote.material.vertexColors, false);
+  assert.equal(remote.material.color.getHex(), 0x27323d);
+  applyAircraftCosmetics(preview, 'fighter', { 'livery:fighter': 'firehawk-inferno' });
+  assert.equal(preview.material.vertexColors, false);
+  assert.equal(preview.material.color.getHex(), 0xd52030);
 });
 
 test('Firehawk fin, emblem, and wing field use independent Midnight Black colors', () => {

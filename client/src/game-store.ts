@@ -14,6 +14,7 @@ import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { storeAircraft, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePaints, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
+import { firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 
 type Currency = 'CREDITS' | 'SKY_TOKENS';
 type ActionResult = { ok: boolean; message: string };
@@ -251,7 +252,7 @@ export class GameStore {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault(); this.openDetail(item, art);
     });
-    if (item.aircraftType === 'fighter') {
+    if (item.aircraftType === 'fighter' && item.id !== firehawkNeonVenomId) {
       const subtitle = document.createElement('small'); subtitle.className = 'store-art-subtitle'; subtitle.textContent = 'FEATURED';
       art.append(subtitle);
     }
@@ -260,7 +261,7 @@ export class GameStore {
     const copy = document.createElement('div'); copy.className = 'store-card-copy';
     const aircraft = storeAircraft.find(candidate => candidate.aircraftType === item.aircraftType);
     const aircraftDetail = document.createElement('div'); aircraftDetail.className = 'store-card-detail';
-    const name = document.createElement('strong'); name.textContent = item.kind === 'aircraft' ? item.name : aircraft?.name ?? item.name;
+    const name = document.createElement('strong'); name.textContent = item.kind === 'aircraft' || item.id === firehawkNeonVenomId ? item.name : aircraft?.name ?? item.name;
     aircraftDetail.append(name); copy.append(aircraftDetail);
     const appearance = item.kind === 'paint' ? item
       : item.aircraftType === 'fighter' ? storePaints.find(paint => paint.id === 'firehawk-inferno')
@@ -278,9 +279,9 @@ export class GameStore {
       }
       included.append(swatches); copy.append(included);
     }
-    if (item.aircraftType === 'fighter' && !owned) {
+    if (item.aircraftType === 'fighter' && item.id !== firehawkNeonVenomId && !owned) {
       const bundle = document.createElement('span'); bundle.className = 'store-card-includes';
-      bundle.textContent = 'ALL FIREHAWK APPEARANCES INCLUDED'; copy.append(bundle);
+      bundle.textContent = '3 FIREHAWK APPEARANCES INCLUDED'; copy.append(bundle);
     }
     const footer = document.createElement('div'); footer.className = 'store-card-footer';
     if (state === 'REQUIRES AIRCRAFT' || (item.included && !this.profile)) {
@@ -308,7 +309,7 @@ export class GameStore {
         const unavailable = document.createElement('span'); unavailable.className = 'store-card-includes';
         unavailable.textContent = 'UNAVAILABLE'; footer.append(unavailable);
       }
-      if (item.aircraftType === 'fighter' && (!this.profile || this.profile.fighterTrial?.status === 'available')) {
+      if (item.aircraftType === 'fighter' && item.id !== firehawkNeonVenomId && (!this.profile || this.profile.fighterTrial?.status === 'available')) {
         const trial = this.button('TRY 5 MINUTES', () => void this.performTrial(), 'context-action store-card-action store-card-trial');
         trial.disabled = this.busy; footer.append(trial);
       }
@@ -406,7 +407,7 @@ export class GameStore {
     if (missing) { if (currency === 'SKY_TOKENS') this.handlers.getTokens(missing); return; }
     if (!this.profile || (currency === 'SKY_TOKENS' && !this.tokenSpendingAvailable)) return;
     const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
-    const name = item.aircraftType === 'fighter' ? 'FIREHAWK + ALL APPEARANCES'
+    const name = item.id === firehawkNeonVenomId ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${storeAircraft.find(aircraft => aircraft.aircraftType === item.aircraftType)?.name} + ${item.name}` : item.name;
     confirmCatalogPurchase(name, currency, price, balance, () => { void this.submitUnlock(item, currency); });

@@ -87,6 +87,21 @@ def brushed_finish(materials):
 brushed_materials = (BASE, SILVER, METAL, DARK)
 brushed_finish(brushed_materials)
 
+# The alternate color stream lets Neon Venom separate paint regions that
+# share a legacy material. It adds no draw calls, texture, or shader pass.
+VENOM_PURPLE, VENOM_LIME, VENOM_VIOLET = '7139d5', 'b9f12e', '261a53'
+VENOM_COLOR = '_venom_color'
+venom_defaults = {BASE: VENOM_PURPLE, RED: VENOM_LIME, MARK: VENOM_LIME,
+                  SILVER: '84919d', DARK: '282e34'}
+
+
+def venom_color(obj, rgb):
+    data = obj.data
+    attribute = data.attributes.get(VENOM_COLOR)
+    if attribute is None:
+        attribute = data.attributes.new(VENOM_COLOR, 'FLOAT_VECTOR', 'POINT')
+    attribute.data.foreach_set('vector', color(rgb) * len(data.vertices))
+
 
 def game_to_blender(point):
     x, y, z = point
@@ -105,6 +120,8 @@ def mesh(name, vertices, faces, mat, smooth=True):
         for loop in data.loops:
             x, y, z = vertices[loop.vertex_index]
             uvs.data[loop.index].uv = (z * .85, (x + y * .73) * 1.7)
+    if mat in venom_defaults:
+        venom_color(obj, venom_defaults[mat])
     for polygon in data.polygons:
         polygon.use_smooth = smooth
     return obj
@@ -208,12 +225,14 @@ body_sections = [
     (3.64, .45, .36, -.02), (3.88, .42, .34, -.02),
 ]
 loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83)
-loft('Long charcoal radome', [
+radome_sections = [
     (-5.02, .003, .003, -.10), (-4.92, .027, .024, -.09),
     (-4.73, .088, .078, -.08), (-4.48, .16, .14, -.065),
     (-4.20, .23, .20, -.045), (-3.84, .29, .25, -.025),
     body_sections[0],
-], DARK, radial=48)
+]
+venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48), '84919d')
+venom_color(loft('Long charcoal radome', radome_sections[1:], DARK, radial=48), VENOM_VIOLET)
 loft('Low blended dorsal spine', [
     (-.19, .16, .035, .43), (.24, .22, .085, .44),
     (.78, .25, .13, .43), (1.29, .23, .16, .42),
@@ -353,7 +372,7 @@ def upper_mark(name, side, coordinates, mat, lift=.004):
                 vertices.append((side * point.x, y + lift, point.y))
             face = tuple(range(start, len(vertices)))
             faces.append(face if winding * side < 0 else face[::-1])
-    mesh(name, vertices, faces, mat)
+    return mesh(name, vertices, faces, mat)
 
 
 for side in (-1, 1):
@@ -364,8 +383,8 @@ for side in (-1, 1):
         (1.38, .31, .51), (1.83, .23, .64), (2.57, .18, .69),
         (3.18, .19, .61), (3.24, .19, .25),
     ]
-    upper_mark('Firehawk wing color field', side, [(x, front) for x, front, _ in field_stations]
-               + [(x, rear) for x, _, rear in reversed(field_stations)], MARK, .002)
+    venom_color(upper_mark('Firehawk wing color field', side, [(x, front) for x, front, _ in field_stations]
+                           + [(x, rear) for x, _, rear in reversed(field_stations)], MARK, .002), VENOM_PURPLE)
     # Two tapered stripes follow the sweep and leave a clean metal break.
     upper_mark('Forward red wing stripe', side, [
         (.96, .26), (3.28, .13), (3.34, .20), (1.03, .43),
@@ -391,29 +410,37 @@ for side in (-1, 1):
     store_y = -.38
     missile_x = tip_x - side * .08
     missile_y = -.19
-    # The wingtip weapon has a long red fuselage, blue seeker, pale pointed
-    # nose, and four swept tail fins like the supplied aircraft reference.
-    beam('Wingtip missile body', (missile_x, missile_y, -.75),
-         (missile_x, missile_y, .76), .068, .063, RED, 16)
+    # Divide the existing taper at the two colored bands. The default red
+    # material stays continuous across these sections on the older paints.
+    missile_stations = (-.75, -.63, -.51, -.37, -.25, .76)
+    for index, (front, rear) in enumerate(zip(missile_stations, missile_stations[1:])):
+        sections = [(z, radius, radius, missile_y) for z in (front, rear)
+                    for radius in (.068 - .005 * (z + .75) / 1.51,)]
+        segment = loft('Wingtip missile sleeve', sections, RED, radial=16, square=1)
+        segment.location.x = missile_x
+        if index not in (1, 3):
+            venom_color(segment, VENOM_VIOLET)
     beam('Wingtip missile seeker', (missile_x, missile_y, -1.04),
          (missile_x, missile_y, -.75), .025, .068, MISSILE_NOSE, 16)
-    beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
-         (missile_x, missile_y, -1.04), .002, .025, BASE, 12)
-    beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
-         (missile_x, missile_y, .87), .063, .025, RED, 12)
+    venom_color(beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
+                     (missile_x, missile_y, -1.04), .002, .025, BASE, 12), '84919d')
+    venom_color(beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
+                     (missile_x, missile_y, .87), .063, .025, RED, 12), VENOM_VIOLET)
     for direction, fin_mat in ((1, RED), (-1, SILVER)):
-        fin_plate('Wingtip missile vertical fin', [
+        vertical_fin = fin_plate('Wingtip missile vertical fin', [
             (missile_x, missile_y + direction * .04, .43),
             (missile_x, missile_y + direction * .22, .64),
             (missile_x, missile_y + direction * .22, .82),
             (missile_x, missile_y + direction * .04, .77),
         ], (.012, 0, 0), fin_mat)
-        fin_plate('Wingtip missile horizontal fin', [
+        horizontal_fin = fin_plate('Wingtip missile horizontal fin', [
             (missile_x + side * direction * .04, missile_y, .43),
             (missile_x + side * direction * .18, missile_y, .64),
             (missile_x + side * direction * .18, missile_y, .82),
             (missile_x + side * direction * .04, missile_y, .77),
         ], (0, .012, 0), fin_mat)
+        venom_color(vertical_fin, VENOM_VIOLET)
+        venom_color(horizontal_fin, VENOM_VIOLET)
     # A launch rail overlaps both the wing airfoil and the missile body.
     rail_top = wing_underside_y(missile_x, .23) + .018
     rail_bottom = missile_y + .03
@@ -434,6 +461,7 @@ for side in (-1, 1):
     ]
     store = loft('Large underwing store', store_sections, SILVER, radial=20)
     store.location.x = store_x
+    venom_color(store, VENOM_PURPLE)
     # The pylon begins inside the airfoil and ends inside the store body, so
     # neither side can show a gap as the wing tapers across its span.
     pylon_profile = [
@@ -522,12 +550,12 @@ def fin():
             (side * .067, .70, 3.40), (side * .067, 1.55, 3.19),
             (side * .067, 1.55, 3.204), (side * .067, .70, 3.414),
         ], PANEL)
-        ribbon('Lower fin aft registration band', [
+        venom_color(ribbon('Lower fin aft registration band', [
             (side * (fairing_width(.42) + .007), .42, 3.36),
             (side * (fairing_width(.42) + .007), .42, 3.52),
             (side * (fairing_width(.54) + .007), .54, 3.48),
             (side * (fairing_width(.54) + .007), .54, 3.36),
-        ], MARK)
+        ], MARK), VENOM_PURPLE)
         # The aircraft designation is flat fin paint, like the reference tail
         # code. Separate, non-overlapping bars keep its two letters crisp.
         bars = (
@@ -545,7 +573,7 @@ def fin():
                 y = .43 + .14 * v
                 letters.append((side * (fairing_width(y) + .007), y, z))
             faces.append(tuple(range(first, first + 4)))
-        mesh('Painted FH fin code', letters, faces, MARK, False)
+        venom_color(mesh('Painted FH fin code', letters, faces, MARK, False), VENOM_PURPLE)
 
 
 fin_objects_before = set(bpy.data.objects)
@@ -715,7 +743,7 @@ def intake():
              (.86, .54, .21, -.41), (1.56, .49, .19, -.39),
              (2.25, .39, .17, -.37), (2.91, .27, .13, -.34),
              (3.43, .11, .07, -.29)]
-    duct_loft('Flattened chin intake and aft duct', rings, SILVER)
+    venom_color(duct_loft('Flattened chin intake and aft duct', rings, SILVER), VENOM_PURPLE)
     lip_outer = rings[0]
     lip_inner = (-2.105, .32, .18, -.64)
     count = len(section_profile)
@@ -739,21 +767,21 @@ def centerline_tank():
     # A flattened carrier overlaps the intake duct and tapers into its aft
     # underside. It gives the lower store a continuous, substantial mounting
     # surface without adding another round tube below the fuselage.
-    loft('Layered ventral carrier fairing', [
+    venom_color(loft('Layered ventral carrier fairing', [
         (-1.72, .19, .065, -.79), (-1.46, .35, .12, -.75),
         (-.95, .43, .15, -.71), (-.20, .45, .16, -.68),
         (.55, .46, .17, -.64), (1.30, .43, .16, -.60),
         (2.05, .35, .14, -.53), (2.65, .25, .10, -.46),
         (3.16, .09, .055, -.38),
-    ], SILVER, radial=24, square=.43)
+    ], SILVER, radial=24, square=.43), VENOM_PURPLE)
     # The tank and its swept saddle remain above the deployed landing gear.
-    loft('Centerline underslung tank', [
+    venom_color(loft('Centerline underslung tank', [
         (-1.90, .005, .005, -1.09), (-1.78, .06, .05, -1.09),
         (-1.61, .12, .09, -1.08), (-1.38, .15, .11, -1.07),
         (-.92, .17, .12, -1.06), (-.20, .17, .12, -1.05),
         (.30, .14, .10, -1.04), (.62, .07, .055, -1.03),
         (.73, .005, .005, -1.02),
-    ], SILVER, radial=24, square=.90)
+    ], SILVER, radial=24, square=.90), VENOM_PURPLE)
     fin_plate('Swept centerline store saddle', [
         (0, -.76, -1.67), (0, -.79, -1.18),
         (0, -.81, -.35), (0, -.80, .43),
@@ -766,10 +794,10 @@ def centerline_tank():
     plate_profile = [(-.58, .97), (-.54, 2.12),
                      (-.95, 1.97), (-.99, 1.25)]
     for side, name in ((-1, 'Left'), (1, 'Right')):
-        fin_plate(f'{name} red ventral plate', [
+        venom_color(fin_plate(f'{name} red ventral plate', [
             (side * (.27 + .30 * (-.58 - y)), y, z)
             for y, z in plate_profile
-        ], (.035, 0, 0), RED)
+        ], (.035, 0, 0), RED), VENOM_PURPLE)
 
 
 centerline_tank()
@@ -895,5 +923,5 @@ output.parent.mkdir(parents=True, exist_ok=True)
 bpy.context.scene['aircraftNormalizationCenter'] = [0, .34, -.425]
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
                           export_cameras=False, export_lights=False,
-                          export_extras=True)
+                          export_extras=True, export_attributes=True)
 print(f'Firehawk exported to {output}')

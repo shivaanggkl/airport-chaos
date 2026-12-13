@@ -1,3 +1,5 @@
+export const firehawkNeonVenomId = 'firehawk-neon-venom';
+
 export const cosmeticCatalog = [
   ['bluejay-classic', 'livery', 'LEGACY WHITE', 'trainer', 'credits', 750, 75, { base: 0xf4f7fb, primary: 0x3d7be0, accent: 0x7fd8f6 }],
   ['bluejay-skybolt', 'livery', 'SKYWAVE BLUE', 'trainer', 'included', 0, 0, { base: 0x5aa9f4, primary: 0x77d8f2, accent: 0xc8d2dc }],
@@ -16,6 +18,7 @@ export const cosmeticCatalog = [
   ['firehawk-inferno', 'livery', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, { base: 0x929da7, primary: 0xd52030, accent: 0x84919d }],
   ['firehawk-midnight-black', 'livery', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, { base: 0x35404c, primary: 0xf0c764, accent: 0x87929c }],
   ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x9baab6, primary: 0x27323d, accent: 0xdce3e8 }],
+  [firehawkNeonVenomId, 'livery', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, { base: 0x7139d5, primary: 0xb9f12e, accent: 0x261a53 }],
 ].map(([id, category, displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, visualConfig, retired]) => ({
   id, category, displayName, description: displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, requiredLevel: 0, visualConfig, retired: retired === true,
 }));

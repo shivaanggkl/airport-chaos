@@ -73,6 +73,31 @@ test('Firehawk embeds one shared brushed finish and opaque clear-coated canopy g
   assert.ok(canopy.extensions.KHR_materials_clearcoat.clearcoatRoughnessFactor < 0.15);
 });
 
+test('Neon Venom uses an alternate color stream on the original Firehawk primitives', () => {
+  const dataStart = 28 + binary.readUInt32LE(12);
+  const linear = value => {
+    const channel = value / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  };
+  for (const [slot, swatches] of [
+    ['AC_LIVERY_PRIMARY', [0xb9f12e, 0x261a53]], ['AC_FIREHAWK_MARK', [0xb9f12e, 0x7139d5]],
+    ['AC_LIVERY_ACCENT', [0x7139d5]], ['AC_DARK', [0x261a53]],
+  ]) {
+    const primitive = primitives.find(part => model.materials[part.material].name === slot);
+    const accessor = model.accessors[primitive.attributes._VENOM_COLOR];
+    assert.equal(accessor.count, model.accessors[primitive.attributes.POSITION].count);
+    const view = model.bufferViews[accessor.bufferView];
+    const start = dataStart + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+    const colors = Array.from({ length: accessor.count }, (_, i) =>
+      [0, 1, 2].map(axis => binary.readFloatLE(start + i * (view.byteStride ?? 12) + axis * 4)));
+    for (const swatch of swatches) {
+      const expected = [16, 8, 0].map(shift => linear((swatch >> shift) & 255));
+      assert.ok(colors.some(rgb => rgb.every((value, axis) => Math.abs(value - expected[axis]) < .0001)), slot);
+    }
+    assert.equal(primitive.attributes.COLOR_0, undefined, 'legacy paints must not opt into the alternate stream');
+  }
+});
+
 test('Firehawk muzzle, wheel contacts, and exhaust align with the normalized model', () => {
   const normalizedNoseZ = (bounds.min[2] - centerZ) * scale;
   assert.ok(Math.abs(aircraftMuzzleSockets.fighter.position.z - (normalizedNoseZ - 0.12)) < 0.025);

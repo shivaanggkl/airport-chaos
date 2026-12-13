@@ -24,7 +24,7 @@ import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotM
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { SkyTokenStore, type SkyTokenOffer } from './sky-token-store';
 import { PLAYER_STORAGE_KEY } from './player-storage';
@@ -1925,7 +1925,7 @@ async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKEN
     if (newlyUnlocked) audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
     else audioManager.playPurchaseSuccess();
     hapticsManager.emit('rewardSuccess', `store:${item.id}`);
-    const unlockedName = item.aircraftType === 'fighter' ? 'FIREHAWK + ALL APPEARANCES'
+    const unlockedName = item.id === firehawkNeonVenomId ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${aircraftDefinitions[item.aircraftType].callsign} + ${item.name}` : item.name;
     return { ok: true, message: `${unlockedName} UNLOCKED` };

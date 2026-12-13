@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { cosmeticCatalog, defaultCosmeticIds } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, defaultCosmeticIds, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -19,7 +19,7 @@ const paintOrder = [
   'bluejay-classic',
   'nightowl-sunset-red',
   'mammoth-sand',
-  'firehawk-inferno', 'firehawk-stealth-gray',
+  'firehawk-inferno', 'firehawk-stealth-gray', firehawkNeonVenomId,
 ];
 
 export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
@@ -38,7 +38,8 @@ export const storePaints = paintOrder.map((id): StoreItem => {
   return {
     id, kind: 'paint', aircraftType, name: paint.displayName,
     subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
-      : aircraftType === 'fighter' ? 'FIREHAWK + ALL APPEARANCES'
+      : paint.id === firehawkNeonVenomId ? 'FIREHAWK APPEARANCE'
+        : aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
         : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
     colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
     included: paint.unlockType === 'included',
@@ -82,6 +83,7 @@ export function storeItemState(item: StoreItem, profile: GarageProfile): 'FREE' 
     return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';
   }
   if (item.included) return ownsStoreAircraft(profile, item.aircraftType) ? 'INCLUDED' : 'REQUIRES AIRCRAFT';
+  if (item.id === firehawkNeonVenomId && !ownsStoreAircraft(profile, item.aircraftType)) return 'REQUIRES AIRCRAFT';
   const owned = item.aircraftType === 'trainer' && defaultCosmeticIds.includes(item.id)
     || profile.cosmetics?.ownedIds.includes(item.id) === true;
   if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';

@@ -4,16 +4,26 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {cosmeticCatalog,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
-import {storePaints,storeFeatured,storePurchaseTarget} from '../../client/src/store-catalog.ts';
+import {cosmeticCatalog,firehawkNeonVenomId,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
+import {storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
+import {firehawkProduct} from '../../shared/aircraft-economy.mjs';
 import {PlayerProfileStore} from './player-profiles.js';
 
 const hidden=['bluejay-skybolt','bluejay-aurora','mammoth-desert-sand','mammoth-arctic-rescue','nightowl-sky-blue','nightowl-forest-green','nightowl-premium-gold','firehawk-midnight-black'];
 test('Store hides only the requested paints; featured offers retain a visible, valid purchase target',()=>{
- assert.deepEqual(storePaints.map(p=>p.id),['bluejay-classic','mammoth-sand','nightowl-sunset-red','firehawk-inferno','firehawk-stealth-gray']);
+ assert.deepEqual(storePaints.map(p=>p.id),['bluejay-classic','nightowl-sunset-red','mammoth-sand','firehawk-inferno','firehawk-stealth-gray',firehawkNeonVenomId]);
  for(const id of hidden){assert.ok(cosmeticCatalog.some(p=>p.id===id),'cosmetic asset/config must remain');assert.equal(storePaints.some(p=>p.id===id),false);}
  for(const item of storeFeatured)assert.ok(storePurchaseTarget(item));
- assert.equal(storePurchaseTarget(storeFeatured.find(p=>p.aircraftType==='privateJet')).id,'nightowl-sunset-red');
+ assert.deepEqual(storeFeatured.map(item=>item.id),['fighter','firehawk-stealth-gray']);
+ const venom=storePaints.find(p=>p.id===firehawkNeonVenomId);
+ const profile={selectedAircraft:'fighter',aircraftEntitlements:[],unlockedAircraft:['trainer'],cosmetics:{ownedIds:[],equipped:{}}};
+ assert.equal(storeItemState(venom,profile),'REQUIRES AIRCRAFT');
+ profile.aircraftEntitlements.push(firehawkProduct.entitlement);
+ assert.equal(storeItemState(venom,profile),'LOCKED');
+ profile.cosmetics.ownedIds.push(firehawkNeonVenomId);
+ assert.equal(storeItemState(venom,profile),'OWNED');
+ profile.cosmetics.equipped['livery:fighter']=firehawkNeonVenomId;
+ assert.equal(storeItemState(venom,profile),'EQUIPPED');
 });
 test('new pilots start in Legacy White; existing selections, hidden ownership and balances survive reload',()=>{
  const dir=mkdtempSync(join(tmpdir(),'airport-store-visibility-')),path=join(dir,'profiles.sqlite');

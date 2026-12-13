@@ -12,7 +12,7 @@ import { challengeForCity } from '../../shared/city-challenges.mjs';
 import { isValidPilotNumber, pilotNumberForId } from '../../shared/pilot-number.mjs';
 import { earnedRankIdForLevel, pilotLevelForXp, pilotTitleForLevel, pilotXpForLevel, utcDayId, weeklyRewardForRank } from '../../shared/pilot-progression.mjs';
 import { DAILY_REWARD_COOLDOWN_MS, dailyRewardCredits, dailyRewardForDay } from '../../shared/daily-rewards.mjs';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, firehawkNeonVenomId, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
 import { defaultAvatarFrameId, premiumBadgeIds, premiumFrameIds } from '../../shared/profile-cosmetics.mjs';
 import { activeSeasonAt, activeWeeklyEventAt, seasonPointsByActivity, seasonRewardStates, type SeasonActivity } from '../../shared/seasons.mjs';
 import { routeDefinition } from '../../shared/city-registry.mjs';
@@ -956,7 +956,7 @@ export class PlayerProfileStore {
       .map(item => item.cosmetic_id).filter(id => activeIds.has(id)));
     if (ownedAircraft.includes('fighter')) {
       for (const item of cosmeticCatalog) {
-        if (item.aircraftRestriction !== 'fighter' || ownedIds.has(item.id)) continue;
+        if (item.aircraftRestriction !== 'fighter' || item.id === firehawkNeonVenomId || ownedIds.has(item.id)) continue;
         insertOwned.run(pilotId, item.id, now);
         ownedIds.add(item.id);
       }
@@ -1022,7 +1022,7 @@ export class PlayerProfileStore {
           .run(pilotId, aircraftEntitlement('fighter')!, 'local-qa', Date.now());
         const grantPaint = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics (pilot_id,cosmetic_id,acquired_at) VALUES (?,?,?)');
         for (const cosmetic of cosmeticCatalog) {
-          if (cosmetic.category === 'livery' && !cosmetic.retired) {
+          if (cosmetic.category === 'livery' && !cosmetic.retired && cosmetic.id !== firehawkNeonVenomId) {
             grantPaint.run(pilotId, cosmetic.id, Date.now());
           }
         }
@@ -1211,11 +1211,13 @@ export class PlayerProfileStore {
       if (currency !== 'CREDITS' && currency !== 'SKY_TOKENS') return { ok: false, reason: 'CURRENCY UNAVAILABLE' };
       const ownedAircraft = parseOwnedAircraft(row.owned_aircraft, parseEntitlements(row.aircraft_entitlements));
       const ownsAircraft = ownedAircraft.includes(item.aircraftRestriction as AircraftType);
+      const standaloneFirehawkPaint = item.id === firehawkNeonVenomId;
       const ownsPaint = !!this.database.prepare('SELECT 1 FROM pilot_cosmetics WHERE pilot_id=? AND cosmetic_id=?').get(pilotId, cosmeticId);
-      if (ownsAircraft && (ownsPaint || item.aircraftRestriction === 'fighter'))
+      if (ownsAircraft && (ownsPaint || item.aircraftRestriction === 'fighter' && !standaloneFirehawkPaint))
         return { ok: false, reason: 'ALREADY OWNED', profile: this.toProfile(row) };
       if (item.retired || item.unlockType !== 'credits' && item.unlockType !== 'tokens') return { ok: false, reason: 'COSMETIC NOT PURCHASABLE' };
-      if (!ownsAircraft && item.aircraftRestriction === 'trainer') return { ok: false, reason: 'OWN AIRCRAFT FIRST', profile: this.toProfile(row) };
+      if (!ownsAircraft && (item.aircraftRestriction === 'trainer' || standaloneFirehawkPaint))
+        return { ok: false, reason: 'OWN AIRCRAFT FIRST', profile: this.toProfile(row) };
       const price = cosmeticUnlockPrice(item, currency);
       if (price === undefined) return { ok: false, reason: 'CURRENCY NOT SUPPORTED FOR PAINT', profile: this.toProfile(row) };
       {
@@ -1244,9 +1246,11 @@ export class PlayerProfileStore {
         }
       }
       this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)').run(pilotId, cosmeticId, now);
-      this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
-        ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
-        .run(pilotId, `livery:${item.aircraftRestriction}`, cosmeticId);
+      if (!standaloneFirehawkPaint) {
+        this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
+          ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
+          .run(pilotId, `livery:${item.aircraftRestriction}`, cosmeticId);
+      }
       return { ok: true, purchased: true, profile: this.toProfile(this.getRow(pilotId)!) };
     });
   }
