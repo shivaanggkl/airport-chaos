@@ -6,6 +6,7 @@ import { createContextBackButton, createContextPageTitle } from './context-page-
 import { aircraftDefinitions, aircraftDisplayName, aircraftPresentationDimensions, garageStats, type AircraftType } from './aircraft';
 import { attachAircraftAsset } from './assets';
 import { aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
+import { aircraftVisualConfig } from '../../shared/aircraft-visual-rules.mjs';
 import { firehawkProduct, aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
 import { aircraftSkyTokenPrice } from '../../shared/sky-token-economy.mjs';
 import { legalConfig } from '../../shared/legal-config.mjs';
@@ -52,6 +53,7 @@ export class AircraftGarage {
     new THREE.CircleGeometry(1, 40),
     new THREE.MeshBasicMaterial({ color: 0x0b2235, transparent: true, opacity: 0.09, depthWrite: false }),
   );
+  private equippedFirehawkShadow?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly showcaseSet = new THREE.Group();
   private readonly backgroundAircraftSet = new THREE.Group();
   private readonly garageGuideMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, toneMapped: false });
@@ -321,6 +323,7 @@ export class AircraftGarage {
     this.pendingAircraftAfterCosmetic = undefined;
     this.element.hidden = true;
     this.element.classList.remove('is-equipped-page');
+    if (this.equippedFirehawkShadow) this.equippedFirehawkShadow.visible = false;
     this.garagePreviewHost.prepend(this.renderer.domElement);
     this.activePointers.clear();
     this.dragging = false;
@@ -363,6 +366,7 @@ export class AircraftGarage {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.element.hidden = true;
+    if (this.equippedFirehawkShadow) this.equippedFirehawkShadow.visible = false;
     this.showcaseHost = host;
     host.prepend(this.renderer.domElement);
     this.profile = this.normalizeProfile(profile);
@@ -640,6 +644,12 @@ export class AircraftGarage {
     const equipped = { ...this.profile.cosmetics?.equipped };
     const item = this.previewAppearance();
     if (item) equipped[`livery:${this.selected}`] = item.id;
+    if (!this.showcaseHost) {
+      const stealthGray = item?.id === 'firehawk-stealth-gray';
+      this.ambientLight.color.setHex(stealthGray ? 0xe7f2ff : 0xffe5c2);
+      this.ambientLight.groundColor.setHex(stealthGray ? 0x798898 : 0x23313a);
+      this.keyLight.color.setHex(stealthGray ? 0xfff4e3 : 0xffd6a0);
+    }
     for (const plane of this.previewContent.children) applyAircraftCosmetics(plane, this.selected, equipped);
   }
 
@@ -1398,6 +1408,52 @@ export class AircraftGarage {
     return !this.previewBounds.isEmpty();
   }
 
+  private updateEquippedFirehawkShadow(equippedFirehawk: boolean): void {
+    if (!equippedFirehawk || this.previewContent.children[0]?.userData.assetStatus !== 'loaded') {
+      if (this.equippedFirehawkShadow) this.equippedFirehawkShadow.visible = false;
+      return;
+    }
+    if (!this.equippedFirehawkShadow) {
+      // Composite the airframe shade and three wheel contacts into one soft
+      // footprint so the rotating preview needs only one small draw call.
+      const textureSize = 128;
+      const width = aircraftPresentationDimensions.fighter.span * 0.95;
+      const length = aircraftPresentationDimensions.fighter.length;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = textureSize;
+      const context = canvas.getContext('2d');
+      if (!context) return;
+      const addShade = (x: number, z: number, widthRadius: number, lengthRadius: number, opacity: number) => {
+        context.save();
+        context.translate((x / width + 0.5) * textureSize, (z / length + 0.5) * textureSize);
+        context.scale(widthRadius * textureSize / width, lengthRadius * textureSize / length);
+        const shade = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        shade.addColorStop(0, `rgba(5, 14, 30, ${opacity})`);
+        shade.addColorStop(0.46, `rgba(5, 14, 30, ${opacity * 0.62})`);
+        shade.addColorStop(1, 'rgba(5, 14, 30, 0)');
+        context.fillStyle = shade;
+        context.fillRect(-1, -1, 2, 2);
+        context.restore();
+      };
+      addShade(0, 0.05, width * 0.43, length * 0.39, 0.53);
+      for (const wheel of aircraftVisualConfig.fighter.groundContacts) {
+        const scale = aircraftPresentationScale.fighter;
+        addShade(wheel.x * scale, wheel.z * scale, 0.57, 0.73, 0.75);
+      }
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false });
+      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(width, length), material);
+      shadow.rotation.x = -Math.PI / 2;
+      this.aircraftPresentation.add(shadow);
+      this.equippedFirehawkShadow = shadow;
+    }
+    this.equippedFirehawkShadow.position.set(
+      this.previewContent.position.x, this.previewBounds.min.y - 0.012, this.previewContent.position.z,
+    );
+    this.equippedFirehawkShadow.visible = true;
+  }
+
   private showcaseFitDistance(rotation: number, tilt: number): number {
     if (this.showcaseVisualCorners.length === 0) return this.defaultDistance;
     // Mesh corners are cached when the model is framed; project them as the Hub aircraft orbits.
@@ -1431,10 +1487,11 @@ export class AircraftGarage {
   private framePreview(resetView: boolean): void {
     const headerIcon = this.showcaseHost?.classList.contains('app-shell-aircraft-preview') === true;
     const showcaseCamera = this.showcaseHost !== undefined && !headerIcon;
+    const equippedFirehawk = !this.showcaseHost && this.selected === 'fighter' && this.element.classList.contains('is-equipped-page');
     this.showcaseVisualCorners.length = 0;
     if (resetView) {
-      this.targetOrbitYaw = showcaseCamera ? this.showcaseCameraYaw + this.showcaseAircraftYawOffset : 1.98;
-      this.targetOrbitPitch = headerIcon ? 0.45 : -0.01;
+      this.targetOrbitYaw = showcaseCamera ? this.showcaseCameraYaw + this.showcaseAircraftYawOffset : equippedFirehawk ? -2.26 : 1.98;
+      this.targetOrbitPitch = headerIcon ? 0.45 : equippedFirehawk ? 0.19 : -0.01;
       this.idleOrbitAnchor = this.targetOrbitYaw;
       this.idleOrbitStartedAt = performance.now();
       this.orbitYaw = this.targetOrbitYaw;
@@ -1455,6 +1512,7 @@ export class AircraftGarage {
     } else this.previewContent.position.copy(this.previewCenter).multiplyScalar(-1);
     this.previewContent.updateMatrixWorld(true);
     if (!this.measureVisualBounds()) return;
+    this.updateEquippedFirehawkShadow(equippedFirehawk);
     if (showcaseCamera) this.forEachVisualCorner(corner => this.showcaseVisualCorners.push(corner.clone()));
     this.previewBounds.getSize(this.previewSize);
     this.showcaseSet.position.set(0, 0, 0);
@@ -1477,7 +1535,7 @@ export class AircraftGarage {
     // Mesh bounds include depth that is not all silhouette at once; 90% of
     // the mathematical frame leaves roughly 10–15% visible-model breathing room.
     const exactHangarFrame = !this.showcaseHost;
-    const usableFrame = exactHangarFrame ? THREE.MathUtils.clamp(this.previewWidth / 560, 0.9, 1) : 0.94;
+    const usableFrame = equippedFirehawk ? 0.78 : exactHangarFrame ? THREE.MathUtils.clamp(this.previewWidth / 560, 0.9, 1) : 0.94;
     let framedDistance = 0;
     this.forEachVisualCorner(corner => {
       const towardCamera = corner.dot(this.viewDirection);
@@ -1488,7 +1546,7 @@ export class AircraftGarage {
       );
     });
     const hangarScale = exactHangarFrame && this.selected === 'trainer' ? 0.97 :
-      exactHangarFrame && this.selected === 'fighter' ? 0.9 :
+      exactHangarFrame && this.selected === 'fighter' && !equippedFirehawk ? 0.9 :
         exactHangarFrame && this.selected === 'privateJet' ? 1.1 : 1;
     this.defaultDistance = Math.max(1, framedDistance * hangarScale);
     if (showcaseCamera) {

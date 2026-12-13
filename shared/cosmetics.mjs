@@ -19,7 +19,7 @@ export const cosmeticCatalog = [
   ['nightowl-royal-violet', 'livery', 'ROYAL VIOLET', 'privateJet', 'credits', 33_000, 1_450, { base: 0x8f73d9, primary: 0xa8b0ba, accent: 0xd6b86a }, true],
   ['firehawk-inferno', 'livery', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, { base: 0x929da7, primary: 0xd52030, accent: 0x84919d }],
   ['firehawk-midnight-black', 'livery', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, { base: 0x35404c, primary: 0xf0c764, accent: 0x87929c }],
-  ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x9baab6, primary: 0x27323d, accent: 0xdce3e8 }],
+  ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x81878a, primary: 0x7d8386, accent: 0x969a99 }],
   [firehawkNeonVenomId, 'livery', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, { base: 0x7139d5, primary: 0xb9f12e, accent: 0x261a53 }],
 ].map(([id, category, displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, visualConfig, retired]) => ({
   id, category, displayName, description: displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, requiredLevel: 0, visualConfig, retired: retired === true,

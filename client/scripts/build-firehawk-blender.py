@@ -6,11 +6,15 @@ Blender's Z-up space only at the mesh boundary. Blender is not a runtime need.
 """
 import math
 import random
+import sys
 from pathlib import Path
 
 import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from firehawk_stealth_surface import atlas_uv, write_stealth_surface
 
 
 bpy.ops.object.select_all(action='SELECT')
@@ -45,6 +49,7 @@ SILVER = material('AC_LIVERY_ACCENT', '84919d', .39, .48)
 PANEL = material('AC_PANEL_LINES', '65717c', .56, .10)
 GLASS = material('AC_GLASS', '101820', .19, .0)
 DARK = material('AC_DARK', '282e34', .51, .16)
+RADOME = material('AC_FIREHAWK_RADOME', '282e34', .51, .16)
 METAL = material('AC_METAL', '626b74', .35, .62)
 TIRE = material('AC_TIRE', '101417', .82, .02)
 INLET = material('AC_INLET_VOID', '030507', .96, .0)
@@ -84,7 +89,7 @@ def brushed_finish(materials):
         links.new(scale.outputs[0], shader.inputs['Roughness'])
 
 
-brushed_materials = (BASE, SILVER, METAL, DARK)
+brushed_materials = (BASE, SILVER, METAL, DARK, RADOME)
 brushed_finish(brushed_materials)
 
 # The alternate color stream lets Neon Venom separate paint regions that
@@ -125,6 +130,36 @@ def mesh(name, vertices, faces, mat, smooth=True):
     for polygon in data.polygons:
         polygon.use_smooth = smooth
     return obj
+
+
+def stealth_uvs(obj, project):
+    data = obj.data
+    if not data.uv_layers:
+        data.uv_layers.new(name='UVMap')
+    surface = data.uv_layers.new(name='StealthSurface')
+    for polygon in data.polygons:
+        for index in polygon.loop_indices:
+            vertex_index = data.loops[index].vertex_index
+            x, neg_z, y = data.vertices[vertex_index].co
+            surface.data[index].uv = project(polygon, vertex_index, x, y, -neg_z)
+    return obj
+
+
+def stealth_wrap(obj, chart, front, rear, radial):
+    def project(polygon, vertex_index, x, y, z):
+        ring_point = vertex_index % radial
+        # Wrap the face at the seam without interpolating across the atlas.
+        if ring_point == 0 and any(index % radial == radial - 1 for index in polygon.vertices):
+            ring_point = radial
+        return atlas_uv(chart, (z - front) / (rear - front), ring_point / radial)
+    return stealth_uvs(obj, project)
+
+
+def stealth_wing(obj, perimeter=0):
+    def project(polygon, vertex_index, x, y, z):
+        underside = perimeter and any(index % perimeter >= len(profile) for index in polygon.vertices)
+        return atlas_uv('wing_bottom' if underside else 'wing_top', abs(x) / 3.12, (z + 2.56) / 6.25)
+    return stealth_uvs(obj, project)
 
 
 def loft(name, sections, mat, radial=32, square=.96, inward=False):
@@ -215,29 +250,26 @@ def fin_plate(name, outline, half_thickness, mat):
 
 
 body_sections = [
-    (-3.48, .31, .27, -.02), (-3.22, .36, .30, -.01),
-    (-2.87, .42, .34, .00), (-2.44, .48, .38, .02),
-    (-2.00, .54, .41, .03), (-1.52, .62, .43, .035),
-    (-1.04, .69, .45, .03), (-.55, .78, .47, .015),
-    (0, .84, .48, .005), (.63, .86, .47, .00),
-    (1.25, .80, .44, -.005), (1.91, .69, .41, -.01),
-    (2.55, .58, .39, -.015), (3.16, .51, .38, -.02),
+    (-3.22, .31, .27, -.02), (-2.99, .36, .30, -.01),
+    (-2.73, .41, .33, .006), (-2.44, .47, .37, .02),
+    (-2.00, .54, .41, .03), (-1.52, .61, .43, .035),
+    (-1.04, .67, .45, .03), (-.55, .73, .465, .015),
+    (0, .78, .48, .015), (.63, .80, .47, .015),
+    (1.25, .75, .445, .01), (1.91, .66, .41, .005),
+    (2.55, .56, .38, -.008), (3.16, .49, .365, -.02),
     (3.64, .45, .36, -.02), (3.88, .42, .34, -.02),
 ]
-loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83)
+stealth_wrap(loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83),
+             'fuselage', body_sections[0][0], body_sections[-1][0], 48)
 radome_sections = [
-    (-5.02, .003, .003, -.10), (-4.92, .027, .024, -.09),
-    (-4.73, .088, .078, -.08), (-4.48, .16, .14, -.065),
-    (-4.20, .23, .20, -.045), (-3.84, .29, .25, -.025),
+    (-5.02, .002, .002, -.123), (-4.88, .018, .014, -.114),
+    (-4.71, .050, .042, -.105), (-4.49, .094, .08, -.093),
+    (-4.20, .16, .136, -.075), (-3.90, .22, .196, -.053),
+    (-3.55, .274, .241, -.031),
     body_sections[0],
 ]
-venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48), '84919d')
-venom_color(loft('Long charcoal radome', radome_sections[1:], DARK, radial=48), VENOM_VIOLET)
-loft('Low blended dorsal spine', [
-    (-.19, .16, .035, .43), (.24, .22, .085, .44),
-    (.78, .25, .13, .43), (1.29, .23, .16, .42),
-    (1.78, .20, .17, .40), (2.30, .13, .10, .39),
-], BASE, radial=20)
+venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48, square=.83), '84919d')
+venom_color(loft('Long charcoal radome', radome_sections[1:], RADOME, radial=48, square=.83), VENOM_VIOLET)
 
 
 # Main wing stations specify an actual airfoil volume instead of a flat
@@ -248,17 +280,17 @@ loft('Low blended dorsal spine', [
 wing_span_factor = .87
 wing_stations = [
     # The leading-edge shoulder and outer wing share one closed airfoil.
-    (.34, -2.38, .48, .20, .10),
-    (.47, -2.29, .93, .19, .12),
-    (.65, -2.04, 1.38, .13, .16),
-    (.86, -1.72, 1.67, .055, .19),
-    (1.07, -1.56, 1.70, .017, .205),
-    (1.42 * wing_span_factor, -1.35, 1.68, .022, .18),
-    (1.88 * wing_span_factor, -1.09, 1.62, .030, .15),
-    (2.35 * wing_span_factor, -.82, 1.54, .045, .12),
-    (2.83 * wing_span_factor, -.54, 1.44, .061, .09),
-    (3.25 * wing_span_factor, -.31, 1.34, .078, .067),
-    (3.51 * wing_span_factor, -.17, 1.29, .084, .05),
+    (.30, -2.51, .91, .235, .14),
+    (.48, -2.34, 1.39, .203, .18),
+    (.65, -2.15, 1.71, .147, .20),
+    (.86, -1.84, 1.85, .082, .215),
+    (1.07, -1.66, 1.81, .052, .178),
+    (1.42 * wing_span_factor, -1.53, 1.76, .041, .148),
+    (1.88 * wing_span_factor, -1.24, 1.67, .031, .122),
+    (2.35 * wing_span_factor, -.95, 1.57, .030, .095),
+    (2.83 * wing_span_factor, -.65, 1.45, .034, .072),
+    (3.25 * wing_span_factor, -.39, 1.35, .040, .052),
+    (3.51 * wing_span_factor, -.22, 1.24, .044, .039),
 ]
 profile = [0, .025, .085, .18, .32, .50, .68, .82, .92, .975, 1]
 
@@ -310,7 +342,7 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     tip_cap = tuple(range((len(stations) - 1) * perimeter, len(stations) * perimeter))
     faces.append(tuple(reversed(root_cap)) if side > 0 else root_cap)
     faces.append(tip_cap if side > 0 else tuple(reversed(tip_cap)))
-    return mesh(name, vertices, faces, mat)
+    return stealth_wing(mesh(name, vertices, faces, mat), perimeter)
 
 
 def signed_area(a, b, p):
@@ -372,7 +404,8 @@ def upper_mark(name, side, coordinates, mat, lift=.004):
                 vertices.append((side * point.x, y + lift, point.y))
             face = tuple(range(start, len(vertices)))
             faces.append(face if winding * side < 0 else face[::-1])
-    return mesh(name, vertices, faces, mat)
+    patch = mesh(name, vertices, faces, mat)
+    return stealth_wing(patch) if mat in (RED, MARK) else patch
 
 
 for side in (-1, 1):
@@ -460,6 +493,7 @@ for side in (-1, 1):
         (1.31, .005, .005, store_y),
     ]
     store = loft('Large underwing store', store_sections, SILVER, radial=20)
+    stealth_wrap(store, 'tank', store_sections[0][0], store_sections[-1][0], 20)
     store.location.x = store_x
     venom_color(store, VENOM_PURPLE)
     # The pylon begins inside the airfoil and ends inside the store body, so
@@ -482,10 +516,10 @@ def tail_wing(side):
     stations = [(.38, 2.23, 3.65, .16, .12), (.81, 2.42, 3.58, .18, .10),
                 (1.32, 2.70, 3.43, .22, .067), (1.69, 2.84, 3.36, .25, .035)]
     wing_surface('Swept horizontal stabilizer', stations, side, BASE, .80)
-    ribbon('Red tailplane sweep', [
+    stealth_wing(ribbon('Red tailplane sweep', [
         (side * .65, .255, 2.62), (side * 1.49, .275, 2.96),
         (side * 1.54, .275, 3.03), (side * .73, .255, 2.78),
-    ], RED)
+    ], RED))
     beam('Red tailplane tip', (side * 1.69, .25, 2.88),
          (side * 1.69, .25, 3.33), .038, .030, RED, 8)
 
@@ -578,77 +612,66 @@ def fin():
 
 fin_objects_before = set(bpy.data.objects)
 fin()
-# Halve the complete fin, including paint and tip panels, about its embedded
-# root. Keep the rest of the airframe and its attachment location unchanged.
+# Keep the root footprint and sweep, raising the fin and its markings for
+# a readable silhouette behind the canopy.
 fin_root = Vector(game_to_blender((0, .24, 2.51)))
 for obj in set(bpy.data.objects) - fin_objects_before:
     if obj.type == 'MESH':
         for vertex in obj.data.vertices:
-            vertex.co = fin_root + (vertex.co - fin_root) * .5
+            offset = vertex.co - fin_root
+            vertex.co = fin_root + Vector((offset.x * .5, offset.y * .5, offset.z * .73))
         obj.data.update()
-
-
-def canopy_surface():
-    # A dark recessed cockpit well remains legible beneath the tinted shell.
-    mesh('Cockpit opening', [(-.32, .39, -2.57), (.32, .39, -2.57),
-         (.44, .39, -1.52), (.33, .39, -.36), (-.33, .39, -.36),
-         (-.44, .39, -1.52)], [(0, 1, 2, 3, 4, 5)], DARK, False)
-    loft('Pilot seat', [(-1.32, .17, .14, .46), (-1.05, .20, .18, .48),
-         (-.74, .17, .19, .48)], DARK, radial=16)
-    loft('Pilot helmet', [(-1.49, .11, .11, .62), (-1.32, .14, .13, .64),
-         (-1.14, .10, .10, .62)], DARK, radial=16)
-    sections = [
-        (-2.90, .015, .015, .35), (-2.72, .12, .075, .36),
-        (-2.50, .22, .17, .37), (-2.27, .31, .27, .38),
-        (-2.04, .38, .34, .39), (-1.78, .43, .39, .40),
-        (-1.48, .45, .42, .40), (-1.19, .45, .42, .40),
-        (-.90, .41, .38, .40), (-.65, .34, .31, .39),
-        (-.41, .24, .22, .38), (-.22, .12, .10, .36),
-        (-.10, .015, .015, .35),
-    ]
-    steps = 32
-    vertices, faces = [], []
-    for z, width, rise, base in sections:
-        for j in range(steps + 1):
-            angle = math.pi * j / steps
-            vertices.append((width * math.cos(angle), base + rise * math.sin(angle), z))
-    for i in range(len(sections) - 1):
-        for j in range(steps):
-            a = i * (steps + 1) + j
-            c = a + steps + 1
-            faces.append((a, a + 1, c + 1, c))
-    mesh('Elongated dark bubble canopy and windshield', vertices, faces, GLASS)
-    for side in (-1, 1):
-        rail = [(side * width, base + .008, z) for z, width, _, base in sections]
-        tube_polyline('Canopy lower rail', rail, .015, METAL, 8)
-    # Thin transverse arch clearly separates forward windscreen from canopy.
-    z, width, rise, base = sections[5]
-    arch = [(width * math.cos(math.pi * j / steps),
-             base + rise * math.sin(math.pi * j / steps) + .008, z)
-            for j in range(steps + 1)]
-    tube_polyline('Canopy transverse frame', arch, .012, METAL, 8)
-    # Follow the canopy's own stations so the windscreen trim stays seated on
-    # the glass and joins the transverse frame instead of floating above it.
-    for side in (-1, 1):
-        angle = math.pi * (.25 if side > 0 else .75)
-        tube_polyline('Angled windscreen frame', [
-            (width * math.cos(angle), base + rise * math.sin(angle) + .008, z)
-            for z, width, rise, base in sections[1:6]
-        ], .011, METAL, 8)
-
-
-canopy_surface()
 
 
 def body_section(z):
     for first, second in zip(body_sections, body_sections[1:]):
         if z <= second[0]:
             t = (z - first[0]) / (second[0] - first[0])
-            width, height, cy = [first[i] + t * (second[i] - first[i]) for i in (1, 2, 3)]
-            break
-    else:
-        _, width, height, cy = body_sections[-1]
-    return width, height, cy
+            return tuple(first[i] + t * (second[i] - first[i]) for i in (1, 2, 3))
+    return body_sections[-1][1:]
+
+
+def canopy_surface():
+    # The windscreen begins on the foredeck and the rear glazing tapers
+    # back into the same fuselage shell. Each rail follows that shell.
+    sections = [
+        (-3.12, .012, .270), (-2.92, .115, .343),
+        (-2.70, .215, .444), (-2.45, .304, .549),
+        (-2.18, .374, .629), (-1.90, .420, .678),
+        (-1.59, .450, .701), (-1.27, .454, .700),
+        (-.94, .427, .678), (-.61, .370, .626),
+        (-.30, .275, .557), (-.06, .141, .507),
+        (.11, .025, .489),
+    ]
+    frames = []
+    for z, width, crown in sections:
+        body_width, body_height, center_y = body_section(z)
+        vertical = (1 - (width / body_width) ** (2 / .83)) ** (.83 / 2)
+        rail_y = center_y + body_height * vertical
+        frames.append((z, width, crown, rail_y))
+
+    def canopy_point(frame, angle, offset=0):
+        z, width, crown, rail_y = frame
+        return width * math.cos(angle), rail_y + (crown - rail_y) * math.sin(angle) + offset, z
+
+    steps = 32
+    vertices = [canopy_point(frame, math.pi * j / steps, -.003)
+                for frame in frames for j in range(steps + 1)]
+    faces = []
+    for i in range(len(frames) - 1):
+        for j in range(steps):
+            a = i * (steps + 1) + j
+            c = a + steps + 1
+            faces.append((a, a + 1, c + 1, c))
+    mesh('Low integrated canopy and windshield', vertices, faces, GLASS)
+    for angle in (0, math.pi):
+        rail = [canopy_point(frame, angle, .005) for frame in frames]
+        tube_polyline('Canopy lower rail', rail, .010, METAL, 8)
+    arch = [canopy_point(frames[5], math.pi * j / steps, .005) for j in range(steps + 1)]
+    tube_polyline('Canopy transverse frame', arch, .010, METAL, 8)
+
+
+canopy_surface()
 
 
 def body_surface_x(z, y):
@@ -672,7 +695,7 @@ def body_band(name, z, start, end, width=.013):
     mesh(name, vertices, [(i, i + 1, count + i + 1, count + i) for i in range(count - 1)], PANEL, False)
 
 
-for z in (-3.464, -2.90, -.36, 1.55, 2.76, 3.57):
+for z in (-3.204, -2.66, -.36, 1.55, 2.76, 3.57):
     body_band('Fuselage skin joint', z, 0, 24)
     body_band('Fuselage lower skin joint', z, 24, 48)
 
@@ -715,10 +738,10 @@ def intake():
     # shoulders rather than a circular pipe. Carry that section aft into the
     # ventral fairing; its crown remains buried inside the fuselage.
     section_profile = [
-        (1, .24), (.98, .58), (.88, .84), (.68, .98), (.48, 1),
-        (-.48, 1), (-.68, .98), (-.88, .84), (-.98, .58), (-1, .24),
-        (-.98, -.25), (-.85, -.70), (-.62, -.92), (-.40, -1),
-        (.40, -1), (.62, -.92), (.85, -.70), (.98, -.25),
+        (1, .42), (.98, .68), (.88, .89), (.72, .98), (.51, 1),
+        (-.51, 1), (-.72, .98), (-.88, .89), (-.98, .68), (-1, .42),
+        (-1, -.40), (-.95, -.74), (-.78, -.94), (-.55, -1),
+        (.55, -1), (.78, -.94), (.95, -.74), (1, -.40),
     ]
 
     def duct_ring(section):
@@ -737,26 +760,29 @@ def intake():
                 faces.append(tuple(reversed(face)) if inward else face)
         return mesh(name, vertices, faces, mat)
 
-    rings = [(-2.10, .40, .27, -.64), (-1.92, .44, .29, -.64),
-             (-1.55, .45, .29, -.60), (-1.02, .43, .25, -.53),
-             (-.48, .47, .23, -.46), (.18, .52, .23, -.43),
-             (.86, .54, .21, -.41), (1.56, .49, .19, -.39),
-             (2.25, .39, .17, -.37), (2.91, .27, .13, -.34),
-             (3.43, .11, .07, -.29)]
-    venom_color(duct_loft('Flattened chin intake and aft duct', rings, SILVER), VENOM_PURPLE)
+    rings = [(-2.18, .43, .215, -.61), (-2.01, .46, .23, -.605),
+             (-1.69, .48, .25, -.58), (-1.17, .50, .24, -.55),
+             (-.48, .53, .20, -.505), (.25, .56, .17, -.465),
+             (.89, .55, .14, -.42), (1.58, .47, .115, -.345),
+             (2.27, .32, .09, -.31), (2.91, .20, .065, -.267),
+             (3.43, .08, .041, -.245)]
+    duct = duct_loft('Integrated shallow chin duct', rings, SILVER)
+    stealth_wrap(duct, 'intake', rings[0][0], rings[-1][0], len(section_profile))
+    venom_color(duct, VENOM_PURPLE)
     lip_outer = rings[0]
-    lip_inner = (-2.105, .32, .18, -.64)
+    lip_inner = (-2.196, .378, .173, -.615)
     count = len(section_profile)
     vertices = duct_ring(lip_outer) + duct_ring(lip_inner)
     faces = []
     for j in range(count):
         n = (j + 1) % count
         faces.append((j, count + j, count + n, n))
-    mesh('Formed intake lip', vertices, faces, DARK)
+    mesh('Thin metallic intake lip', vertices, faces, METAL)
+    duct_back = (-1.79, .31, .13, -.61)
     duct_loft('Recessed single inlet throat',
-              [lip_inner, (-1.94, .28, .17, -.63), (-1.38, .21, .13, -.55)],
+              [lip_inner, (-2.02, .351, .154, -.615), duct_back],
               INLET, inward=True)
-    mesh('Dark inlet depth', duct_ring((-1.39, .21, .13, -.55)),
+    mesh('Closed dark intake backing', duct_ring(duct_back),
          [tuple(reversed(range(count)))], INLET, False)
 
 
@@ -764,38 +790,20 @@ intake()
 
 
 def centerline_tank():
-    # A flattened carrier overlaps the intake duct and tapers into its aft
-    # underside. It gives the lower store a continuous, substantial mounting
-    # surface without adding another round tube below the fuselage.
-    venom_color(loft('Layered ventral carrier fairing', [
-        (-1.72, .19, .065, -.79), (-1.46, .35, .12, -.75),
-        (-.95, .43, .15, -.71), (-.20, .45, .16, -.68),
-        (.55, .46, .17, -.64), (1.30, .43, .16, -.60),
-        (2.05, .35, .14, -.53), (2.65, .25, .10, -.46),
-        (3.16, .09, .055, -.38),
-    ], SILVER, radial=24, square=.43), VENOM_PURPLE)
-    # The tank and its swept saddle remain above the deployed landing gear.
-    venom_color(loft('Centerline underslung tank', [
-        (-1.90, .005, .005, -1.09), (-1.78, .06, .05, -1.09),
-        (-1.61, .12, .09, -1.08), (-1.38, .15, .11, -1.07),
-        (-.92, .17, .12, -1.06), (-.20, .17, .12, -1.05),
-        (.30, .14, .10, -1.04), (.62, .07, .055, -1.03),
-        (.73, .005, .005, -1.02),
-    ], SILVER, radial=24, square=.90), VENOM_PURPLE)
-    fin_plate('Swept centerline store saddle', [
-        (0, -.76, -1.67), (0, -.79, -1.18),
-        (0, -.81, -.35), (0, -.80, .43),
-        (0, -.97, .48), (0, -1.01, .24),
-        (0, -.98, -1.43),
-    ], (.11, 0, 0), METAL)
-    # The two matching swept plates share one fore/aft station. Their roots
-    # disappear into opposite sides of the carrier and their lower edges cant
-    # outward, leaving the centerline store clear.
-    plate_profile = [(-.58, .97), (-.54, 2.12),
-                     (-.95, 1.97), (-.99, 1.25)]
+    # One compact centerline store meets the duct along its upper surface.
+    venom_color(loft('Contoured centerline store', [
+        (-1.83, .014, .018, -.815), (-1.65, .09, .04, -.805),
+        (-1.34, .14, .063, -.775), (-.85, .156, .076, -.745),
+        (-.25, .152, .079, -.698), (.31, .125, .066, -.644),
+        (.76, .071, .042, -.586), (1.02, .009, .01, -.534),
+    ], SILVER, radial=24, square=.72), VENOM_PURPLE)
+    # Short swept strakes blend into the aft belly instead of hanging below
+    # the underwing stores.
+    plate_profile = [(-.37, 1.22), (-.32, 2.30),
+                     (-.63, 2.19), (-.65, 1.64)]
     for side, name in ((-1, 'Left'), (1, 'Right')):
         venom_color(fin_plate(f'{name} red ventral plate', [
-            (side * (.27 + .30 * (-.58 - y)), y, z)
+            (side * (.27 + .30 * (-.37 - y)), y, z)
             for y, z in plate_profile
         ], (.035, 0, 0), RED), VENOM_PURPLE)
 
@@ -869,22 +877,40 @@ def wheel(name, x, y, z, radius, width):
             faces.append(face if end > 0 else tuple(reversed(face)))
     mesh(name + ' rubber tire', vertices, faces, TIRE)
     for side in (-1, 1):
-        hub_x = x + side * (width / 2 + .004)
-        hub = [(hub_x, y, z)] + [(hub_x, y + radius * .43 * math.cos(math.tau * j / radial),
-                                 z + radius * .43 * math.sin(math.tau * j / radial)) for j in range(radial)]
-        hub_faces = [(0, j + 1, (j + 1) % radial + 1) if side > 0 else
-                     (0, (j + 1) % radial + 1, j + 1) for j in range(radial)]
-        mesh(name + ' wheel hub', hub, hub_faces, METAL, False)
+        hub_x = x + side * width / 2
+        rim_profile = ((.004, .67), (.016, .58), (.006, .51), (.007, .25), (.024, .20))
+        hub = [(hub_x + side * offset, y + radius * ratio * math.cos(math.tau * j / radial),
+                z + radius * ratio * math.sin(math.tau * j / radial))
+               for offset, ratio in rim_profile for j in range(radial)]
+        hub_faces = []
+        for i in range(len(rim_profile) - 1):
+            for j in range(radial):
+                n = (j + 1) % radial
+                face = (i * radial + j, i * radial + n,
+                        (i + 1) * radial + n, (i + 1) * radial + j)
+                hub_faces.append(face if side > 0 else face[::-1])
+        cap = tuple(range((len(rim_profile) - 1) * radial, len(rim_profile) * radial))
+        hub_faces.append(cap if side > 0 else cap[::-1])
+        mesh(name + ' stepped metallic wheel rim', hub, hub_faces, METAL)
 
 
 for side in (-1, 1):
     x, z = side * .86, .81
     wheel('Main landing gear', x, -1.02, z, .23, .18)
-    beam('Main oleo strut', (side * .68, -.40, z - .12), (x, -.91, z), .065, .048, METAL)
-    beam('Main gear diagonal brace', (side * .52, -.45, z + .28), (x, -.80, z), .034, .028, METAL, 8)
+    beam('Main upper strut sleeve', (side * .60, -.19, z - .12), (side * .74, -.57, z - .057), .066, .057, METAL)
+    beam('Main exposed oleo piston', (side * .74, -.57, z - .057), (x, -.91, z), .039, .036, METAL)
+    beam('Main axle link', (x, -.90, z), (x, -1.02, z), .043, .052, METAL, 8)
+    beam('Main gear diagonal brace', (side * .48, -.36, z + .28), (x, -.80, z), .033, .026, METAL, 8)
 wheel('Nose landing gear', 0, -1.08, -2.68, .17, .15)
-beam('Nose oleo strut', (0, -.37, -2.59), (0, -.98, -2.68), .055, .042, METAL)
-beam('Nose scissor brace', (0, -.56, -2.38), (0, -.84, -2.68), .025, .023, METAL, 8)
+beam('Nose upper strut sleeve', (0, -.28, -2.59), (0, -.65, -2.633), .054, .049, METAL)
+beam('Nose exposed oleo piston', (0, -.655, -2.636), (0, -.91, -2.667), .030, .031, METAL)
+beam('Nose strut gland', (0, -.61, -2.628), (0, -.665, -2.637), .061, .053, METAL, 12)
+beam('Nose fork crown', (-.093, -.913, -2.668), (.093, -.913, -2.668), .033, .033, METAL, 8)
+for side in (-1, 1):
+    beam('Nose fork leg', (side * .089, -.91, -2.668),
+         (side * .096, -1.08, -2.68), .029, .026, METAL, 8)
+beam('Nose upper torque link', (0, -.55, -2.625), (0, -.72, -2.53), .023, .020, METAL, 8)
+beam('Nose lower torque link', (0, -.72, -2.53), (0, -.85, -2.657), .021, .019, METAL, 8)
 
 
 # Keep the visual landing gear separate so flight can stow it without touching
@@ -894,7 +920,7 @@ bpy.context.collection.objects.link(root)
 gear_root = bpy.data.objects.new('FighterLandingGear', None)
 bpy.context.collection.objects.link(gear_root)
 gear_root.parent = root
-for mat in (BASE, RED, FIN, MARK, MISSILE_NOSE, SILVER, PANEL, GLASS, DARK, METAL, TIRE, INLET):
+for mat in (BASE, RED, FIN, MARK, MISSILE_NOSE, SILVER, PANEL, GLASS, DARK, RADOME, METAL, TIRE, INLET):
     for gear in (False, True):
         objects = [obj for obj in bpy.data.objects if obj.type == 'MESH' and
                    obj.data.materials[0] == mat and
@@ -924,4 +950,5 @@ bpy.context.scene['aircraftNormalizationCenter'] = [0, .34, -.425]
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
                           export_cameras=False, export_lights=False,
                           export_extras=True, export_attributes=True)
+write_stealth_surface(output.with_name('firehawk-stealth-surface.png'))
 print(f'Firehawk exported to {output}')

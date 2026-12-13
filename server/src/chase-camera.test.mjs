@@ -12,13 +12,18 @@ const source = readFileSync(new URL('../../client/src/main.ts', import.meta.url)
 const framing = source.slice(source.indexOf('function refreshCameraFraming()'), source.indexOf('function updateCamera('));
 const cameraStart = source.indexOf('function updateCamera(');
 const chase = source.slice(cameraStart, source.indexOf('  if (cameraOrbitBlend > 0) {', cameraStart)) + '\n}';
-const compiled = ts.transpileModule(framing + chase, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const orbitFloor = source.slice(source.indexOf('function cameraOrbitGroundY('), source.indexOf('function altitudeAboveTerrain('));
+const orbitPitchLimit = source.match(/^const cameraOrbitPitchLimit = .*;$/m)[0];
+const compiled = ts.transpileModule(framing + chase + orbitFloor + orbitPitchLimit, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 
 async function fixture(type, aspect=844/390) {
  const definition=aircraftDefinitions[type];
  const file=type==='privateJet'?'private-jet':type;
  const bytes=readFileSync(new URL(`../../client/public/assets/models/aircraft/${file}.glb`,import.meta.url));
- const gltf=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
+ const loader = new GLTFLoader();
+ // These framing checks use actual mesh bounds. Stub only image decoding, which requires a browser.
+ loader.register(() => ({ name: 'camera-test-texture', loadTexture: () => Promise.resolve(new THREE.Texture()) }));
+ const gltf=await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
  const model=new THREE.Group();model.add(gltf.scene);
  const size=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
  model.scale.setScalar(Math.min(definition.wingSpan/size.x,(definition.bodyLength+definition.noseLength)/size.z));
@@ -34,7 +39,8 @@ async function fixture(type, aspect=844/390) {
   cameraOrbitDragging:false,cameraOrbitRecenterAt:null,cameraOrbitBlend:0,cameraOrbitYaw:0,cameraOrbitPitch:0,
   cameraWorldUp:new THREE.Vector3(0,1,0),cameraPitchAxis:new THREE.Vector3(1,0,0),
   cameraFrameLocalBounds:new THREE.Box3(),cameraFrameMeshBounds:new THREE.Box3(),
-  cameraFrameRootInverse:new THREE.Matrix4(),cameraFrameRelativeMatrix:new THREE.Matrix4(),groundPlaneY:()=>0};
+  cameraFrameRootInverse:new THREE.Matrix4(),cameraFrameRelativeMatrix:new THREE.Matrix4(),groundPlaneY:()=>0,
+  portalInTransit:false,aircraftVisualGroundY:()=>0};
  for(const key of ['cameraFrameSize','cameraFrameCenter','cameraFrameWorldCenter','cameraAircraftForward','cameraOrbitOffset','cameraOrbitReturnFocus','cameraOrbitFocusLocal','chaseCameraPosition','chaseLookTarget'])state[key]=new THREE.Vector3();
  for(const key of ['cameraOrbitYawQuaternion','cameraChaseQuaternion','cameraChasePitchQuaternion','cameraOrbitReferenceQuaternion','cameraOrbitInverseYawQuaternion'])state[key]=new THREE.Quaternion();
  vm.createContext(state);vm.runInContext(compiled,state);state.updateCamera(1);
@@ -91,6 +97,43 @@ test('manual orbit follows current heading; return stays at a safe radius',async
  assert.equal(s.cameraOrbitBlend,0);
 });
 
+test('vertical orbit can go beneath every aircraft in flight and stays above the runway without zooming in', async () => {
+ const start = source.indexOf('  if (cameraOrbitBlend > 0) {', cameraStart);
+ const block = source.slice(start, source.indexOf('  // Keep throttle changes', start));
+ const smoothingStart = source.indexOf('    targetCameraRelativeOffset.copy(targetCameraPosition).sub(airplane.position);');
+ const smoothing = source.slice(smoothingStart, source.indexOf('  const nextFov', smoothingStart)).replace(/\n  }\s*$/, '');
+ for (const type of Object.keys(aircraftDefinitions)) {
+  const s = await fixture(type);
+  for (const key of ['orbitCameraPosition', 'orbitLookTarget', 'targetCameraPosition', 'lookTarget']) s[key] = new THREE.Vector3();
+  const radius = s.defaultChaseDistance;
+  Object.assign(s, { cameraOrbitBlend: 1, cameraOrbitDragging: true, cameraOrbitRadius: radius, cameraOrbitRadiusTarget: radius });
+  vm.runInContext('let delta = 1/60; let recentering = false;', s);
+  const orbit = () => vm.runInContext(block, s);
+  for (const direction of [-1, 1]) {
+   s.cameraOrbitPitch = direction * 1.3;
+   orbit();
+   assert.ok(direction * (s.targetCameraPosition.y - s.airplane.position.y) > radius * .95, `${type}: camera has a steep ${direction < 0 ? 'underside' : 'top'} view`);
+  }
+
+  s.aircraftVisualGroundY = () => .78;
+  s.groundPlaneY = () => 1.2;
+  s.airplane.position.y = 1.2;
+  s.cameraOrbitPitch = -1.3;
+  orbit();
+  assert.ok(Math.abs(s.targetCameraPosition.y - 1.08) < 1e-6, `${type}: camera stays just above the rendered runway`);
+  assert.ok(Math.abs(s.targetCameraPosition.distanceTo(s.airplane.position) - radius) < 1e-6, `${type}: ground limit preserves orbit distance`);
+  assert.ok(s.cameraOrbitPitch > -.1, `${type}: extra downward drag does not accumulate at the runway`);
+  for (const key of ['targetCameraRelativeOffset', 'targetCameraLookOffset', 'smoothedCameraRelativeOffset', 'smoothedCameraLookOffset']) s[key] = new THREE.Vector3();
+  Object.assign(s, { normalCameraProfile: normalAircraftCameraProfile(type), cameraFollow: s.currentAircraft.cameraDamping, cameraChaseRoll: 0, cameraRelativeOffsetInitialized: true });
+  s.smoothedCameraRelativeOffset.set(0, -2, radius);
+  vm.runInContext(smoothing, s);
+  assert.ok(Math.abs(s.camera.position.y - 1.08) < 1e-6, `${type}: final camera respects the lower manual clearance`);
+  s.cameraOrbitPitch += .04;
+  orbit();
+  assert.ok(s.targetCameraPosition.y > 1.08, `${type}: reverse drag responds immediately`);
+ }
+});
+
 test('camera damping has the same result at 30, 60 and 120 FPS and roll stays within six degrees',()=>{
  const start=source.indexOf('    targetCameraRelativeOffset.copy(targetCameraPosition).sub(airplane.position);');
  const end=source.indexOf('  const nextFov',start);
@@ -113,7 +156,7 @@ test('camera damping has the same result at 30, 60 and 120 FPS and roll stays wi
 test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its two canvas fingers',async()=>{
  const s=await fixture('fighter');
  const handlers=new Map(),captures=new Set();
- s.renderer={domElement:{addEventListener:(name,fn)=>handlers.set(name,fn),setPointerCapture:id=>captures.add(id),hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)}};
+ s.renderer={domElement:{clientHeight:390,addEventListener:(name,fn)=>handlers.set(name,fn),setPointerCapture:id=>captures.add(id),hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)}};
  Object.assign(s,{flightLaunchState:'complete',worldMap:{isOpen:()=>false},pilotMenu:{isOpen:()=>false},aircraftGarage:{isOpen:()=>false},flightDialogOpen:()=>false,
   cameraTouchPointers:new Map(),cameraPendingPointerId:null,cameraPinchStartDistance:0,cameraPinchDistance:0,cameraPinchActive:false,
   cameraOrbitPointerId:null,cameraOrbitPointerX:0,cameraOrbitPointerY:0,cameraOrbitRadius:0,cameraOrbitBlend:0,
@@ -131,8 +174,10 @@ test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its
  send('pointermove',1,112,100);assert.equal(s.cameraOrbitDragging,true);
  const yaw=s.cameraOrbitYaw,pitch=s.cameraOrbitPitch;
  send('pointermove',1,132,120);
- assert.ok(Math.abs(s.cameraOrbitYaw-yaw+.08)<1e-10);assert.ok(Math.abs(s.cameraOrbitPitch-pitch+.06)<1e-10);
- send('pointerup',1,132,120);assert.equal(s.cameraOrbitRecenterAt,1250);
+ assert.ok(Math.abs(s.cameraOrbitYaw-yaw+.08)<1e-10);
+ assert.ok(Math.abs(s.cameraOrbitPitch-pitch+20*Math.PI/390)<1e-10);
+ send('pointermove',1,132,298);assert.ok(s.cameraOrbitPitch < -1.2, 'one landscape swipe reaches the underside');
+ send('pointerup',1,132,298);assert.equal(s.cameraOrbitRecenterAt,1250);
  send('pointerdown',2,100,100);send('pointerdown',3,200,100);
  const zoom=s.cameraDistanceMultiplier;
  send('pointermove',3,205,100);assert.equal(s.cameraDistanceMultiplier,zoom,'pinch jitter must not zoom');

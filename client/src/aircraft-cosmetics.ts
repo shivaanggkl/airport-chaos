@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bluejayRoyalSkyId, cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { applyRoyalSkyMaterial, isRoyalSkyMaterial } from './bluejay-royal-sky';
+import { neonVenomReflection } from './firehawk-paint-lighting';
 
 const paintFinish = Object.freeze({
   AC_LIVERY_BASE: Object.freeze({ roughness: 0.24, metalness: 0.16 }),
@@ -20,8 +21,40 @@ const firehawkAccentFinish = Object.freeze({ roughness: 0.39, metalness: 0.48 })
 const firehawkMidnightFinish = Object.freeze({ roughness: 0.28, metalness: 0.18 });
 const firehawkMidnightAccentFinish = Object.freeze({ roughness: 0.28, metalness: 0.28 });
 const firehawkGoldFinish = Object.freeze({ roughness: 0.24, metalness: 0.22 });
-const firehawkVenomMetal = Object.freeze({ roughness: 0.36, metalness: 0.46 });
-const firehawkVenomMarking = Object.freeze({ roughness: 0.42, metalness: 0.22 });
+const firehawkVenomMetal = Object.freeze({ roughness: 0.30, metalness: 0.68 });
+const firehawkVenomMarking = Object.freeze({ roughness: 0.52, metalness: 0.10 });
+const firehawkGraySatin = Object.freeze({ roughness: 0.63, metalness: 0.16 });
+const firehawkGrayRadome = Object.freeze({ roughness: 0.73, metalness: 0.06 });
+const firehawkGraySurfaceSlots = new Set(['AC_LIVERY_BASE', 'AC_LIVERY_PRIMARY', 'AC_LIVERY_ACCENT', 'AC_FIREHAWK_MARK']);
+const firehawkVenomReflections: Partial<Record<string, number>> = {
+  AC_LIVERY_BASE: 0.92, AC_LIVERY_ACCENT: 0.85, AC_FIREHAWK_FIN: 0.82,
+  AC_LIVERY_PRIMARY: 0.32, AC_FIREHAWK_MARK: 0.32, AC_DARK: 0.62,
+  AC_GLASS: 1.04, AC_METAL: 0.92, AC_MISSILE_NOSE: 0.56, AC_FIREHAWK_RADOME: 0.62,
+};
+
+let stealthSurface: THREE.Texture | undefined;
+function firehawkStealthSurface(): THREE.Texture {
+  if (!stealthSurface) {
+    stealthSurface = new THREE.TextureLoader().load('/assets/models/aircraft/firehawk-stealth-surface.png?v=1');
+    stealthSurface.colorSpace = THREE.SRGBColorSpace;
+    stealthSurface.flipY = false;
+    stealthSurface.channel = 1;
+    stealthSurface.anisotropy = 2;
+    // Keep the selected gray visible while the detail map loads on mobile.
+    if (!stealthSurface.image) {
+      const pixel = document.createElement('canvas');
+      pixel.width = pixel.height = 1;
+      const context = pixel.getContext('2d');
+      if (context) {
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, 1, 1);
+        stealthSurface.image = pixel;
+        stealthSurface.needsUpdate = true;
+      }
+    }
+  }
+  return stealthSurface;
+}
 
 // An owned Mammoth or Nightowl still needs a visible base finish before any
 // catalog paint is unlocked. These neutral colors are internal, not products.
@@ -46,12 +79,12 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     AC_LIVERY_BASE: item?.visualConfig.base ?? ('base' in base ? base.base : base.baseColor),
     AC_LIVERY_PRIMARY: item?.visualConfig.primary ?? ('primary' in base ? base.primary : base.primaryColor),
     AC_LIVERY_ACCENT: item?.visualConfig.accent ?? ('accent' in base ? base.accent : base.accentColor),
-    AC_FIREHAWK_FIN: neonVenom || midnightBlack ? item?.visualConfig.base : item?.visualConfig.primary ?? definition.livery.primaryColor,
+    AC_FIREHAWK_FIN: stealthGray ? 0x70787b : neonVenom || midnightBlack ? item?.visualConfig.base : item?.visualConfig.primary ?? definition.livery.primaryColor,
     AC_FIREHAWK_MARK: midnightBlack ? item?.visualConfig.primary
-      : stealthGray ? item?.visualConfig.accent : 0xb2bec6,
-    AC_MISSILE_NOSE: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x35404c : stealthGray ? 0x27323d : 0x303945,
-    AC_PANEL_LINES: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x667280 : stealthGray ? 0x8496a4 : 0x65717c,
-    ...(type === 'fighter' ? { AC_DARK: 0x282e34 } : {}),
+      : stealthGray ? 0x8a9092 : 0xb2bec6,
+    AC_MISSILE_NOSE: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x35404c : stealthGray ? 0xb2b7b7 : 0x303945,
+    AC_PANEL_LINES: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x667280 : stealthGray ? 0x555d61 : 0x65717c,
+    ...(type === 'fighter' ? { AC_DARK: 0x282e34, AC_FIREHAWK_RADOME: stealthGray ? 0x666c70 : 0x282e34 } : {}),
     N2_PAINT_PRIMARY: item?.visualConfig.primary ?? 0x215eac,
     N2_PAINT_ACCENT: item?.visualConfig.accent ?? 0x14365d,
   };
@@ -59,7 +92,9 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     if (!(object instanceof THREE.Mesh)) return;
     const source = Array.isArray(object.material) ? object.material : [object.material];
     if (!source.some(material => material.name in palette ||
-      (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isRoyalSkyMaterial(material.name)))) return;
+      (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isRoyalSkyMaterial(material.name)) ||
+      (type === 'fighter' && (neonVenom || stealthGray || object.userData.cosmeticMaterialsCloned) &&
+        material.name in firehawkVenomReflections))) return;
     const venomPaint = type === 'fighter' ? object.geometry.getAttribute('_venom_color') : undefined;
     if (neonVenom && venomPaint && object.geometry.getAttribute('color') !== venomPaint) {
       object.geometry.setAttribute('color', venomPaint);
@@ -79,7 +114,9 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         : midnightBlack && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkGoldFinish
         : midnightBlack && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN') ? firehawkMidnightFinish
         : midnightBlack && slot === 'AC_LIVERY_ACCENT' ? firehawkMidnightAccentFinish
-        : stealthGray && slot === 'AC_FIREHAWK_FIN' ? firehawkMidnightFinish
+        : stealthGray && slot === 'AC_FIREHAWK_RADOME' ? firehawkGrayRadome
+        : stealthGray && (firehawkGraySurfaceSlots.has(slot) || slot === 'AC_FIREHAWK_FIN') ? firehawkGraySatin
+        : slot === 'AC_FIREHAWK_RADOME' ? paintFinish.AC_DARK
         : type === 'fighter' && !stealthGray && slot === 'AC_LIVERY_PRIMARY' ? paintFinish.AC_FIREHAWK_FIN
         : type === 'fighter' && slot === 'AC_LIVERY_BASE' ? firehawkSilverFinish
         : type === 'fighter' && slot === 'AC_LIVERY_ACCENT' ? firehawkAccentFinish
@@ -90,10 +127,30 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         if (neonVenom && venomPaint) material.color.setHex(0xffffff);
         else if (color !== undefined) material.color.setHex(color);
       }
-      if (finish && material instanceof THREE.MeshStandardMaterial) {
-        material.roughness = finish.roughness;
-        material.metalness = finish.metalness;
-        material.needsUpdate = true;
+      if (material instanceof THREE.MeshStandardMaterial) {
+        if (finish) {
+          material.roughness = finish.roughness;
+          material.metalness = finish.metalness;
+        }
+        if (stealthGray && firehawkGraySurfaceSlots.has(slot) && object.geometry.hasAttribute('uv1')) {
+          material.map = firehawkStealthSurface();
+        } else if (stealthSurface && material.map === stealthSurface) {
+          material.map = null;
+        }
+        if (type === 'fighter' && material.name === 'AC_GLASS' && material instanceof THREE.MeshPhysicalMaterial) {
+          material.color.setHex(stealthGray ? 0x20272a : 0x101820);
+          material.roughness = stealthGray ? 0.25 : 0.19;
+          material.clearcoatRoughness = stealthGray ? 0.23 : 0.12;
+        }
+        const intensity = type === 'fighter' ? firehawkVenomReflections[slot] : undefined;
+        if (neonVenom && intensity !== undefined) {
+          material.envMap = neonVenomReflection();
+          material.envMapIntensity = intensity;
+        } else if (intensity !== undefined && material.envMap?.name === 'Neon Venom studio reflection') {
+          material.envMap = null;
+          material.envMapIntensity = 1;
+        }
+        if (finish || intensity !== undefined) material.needsUpdate = true;
       } else if (finish && material instanceof THREE.MeshPhongMaterial) {
         material.shininess = 82;
         material.specular.setHex(0x9aa8b3);

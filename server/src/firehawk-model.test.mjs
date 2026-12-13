@@ -22,16 +22,33 @@ const authoredCenter = model.scenes[model.scene ?? 0].extras.aircraftNormalizati
 const centerY = authoredCenter[1];
 const centerZ = authoredCenter[2];
 
-test('Firehawk stabilizer is half size with its original airframe alignment', () => {
+test('Firehawk raises the stabilizer while retaining its root and airframe alignment', () => {
   assert.deepEqual(authoredCenter, [0, .34, -.425]);
   const fin = primitives.filter(primitive => model.materials[primitive.material].name === 'AC_FIREHAWK_FIN')
     .map(primitive => model.accessors[primitive.attributes.POSITION]);
   const min = [0, 1, 2].map(axis => Math.min(...fin.map(accessor => accessor.min[axis])));
   const max = [0, 1, 2].map(axis => Math.max(...fin.map(accessor => accessor.max[axis])));
   for (const [actual, expected] of [[min[0], -.065], [max[0], .065],
-    [min[1], .24], [max[1], .995], [min[2], 1.97], [max[2], 3.05]]) {
+    [min[1], .24], [max[1], 1.3423], [min[2], 1.97], [max[2], 3.05]]) {
     assert.ok(Math.abs(actual - expected) < .0001, `fin bound ${actual} should be ${expected}`);
   }
+});
+
+test('Firehawk has a lower-profile chin inlet with a recessed backing', () => {
+  const inlet = primitives.find(primitive => model.materials[primitive.material].name === 'AC_INLET_VOID');
+  const { min, max } = model.accessors[inlet.attributes.POSITION];
+  assert.ok(max[2] - min[2] > 0.35);
+  assert.ok(max[0] - min[0] > 0.7);
+  assert.ok(max[1] - min[1] < 0.35);
+  assert.ok(min[1] > -0.8);
+});
+
+test('Firehawk canopy stays low across the full foredeck', () => {
+  const canopy = primitives.find(primitive => model.materials[primitive.material].name === 'AC_GLASS');
+  const { min, max } = model.accessors[canopy.attributes.POSITION];
+  assert.ok(min[2] < -3.1);
+  assert.ok(max[2] > 0.1);
+  assert.ok(max[1] < 0.71);
 });
 
 test('Firehawk has a compact single-engine model and unchanged purchase identity', () => {
@@ -81,7 +98,7 @@ test('Neon Venom uses an alternate color stream on the original Firehawk primiti
   };
   for (const [slot, swatches] of [
     ['AC_LIVERY_PRIMARY', [0xb9f12e, 0x261a53]], ['AC_FIREHAWK_MARK', [0xb9f12e, 0x7139d5]],
-    ['AC_LIVERY_ACCENT', [0x7139d5]], ['AC_DARK', [0x261a53]],
+    ['AC_LIVERY_ACCENT', [0x7139d5]], ['AC_FIREHAWK_RADOME', [0x261a53]],
   ]) {
     const primitive = primitives.find(part => model.materials[part.material].name === slot);
     const accessor = model.accessors[primitive.attributes._VENOM_COLOR];
@@ -95,6 +112,18 @@ test('Neon Venom uses an alternate color stream on the original Firehawk primiti
       assert.ok(colors.some(rgb => rgb.every((value, axis) => Math.abs(value - expected[axis]) < .0001)), slot);
     }
     assert.equal(primitive.attributes.COLOR_0, undefined, 'legacy paints must not opt into the alternate stream');
+  }
+});
+
+test('Stealth Gray adds one small texture and uses the secondary coordinates on the same aircraft', () => {
+  const surface = readFileSync(new URL('../../client/public/assets/models/aircraft/firehawk-stealth-surface.png', import.meta.url));
+  assert.equal(surface.subarray(1, 4).toString(), 'PNG');
+  assert.equal(surface.readUInt32BE(16), 512);
+  assert.equal(surface.readUInt32BE(20), 512);
+  assert.ok(surface.length < 40_000);
+  for (const slot of ['AC_LIVERY_BASE', 'AC_LIVERY_PRIMARY', 'AC_LIVERY_ACCENT', 'AC_FIREHAWK_MARK']) {
+    const { attributes } = primitives.find(part => model.materials[part.material].name === slot);
+    assert.equal(model.accessors[attributes.TEXCOORD_1].count, model.accessors[attributes.POSITION].count);
   }
 });
 

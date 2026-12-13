@@ -396,6 +396,10 @@ function aircraftVisualGroundY(position: THREE.Vector3): number {
     (getAirportAtPosition(position) ? runwayVisualSurfaceOffset * (isDallas ? DALLAS_WORLD_SCALE : 1) : 0);
 }
 
+function cameraOrbitGroundY(position: THREE.Vector3): number {
+  return (portalInTransit ? portalTransitGround : aircraftVisualGroundY(position)) + 0.3;
+}
+
 function altitudeAboveTerrain(): number {
   return Math.max(0, airplane.position.y - groundPlaneY(airplane.position.x, airplane.position.z));
 }
@@ -5356,6 +5360,7 @@ const smoothedCameraRelativeOffset = new THREE.Vector3();
 const targetCameraLookOffset = new THREE.Vector3();
 const smoothedCameraLookOffset = new THREE.Vector3();
 const cameraOrbitFocusLocal = new THREE.Vector3();
+const cameraOrbitPitchLimit = 80 * Math.PI / 180;
 let cameraOrbitYaw = 0;
 let cameraOrbitPitch = 0;
 let cameraOrbitRadius = 0;
@@ -8843,7 +8848,8 @@ renderer.domElement.addEventListener('pointermove', (event) => {
   if(Math.hypot(deltaX,deltaY)>8)trainingSlides.recordAction('cameraLook');
   cameraOrbitPointerX=event.clientX; cameraOrbitPointerY=event.clientY;
   cameraOrbitYaw -= deltaX * (event.pointerType === 'touch' ? .004 : .008);
-  cameraOrbitPitch = THREE.MathUtils.clamp(cameraOrbitPitch-deltaY*(event.pointerType === 'touch' ? .003 : .006),-1.25,1.25);
+  const pitchPerPixel = event.pointerType === 'touch' ? Math.PI / Math.max(320, renderer.domElement.clientHeight) : .006;
+  cameraOrbitPitch = THREE.MathUtils.clamp(cameraOrbitPitch - deltaY * pitchPerPixel, -cameraOrbitPitchLimit, cameraOrbitPitchLimit);
 });
 
 const stopCameraOrbit = (event: PointerEvent): void => {
@@ -11549,16 +11555,25 @@ function updateCamera(delta: number): void {
       cameraOrbitReturnFocus.copy(cameraFrameWorldCenter).applyQuaternion(cameraOrbitInverseYawQuaternion);
       cameraOrbitFocusLocal.lerp(cameraOrbitReturnFocus, 1 - Math.exp(-Math.max(0, delta) * 6));
     }
+    const orbitSinYaw = Math.sin(cameraOrbitYaw);
+    const orbitCosYaw = Math.cos(cameraOrbitYaw);
     const horizontalRadius = cameraOrbitRadius * Math.cos(cameraOrbitPitch);
     orbitCameraPosition.set(
-      Math.sin(cameraOrbitYaw) * horizontalRadius,
+      orbitSinYaw * horizontalRadius,
       Math.sin(cameraOrbitPitch) * cameraOrbitRadius,
-      Math.cos(cameraOrbitYaw) * horizontalRadius,
+      orbitCosYaw * horizontalRadius,
     ).applyQuaternion(cameraOrbitReferenceQuaternion).add(airplane.position);
-    orbitCameraPosition.y = Math.max(
-      orbitCameraPosition.y,
-      groundPlaneY(orbitCameraPosition.x, orbitCameraPosition.z) + 2.2,
-    );
+    const orbitGround = cameraOrbitGroundY(orbitCameraPosition);
+    if (orbitCameraPosition.y < orbitGround) {
+      // Flatten the orbit against the runway instead of pulling it into the plane.
+      const pitchAtGround = Math.asin(THREE.MathUtils.clamp((orbitGround - airplane.position.y) / cameraOrbitRadius, -1, 1));
+      const safeRadius = Math.max(horizontalRadius, cameraOrbitRadius * Math.cos(pitchAtGround));
+      orbitCameraPosition.set(orbitSinYaw * safeRadius, 0, orbitCosYaw * safeRadius)
+        .applyQuaternion(cameraOrbitReferenceQuaternion).add(airplane.position);
+      orbitCameraPosition.y = Math.max(orbitGround, cameraOrbitGroundY(orbitCameraPosition));
+      // A swipe back should respond immediately, even after hitting the ground limit.
+      if (cameraOrbitDragging) cameraOrbitPitch = Math.min(pitchAtGround, cameraOrbitPitchLimit);
+    }
     orbitLookTarget.copy(cameraOrbitFocusLocal).applyQuaternion(cameraOrbitReferenceQuaternion).add(airplane.position);
     const orbitWeight=cameraOrbitBlend*cameraOrbitBlend*(3-2*cameraOrbitBlend);
     targetCameraPosition.lerpVectors(chaseCameraPosition, orbitCameraPosition, orbitWeight);
@@ -11627,7 +11642,8 @@ function updateCamera(delta: number): void {
     lookTarget.copy(airplane.position).add(smoothedCameraLookOffset);
     camera.position.y = Math.max(
       camera.position.y,
-      groundPlaneY(camera.position.x, camera.position.z) + normalCameraProfile.groundClearance,
+      cameraOrbitBlend > 0 ? cameraOrbitGroundY(camera.position)
+        : groundPlaneY(camera.position.x, camera.position.z) + normalCameraProfile.groundClearance,
     );
     camera.lookAt(lookTarget);
     const rollTarget = THREE.MathUtils.clamp(roll * .08, -Math.PI / 30, Math.PI / 30) * (1 - cameraOrbitBlend);

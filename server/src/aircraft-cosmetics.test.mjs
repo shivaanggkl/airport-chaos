@@ -23,7 +23,7 @@ const expected = [
   ['nightowl-royal-violet', 'ROYAL VIOLET', 'privateJet', 'credits', 33_000, 1_450, 0x8f73d9, 0xa8b0ba, 0xd6b86a],
   ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
-  ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x9baab6, 0x27323d, 0xdce3e8],
+  ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
   ['firehawk-neon-venom', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, 0x7139d5, 0xb9f12e, 0x261a53],
 ];
 
@@ -50,17 +50,21 @@ test('all palettes and premium finishes apply through the shared local, preview,
     assert.equal(baseMesh.material.color.getHex(), base);
     assert.equal(primaryMesh.material.color.getHex(), primary);
     assert.equal(accentMesh.material.color.getHex(), accent);
+    const grayFinish = id === 'firehawk-stealth-gray' ? [0.63, 0.16] : undefined;
     assert.deepEqual([baseMesh.material.roughness, baseMesh.material.metalness],
-      id === 'firehawk-neon-venom' ? [0.36, 0.46] : id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]);
+      grayFinish ?? (id === 'firehawk-neon-venom' ? [0.30, 0.68] : id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]));
     assert.deepEqual([primaryMesh.material.roughness, primaryMesh.material.metalness],
-      id === 'firehawk-neon-venom' ? [0.42, 0.22] : id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]);
+      grayFinish ?? (id === 'firehawk-neon-venom' ? [0.52, 0.10] : id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]));
     assert.deepEqual([accentMesh.material.roughness, accentMesh.material.metalness],
-      id === 'firehawk-neon-venom' ? [0.36, 0.46] : id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]);
+      grayFinish ?? (id === 'firehawk-neon-venom' ? [0.30, 0.68] : id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]));
   }
 });
 
-test('Neon Venom region colors switch on independently across shared Firehawk instances', () => {
+test('Stealth Gray surface and Neon Venom colors switch independently across Firehawk instances', t => {
+  const surface = new THREE.Texture({ width: 512, height: 512 });
+  const loadSurface = t.mock.method(THREE.TextureLoader.prototype, 'load', () => surface);
   const geometry = new THREE.BoxGeometry();
+  geometry.setAttribute('uv1', geometry.getAttribute('uv').clone());
   const alternatePaint = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
   geometry.setAttribute('_venom_color', alternatePaint);
   const material = new THREE.MeshStandardMaterial();
@@ -71,12 +75,34 @@ test('Neon Venom region colors switch on independently across shared Firehawk in
   applyAircraftCosmetics(preview, 'fighter', { 'livery:fighter': 'firehawk-neon-venom' });
   assert.equal(preview.material.vertexColors, true);
   assert.equal(preview.material.color.getHex(), 0xffffff);
+  const reflection = preview.material.envMap;
+  assert.equal(reflection.mapping, THREE.EquirectangularReflectionMapping);
+  assert.equal(reflection.image.data.byteLength, 65_536);
   assert.equal(geometry.getAttribute('color'), alternatePaint);
   assert.equal(remote.material.vertexColors, false);
-  assert.equal(remote.material.color.getHex(), 0x27323d);
+  assert.equal(remote.material.color.getHex(), 0x7d8386);
+  assert.equal(remote.material.envMap, null);
+  assert.equal(remote.material.map, surface);
+  assert.equal(remote.material.map.channel, 1);
+  assert.equal(remote.material.map.flipY, false);
+  assert.equal(preview.material.map, null);
+  assert.equal(loadSurface.mock.callCount(), 1);
+  const glass = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({ clearcoat: 0.85 }));
+  glass.material.name = 'AC_GLASS';
+  applyAircraftCosmetics(glass, 'fighter', { 'livery:fighter': 'firehawk-neon-venom' });
+  assert.equal(glass.material.envMap, reflection);
+  assert.equal(glass.material.clearcoat, 0.85);
+  applyAircraftCosmetics(glass, 'fighter', { 'livery:fighter': 'firehawk-stealth-gray' });
+  assert.equal(glass.material.envMap, null);
+  assert.equal(glass.material.clearcoat, 0.85);
+  assert.equal(glass.material.clearcoatRoughness, 0.23);
+  applyAircraftCosmetics(remote, 'fighter', { 'livery:fighter': 'firehawk-neon-venom' });
+  assert.equal(remote.material.map, null);
+  assert.equal(remote.material.vertexColors, true);
   applyAircraftCosmetics(preview, 'fighter', { 'livery:fighter': 'firehawk-inferno' });
   assert.equal(preview.material.vertexColors, false);
   assert.equal(preview.material.color.getHex(), 0xd52030);
+  assert.equal(preview.material.envMap, null);
 });
 
 test('Firehawk fin, emblem, and wing field use independent Midnight Black colors', () => {
@@ -91,6 +117,7 @@ test('Firehawk fin, emblem, and wing field use independent Midnight Black colors
   const fin = add('AC_FIREHAWK_FIN');
   const mark = add('AC_FIREHAWK_MARK');
   const missileNose = add('AC_MISSILE_NOSE');
+  const radome = add('AC_FIREHAWK_RADOME');
   const panels = add('AC_PANEL_LINES');
   applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-midnight-black' });
   assert.equal(fin.material.color.getHex(), 0x35404c);
@@ -105,10 +132,13 @@ test('Firehawk fin, emblem, and wing field use independent Midnight Black colors
   assert.equal(missileNose.material.color.getHex(), 0x303945);
   assert.equal(panels.material.color.getHex(), 0x65717c);
   applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-stealth-gray' });
-  assert.equal(fin.material.color.getHex(), 0x27323d);
-  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.28, 0.18]);
-  assert.equal(mark.material.color.getHex(), 0xdce3e8);
-  assert.equal(missileNose.material.color.getHex(), 0x27323d);
+  assert.equal(fin.material.color.getHex(), 0x70787b);
+  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.63, 0.16]);
+  assert.equal(mark.material.color.getHex(), 0x8a9092);
+  assert.equal(missileNose.material.color.getHex(), 0xb2b7b7);
+  assert.equal(radome.material.color.getHex(), 0x666c70);
+  applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-inferno' });
+  assert.equal(radome.material.color.getHex(), 0x282e34);
 });
 
 test('Nightowl airliner repaint changes its authored stripe materials without tinting glass', () => {
@@ -191,7 +221,8 @@ test('Garage is aircraft-filtered and multiplayer reuses the same equipped cosme
   assert.match(garage, /premium\.hidden = !profileReady \|\| this\.selected !== 'fighter' \|\| owned/);
   assert.match(garage, /buy\.hidden = owned/);
   assert.match(garage, /trialSummary\.hidden = !profileReady \|\| owned/);
-  assert.match(garage, /exactHangarFrame && this\.selected === 'fighter' \? 0\.9/);
+  assert.match(garage, /usableFrame = equippedFirehawk \? 0\.78/);
+  assert.match(garage, /exactHangarFrame && this\.selected === 'fighter' && !equippedFirehawk \? 0\.9/);
   assert.match(client, /player\.equippedCosmetics[^\n]*applyEquippedLivery/);
   assert.match(server, /equippedCosmetics: player\.profile\?\.cosmetics\?\.equipped \?\? \{\}/);
   assert.match(server, /type: 'cosmeticChanged'[\s\S]*equipped: result\.profile\.cosmetics\.equipped/);
