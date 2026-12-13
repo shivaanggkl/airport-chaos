@@ -1,3 +1,4 @@
+import { cloneAircraftWithRig, cloneNeutralAircraft, prepareAircraftControlMeshes, registerAircraftControlSurfaces } from './aircraft-control-surfaces';
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -49,10 +50,10 @@ const urls: Record<AssetKey, string> = {
 
 const loader = new GLTFLoader();
 const cache = new Map<AssetKey, Promise<THREE.Group>>();
-const bluejayAssetVersion = 'bluejay-royal-sky-v10';
-const aircraftAssetVersion = 'bluejay-premium-v9';
-const fighterAssetVersion = 'firehawk-crimson-royale-v27';
-const nightowlAssetVersion = 'nightowl-four-turbofans-v4';
+const bluejayAssetVersion = 'bluejay-control-surfaces-v11';
+const aircraftAssetVersion = 'mammoth-control-surfaces-v10';
+const fighterAssetVersion = 'firehawk-control-surfaces-v28';
+const nightowlAssetVersion = 'nightowl-control-surfaces-v5';
 const bounds = new THREE.Box3();
 const size = new THREE.Vector3();
 const center = new THREE.Vector3();
@@ -74,6 +75,7 @@ function loadAsset(key: AssetKey): Promise<THREE.Group> {
     ? `${urls[key]}?v=${key === 'trainer' ? bluejayAssetVersion : key === 'fighter' ? fighterAssetVersion : key === 'privateJet' ? nightowlAssetVersion : aircraftAssetVersion}`
     : urls[key];
   const request = loader.loadAsync(assetUrl).then((gltf) => {
+    if (key === 'trainer' || key === 'privateJet' || key === 'cargo' || key === 'fighter') prepareAircraftControlMeshes(gltf.scene);
     markSharedAsset(gltf.scene);
     gltf.scene.updateMatrixWorld(true);
     return gltf.scene;
@@ -87,8 +89,9 @@ function normalizedClone(
   target: THREE.Vector3Like,
   uniform: boolean,
   centerVertically: boolean,
+  animate = false,
 ): THREE.Group {
-  const clone = source.clone(true);
+  const clone = uniform ? (animate ? cloneAircraftWithRig(source) : cloneNeutralAircraft(source)) : source.clone(true);
   const root = new THREE.Group();
   root.add(clone);
   root.updateMatrixWorld(true);
@@ -132,16 +135,18 @@ export function attachAircraftAsset(
   targetSpan: number,
   onLoaded?: (model: THREE.Group) => void,
   visualParent: THREE.Object3D = plane,
+  animate = false,
 ): Promise<'loaded' | 'fallback'> {
   plane.userData.assetStatus = 'loading';
   return loadAsset(type)
     .then((source) => {
-      const model = normalizedClone(source, { x: targetSpan, y: targetSpan, z: targetLength }, true, true);
+      const model = normalizedClone(source, { x: targetSpan, y: targetSpan, z: targetLength }, true, true, animate);
       // Every original Airport Chaos airframe is authored nose-forward on -Z,
       // matching the shared flight, muzzle, exhaust and remote-render roots.
       model.rotation.y = 0;
       model.name = `aircraft-asset-${type}`;
       visualParent.add(model);
+      if (animate) registerAircraftControlSurfaces(plane, model);
       const propellers: THREE.Object3D[] = [];
       const propellerBlurs: THREE.Object3D[] = [];
       model.traverse((object) => {

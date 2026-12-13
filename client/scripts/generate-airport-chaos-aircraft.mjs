@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -120,11 +122,13 @@ class AirframeBuilder {
     this.dynamic = [];
     this.royalSky = royalSky;
   }
-  add(slot, geometry, position = vector(), rotation = euler(), scale = vector(1, 1, 1), paint) {
+  add(slot, geometry, position = vector(), rotation = euler(), scale = vector(1, 1, 1), paint, control = 0) {
     const part = cleanGeometry(geometry, position, rotation, scale);
     if (this.royalSky && slot !== 'glass' && slot !== 'metal') {
       assignPaintCoordinates(part, paint ?? (slot === 'dark' ? royalSkyPaint.charcoal : royalSkyPaint.pearl));
     }
+    const tags = new Float32Array(part.getAttribute('position').count).fill(control);
+    part.setAttribute('flight_surface', new THREE.BufferAttribute(tags, 1));
     this.parts.get(slot).push(part);
   }
   box(slot, size, position, rotation = euler()) {
@@ -143,8 +147,8 @@ class AirframeBuilder {
   cone(slot, radius, length, position, forward = true, paint) {
     this.add(slot, new THREE.ConeGeometry(radius, length, 12), position, euler(forward ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0), undefined, paint);
   }
-  wing(slot, halfSpan, rootChord, tipChord, sweep, thickness, position, rotation = euler()) {
-    this.add(slot, wingGeometry(halfSpan, rootChord, tipChord, sweep, thickness), position, rotation);
+  wing(slot, halfSpan, rootChord, tipChord, sweep, thickness, position, rotation = euler(), control = 0) {
+    this.add(slot, wingGeometry(halfSpan, rootChord, tipChord, sweep, thickness), position, rotation, undefined, undefined, control);
   }
   propeller(name, position, radius, bladeWidth = 0.12) {
     const group = new THREE.Group();
@@ -401,7 +405,7 @@ function scoutAirfoil(side, span, start, end, rootLead, tipLead, rootChord, tipC
   const vertices = [];
   const indices = [];
   const profile = scoutAirfoilProfile;
-  const stations = 5;
+  const stations = start === 0.86 ? 2 : 5;
   for (let i = 0; i < stations; i += 1) {
     const t = start + (end - start) * i / (stations - 1);
     const chord = THREE.MathUtils.lerp(rootChord, tipChord, t);
@@ -605,20 +609,20 @@ function buildScout() {
   }
 
   for (const side of [-1, 1]) {
-    b.add('base', scoutAirfoil(side, 4.20, 0, 0.86, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing);
-    b.add('primary', scoutAirfoil(side, 4.20, 0.86, 1, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing);
-    b.add('primary', scoutWingStripe(side), undefined, undefined, undefined, royalSkyPaint.wing);
+    b.add('base', scoutAirfoil(side, 4.20, 0, 0.86, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing, 1);
+    b.add('primary', scoutAirfoil(side, 4.20, 0.86, 1, -0.78, -0.48, 1.42, 0.73, 1.03, 1.18), undefined, undefined, undefined, royalSkyPaint.wing, 1);
+    b.add('primary', scoutWingStripe(side), undefined, undefined, undefined, royalSkyPaint.wing, 1);
     scoutBeam(b, 'base', vector(side * 0.54, -0.13, -0.06), vector(side * 2.63, 1.06, -0.05), 0.085);
     b.sphere('base', vector(0.12, 0.10, 0.14), vector(side * 0.54, -0.13, -0.06));
     b.sphere('base', vector(0.13, 0.08, 0.14), vector(side * 2.63, 1.06, -0.05));
-    b.add('primary', scoutAirfoil(side, 1.66, 0.83, 1, 2.23, 2.42, 0.83, 0.47, 0.30, 0.34, true), undefined, undefined, undefined, royalSkyPaint.tailplane);
+    b.add('primary', scoutAirfoil(side, 1.66, 0.83, 1, 2.23, 2.42, 0.83, 0.47, 0.30, 0.34, true), undefined, undefined, undefined, royalSkyPaint.tailplane, 2);
     b.add('accent', scoutPanel([
       [side * 0.078, 0.46, 2.50], [side * 0.080, 1.04, 2.67],
       [side * 0.080, 1.25, 2.83], [side * 0.078, 0.60, 2.69],
-    ], side), undefined, undefined, undefined, royalSkyPaint.fin);
+    ], side), undefined, undefined, undefined, royalSkyPaint.fin, 3);
   }
-  b.add('base', scoutTailplaneCenter(), undefined, undefined, undefined, royalSkyPaint.tailplane);
-  b.add('primary', scoutFin(), undefined, undefined, undefined, royalSkyPaint.fin);
+  b.add('base', scoutTailplaneCenter(), undefined, undefined, undefined, royalSkyPaint.tailplane, 2);
+  b.add('primary', scoutFin(), undefined, undefined, undefined, royalSkyPaint.fin, 3);
 
   // Fixed tricycle gear: tires remain the lowest geometry; fairings cover
   // their upper halves and the spring struts connect into the actual body.
@@ -639,12 +643,12 @@ function buildCargo() {
   b.cone('primary', 0.82, 1.32, vector(0, 0.0, -3.72), true);
   b.cylinder('base', 0.77, 0.38, 1.2, vector(0, 0.12, 3.72));
   b.sphere('glass', vector(0.72, 0.36, 0.72), vector(0, 0.42, -3.02), euler(-0.14, 0, 0));
-  b.wing('primary', 5.75, 1.78, 0.88, 0.36, 0.22, vector(0, 0.73, -0.2));
-  b.wing('accent', 5.7, 0.22, 0.16, 0.49, 0.035, vector(0, 0.86, -0.92));
-  b.wing('primary', 2.25, 1.16, 0.56, 0.22, 0.14, vector(0, 0.53, 3.52));
+  b.wing('primary', 5.75, 1.78, 0.88, 0.36, 0.22, vector(0, 0.73, -0.2), undefined, 1);
+  b.wing('accent', 5.7, 0.22, 0.16, 0.49, 0.035, vector(0, 0.86, -0.92), undefined, 1);
+  b.wing('primary', 2.25, 1.16, 0.56, 0.22, 0.14, vector(0, 0.53, 3.52), undefined, 2);
   // Twin fins make Gravitas immediately distinct from familiar single-tail transports.
   for (const side of [-1, 1]) {
-    b.add('primary', finGeometry(1.15, 1.25, 0.42, 0.36, 0.12), vector(side * 1.1, 0.35, 3.42), euler(0, 0, side * -0.08));
+    b.add('primary', finGeometry(1.15, 1.25, 0.42, 0.36, 0.12), vector(side * 1.1, 0.35, 3.42), euler(0, 0, side * -0.08), undefined, undefined, 3);
   }
   for (const [index, x] of [-3.85, -2.05, 2.05, 3.85].entries()) {
     const z = Math.abs(x) > 3 ? 0.16 : -0.28;
@@ -694,11 +698,10 @@ function buildWayfarer() {
 const aircraft = [
   ['trainer.glb', buildScout()],
   ['cargo.glb', buildCargo()],
-  ['private-jet.glb', buildWayfarer()],
 ];
 
-if (process.argv[2] === 'fighter.glb') {
-  throw new Error('Firehawk is authored separately. Run npm run generate:firehawk from client/.');
+if (process.argv[2] === 'fighter.glb' || process.argv[2] === 'private-jet.glb') {
+  throw new Error('Firehawk and Nightowl are authored separately by their Blender generators.');
 }
 
 async function exportBinary(root) {
@@ -715,7 +718,9 @@ await fs.mkdir(outputDirectory, { recursive: true });
 for (const [filename, root] of aircraft) {
   if (process.argv[2] && filename !== process.argv[2]) continue;
   const binary = await exportBinary(root);
-  await fs.writeFile(path.join(outputDirectory, filename), Buffer.from(binary));
+  const output = path.join(outputDirectory, filename);
+  await fs.writeFile(output, Buffer.from(binary));
+  execFileSync('python3', [fileURLToPath(new URL('./rig-aircraft.py', import.meta.url)), output], { stdio: 'inherit' });
   if (filename === 'trainer.glb') await fs.writeFile(path.join(outputDirectory, 'bluejay-royal-sky.png'), buildRoyalSkyAtlas());
   const bounds = new THREE.Box3().setFromObject(root);
   const size = bounds.getSize(new THREE.Vector3());

@@ -11,6 +11,8 @@ The previous private jet model is preserved in qa-assets/nightowl-backup1.glb.
 import math
 from pathlib import Path
 
+from runpy import run_path
+
 import bpy
 from mathutils import Vector
 
@@ -532,6 +534,17 @@ tail_reference.location = fin_root + (tail_reference.location - fin_root) * .5
 # the airframe relative to wheel contacts, exhausts and the muzzle.
 bpy.context.scene["aircraftNormalizationCenter"] = [0, 2.325, 0]
 
+# Carry the source surface identities through material batching.
+surface_roles = (('Continuous swept airfoil', 'Flap seam'), ('Swept horizontal stabilizer',), ('Single swept vertical tail', 'Original mountain mark'))
+for obj in bpy.data.objects:
+    if obj.type != 'MESH':
+        continue
+    for role, prefixes in enumerate(surface_roles, 1):
+        if obj.name.startswith(prefixes):
+            tag = obj.data.attributes.new('_FLIGHT_SURFACE', 'FLOAT', 'POINT')
+            tag.data.foreach_set('value', [float(role)] * len(tag.data))
+            break
+
 # Merge mesh objects by material, leaving semantic empties untouched. This
 # keeps the many small cabin details down to a handful of GLB draw calls.
 for paint in list(bpy.data.materials):
@@ -559,5 +572,7 @@ bpy.ops.export_scene.gltf(
     export_cameras=False,
     export_lights=False,
     export_extras=True,
+    export_attributes=True,
 )
+run_path(str(Path(__file__).with_name("rig-aircraft.py")))["rig_aircraft"](OUTPUT)
 print(f"NIGHTOWL2 exported: {OUTPUT} ({OUTPUT.stat().st_size} bytes)")

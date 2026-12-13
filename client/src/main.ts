@@ -1,3 +1,4 @@
+import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
 import { bonusRibbonMarkup } from './bonus-badge';
 import {DallasFinale} from './dallas-finale';
 import { aircraftCameraProfile, normalAircraftCameraProfile, cacheAircraftSafetyPoints, fitAircraftChase, requiredChaseDistance } from './chase-camera-framing';
@@ -1275,13 +1276,14 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
     }
     nozzle.add(fighterExhaustSocket);
     fighterExhaustSocket.position.set(0, 0, 0);
-    }, airframeRoot);
+    }, airframeRoot, true);
   if (adDebugMode && !remote) attachAircraftLivery(plane, getAircraftLivery(cityId, adPlacements, type), definition);
 
   return plane;
 }
 
 function disposeAirplaneMaterials(plane: THREE.Group): void {
+  disposeAircraftRig(plane);
   const materials = new Set<THREE.Material>();
   plane.traverse((part) => {
     if (!(part instanceof THREE.Mesh)) return;
@@ -2670,6 +2672,7 @@ const transportCrashFlash = document.createElement('div');
 transportCrashFlash.className = 'transport-crash-flash';
 flightGameRoot.append(transportCrashFlash);
 function resetCrashPresentation(): void {
+  updateAircraftControlSurfaces(airplane, 0, false);
   crashAudioPlayed = false;
   clearAircraftVictoryReplay();
   aircraftVictory = null;
@@ -6782,6 +6785,7 @@ type RemotePlayer = {
   duelSpawnProtectedUntil?: number;
   heatLevel: number;
   boostActive: boolean;
+  takeoffFlaps?: boolean;
   health: number;
   maxHealth: number;
   lastHitAt: number;
@@ -10813,10 +10817,20 @@ function updatePlaneVisuals(plane: THREE.Group, power: number, boostStrength: nu
 function updateAircraftVisuals(delta: number): void {
   const localPower = crashed ? 0 : Math.min(1.45, Math.max(throttle, currentSpeed / currentAircraft.maxSpeed * 0.72) + boostVisualStrength * 0.42);
   updatePlaneVisuals(airplane, localPower, boostVisualStrength, delta);
-  if (missionCombatIntroAircraft) for (const aircraft of missionCombatIntroAircraft.children)
+  const takeoffFlaps = onGround ? (takeoffRollMeters > 0 ? 12 : 0) : 12 * (1 - takeoffThrustBlend);
+  const flapDegrees = landingAssistActive ? 25 : takeoffFlaps;
+  const steering = desktopTurnIntent(heldActions.has('yawLeft'), heldActions.has('yawRight')) || -smoothedTouchSteering.x;
+  updateAircraftControlSurfaces(airplane, delta, airplane.visible && !crashed, flapDegrees,
+    airplane.quaternion, airplane.position, steering);
+  if (missionCombatIntroAircraft) for (const aircraft of missionCombatIntroAircraft.children) {
     updatePlaneEngineVisuals(aircraft as THREE.Group, .7, 0, delta);
+    updateAircraftControlSurfaces(aircraft, delta, missionCombatIntroAircraft.visible && aircraft.visible);
+  }
   for (const remote of remotePlayers.values()) {
     updatePlaneVisuals(remote.plane, remote.boostActive ? 0.92 : 0.55, remote.boostActive ? 1 : 0, delta);
+    const detailVisible = remote.plane.visible &&
+      remote.plane.position.distanceToSquared(camera.position) < 1_000 ** 2;
+    updateAircraftControlSurfaces(remote.plane, delta, detailVisible, remote.takeoffFlaps ? 12 : 0);
   }
 }
 
@@ -11938,6 +11952,7 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
     void refreshWorldSponsorship();
 }
 function applyIntercityPose(pose: PortalPose): void {
+  updateAircraftControlSurfaces(airplane, 0, false);
     const old = airplane.position.clone(), yawDelta = pose.rotation.y - heading;
     const offset = camera.position.clone().sub(old).applyAxisAngle(cameraWorldUp, yawDelta);
     airplane.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -13401,7 +13416,12 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     airAssaultUi?.handle(message);
     const active=message.phase==='active'?message.enemies.filter(e=>e.phase==='takeoff'||e.phase==='combat'):[];
     const ids=new Set(active.map(e=>e.id));for(const id of assaultRemoteIds)if(!ids.has(id)){removeRemotePlayer(id);assaultRemoteIds.delete(id);}
-    for(const enemy of active){updateRemotePlayer({playerId:enemy.id,position:enemy.position,rotation:enemy.rotation,aircraftType:enemy.aircraftType ?? 'fighter',hunterFlight:enemy.phase==='combat',velocity:enemy.velocity,serverNow:message.serverNow,cityId,isBot:true,lifeState:'alive',displayName:`${enemy.tier.toUpperCase()} ENEMY`,health:enemy.health,maxHealth:enemy.maxHealth,equippedCosmetics:enemy.equippedCosmetics ?? {'livery:fighter':'firehawk-inferno'}});assaultRemoteIds.add(enemy.id);}
+    for (const enemy of active) {
+      updateRemotePlayer({playerId:enemy.id,position:enemy.position,rotation:enemy.rotation,aircraftType:enemy.aircraftType ?? 'fighter',hunterFlight:enemy.phase==='combat',velocity:enemy.velocity,serverNow:message.serverNow,cityId,isBot:true,lifeState:'alive',displayName:`${enemy.tier.toUpperCase()} ENEMY`,health:enemy.health,maxHealth:enemy.maxHealth,equippedCosmetics:enemy.equippedCosmetics ?? {'livery:fighter':'firehawk-inferno'}});
+      const remote = remotePlayers.get(enemy.id);
+      if (remote) remote.takeoffFlaps = enemy.phase === 'takeoff';
+      assaultRemoteIds.add(enemy.id);
+    }
     applyLocalHull(message.health,message.maxHealth);updateHealthDisplay();
     for(const heart of message.hearts){const remaining=Math.max(0,heart.cooldownUntil-message.serverNow);if(remaining>0&&!repairHeartCooldownUntil.has(heart.id))setHeartCooldown(heart.id,remaining);}
     if(message.phase==='finished'){clearProjectileVisuals();clearCombatTarget();repairBeaconGroup.visible=false;}

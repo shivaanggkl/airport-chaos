@@ -1,3 +1,4 @@
+import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
 import * as THREE from 'three';
 import { attachAircraftAsset, type AircraftAssetType } from './assets';
 import { aircraftPresentationDimensions } from './aircraft';
@@ -235,7 +236,7 @@ function createAirframe(type: AircraftAssetType | undefined): { detail: THREE.Gr
   wing.scale.set(dimensions.span, 0.12, Math.max(0.8, dimensions.length * 0.16));
   fallback.add(wing);
   detail.add(fallback);
-  if (type) attachAircraftAsset(detail, fallback, type, dimensions.length, dimensions.span);
+  if (type) attachAircraftAsset(detail, fallback, type, dimensions.length, dimensions.span, undefined, detail, true);
 
   const silhouette = new THREE.Mesh(silhouetteGeometry, silhouetteMaterial);
   silhouette.scale.set(dimensions.span * 1.7, 1, dimensions.length * 1.7);
@@ -325,6 +326,8 @@ export class AmbientTrafficSystem {
       actor.root.quaternion.slerpQuaternions(actor.previousQuaternion, actor.targetQuaternion, blend);
       actor.root.visible = !this.tutorialMode && !this.missionFocus && (actor.detailVisible || actor.silhouetteVisible || actor.impostorVisible);
       actor.detail.visible = actor.detailVisible;
+      updateAircraftControlSurfaces(actor.detail, delta, actor.root.visible && actor.detailVisible, 0,
+        actor.root.quaternion, actor.root.position);
       actor.silhouette.visible = actor.silhouetteVisible;
       actor.impostor.visible = actor.impostorVisible;
       if (actor.eventMarker) actor.eventMarker.visible = actor.root.visible;
@@ -651,6 +654,7 @@ export class AmbientTrafficSystem {
   }
 
   private disposeActor(actor: Actor): void {
+    disposeAircraftRig(actor.detail);
     this.scene.remove(actor.root);
     actor.silhouetteMaterial.dispose();
     actor.impostorMaterial.dispose();

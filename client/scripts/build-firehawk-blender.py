@@ -9,6 +9,8 @@ import random
 import sys
 from pathlib import Path
 
+from runpy import run_path
+
 import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
@@ -959,6 +961,17 @@ for obj in bpy.data.objects:
         if swatch and not obj.data.uv_layers.get('CrimsonSurface'):
             crimson_uvs(obj, swatch)
 
+# Carry the source surface identities through material batching.
+surface_roles = (('Shaped swept main wing', 'Firehawk wing color field', 'Forward red wing stripe', 'Aft red wing stripe', 'Aileron hinge', 'Outer wing panel seam', 'Inner wing control seam'), ('Swept horizontal stabilizer', 'Red tailplane sweep'), ('Swept upper vertical stabilizer', 'Original white falcon fin mark', 'Fin rudder hinge', 'Lower fin aft registration band', 'Painted FH fin code', 'Integrated stabilizer tip panel'))
+for obj in bpy.data.objects:
+    if obj.type != 'MESH':
+        continue
+    for role, prefixes in enumerate(surface_roles, 1):
+        if obj.name.startswith(prefixes):
+            tag = obj.data.attributes.new('_FLIGHT_SURFACE', 'FLOAT', 'POINT')
+            tag.data.foreach_set('value', [float(role)] * len(tag.data))
+            break
+
 root = bpy.data.objects.new('Redspear_Fighter', None)
 bpy.context.collection.objects.link(root)
 gear_root = bpy.data.objects.new('FighterLandingGear', None)
@@ -997,4 +1010,5 @@ bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
 write_stealth_surface(output.with_name('firehawk-stealth-surface.png'))
 write_crimson_maps(output.with_name('firehawk-crimson-royale.png'),
                    output.with_name('firehawk-crimson-royale-finish.png'), wing_stations, tail_stations)
+run_path(str(Path(__file__).with_name("rig-aircraft.py")))["rig_aircraft"](output)
 print(f'Firehawk exported to {output}')

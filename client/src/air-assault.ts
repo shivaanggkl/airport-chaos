@@ -1,3 +1,4 @@
+import { cloneNeutralAircraft } from './aircraft-control-surfaces';
 import { audioManager } from './audio-manager';
 import * as THREE from 'three';
 import { airAssaultAirports, type AssaultSnapshot, type AssaultEnemy } from '../../shared/air-assault.mjs';
@@ -104,7 +105,7 @@ export class AirAssaultUi {
           const template=this.templates.get(this.templateKey(enemy))!;
           const runtime=template.userData;
           template.userData={};
-          const plane = template.clone(true);
+          const plane = cloneNeutralAircraft(template);
           template.userData=runtime;
           plane.position.set(enemy.position.x, enemy.position.y, enemy.position.z);
           plane.rotation.set(0, enemy.rotation.y, 0, 'YXZ');
