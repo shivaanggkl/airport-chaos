@@ -133,6 +133,7 @@ export class AudioManager {
     } catch { return undefined; }
   })();
   private playlistInGameplay = false;
+  private readonly playlistMuteListeners = new Set<(muted: boolean) => void>();
   private playlistMusicDesired = true;
   private hubMusic?: HubMusicStream;
   private hubMusicVoice?: Voice;
@@ -848,17 +849,28 @@ export class AudioManager {
     return this.playlistMutePreference ?? this.playlistInGameplay;
   }
 
+  onPlaylistMuteChange(listener: (muted: boolean) => void): void {
+    this.playlistMuteListeners.add(listener);
+    listener(this.isPlaylistMuted());
+  }
+
   setPlaylistInGameplay(inGameplay: boolean): void {
     if (this.playlistInGameplay === inGameplay) return;
     this.playlistInGameplay = inGameplay;
-    this.applyLevels();
+    this.updatePlaylistMute();
   }
 
   togglePlaylistMuted(): void {
     this.playlistMutePreference = !this.isPlaylistMuted();
     try { if (typeof window !== 'undefined') window.localStorage.setItem(PLAYLIST_MUTE_KEY, String(this.playlistMutePreference)); }
     catch { /* the live toggle still works */ }
+    this.updatePlaylistMute();
+  }
+
+  private updatePlaylistMute(): void {
     this.applyLevels();
+    const muted = this.isPlaylistMuted();
+    for (const listener of this.playlistMuteListeners) listener(muted);
   }
 
   setLevel(category: AudioLevelKey, value: number, persist = true) {

@@ -487,9 +487,15 @@ const territoryPickle = 'Pickle';
 const territoryBoop = 'Boop';
 const territoryRivalRespawnMs = 10_000;
 
+function territoryCaptureObjective(count) {
+  return count === 1
+    ? 'Capture 1 TERRITORY\nDefend it from rivals\nOwn it to win'
+    : `Capture all ${count} TERRITORIES\nDefend them from rivals\nOwn all ${count} together to win`;
+}
+
 export const journeyDallasTerritoryDefense01 = Object.freeze({
   id:'journey-dallas-territory-defense-01', cityId:'dallas', name:'CAPTURE 2 TERRITORIES', difficulty:'MEDIUM',
-  objective:'Stay inside each territory for 30 seconds.\nShoot down a rival who owns a zone.\nOwn both territories to win.', territoryId:'las-colinas',
+  objective:territoryCaptureObjective(2), territoryId:'las-colinas',
   territoryIds:Object.freeze(['las-colinas', 'love-field']),
   holdDurationMs:0, opponentCount:4, opponentRespawnMs:territoryRivalRespawnMs,
   opponentNames:Object.freeze([territoryNoodle.name, territoryPatty.name, territoryPickle, territoryBoop]),
@@ -574,7 +580,7 @@ export const journeyDallasAirportHop01 = Object.freeze({
 export const journeyDallasCapture01 = Object.freeze({
   id: 'journey-dallas-capture-01', cityId: 'dallas', name: 'CAPTURE 1 TERRITORY', difficulty: 'EASY',
   runwayStart: true, startAirportId: 'dfw',
-  objective: 'Stay inside Canal District for 30 seconds.\nShoot down Noodle if he claims the zone.',
+  objective: territoryCaptureObjective(1),
   territoryId: captureTerritory.id, territoryIds: Object.freeze(['las-colinas']), captureDurationMs: 30_000,
   holdDurationMs: 0, opponentRespawnMs: territoryRivalRespawnMs, opponentCount: 2,
   opponentNames: Object.freeze([territoryNoodle.name, territoryPickle]),
@@ -610,7 +616,7 @@ const dallasMultiTerritoryDefaults = Object.freeze({
 export const journeyDallasCaptureThree01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-capture-three-01', name: 'CAPTURE 3 TERRITORIES', firstClearCredits: 2250,
-  objective: 'Stay inside each territory for 15 seconds.\nShoot down a rival who owns a zone.\nOwn all three territories to win.',
+  objective: territoryCaptureObjective(3),
   opponentRespawnMs: 15_000, opponentCount: 5,
   territoryIds: Object.freeze([...journeyDallasTerritoryDefense01.territoryIds, 'downtown']),
   owners: Object.freeze([territoryNoodle, territoryPatty, territoryGoop]),
@@ -621,7 +627,7 @@ export const journeyDallasTerritoryHold01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-territory-hold-01', name: 'CAPTURE 4 TERRITORIES',
   territoryIds: Object.freeze([...journeyDallasCaptureThree01.territoryIds, 'trinity-corridor']),
-  objective: 'Stay inside each territory for 15 seconds.\nShoot down a rival who owns a zone.\nOwn all four territories to win.',
+  objective: territoryCaptureObjective(4),
   firstClearCredits: 2500, opponentRespawnMs: 15_000, opponentCount: 6,
   owners: Object.freeze([...journeyDallasCaptureThree01.owners, territoryNose]),
   opponentNames: Object.freeze([territoryNoodle.name, territoryPatty.name, territoryGoop.name, territoryNose.name, territoryPickle, territoryBoop]),
@@ -630,7 +636,7 @@ const dallasDominationPilotNames = Object.freeze([territoryPatty.name,territoryN
 export const journeyDallasTerritoryDomination01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-territory-domination-01', name: 'CAPTURE 6 TERRITORIES',
-  objective: 'Capture all 6 territories and own them together to win.',
+  objective: territoryCaptureObjective(6),
   timeLimitMs: 540000, firstClearCredits: 3000, holdDurationMs: 0, opponentRespawnMs: 84_000, opponentCount: 9,
   opponentNames: dallasDominationPilotNames,
   ownershipColors: Object.freeze({pilot: '#39d353', opponents: Object.freeze(['#ef5350','#f6a623','#a777ef','#4d8ffa','#f06eaa','#ffd54f'])}),

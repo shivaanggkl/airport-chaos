@@ -41,6 +41,7 @@ import { territoriesForCity } from '../../shared/city-territories.mjs';
 import { acquireNativeCredential, availableNativeProviders, clearNativeProviderState, nativeAuthPlatform, type NativeAuthChallenge } from './native-auth';
 import { closeTopUiLayer, registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 import { audioManager, type AudioLevels } from './audio-manager';
+import { bindGameplayTap } from './gameplay-tap';
 import { hapticsManager } from './haptics-manager';
 import { rewardedAdProvider, type RewardedAdAttempt } from './rewarded-ads';
 import { Share } from '@capacitor/share';
@@ -51,6 +52,21 @@ import milwaukeeJourneyImage from './help-assets/runway.avif';
 
 audioManager.install();
 audioManager.setMenuMusicDesired(true);
+
+const hubMusicToggle = document.querySelector<HTMLButtonElement>('#hub-music-toggle')!;
+const flightMusicToggle = document.querySelector<HTMLButtonElement>('#flight-music-toggle')!;
+const musicToggleIcon = document.querySelector<HTMLTemplateElement>('#music-toggle-icon')!;
+const musicToggles = [hubMusicToggle, flightMusicToggle];
+for (const button of musicToggles) button.append(musicToggleIcon.content.cloneNode(true));
+audioManager.onPlaylistMuteChange(muted => {
+  for (const button of musicToggles) {
+    button.setAttribute('aria-pressed', String(muted));
+    button.title = muted ? 'Unmute background music' : 'Mute background music';
+  }
+});
+const togglePlaylistMusic = () => audioManager.togglePlaylistMuted();
+hubMusicToggle.addEventListener('click', togglePlaylistMusic);
+bindGameplayTap(flightMusicToggle, togglePlaylistMusic);
 
 const gameRoot = document.querySelector<HTMLElement>('#game-root')!;
 const brandLoadingElement = document.querySelector<HTMLElement>('#brand-loading')!;
@@ -81,7 +97,7 @@ let menuEntranceRoot: HTMLElement | undefined;
 let menuEntranceItems: HTMLElement[] = [];
 
 function menuContentFor(root: HTMLElement): HTMLElement[] {
-  const selectors = root === homeHangarElement ? ['.home-hangar-missions', '.home-hangar-free-fly', '.home-hangar-store', '.home-hangar-sponsor', '.home-hangar-settings']
+  const selectors = root === homeHangarElement ? ['.home-hangar-missions', '.home-hangar-free-fly', '.home-hangar-store', '.home-hangar-sponsor', '.home-hangar-utilities']
     : root === citySelector ? [citySelector.dataset.view === 'time' || citySelector.dataset.view === 'multiplayer' ? '.city-options' : '.city-journey', '.city-help']
     : root === missionJourneyElement ? ['.mission-journey-map', '.mission-journey-detail']
     : root === gameStoreElement ? ['.store-category-rail', '.store-content', '.store-notice']

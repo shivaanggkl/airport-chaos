@@ -145,7 +145,10 @@ export class CityTerritoriesPanel {
       slot.row.hidden = !territory;
       if (!territory) continue;
       const name = territory.name.replace(/\s+territory$/i, '');
-      if (slot.name.textContent !== name) slot.name.textContent = name;
+      if (slot.name.textContent !== name) {
+        slot.name.textContent = name;
+        slot.name.title = name;
+      }
       const captured = online && territory.captured === true;
       slot.row.classList.toggle('mission-owned', captured);
       const mark = captured ? '✓' : '';

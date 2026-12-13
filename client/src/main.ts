@@ -14,7 +14,7 @@ import { SharpshooterIntro } from './sharpshooter-intro';
 import { SharpshooterTargetView } from './sharpshooter-target';
 import { type SharpshooterTarget } from '../../shared/sharpshooter-target.mjs';
 import { rewardedAdProvider, type RewardedAdAttempt } from './rewarded-ads';
-import { missionJourneyDetails, captureMissionInstructions, captureMissionTerritoryName, territoryDefenseInstructions, territoryHoldInstructions, captureThreeInstructions, territoryDominationInstructions } from './mission-journey-content';
+import { missionJourneyDetails, captureMissionTerritoryName } from './mission-journey-content';
 import { CombatStatsHeader } from './combat-stats-header';
 import { horizontalDistanceSquared, isFiniteGuidancePosition, opponentAltitudeGuidance } from './opponent-altitude-guidance';
 import { AircraftVictory } from './aircraft-victory';
@@ -1534,17 +1534,6 @@ const pilotMenuOverlayElement = document.querySelector<HTMLElement>('#pilot-menu
 const flightMenuButtonElement = document.querySelector<HTMLButtonElement>('#flight-menu-button')!;
 const journeyPauseButtonElement = document.querySelector<HTMLButtonElement>('#journey-pause-button')!;
 journeyPauseButtonElement.hidden = true;
-const flightMusicToggle = document.querySelector<HTMLButtonElement>('#flight-music-toggle')!;
-function updateFlightMusicToggle(): void {
-  const muted = audioManager.isPlaylistMuted();
-  flightMusicToggle.setAttribute('aria-pressed', String(muted));
-  flightMusicToggle.title = muted ? 'Unmute background music' : 'Mute background music';
-}
-updateFlightMusicToggle();
-bindGameplayTap(flightMusicToggle, () => {
-  audioManager.togglePlaylistMuted();
-  updateFlightMusicToggle();
-});
 const flightGarageButtonElement = document.querySelector<HTMLButtonElement>('#flight-garage-button')!;
 const flightMapButtonElement = document.querySelector<HTMLButtonElement>('#flight-map-button')!;
 const flightAccountButtonElement = document.querySelector<HTMLButtonElement>('#flight-account-button')!;
@@ -3251,11 +3240,10 @@ function updateCaptureHud(): void {
     const live = !journeyPaused && (Boolean(acquired) || captured || capturing);
     flightGameRoot.classList.toggle('has-live-territory-status', live);
     if (live) {
-      const competitive = journeyCompetitiveCaptureMission(journeyAttempt.missionId);
-      const showNewCapture = journeyAttempt.missionId === journeyDallasTerritoryDomination01.id && !competitiveJustOwned && liveTarget && liveTarget.id !== acquired?.id && capturing;
-      if (competitive && acquired && !showNewCapture) {
+      const showNewCapture = !competitiveJustOwned && liveTarget && liveTarget.id !== acquired?.id && capturing;
+      if (acquired && !showNewCapture) {
         missionCaptureBar.show(territoryDisplayName(territoryDefinitions.find(t => t.id === acquired.id)!), 100, true);
-        if (competitiveJustOwned) celebrateMissionTerritoryCapture(competitive.territoryIds.findIndex(id => id === acquired.id));
+        if (competitiveJustOwned) celebrateMissionTerritoryCapture(captureMission.territoryIds.findIndex(id => id === acquired.id));
       } else {
         const state = liveState;
         const progress = single && journeyAttempt.captureMs > 0 ? journeyAttempt.captureMs * 100 / captureMission.captureDurationMs
@@ -3354,15 +3342,15 @@ function airportHopDestination(nextLanding = false): AirportDefinition | undefin
 function updateJourneyHud(): void {
   const survivalMission=journeyAttempt?.missionId===journeyDallasMostWantedSurvival01.id;
   skyChallengeElement.classList.toggle('journey-most-wanted-survival',survivalMission);
-  const captureThree=Boolean(journeyAttempt && journeyAttempt.missionId !== journeyDallasCapture01.id && journeyCompetitiveCaptureMission(journeyAttempt.missionId));
-  const leavingCaptureThree=!captureThree&&skyChallengeElement.classList.contains('journey-capture-three');
-  skyChallengeElement.classList.toggle('journey-capture-three',captureThree);
+  const territoryCaptureMission = journeyCompetitiveCaptureMission(journeyAttempt?.missionId);
+  const leavingCaptureThree = !territoryCaptureMission && skyChallengeElement.classList.contains('journey-capture-three');
+  skyChallengeElement.classList.toggle('journey-capture-three', Boolean(territoryCaptureMission));
   if(leavingCaptureThree)for(const segment of journeyHudSegments){segment.textContent='';segment.hidden=false;segment.classList.remove('is-current','is-cleared');}
   skyChallengeElement.classList.toggle('journey-airport-card', journeyAttempt?.missionId === journeyDallasAirportHop01.id);
   skyChallengeElement.classList.toggle('journey-targets-card', Boolean(journeyAttempt && journeySharpshooterMission(journeyAttempt.missionId)));
   skyChallengeElement.classList.toggle('journey-coins-card', journeyAttempt?.missionId === journeyDallasCoinHunt01.id);
-  const separateTerritoryPanel = captureThree || journeyAttempt?.missionId === journeyDallasCapture01.id;
-  skyChallengeElement.classList.toggle('journey-territory-card', captureThree || journeyAttempt?.missionId === journeyDallasCapture01.id);
+  const separateTerritoryPanel = Boolean(territoryCaptureMission);
+  skyChallengeElement.classList.toggle('journey-territory-card', separateTerritoryPanel);
   gameplayInfoCard.setTerritoryPanelHost(separateTerritoryPanel ? missionTerritoryCard : null);
   missionTerritoryCard.hidden = !separateTerritoryPanel || !journeyAttempt || !['APPROACH', 'RACING'].includes(journeyAttempt.status);
   gameplayInfoCard.setMode(separateTerritoryPanel ? 'mission-territories' : 'mission');
@@ -3488,25 +3476,12 @@ function updateJourneyHud(): void {
     monsterBossHud.classList.add('hidden'); escortHealthHud.classList.add('hidden');
     return;
   }
-  if(captureThree){
-    if(journeyHudObjective) setMissionInstructions(journeyHudObjective,missionJourneyDetails.find(mission=>mission.id===journeyAttempt?.missionId)!.description.split('\n').map(line=>`• ${line}`).join('\n'));
+  if (territoryCaptureMission) {
+    if (journeyHudObjective) setMissionInstructions(journeyHudObjective, territoryCaptureMission.objective.split('\n').map(line => `• ${line}`).join('\n'));
     for(const item of [journeyHudProgress,journeyHudTarget,journeyHudSegmentRow,journeyHudTimer,journeyHudHint,journeyHudEnemy])if(item)item.hidden=true;
     if(journeyHudProgress)journeyHudProgress.textContent='';
     updateTerritoryPanel();
     monsterBossHud.classList.add('hidden');escortHealthHud.classList.add('hidden');updateCaptureHud();return;
-  }
-  if (journeyAttempt.missionId === journeyDallasCapture01.id) {
-    if (journeyHudObjective) setMissionInstructions(journeyHudObjective, captureMissionInstructions.map(line => `• ${line}`).join('\n'));
-    if (journeyHudProgress) journeyHudProgress.hidden = true;
-    const captureSegments = skyChallengeElement.querySelector<HTMLElement>('.journey-hud-segments');
-    if (captureSegments) captureSegments.hidden = true;
-    if (journeyHudEnemy) {
-      journeyHudEnemy.hidden = true;
-    }
-    updateTerritoryPanel();
-    monsterBossHud.classList.add('hidden'); escortHealthHud.classList.add('hidden');
-    updateCaptureHud();
-    return;
   }
   const segments = skyChallengeElement.querySelector<HTMLElement>('.journey-hud-segments');
   if (segments) segments.hidden = Boolean(crossfireMission) || elevatorMission || formationMission || firstContactMission || surpriseMission || interceptMission || aceMission || ironMission || showdownMission || breakoutMission || huntMission || pursuitMission || legendaryMission;
@@ -13919,11 +13894,8 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       } else if (journeyCompetitiveCaptureMission(message.attempt.missionId) && message.attempt.status === 'APPROACH') {
         const mission = journeyCompetitiveCaptureMission(message.attempt.missionId)!;
         const territories = mission.territoryIds.map(id => territoryDefinitions.find(item => item.id === id)!);
-        const instructions = mission.id === journeyDallasTerritoryDefense01.id ? territoryDefenseInstructions
-          : mission.id === journeyDallasCaptureThree01.id ? captureThreeInstructions
-          : mission.id === journeyDallasTerritoryHold01.id ? territoryHoldInstructions : territoryDominationInstructions;
         missionCaptureIntroPath = new MissionCaptureIntroPath(territories[0]!, mission.captureDurationMs, getTerrainHeight, undefined,
-          {player: airplane, territories, instructions, combinedOverview: true});
+          {player: airplane, territories, instructions: mission.objective.split('\n'), combinedOverview: true});
         beginFlightLaunchCinematic();
       } else if (message.attempt.missionId === journeyDallas01.id && message.attempt.status === 'APPROACH' && message.attempt.gateIndex === 0) {
         missionOneIntroPath = new MissionOneIntroPath(airplane.position, journeyDallas01.gates, getTerrainHeight);

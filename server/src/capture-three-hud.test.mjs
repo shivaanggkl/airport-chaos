@@ -14,9 +14,9 @@ const ast = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true)
 const declaration = name => ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
 const hud = declaration('updateJourneyHud');
 const layout = hud.getText(ast).slice(hud.getText(ast).indexOf('  const survivalMission'), hud.getText(ast).indexOf("  skyChallengeElement.classList.add('journey-hud')"));
-const branch = hud.body.statements.find(node => ts.isIfStatement(node) && node.expression.getText(ast) === 'captureThree');
+const branch = hud.body.statements.find(node => ts.isIfStatement(node) && node.expression.getText(ast) === 'territoryCaptureMission');
 const code = ts.transpileModule(['territoryDisplayName', 'displayedTerritoryState', 'updateTerritoryPanel', 'updateCaptureHud', 'formatJourneyResultTime'].map(name => declaration(name).getText(ast)).join('\n') +
-  `\nfunction layout(){${layout}}\nfunction render(){${branch.thenStatement.getText(ast)}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  `\nfunction layout(){${layout}}\nfunction render(){const territoryCaptureMission = journeyCompetitiveCaptureMission(journeyAttempt?.missionId);${branch.thenStatement.getText(ast)}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 function element() {
   const classes = new Set();
@@ -34,7 +34,7 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
     competitiveCaptureHandoff: undefined, territoryCaptureCelebrationMs: 2800, performance: {now:()=>1000},
     celebrateMissionTerritoryCapture(index){ bars.push(['celebrate',index]); },
     captureMissionTerritoryName: 'CANAL DISTRICT TERRITORY', journeyMode: true, flightLaunchState:'complete',
-    journeyAttempt: { attemptId: 'attempt', missionId: mission.id, status: 'RACING', captureStage: 0, captureMs: 7500 },
+    journeyAttempt: { attemptId: 'attempt', missionId: mission.id, status: 'RACING', captureStage: 0, captureMs: mission.captureDurationMs / 2 },
     territoryDefinitions, territoryContains, territoryState:new Map(), localPlayerId: 'pilot', neutralTerritoryColor: '#ffffff',
     airplane: { position: { ...territoryDefinitions.find(t => t.id === 'las-colinas').center, y: 1000 } },
     getTerrainHeight: () => 0, connectionReady: () => true, onGround: false, crashed: false, journeyPaused: false,
@@ -52,15 +52,20 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
   return { context, rows, bars, hosts, modes };
 }
 
-test('M2–M4 show only their capture objective and one row per configured territory', () => {
- for(const mission of [missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]){
+test('M1–M4 use the M5 objective format and one row per configured territory', () => {
+ for(const mission of [missions.journeyDallasCapture01, missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]){
   const { context: c, rows, hosts, modes } = fixture(mission);
   c.layout(); c.render();
   assert.equal(hosts.at(-1), c.missionTerritoryCard);
   assert.equal(modes.at(-1), 'mission-territories');
   assert.equal(c.missionTerritoryCard.hidden, false);
-  assert.equal(c.journeyHudObjective.textContent, mission.objective.split('\n').map(line=>`• ${line}`).join('\n'));
-  for (const key of ['journeyHudProgress', 'journeyHudTarget', 'journeyHudSegmentRow']) assert.equal(c[key].hidden, true);
+  const count = mission.territoryIds.length;
+  const expected = count === 1 ? 'Capture 1 TERRITORY\nDefend it from rivals\nOwn it to win'
+    : `Capture all ${count} TERRITORIES\nDefend them from rivals\nOwn all ${count} together to win`;
+  assert.equal(missionJourneyDetails.find(detail => detail.id === mission.id).description, expected);
+  assert.equal(missionJourneyDetails.find(detail => detail.id === mission.id).title, mission.name);
+  assert.equal(c.journeyHudObjective.textContent, expected.split('\n').map(line=>`• ${line}`).join('\n'));
+  for (const key of ['journeyHudProgress', 'journeyHudTarget', 'journeyHudSegmentRow', 'journeyHudTimer', 'journeyHudHint', 'journeyHudEnemy']) assert.equal(c[key].hidden, true);
   assert.deepEqual(rows.map(row => row.name), mission.territoryIds.map(id=>territoriesForCity('dallas').find(t=>t.id===id).displayName));
   assert.deepEqual(rows.map(row => row.statusLabel), ['CAPTURING 50%', ...Array(mission.territoryIds.length-1).fill('UNASSIGNED')]);
   c.missionTerritoryCard.classList.add('is-collapsed'); c.layout();
@@ -165,11 +170,15 @@ test('M5 explains a paused neutral contest but still allows progress against a l
  c.airplane.position={x:999999,y:1000,z:999999};target.controllerId=undefined;target.capturingPlayerId='rival';c.journeyAttempt.captureMs=0;c.render();assert.equal(bars.at(-1),'hidden','a contest in a territory the player left must not show a capture bar');
 });
 
-test('a capture celebration never hides fresh progress after the player enters the next M5 territory',()=>{
- const mission=missions.journeyDallasTerritoryDomination01,{context:c,bars}=fixture(mission);
- c.render();const first=c.journeyAttempt.captureTerritories[0];first.controllerId='pilot';first.capturingPlayerId=undefined;first.captureProgress=0;c.journeyAttempt.captureMs=0;c.render();
- assert.deepEqual(bars.at(-1),['celebrate',0]);
- const next=c.journeyAttempt.captureTerritories[2];next.capturingPlayerId='pilot';next.captureProgress=10;c.journeyAttempt.captureMs=1500;c.airplane.position={...c.territoryDefinitions.find(t=>t.id===next.id).center,y:1000};c.performance.now=()=>1300;
- c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',10,false]);
- assert.equal(bars.filter(call=>Array.isArray(call)&&call[0]==='celebrate').length,1,'the confirmed ownership animation still runs once');
+test('M2–M5 show fresh progress when the player enters the next territory during a capture celebration',()=>{
+ for (const mission of [missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01, missions.journeyDallasTerritoryDomination01]) {
+  const {context:c,bars}=fixture(mission);
+  c.render();const first=c.journeyAttempt.captureTerritories[0];first.controllerId='pilot';first.capturingPlayerId=undefined;first.captureProgress=0;c.journeyAttempt.captureMs=0;c.render();
+  assert.deepEqual(bars.at(-1),['celebrate',0]);
+  const next=c.journeyAttempt.captureTerritories[1];
+  const territory=c.territoryDefinitions.find(t=>t.id===next.id);
+  next.capturingPlayerId='pilot';next.captureProgress=10;c.journeyAttempt.captureMs=mission.captureDurationMs/10;c.airplane.position={...territory.center,y:1000};c.performance.now=()=>1300;
+  c.render();assert.deepEqual(bars.at(-1),[territory.displayName,10,false]);
+  assert.equal(bars.filter(call=>Array.isArray(call)&&call[0]==='celebrate').length,1,'the confirmed ownership animation still runs once');
+ }
 });

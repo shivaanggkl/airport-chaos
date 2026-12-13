@@ -46,6 +46,13 @@
         <div class="brand-loading-studio"><i aria-hidden="true">V</i>Vaden Software</div>
       </div>
     </main>
+    <template id="music-toggle-icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5 6 9H3v6h3l5 4z"/>
+        <path class="music-toggle-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+        <path class="music-toggle-off" d="m16 9 6 6m0-6-6 6"/>
+      </svg>
+    </template>
     <main id="home-hangar" class="home-hangar" aria-label="Airport Chaos Pilot Hub" hidden>
       <div class="home-hangar-stage" data-home-hangar-stage aria-label="Equipped aircraft showcase"></div>
       <div class="home-hangar-aircraft-name" data-home-aircraft-name>BLUEJAY TRAINER</div>
@@ -62,13 +69,16 @@
         <img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />
         <span><small>SPONSORSHIP AVAILABLE</small><strong>YOUR BRAND HERE</strong></span>
       </button>
-      <button class="home-hangar-settings" type="button" data-home-settings aria-label="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <defs><linearGradient id="home-settings-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#edf0f1"/><stop offset=".55" stop-color="#aeb8bf"/><stop offset="1" stop-color="#78858f"/></linearGradient></defs>
-          <path d="M10 2h4l.45 2.3 1.75.72 1.95-1.32 2.83 2.83-1.32 1.95.72 1.75L22 10v4l-2.3.45-.72 1.75 1.32 1.95-2.83 2.83-1.95-1.32-1.75.72L14 22h-4l-.45-2.3-1.75-.72-1.95 1.32-2.83-2.83 1.32-1.95-.72-1.75L2 14v-4l2.3-.45.72-1.75L3.7 5.85l2.83-2.83 1.95 1.32 1.75-.72L10 2Z" fill="url(#home-settings-metal)" stroke="#65717b" stroke-width=".4"/>
-          <circle cx="12" cy="12" r="3.3" fill="#344658" stroke="#d9e0e4" stroke-width=".6"/>
-        </svg>
-      </button>
+      <div class="home-hangar-utilities">
+        <button id="hub-music-toggle" class="music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music"></button>
+        <button class="home-hangar-settings" type="button" data-home-settings aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <defs><linearGradient id="home-settings-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#edf0f1"/><stop offset=".55" stop-color="#aeb8bf"/><stop offset="1" stop-color="#78858f"/></linearGradient></defs>
+            <path d="M10 2h4l.45 2.3 1.75.72 1.95-1.32 2.83 2.83-1.32 1.95.72 1.75L22 10v4l-2.3.45-.72 1.75 1.32 1.95-2.83 2.83-1.95-1.32-1.75.72L14 22h-4l-.45-2.3-1.75-.72-1.95 1.32-2.83-2.83 1.32-1.95-.72-1.75L2 14v-4l2.3-.45.72-1.75L3.7 5.85l2.83-2.83 1.95 1.32 1.75-.72L10 2Z" fill="url(#home-settings-metal)" stroke="#65717b" stroke-width=".4"/>
+            <circle cx="12" cy="12" r="3.3" fill="#344658" stroke="#d9e0e4" stroke-width=".6"/>
+          </svg>
+        </button>
+      </div>
     </main>
     <main id="game-store" class="game-store context-fullscreen-page" aria-label="Airport Chaos Store" hidden></main>
     <main id="mission-journey" class="mission-journey" aria-label="Mission Journey" hidden></main>
@@ -103,13 +113,7 @@
       <div class="flight-hud-left">
         <button id="flight-menu-button" type="button" aria-label="Open pilot menu">☰</button>
         <button id="journey-pause-button" type="button" aria-label="Pause mission" hidden>Ⅱ</button>
-        <button id="flight-music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music">
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 5 6 9H3v6h3l5 4z"/>
-            <path class="flight-music-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
-            <path class="flight-music-off" d="m16 9 6 6m0-6-6 6"/>
-          </svg>
-        </button>
+        <button id="flight-music-toggle" class="music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music"></button>
       </div>
       <div class="flight-hud-center" aria-label="Flight status">
         <div class="flight-hud-panel flight-hud-rewards">
