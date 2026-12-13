@@ -19,7 +19,7 @@ const paintOrder = [
   'bluejay-classic', bluejayRoyalSkyId,
   'nightowl-sunset-red',
   'mammoth-sand',
-  'firehawk-inferno', 'firehawk-stealth-gray', firehawkNeonVenomId, firehawkCrimsonRoyaleId,
+  'firehawk-inferno', firehawkNeonVenomId, firehawkCrimsonRoyaleId,
 ];
 
 export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
@@ -41,14 +41,14 @@ export const storePaints = paintOrder
       id: paint.id, kind: 'paint', aircraftType, name: paint.displayName,
       subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
         : isStandaloneFirehawkPaint(paint.id) ? 'FIREHAWK APPEARANCE'
-          : aircraftType === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
+          : aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
           : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
       colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
       included: paint.unlockType === 'included',
     };
   });
 
-const featuredIds = ['fighter', 'firehawk-stealth-gray'];
+const featuredIds = ['fighter'];
 export const storeFeatured = featuredIds.map(id => [...storeAircraft, ...storePaints].find(item => item.id === id)!);
 export const storeItems = [...storeAircraft, ...storePaints];
 

@@ -32,6 +32,7 @@ export {
 
 const QUALITY_KEY = 'airport-chaos-graphics-quality-v1';
 const LAYOUT_KEY = 'airport-chaos-mobile-layout-v1';
+const CUSTOM_LAYOUT_KEY = 'airport-chaos-custom-controls-v1';
 const PITCH_KEY = 'airport-chaos-flight-pitch-inverted-v1';
 const LEGACY_PITCH_KEY = 'airport-chaos-mobile-pitch-inverted-v1';
 export function preferredPitchInverted(): boolean {
@@ -48,30 +49,16 @@ export type MobileControlLayout = Record<MobileControlId, MobileControlPlacement
 export type MobileControlPlacementLimits = Record<keyof MobileControlPlacement, { min: number; max: number; step: number }>;
 
 export const defaultLayout: MobileControlLayout = {
-  radar: { x: 90, y: 20, scale: 1 },
-  stick: { x: 14, y: 72, scale: 1 },
-  throttle: { x: 75, y: 40, scale: 0.95 },
-  fire: { x: 75, y: 78, scale: 1 },
-};
-
-const legacyDefaultLayout: MobileControlLayout = {
-  radar: { x: 90, y: 20, scale: 1 },
-  stick: { x: 14, y: 72, scale: 1 },
-  throttle: { x: 87, y: 45, scale: 0.95 },
-  fire: { x: 87, y: 80, scale: 1 },
-};
-
-const previousDefaultLayout: MobileControlLayout = {
-  radar: { x: 90, y: 20, scale: 1 },
-  stick: { x: 14, y: 72, scale: 1 },
-  throttle: { x: 75, y: 40, scale: 0.95 },
-  fire: { x: 72, y: 82, scale: 1 },
+  stick: { x: 14.5, y: 72, scale: 1 },
+  throttle: { x: 73, y: 74.5, scale: 0.65 },
+  fire: { x: 86, y: 78.5, scale: 1 },
+  radar: { x: 86.8, y: 27, scale: 0.8 },
 };
 
 export const mobileControlPlacementLimits: Record<MobileControlId, MobileControlPlacementLimits> = {
   radar: { x: { min: 0, max: 100, step: 1 }, y: { min: 0, max: 100, step: 1 }, scale: { min: .75, max: 1.25, step: .05 } },
   stick: { x: { min: 0, max: 100, step: 1 }, y: { min: 0, max: 100, step: 1 }, scale: { min: 0.75, max: 1.25, step: 0.05 } },
-  throttle: { x: { min: 0, max: 100, step: 1 }, y: { min: 0, max: 100, step: 1 }, scale: { min: 0.75, max: 1.25, step: 0.05 } },
+  throttle: { x: { min: 0, max: 100, step: 1 }, y: { min: 0, max: 100, step: 1 }, scale: { min: 0.65, max: 1.25, step: 0.05 } },
   fire: { x: { min: 0, max: 100, step: 1 }, y: { min: 0, max: 100, step: 1 }, scale: { min: 0.8, max: 1.3, step: 0.05 } },
 };
 
@@ -95,22 +82,13 @@ export function safePlacement(control: MobileControlId, value: unknown, fallback
 
 export function preferredMobileControlLayout(): MobileControlLayout {
   try {
+    if (localStorage.getItem(CUSTOM_LAYOUT_KEY) !== 'true') return cloneLayout(defaultLayout);
     const stored = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? 'null') as Partial<MobileControlLayout> | null;
-    const migrated = (control: MobileControlId): Partial<MobileControlPlacement> | undefined => {
-      const placement = stored?.[control];
-      const legacy = legacyDefaultLayout[control];
-      const previous = previousDefaultLayout[control];
-      return placement && [legacy, previous].some((oldDefault) =>
-        placement.x === oldDefault.x && placement.y === oldDefault.y && placement.scale === oldDefault.scale)
-        ? defaultLayout[control]
-        : placement;
-    };
-    return {
-      radar: safePlacement('radar', stored?.radar, defaultLayout.radar),
-      stick: safePlacement('stick', migrated('stick'), defaultLayout.stick),
-      throttle: safePlacement('throttle', migrated('throttle'), defaultLayout.throttle),
-      fire: safePlacement('fire', migrated('fire'), defaultLayout.fire),
-    };
+    const layout = cloneLayout(defaultLayout);
+    for (const control of Object.keys(layout) as MobileControlId[]) {
+      layout[control] = safePlacement(control, stored?.[control], defaultLayout[control]);
+    }
+    return layout;
   } catch {
     return cloneLayout(defaultLayout);
   }
@@ -119,12 +97,12 @@ export function preferredMobileControlLayout(): MobileControlLayout {
 export function persistMobileControlPlacement(control: MobileControlId, current: MobileControlLayout, next: Partial<MobileControlPlacement>): MobileControlLayout {
   const layout = cloneLayout(current);
   layout[control] = safePlacement(control, { ...layout[control], ...next }, defaultLayout[control]);
-  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); localStorage.setItem('airport-chaos-custom-controls-v1', 'true'); } catch { /* persistence is optional */ }
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); localStorage.setItem(CUSTOM_LAYOUT_KEY, 'true'); } catch { /* persistence is optional */ }
   return layout;
 }
 
 export function resetPreferredMobileControlLayout(): MobileControlLayout {
-  try { localStorage.removeItem('airport-chaos-custom-controls-v1'); } catch { /* optional */ }
+  try { localStorage.removeItem(CUSTOM_LAYOUT_KEY); } catch { /* optional */ }
   const layout = cloneLayout(defaultLayout);
   try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* persistence is optional */ }
   return layout;
@@ -138,6 +116,7 @@ export class MobileInputControls {
   private pitchInverted = preferredPitchInverted();
   private layout = preferredMobileControlLayout();
   private active = new Set<FlightAction>();
+  private readonly holdPointers = new Map<HTMLElement, Set<number>>();
   private joystickPointer: number | undefined;
   private steeringInput = { x: 0, y: 0 };
   private demoSteering: { x: number; y: number } | undefined;
@@ -258,8 +237,10 @@ export class MobileInputControls {
 
   getLayout() { return cloneLayout(this.layout); }
 
+  isActionHeld(action: FlightAction): boolean { return this.active.has(action); }
+
   setPlacement(control: MobileControlId, next: Partial<MobileControlPlacement>) {
-    try { localStorage.setItem('airport-chaos-custom-controls-v1', 'true'); } catch { /* optional */ }
+    try { localStorage.setItem(CUSTOM_LAYOUT_KEY, 'true'); } catch { /* optional */ }
     this.layout[control] = safePlacement(control, { ...this.layout[control], ...next }, defaultLayout[control]);
     this.persistLayout();
     this.applyLayout();
@@ -286,6 +267,11 @@ export class MobileInputControls {
     this.releaseCapture(throttle, this.throttlePointer);
     this.releaseCapture(this.boostButton, this.boostPointer);
     this.releaseCapture(this.aimTarget, this.aimPointer);
+    for (const [button, pointers] of this.holdPointers) {
+      const captured = [...pointers];
+      pointers.clear();
+      for (const pointer of captured) this.releaseCapture(button, pointer);
+    }
     for (const action of this.active) this.setAction(action, false);
     this.active.clear();
     this.throttlePointer = undefined;
@@ -340,7 +326,7 @@ export class MobileInputControls {
 
   private applyLayout() {
     let custom = false;
-    try { custom = localStorage.getItem('airport-chaos-custom-controls-v1') === 'true'; } catch { /* optional */ }
+    try { custom = localStorage.getItem(CUSTOM_LAYOUT_KEY) === 'true'; } catch { /* optional */ }
     document.documentElement.classList.toggle('custom-control-layout', custom);
     const ids=Object.keys(this.layout) as MobileControlId[];
     const elements=Object.fromEntries(ids.map(control=>[control,control==='radar'?document.querySelector<HTMLElement>('#radar-panel'):this.root.querySelector<HTMLElement>(`[data-touch-control="${control}"]`)])) as Record<MobileControlId,HTMLElement|null>;
@@ -348,15 +334,15 @@ export class MobileInputControls {
     const rootStyle=getComputedStyle(this.root);
     const safe=(side:string)=>parseFloat(rootStyle.getPropertyValue(`padding-${side}`))||0;
     const area={width:innerWidth,height:innerHeight,left:safe('left')+8,right:safe('right')+8,top:safe('top')+60,bottom:safe('bottom')+8};
-    const arranged=custom?arrangeControls(ids,this.layout,boxes,area):null;
+    const touchLayout = document.documentElement.classList.contains('touch-controls-active');
+    const arranged = custom || touchLayout ? arrangeControls(ids, this.layout, boxes, area) : null;
     for (const control of ids) {
       const element=elements[control];
       if(!element)continue;
       const placement = this.layout[control];
-      const defaults = defaultLayout[control];
-      const fitted=custom?(arranged?.[control]??fitControl(placement,boxes[control],area)):placement;
+      const fitted = custom || touchLayout ? arranged?.[control] ?? fitControl(placement, boxes[control], area) : placement;
       const style = mobileControlStyle(fitted.x, fitted.y, fitted.scale);
-      element.classList.toggle('uses-default-placement', !custom && placement.x === defaults.x && placement.y === defaults.y && placement.scale === defaults.scale);
+      element.classList.toggle('uses-default-placement', touchLayout && !custom);
       element.style.setProperty('--touch-left', style.left);
       element.style.setProperty('--touch-top', style.top);
       element.style.setProperty('--touch-scale', style.scale);
@@ -419,28 +405,30 @@ export class MobileInputControls {
   }
 
   private bindHold(button: HTMLElement, action: FlightAction) {
-    const start = (event: PointerEvent) => {
+    const pointers = new Set<number>();
+    this.holdPointers.set(button, pointers);
+    button.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
       event.preventDefault();
-      button.setPointerCapture(event.pointerId);
+      if (pointers.has(event.pointerId)) return;
+      pointers.add(event.pointerId);
+      try { button.setPointerCapture(event.pointerId); } catch { /* Window release still clears the hold. */ }
+      if (pointers.size > 1) return;
       button.classList.add('is-active');
       this.active.add(action);
       this.setAction(action, true);
-    };
-    const stop = (event: PointerEvent) => {
-      event.preventDefault();
-      button.classList.remove('is-active');
-      this.active.delete(action);
-      this.setAction(action, false);
-      if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
-    };
-    button.addEventListener('pointerdown', start);
-    button.addEventListener('pointerup', stop);
-    button.addEventListener('pointercancel', stop);
-    button.addEventListener('lostpointercapture', () => {
-      button.classList.remove('is-active');
-      this.active.delete(action);
-      this.setAction(action, false);
     });
+    const stop = (event: PointerEvent) => {
+      if (!pointers.delete(event.pointerId)) return;
+      this.releaseCapture(button, event.pointerId);
+      if (pointers.size) return;
+      button.classList.remove('is-active');
+      this.active.delete(action);
+      this.setAction(action, false);
+    };
+    window.addEventListener('pointerup', stop, { capture: true });
+    window.addEventListener('pointercancel', stop, { capture: true });
+    button.addEventListener('lostpointercapture', stop);
   }
 
   private bindStick(stick: HTMLElement) {
@@ -575,7 +563,9 @@ export class MobileInputControls {
     button.addEventListener('keyup', (event) => {
       if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); this.apply([], 'throttle'); }
     });
-    button.addEventListener('blur', () => this.apply([], 'throttle'));
+    button.addEventListener('blur', () => {
+      if (this.boostPointer === undefined) this.apply([], 'throttle');
+    });
   }
 
   private bindAimTarget() {
@@ -591,11 +581,11 @@ export class MobileInputControls {
       this.apply(next, 'aim');
     };
     this.aimTarget.addEventListener('pointerdown', (event) => {
-      if (!this.aimTarget.classList.contains('touch-aim-enabled')) return;
+      if (!this.aimTarget.classList.contains('touch-aim-enabled') || this.aimPointer !== undefined) return;
       event.preventDefault();
       this.aimPointer = event.pointerId;
       this.aimStart = { x: event.clientX, y: event.clientY };
-      this.aimTarget.setPointerCapture(event.pointerId);
+      try { this.aimTarget.setPointerCapture(event.pointerId); } catch { /* Window release still clears aim. */ }
     });
     this.aimTarget.addEventListener('pointermove', (event) => {
       if (this.aimPointer === event.pointerId) update(event);
@@ -606,8 +596,8 @@ export class MobileInputControls {
       this.aimPointer = undefined;
       if (this.aimTarget.hasPointerCapture(event.pointerId)) this.aimTarget.releasePointerCapture(event.pointerId);
     };
-    this.aimTarget.addEventListener('pointerup', stop);
-    this.aimTarget.addEventListener('pointercancel', stop);
+    window.addEventListener('pointerup', stop, { capture: true });
+    window.addEventListener('pointercancel', stop, { capture: true });
     this.aimTarget.addEventListener('lostpointercapture', (event) => stop(event as PointerEvent));
   }
 }

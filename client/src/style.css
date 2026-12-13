@@ -3203,6 +3203,7 @@ body:has(#garage-overlay:not([hidden])) #reward-feedback { visibility: hidden; }
 
 .touch-controls{position:fixed;z-index:20;inset:0;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none}
 .touch-controls button,.touch-stick,.touch-throttle-lever{pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html.touch-controls-active #game-root :is(#flight-menu-button, #journey-pause-button, #flight-music-toggle, #flight-map-button, #flight-account-button, #flight-garage-button, #active-mission-overlay, #radar-panel) { touch-action: none; }
 [data-touch-control]{position:absolute;left:var(--touch-left);top:var(--touch-top);transform:translate(-50%,-50%) scale(var(--touch-scale,1));transform-origin:center}
 .touch-stick{width:116px;height:116px;border:0;background:transparent;opacity:.55;filter:drop-shadow(0 4px 10px rgb(3 17 28 / 48%)) drop-shadow(0 0 9px rgb(57 169 249 / 14%));transition:opacity 150ms ease}
 .touch-stick.is-active{opacity:.82}
@@ -3279,8 +3280,6 @@ body:has(#world-map-overlay:not(.hidden)) :is(.unified-flight-hud,#flight-hud,.m
   .world-map-view{flex:1 1 auto}
 }
 .touch-controls-active #right-flight-stack{top:max(50px,calc(env(safe-area-inset-top) + 44px));right:max(8px,env(safe-area-inset-right));width:124px;max-height:calc(100dvh - 58px);justify-items:end}
-.touch-controls-active [data-touch-control="throttle"].uses-default-placement{left:calc(100% - 174px)}
-.touch-controls-active [data-touch-control="fire"].uses-default-placement{left:calc(100% - 194px)}
 .touch-controls-active #radar-panel{width:88px;padding:4px;border-color:rgb(57 169 249 / 24%);background:rgb(24 52 74 / 20%)}
 .touch-controls-active #radar-panel .radar-title{margin-bottom:3px;font-size:10px}
 .touch-controls-active #radar-panel .radar-title span,.touch-controls-active #radar-panel .radar-legend{display:none}
@@ -5642,7 +5641,6 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
   --throttle-base-height: clamp(145px, 31dvh, 198px);
   --throttle-track-height: max(132px, calc((var(--throttle-base-height) - 74px) * 1.4));
   --throttle-control-height: calc(90px + var(--throttle-track-height));
-  --throttle-extension: calc(var(--throttle-control-height) - var(--throttle-base-height));
   width: clamp(82px, 7vw, 96px);
   height: var(--throttle-control-height);
 }
@@ -5653,18 +5651,6 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
 #game-root .touch-fire::after { inset: 12px; border: 2px solid rgb(255 76 44 / 68%); box-shadow: 0 0 10px rgb(255 50 37 / 60%); }
 #game-root .touch-fire svg { width: 32%; height: 32%; fill: none; stroke: #fff5df; stroke-width: 3; }
 #game-root .touch-fire.is-active { background: radial-gradient(circle, #f54020, #a80012 70%) !important; }
-.touch-controls-active #game-root [data-touch-control="stick"].uses-default-placement { left: calc(var(--touch-left) - clamp(18px, 3.9vw, 36px)); top: calc(var(--touch-top) + clamp(2px, .9dvh, 8px)); }
-.touch-controls-active #game-root [data-touch-control="throttle"].uses-default-placement {
-  left: calc(100% - var(--gameplay-radar-right) - var(--gameplay-radar-size) - clamp(58px, 6.5vw, 76px));
-  /* Extend upward while retaining the previous bottom edge, with room below the HUD. */
-  top: max(calc(var(--safe-area-top) + 60px + var(--throttle-control-height) * var(--touch-scale, .95) / 2),
-    calc(clamp(calc(var(--safe-area-top) + 110px), 44dvh, calc(100dvh - var(--safe-area-bottom) - 105px)) - var(--throttle-extension) * var(--touch-scale, .95) / 2));
-}
-.touch-controls-active #game-root [data-touch-control="fire"].uses-default-placement { left: calc(100% - clamp(54px, 8vw, 95px)); top: 73.5%; }
-
-@media (max-width: 1000px) and (orientation: landscape) {
-  .touch-controls-active #game-root [data-touch-control="fire"].uses-default-placement { left: calc(100% - max(72px, 8vw)); }
-}
 @media (max-width: 800px) and (orientation: landscape) {
   #game-root .flight-game-hud { grid-template: "menu stats utilities" auto / minmax(0, 1fr) auto minmax(0, 1fr); min-height: 0; }
   #game-root .flight-game-hud .flight-hud-center { gap: 4px; }
@@ -5673,15 +5659,12 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
   #game-root .flight-game-hud .flight-hud-art { width: 30px; height: 30px; }
   #game-root .flight-game-hud strong { font-size: 14px; }
   #game-root .mission-status-layer:not(.journey-status-layer) { width: min(270px, 37vw); }
-  .touch-controls-active #game-root [data-touch-control="fire"].uses-default-placement { top: calc(73.5% + 22px); }
 }
 @media (max-width: 600px) and (orientation: landscape) {
   #game-root .flight-game-hud { grid-template: "menu utilities" auto "stats stats" auto / 1fr 1fr; row-gap: 4px; }
   #game-root .flight-game-hud .flight-hud-center { justify-self: center; }
   #game-root .mission-status-layer:not(.journey-status-layer) { top: calc(var(--safe-area-top) + 95px); width: min(250px, 45vw); }
   #game-root .mission-status-layer.journey-status-layer { top: calc(var(--safe-area-top) + 95px); }
-  .touch-controls-active #game-root [data-touch-control="stick"].uses-default-placement { top: calc(var(--touch-top) + 75px); }
-  .touch-controls-active #game-root [data-touch-control="fire"].uses-default-placement { top: calc(73.5% + 55px); }
 }
 /* Keep the stick below the Journey and training cards. Transient notices move
    around the stick, but never change its position during a mission. */
@@ -7124,7 +7107,9 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub :is(.app-shel
   background: linear-gradient(#e1e4e8, #a9afb8); border-top-color: #f0f2f4;
 }
 
-/* Saved custom positions override mode-specific default placement rules. */
+/* Default touch placement and saved layouts share the editor's viewport coordinates. */
+html.touch-controls-active #game-root [data-touch-control].uses-default-placement,
+html.touch-controls-active #game-root #radar-panel.uses-default-placement,
 html.custom-control-layout #game-root [data-touch-control],
 html.custom-control-layout #game-root #radar-panel {
   position: fixed !important;
@@ -7156,6 +7141,7 @@ html.custom-control-layout #game-root #radar-panel {
 @media(max-width:700px) { .control-layout-toolbar { gap: 5px; padding-inline: 6px; } .control-layout-toolbar button { padding-inline: 7px; } }
 
 .touch-controls { box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+html.touch-controls-active #game-root #radar-panel.uses-default-placement,
 html.custom-control-layout #game-root #radar-panel {
   width: var(--gameplay-radar-size) !important;
   height: var(--gameplay-radar-size) !important;

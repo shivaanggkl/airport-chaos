@@ -2,10 +2,10 @@ export const firehawkNeonVenomId = 'firehawk-neon-venom';
 export const firehawkCrimsonRoyaleId = 'firehawk-crimson-royale';
 export const bluejayRoyalSkyId = 'bluejay-royal-sky';
 
-export const defaultFirehawkAppearanceId = 'firehawk-midnight-black';
+export const defaultFirehawkAppearanceId = 'firehawk-stealth-gray';
 
 export function isWithdrawnAppearance(id) {
-  return id === 'bluejay-classic' || id === 'firehawk-inferno';
+  return id === 'bluejay-classic' || id === 'firehawk-inferno' || id === 'firehawk-midnight-black';
 }
 
 export const cosmeticCatalog = [

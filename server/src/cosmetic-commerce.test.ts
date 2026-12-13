@@ -32,7 +32,7 @@ const prices: Record<string, [number | undefined, number]> = {
 const firehawkPaintIds = cosmeticCatalog.filter(item => item.aircraftRestriction === 'fighter' && !item.retired && !isStandaloneFirehawkPaint(item.id)).map(item => item.id);
 
 test('every aircraft and appearance combination has one fixed catalog price', () => {
-  assert.equal(cosmeticCatalog.filter(item => !item.retired).length, 14);
+  assert.equal(cosmeticCatalog.filter(item => !item.retired).length, 13);
   for (const item of cosmeticCatalog) {
     if (item.retired) {
       assert.equal(cosmeticUnlockPrice(item), undefined);
@@ -121,13 +121,9 @@ test('Bluejay paints are separate; one Firehawk unlock includes every Firehawk a
     store.getOrCreate('firehawk-midnight', 'Pilot');
     wallet.credit({ pilotId: 'firehawk-midnight', currency: 'SKY_TOKENS', amount: 2_400, reason: 'ADMIN_ADJUSTMENT' });
     const midnightRoute = store.purchaseCosmetic('firehawk-midnight', 'firehawk-midnight-black', 'SKY_TOKENS');
-    assert.equal(midnightRoute.ok, true);
-    assert.ok(midnightRoute.profile?.unlockedAircraft.includes('fighter'));
-    assert.equal(midnightRoute.profile?.cosmetics.equipped['livery:fighter'], 'firehawk-midnight-black');
-    assert.deepEqual(firehawkPaintIds.filter(id => midnightRoute.profile?.cosmetics.ownedIds.includes(id)), firehawkPaintIds);
-    assert.equal(midnightRoute.profile?.skyTokens, 0);
-    assert.equal(store.equipCosmetic('firehawk-midnight', 'firehawk-stealth-gray').ok, true);
-    assert.equal(new PlayerProfileStore(path).getOrCreate('firehawk-midnight', 'Pilot').cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
+    assert.equal(midnightRoute.ok, false);
+    assert.equal(store.walletBalances('firehawk-midnight')?.skyTokens, 2_400);
+    assert.equal(store.getOrCreate('firehawk-midnight', 'Pilot').unlockedAircraft.includes('fighter'), false);
     store.getOrCreate('firehawk-stealth', 'Pilot');
     wallet.credit({ pilotId: 'firehawk-stealth', currency: 'SKY_TOKENS', amount: 2_400, reason: 'ADMIN_ADJUSTMENT' });
     const stealthRoute = store.purchaseCosmetic('firehawk-stealth', 'firehawk-stealth-gray', 'SKY_TOKENS');
@@ -140,21 +136,21 @@ test('Bluejay paints are separate; one Firehawk unlock includes every Firehawk a
   } finally { cleanup(); }
 });
 
-test('existing Firehawk entitlements retain both available bundled appearances', () => {
+test('existing Firehawk entitlements retain historical Midnight Black ownership and equip Stealth Gray', () => {
   const { store, database, cleanup } = fixture();
   try {
     store.getOrCreate('legacy-firehawk', 'Pilot');
     const granted = store.grantAircraftEntitlements('legacy-firehawk', ['fighter']);
     assert.ok(granted);
     database.prepare("DELETE FROM pilot_cosmetics WHERE pilot_id=?").run('legacy-firehawk');
-    database.prepare('INSERT INTO pilot_cosmetics VALUES(?,?,?)').run('legacy-firehawk', 'firehawk-inferno', Date.now());
+    database.prepare('INSERT INTO pilot_cosmetics VALUES(?,?,?)').run('legacy-firehawk', 'firehawk-midnight-black', Date.now());
     database.prepare('UPDATE pilot_equipped_cosmetics SET cosmetic_id=? WHERE pilot_id=? AND category=?')
-      .run('firehawk-inferno', 'legacy-firehawk', 'livery:fighter');
+      .run('firehawk-midnight-black', 'legacy-firehawk', 'livery:fighter');
     const restored = store.getOrCreate('legacy-firehawk', 'Pilot');
     assert.deepEqual(firehawkPaintIds.filter(id => restored.cosmetics.ownedIds.includes(id)), firehawkPaintIds);
-    assert.ok(restored.cosmetics.ownedIds.includes('firehawk-inferno'));
-    assert.equal(restored.cosmetics.equipped['livery:fighter'], 'firehawk-midnight-black');
-    assert.equal(store.equipCosmetic('legacy-firehawk', 'firehawk-inferno').ok, false);
+    assert.ok(restored.cosmetics.ownedIds.includes('firehawk-midnight-black'));
+    assert.equal(restored.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
+    assert.equal(store.equipCosmetic('legacy-firehawk', 'firehawk-midnight-black').ok, false);
     assert.equal(store.walletBalances('legacy-firehawk')?.skyTokens, 0);
   } finally { cleanup(); }
 });
@@ -226,9 +222,9 @@ for (const [paint, name] of [[firehawkNeonVenomId, 'Neon Venom'], [firehawkCrims
       assert.equal(bought.ok, true);
       assert.equal(bought.profile?.skyTokens, 2_600);
       assert.equal(bought.profile?.cosmetics.ownedIds.includes(paint), true);
-      assert.equal(bought.profile?.cosmetics.equipped['livery:fighter'], 'firehawk-midnight-black');
+      assert.equal(bought.profile?.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
       assert.equal(store.purchaseCosmetic(pilotId, paint, 'SKY_TOKENS').reason, 'ALREADY OWNED');
-      for (const id of [paint, 'firehawk-stealth-gray', 'firehawk-midnight-black', paint]) {
+      for (const id of ['firehawk-stealth-gray', paint]) {
         assert.equal(reopened.equipCosmetic(pilotId, id).profile?.cosmetics.equipped['livery:fighter'], id);
       }
       const restored = new PlayerProfileStore(path).getOrCreate(pilotId, 'Pilot');
@@ -246,7 +242,7 @@ test('Local QA aircraft seeding does not grant standalone Firehawk appearances',
   try {
     const profile = new PlayerProfileStore(path, false, true).getOrCreate('local-qa-pilot', 'Pilot');
     assert.ok(profile.unlockedAircraft.includes('fighter'));
-    assert.ok(profile.cosmetics.ownedIds.includes('firehawk-midnight-black'));
+    assert.ok(profile.cosmetics.ownedIds.includes('firehawk-stealth-gray'));
     assert.equal(profile.unlockedAircraft.includes('cargo'), false);
     assert.equal(profile.cosmetics.ownedIds.includes(firehawkNeonVenomId), false);
     assert.equal(profile.cosmetics.ownedIds.includes(firehawkCrimsonRoyaleId), false);

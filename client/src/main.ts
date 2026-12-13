@@ -1,3 +1,4 @@
+import { bindGameplayTap } from './gameplay-tap';
 import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
 import { bonusRibbonMarkup } from './bonus-badge';
 import {DallasFinale} from './dallas-finale';
@@ -1539,7 +1540,7 @@ function updateFlightMusicToggle(): void {
   flightMusicToggle.title = muted ? 'Unmute background music' : 'Mute background music';
 }
 updateFlightMusicToggle();
-flightMusicToggle.addEventListener('click', () => {
+bindGameplayTap(flightMusicToggle, () => {
   audioManager.togglePlaylistMuted();
   updateFlightMusicToggle();
 });
@@ -5105,7 +5106,7 @@ function openGarage(): boolean {
   });
   return true;
 }
-flightGarageButtonElement.addEventListener('click', openGarage);
+bindGameplayTap(flightGarageButtonElement, openGarage);
 
 const heldActions = new Set<FlightAction>();
 const heldKeyboardCodes = new Set<string>();
@@ -5128,7 +5129,7 @@ const mobileInput=new MobileInputControls(document.querySelector<HTMLElement>('#
   }
   if(active)reportTouchInput();
   if(active){heldActions.add(action);runStarted=true;noteTutorialActionInput(action);if(action==='fire')pendingFirePress=true;}
-  else heldActions.delete(action);
+  else if (![...heldKeyboardCodes].some(code => keyboardActionBindings[code] === action)) heldActions.delete(action);
 },(value)=>{if(launchCinematicBlocksInput())return;reportTouchInput();runStarted=true;noteTutorialThrottleInput(value);if(trainingSlides.acceptsInput('landing'))screenplayLandingLastInputAt=performance.now();});
 bindMissionPanelLayout(missionStatusLayer, document.querySelector<HTMLElement>('#touch-controls [data-touch-control="stick"]')!);
 window.addEventListener('airport-chaos-menu-preferences-changed',()=>{
@@ -5294,7 +5295,7 @@ window.addEventListener('keyup', (event) => {
   if (flightControlCodes.has(event.code) || (aircraftGarage.isOpen() && (event.code === menuBindings.map || event.code === menuBindings.restart || event.code === menuBindings.menu))) event.preventDefault();
   const action = keyboardActionBindings[event.code];
   heldKeyboardCodes.delete(event.code);
-  if (action && ![...heldKeyboardCodes].some((code) => keyboardActionBindings[code] === action)) heldActions.delete(action);
+  if (action && !mobileInput.isActionHeld(action) && ![...heldKeyboardCodes].some((code) => keyboardActionBindings[code] === action)) heldActions.delete(action);
 });
 window.addEventListener('blur', () => {
   // Browser focus loss must not leave any flight input latched.
@@ -8703,17 +8704,13 @@ function togglePilotMenu(): void {
   openPilotMenu();
 }
 
-flightMenuButtonElement.addEventListener('click', togglePilotMenu);
+bindGameplayTap(flightMenuButtonElement, togglePilotMenu);
 flightAccountButtonElement.hidden = Boolean(flightMenuMode);
-flightAccountButtonElement.addEventListener('click', () => { if (!flightMenuMode) openPilotMenu('PROFILE'); });
+bindGameplayTap(flightAccountButtonElement, () => { if (!flightMenuMode) openPilotMenu('PROFILE'); });
 activeMissionOverlayElement.tabIndex = 0;
 activeMissionOverlayElement.setAttribute('role', 'button');
 activeMissionOverlayElement.setAttribute('aria-label', 'Open active mission in Pilot Menu');
-activeMissionOverlayElement.addEventListener('pointerdown', (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-});
-activeMissionOverlayElement.addEventListener('click', openActiveMissionFromHud);
+bindGameplayTap(activeMissionOverlayElement, openActiveMissionFromHud);
 activeMissionOverlayElement.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
@@ -8732,9 +8729,9 @@ const openTutorialMapFromRadar=()=>{
     tutorialNavigationCoach='map';syncTutorialNavigationMap();renderTutorialPanel();tutorialMapCoach.focus();
   }
 };
-flightMapButtonElement.addEventListener('click', toggleWorldMapFromHud);
+bindGameplayTap(flightMapButtonElement, toggleWorldMapFromHud);
 worldMapCloseElement.addEventListener('click', closeTopUiLayer);
-radarPanelElement.addEventListener('click', openTutorialMapFromRadar);
+bindGameplayTap(radarPanelElement, openTutorialMapFromRadar);
 radarPanelElement.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
@@ -8795,7 +8792,7 @@ const beginCameraOrbit = (event: PointerEvent): void => {
   cameraOrbitPointerId = event.pointerId;
   cameraOrbitPointerX = event.clientX;
   cameraOrbitPointerY = event.clientY;
-  renderer.domElement.setPointerCapture(event.pointerId);
+  try { renderer.domElement.setPointerCapture(event.pointerId); } catch { /* Window release still clears the gesture. */ }
 };
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
@@ -8808,7 +8805,7 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
   // Only canvas touches join camera gestures. Stick, throttle, Fire and radar own theirs.
   if (cameraTouchPointers.size >= 2) return;
   cameraTouchPointers.set(event.pointerId, {x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY});
-  renderer.domElement.setPointerCapture(event.pointerId);
+  try { renderer.domElement.setPointerCapture(event.pointerId); } catch { /* Window release still clears the gesture. */ }
   if (cameraTouchPointers.size === 1) {
     cameraPendingPointerId = event.pointerId;
   } else {
@@ -8878,8 +8875,8 @@ const stopCameraOrbit = (event: PointerEvent): void => {
   } else if (!wasTouch) return;
   if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
 };
-renderer.domElement.addEventListener('pointerup', stopCameraOrbit);
-renderer.domElement.addEventListener('pointercancel', stopCameraOrbit);
+window.addEventListener('pointerup', stopCameraOrbit, { capture: true });
+window.addEventListener('pointercancel', stopCameraOrbit, { capture: true });
 renderer.domElement.addEventListener('lostpointercapture', stopCameraOrbit);
 const resetCameraPointers = (): void => {
   for (const pointerId of cameraTouchPointers.keys()) {
@@ -12843,7 +12840,7 @@ function pauseJourney(): void {
   setJourneyPaused(true);
 }
 
-journeyPauseButtonElement.addEventListener('click', () => openPilotMenu('MISSION'));
+bindGameplayTap(journeyPauseButtonElement, () => openPilotMenu('MISSION'));
 window.addEventListener('blur', pauseJourney);
 window.addEventListener('focus', () => {
   if (journeyPaused && journeyAttempt && !pilotMenu.isOpen()) renderPilotMenu(true, 'MISSION');

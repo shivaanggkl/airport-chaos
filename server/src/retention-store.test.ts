@@ -77,7 +77,7 @@ test('aircraft and selected paint unlock together, persist, and cannot be charge
   assert.equal(db.equipCosmetic('cosmetic-pilot', 'unknown').ok, false);
 });
 
-test('new pilots start in Skywave Blue; verified Firehawk grants include Midnight Black', () => {
+test('new pilots start in Skywave Blue; verified Firehawk grants include Stealth Gray', () => {
   const db = store();
   const initial = db.getOrCreate('cosmetic-defaults', 'Pilot');
   assert.deepEqual(initial.cosmetics.ownedIds.sort(), ['bluejay-skybolt']);
@@ -88,12 +88,12 @@ test('new pilots start in Skywave Blue; verified Firehawk grants include Midnigh
   assert.equal(db.purchaseCosmetic('cosmetic-defaults', 'nightowl-sky-blue').profile?.cosmetics.equipped['livery:privateJet'], 'nightowl-sky-blue');
   const trial = db.requestFighterTrial('cosmetic-defaults');
   assert.equal(trial.ok, true);
-  assert.equal(trial.profile?.cosmetics.ownedIds.includes('firehawk-midnight-black'), false);
+  assert.equal(trial.profile?.cosmetics.ownedIds.includes('firehawk-stealth-gray'), false);
   const paid = db.grantAircraftEntitlements('cosmetic-defaults', ['fighter'], 'stripe:test')!;
-  assert.equal(paid.cosmetics.ownedIds.includes('firehawk-midnight-black'), true);
-  assert.equal(paid.cosmetics.equipped['livery:fighter'], 'firehawk-midnight-black');
+  assert.equal(paid.cosmetics.ownedIds.includes('firehawk-stealth-gray'), true);
+  assert.equal(paid.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
   const refunded = db.revokeAircraftEntitlementSource('cosmetic-defaults', 'fighter', 'stripe:test')!;
-  assert.equal(refunded.cosmetics.ownedIds.includes('firehawk-midnight-black'), true);
+  assert.equal(refunded.cosmetics.ownedIds.includes('firehawk-stealth-gray'), true);
   assert.equal(refunded.cosmetics.equipped['livery:fighter'], undefined);
 });
 

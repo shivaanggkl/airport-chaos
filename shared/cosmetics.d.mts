@@ -5,7 +5,7 @@ export declare const firehawkNeonVenomId:'firehawk-neon-venom';
 export declare const firehawkCrimsonRoyaleId:'firehawk-crimson-royale';
 export declare const bluejayRoyalSkyId:'bluejay-royal-sky';
 export declare function isStandaloneFirehawkPaint(cosmeticId:string|undefined):boolean;
-export declare const defaultFirehawkAppearanceId:'firehawk-midnight-black';
+export declare const defaultFirehawkAppearanceId:'firehawk-stealth-gray';
 export declare function isWithdrawnAppearance(id:string|undefined):boolean;
 export declare const defaultCosmeticIds:string[];
 export declare const newPilotLiveryIds:Readonly<{trainer:'bluejay-skybolt'}>;

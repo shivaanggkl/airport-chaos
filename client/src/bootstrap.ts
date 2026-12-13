@@ -1925,7 +1925,7 @@ async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKEN
     if (newlyUnlocked) audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
     else audioManager.playPurchaseSuccess();
     hapticsManager.emit('rewardSuccess', `store:${item.id}`);
-    const unlockedName = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
+    const unlockedName = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${aircraftDefinitions[item.aircraftType].callsign} + ${item.name}` : item.name;
     return { ok: true, message: `${unlockedName} UNLOCKED` };

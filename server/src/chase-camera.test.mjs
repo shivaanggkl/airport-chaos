@@ -156,6 +156,7 @@ test('camera damping has the same result at 30, 60 and 120 FPS and roll stays wi
 test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its two canvas fingers',async()=>{
  const s=await fixture('fighter');
  const handlers=new Map(),captures=new Set();
+ s.window={addEventListener:(name,fn)=>handlers.set(name,fn)};
  s.renderer={domElement:{clientHeight:390,addEventListener:(name,fn)=>handlers.set(name,fn),setPointerCapture:id=>captures.add(id),hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)}};
  Object.assign(s,{flightLaunchState:'complete',worldMap:{isOpen:()=>false},pilotMenu:{isOpen:()=>false},aircraftGarage:{isOpen:()=>false},flightDialogOpen:()=>false,
   cameraTouchPointers:new Map(),cameraPendingPointerId:null,cameraPinchStartDistance:0,cameraPinchDistance:0,cameraPinchActive:false,
@@ -183,6 +184,9 @@ test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its
  send('pointermove',3,205,100);assert.equal(s.cameraDistanceMultiplier,zoom,'pinch jitter must not zoom');
  send('pointermove',3,220,100);send('pointermove',3,240,100);
  assert.ok(s.cameraDistanceMultiplier<zoom);
+ const zoomedIn=s.cameraDistanceMultiplier;
+ send('pointermove',3,212,100);
+ assert.ok(s.cameraDistanceMultiplier>zoomedIn,'drawing the two canvas fingers together zooms out');
  const zoomed=s.cameraDistanceMultiplier;
  send('pointerdown',4,500,100);send('pointermove',4,900,100);
  assert.equal(s.cameraDistanceMultiplier,zoomed,'a third finger cannot join a pinch');

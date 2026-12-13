@@ -285,7 +285,7 @@ export class GameStore {
     }
     if (firehawkBundle && !owned) {
       const bundle = document.createElement('span'); bundle.className = 'store-card-includes';
-      bundle.textContent = '2 FIREHAWK APPEARANCES INCLUDED'; copy.append(bundle);
+      bundle.textContent = 'STEALTH GRAY INCLUDED'; copy.append(bundle);
     }
     const footer = document.createElement('div'); footer.className = 'store-card-footer';
     if (state === 'REQUIRES AIRCRAFT' || (item.included && !this.profile)) {
@@ -411,7 +411,7 @@ export class GameStore {
     if (missing) { if (currency === 'SKY_TOKENS') this.handlers.getTokens(missing); return; }
     if (!this.profile || (currency === 'SKY_TOKENS' && !this.tokenSpendingAvailable)) return;
     const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
-    const name = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 2 APPEARANCES'
+    const name = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${storeAircraft.find(aircraft => aircraft.aircraftType === item.aircraftType)?.name} + ${item.name}` : item.name;
     confirmCatalogPurchase(name, currency, price, balance, () => { void this.submitUnlock(item, currency); });

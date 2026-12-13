@@ -1,4 +1,4 @@
-import { defaultLayout, type MobileControlId, type MobileControlLayout } from './mobile-input';
+import { defaultLayout, mobileControlPlacementLimits, type MobileControlId, type MobileControlLayout } from './mobile-input';
 import { arrangeControls, controlsOverlap, fitControl, type LayoutArea, type LayoutBox } from './control-layout-geometry';
 import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 
@@ -18,7 +18,7 @@ export function openControlLayoutEditor(layout: MobileControlLayout, save: (layo
   const toolbar = document.createElement('div'); toolbar.className='control-layout-toolbar';
   const title = document.createElement('strong'); title.textContent='DRAG CONTROLS TO MOVE';
   const status = document.createElement('span'); status.className='control-layout-status'; status.setAttribute('aria-live','polite');
-  const size = document.createElement('input'); size.type='range'; size.min='.75'; size.max='1.25'; size.step='.05'; size.setAttribute('aria-label','Selected control size');
+  const size = document.createElement('input'); size.type='range'; size.setAttribute('aria-label','Selected control size');
   const sizeLabel = document.createElement('label'); sizeLabel.textContent='Size '; sizeLabel.append(size);
   let selected: MobileControlId = 'stick';
   const handles = new Map<MobileControlId,HTMLElement>();
@@ -39,7 +39,12 @@ export function openControlLayoutEditor(layout: MobileControlLayout, save: (layo
       const visual=button.firstElementChild as HTMLElement;visual.style.transform=`scale(${p.scale})`;
       button.classList.toggle('selected',selected===id);
     }
-    size.min=String(selected==='fire'?.8:.75);size.max=String(selected==='fire'?1.3:1.25);size.value=String(draft[selected].scale);size.setAttribute('aria-label',`${names[selected]} size`);
+    const scaleLimits = mobileControlPlacementLimits[selected].scale;
+    size.min = String(scaleLimits.min);
+    size.max = String(scaleLimits.max);
+    size.step = String(scaleLimits.step);
+    size.value = String(draft[selected].scale);
+    size.setAttribute('aria-label', `${names[selected]} size`);
   };
   const choose = (id:MobileControlId) => {selected=id;status.textContent=names[id];paint();};
   const move = (id:MobileControlId, x:number,y:number,scale=draft[id].scale) => {
