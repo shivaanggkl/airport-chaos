@@ -6,15 +6,15 @@ const paintFinish = Object.freeze({
   AC_LIVERY_BASE: Object.freeze({ roughness: 0.24, metalness: 0.16 }),
   AC_LIVERY_PRIMARY: Object.freeze({ roughness: 0.20, metalness: 0.28 }),
   AC_LIVERY_ACCENT: Object.freeze({ roughness: 0.18, metalness: 0.42 }),
-  AC_FIREHAWK_FIN: Object.freeze({ roughness: 0.78, metalness: 0.0 }),
-  AC_FIREHAWK_MARK: Object.freeze({ roughness: 0.31, metalness: 0.50 }),
+  AC_FIREHAWK_FIN: Object.freeze({ roughness: 0.46, metalness: 0.14 }),
+  AC_FIREHAWK_MARK: Object.freeze({ roughness: 0.48, metalness: 0.44 }),
   AC_MISSILE_NOSE: Object.freeze({ roughness: 0.38, metalness: 0.18 }),
   AC_PANEL_LINES: Object.freeze({ roughness: 0.56, metalness: 0.10 }),
   N2_PAINT_PRIMARY: Object.freeze({ roughness: 0.25, metalness: 0.12 }),
   N2_PAINT_ACCENT: Object.freeze({ roughness: 0.28, metalness: 0.12 }),
 });
-const firehawkSilverFinish = Object.freeze({ roughness: 0.31, metalness: 0.50 });
-const firehawkAccentFinish = Object.freeze({ roughness: 0.28, metalness: 0.55 });
+const firehawkSilverFinish = Object.freeze({ roughness: 0.48, metalness: 0.44 });
+const firehawkAccentFinish = Object.freeze({ roughness: 0.39, metalness: 0.48 });
 const firehawkMidnightFinish = Object.freeze({ roughness: 0.28, metalness: 0.18 });
 const firehawkMidnightAccentFinish = Object.freeze({ roughness: 0.28, metalness: 0.28 });
 const firehawkGoldFinish = Object.freeze({ roughness: 0.24, metalness: 0.22 });
@@ -24,7 +24,7 @@ const firehawkGoldFinish = Object.freeze({ roughness: 0.24, metalness: 0.22 });
 const unpaintedAppearance = {
   cargo: { base: 0x8d9da9, primary: 0xd2dce3, accent: 0x526b7d },
   privateJet: { base: 0xb7c6d1, primary: 0xe0e8ed, accent: 0x60798b },
-  fighter: { base: 0xb2bec6, primary: 0xd52030, accent: 0x9eacb6 },
+  fighter: { base: 0x929da7, primary: 0xd52030, accent: 0x84919d },
 } as const;
 
 // Retain the selection on the root so asynchronously loaded GLBs use the same
@@ -42,9 +42,9 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     AC_LIVERY_ACCENT: item?.visualConfig.accent ?? ('accent' in base ? base.accent : base.accentColor),
     AC_FIREHAWK_FIN: midnightBlack ? item?.visualConfig.base : item?.visualConfig.primary ?? definition.livery.primaryColor,
     AC_FIREHAWK_MARK: midnightBlack ? item?.visualConfig.primary
-      : stealthGray ? item?.visualConfig.accent : item?.visualConfig.base ?? definition.livery.baseColor,
-    AC_MISSILE_NOSE: midnightBlack ? 0x35404c : stealthGray ? 0x27323d : 0x225a84,
-    AC_PANEL_LINES: midnightBlack ? 0x667280 : 0x8496a4,
+      : stealthGray ? item?.visualConfig.accent : 0xb2bec6,
+    AC_MISSILE_NOSE: midnightBlack ? 0x35404c : stealthGray ? 0x27323d : 0x303945,
+    AC_PANEL_LINES: midnightBlack ? 0x667280 : stealthGray ? 0x8496a4 : 0x65717c,
     N2_PAINT_PRIMARY: item?.visualConfig.primary ?? 0x215eac,
     N2_PAINT_ACCENT: item?.visualConfig.accent ?? 0x14365d,
   };
@@ -62,6 +62,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         : midnightBlack && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN') ? firehawkMidnightFinish
         : midnightBlack && slot === 'AC_LIVERY_ACCENT' ? firehawkMidnightAccentFinish
         : stealthGray && slot === 'AC_FIREHAWK_FIN' ? firehawkMidnightFinish
+        : type === 'fighter' && !stealthGray && slot === 'AC_LIVERY_PRIMARY' ? paintFinish.AC_FIREHAWK_FIN
         : type === 'fighter' && slot === 'AC_LIVERY_BASE' ? firehawkSilverFinish
         : type === 'fighter' && slot === 'AC_LIVERY_ACCENT' ? firehawkAccentFinish
           : paintFinish[slot];

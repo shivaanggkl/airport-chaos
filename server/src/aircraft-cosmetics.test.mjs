@@ -20,7 +20,7 @@ const expected = [
   ['nightowl-forest', 'LEGACY GREEN', 'privateJet', 'credits', 31_000, 1_300, 0x4f9b71, 0x8fd8b5, 0xc6cfd5],
   ['nightowl-midnight-executive', 'AZURE EXECUTIVE', 'privateJet', 'credits', 32_000, 1_350, 0x5b9fe3, 0x9edcf6, 0xc5cdd6],
   ['nightowl-royal-violet', 'ROYAL VIOLET', 'privateJet', 'credits', 33_000, 1_450, 0x8f73d9, 0xa8b0ba, 0xd6b86a],
-  ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0xb2bec6, 0xd52030, 0x9eacb6],
+  ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x9baab6, 0x27323d, 0xdce3e8],
 ];
@@ -49,11 +49,11 @@ test('all palettes and premium finishes apply through the shared local, preview,
     assert.equal(primaryMesh.material.color.getHex(), primary);
     assert.equal(accentMesh.material.color.getHex(), accent);
     assert.deepEqual([baseMesh.material.roughness, baseMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.31, 0.50] : [0.24, 0.16]);
+      id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]);
     assert.deepEqual([primaryMesh.material.roughness, primaryMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.24, 0.22] : [0.20, 0.28]);
+      id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]);
     assert.deepEqual([accentMesh.material.roughness, accentMesh.material.metalness],
-      id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.28, 0.55] : [0.18, 0.42]);
+      id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]);
   }
 });
 
@@ -78,10 +78,10 @@ test('Firehawk fin, emblem, and wing field use independent Midnight Black colors
   assert.equal(panels.material.color.getHex(), 0x667280);
   applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-inferno' });
   assert.equal(fin.material.color.getHex(), 0xd52030);
-  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.78, 0]);
+  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.46, 0.14]);
   assert.equal(mark.material.color.getHex(), 0xb2bec6);
-  assert.equal(missileNose.material.color.getHex(), 0x225a84);
-  assert.equal(panels.material.color.getHex(), 0x8496a4);
+  assert.equal(missileNose.material.color.getHex(), 0x303945);
+  assert.equal(panels.material.color.getHex(), 0x65717c);
   applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-stealth-gray' });
   assert.equal(fin.material.color.getHex(), 0x27323d);
   assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.28, 0.18]);

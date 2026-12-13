@@ -5,10 +5,12 @@ Geometry is authored in game coordinates (+Y up, -Z forward) and converted to
 Blender's Z-up space only at the mesh boundary. Blender is not a runtime need.
 """
 import math
+import random
 from pathlib import Path
 
 import bpy
 from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
 
 
 bpy.ops.object.select_all(action='SELECT')
@@ -34,20 +36,56 @@ def material(name, rgb, roughness, metalness):
     return mat
 
 
-BASE = material('AC_LIVERY_BASE', 'b2bec6', .31, .50)
-RED = material('AC_LIVERY_PRIMARY', 'd52030', .78, .0)
-FIN = material('AC_FIREHAWK_FIN', 'd52030', .78, .0)
-MARK = material('AC_FIREHAWK_MARK', 'b2bec6', .31, .50)
-MISSILE_NOSE = material('AC_MISSILE_NOSE', '225a84', .38, .18)
-SILVER = material('AC_LIVERY_ACCENT', '9eacb6', .28, .55)
-PANEL = material('AC_PANEL_LINES', '8496a4', .56, .10)
-GLASS = material('AC_GLASS', '08111b', .16, .12)
-DARK = material('AC_DARK', '20262b', .43, .12)
-METAL = material('AC_METAL', '7a8790', .30, .67)
+BASE = material('AC_LIVERY_BASE', '929da7', .48, .44)
+RED = material('AC_LIVERY_PRIMARY', 'd52030', .46, .14)
+FIN = material('AC_FIREHAWK_FIN', 'd52030', .46, .14)
+MARK = material('AC_FIREHAWK_MARK', 'b2bec6', .48, .44)
+MISSILE_NOSE = material('AC_MISSILE_NOSE', '303945', .38, .18)
+SILVER = material('AC_LIVERY_ACCENT', '84919d', .39, .48)
+PANEL = material('AC_PANEL_LINES', '65717c', .56, .10)
+GLASS = material('AC_GLASS', '101820', .19, .0)
+DARK = material('AC_DARK', '282e34', .51, .16)
+METAL = material('AC_METAL', '626b74', .35, .62)
 TIRE = material('AC_TIRE', '101417', .82, .02)
 INLET = material('AC_INLET_VOID', '030507', .96, .0)
-GLASS.node_tree.nodes.get('Principled BSDF').inputs['Alpha'].default_value = .96
-GLASS.surface_render_method = 'BLENDED'
+glass_shader = GLASS.node_tree.nodes.get('Principled BSDF')
+glass_shader.inputs['Coat Weight'].default_value = .85
+glass_shader.inputs['Coat Roughness'].default_value = .12
+
+
+def brushed_finish(materials):
+    # One repeatable roughness map for the airframe and equipment. The faint
+    # grain changes highlights only, so it works with every existing livery.
+    size = 64
+    rng = random.Random(412)
+    pixels = []
+    for _ in range(size):
+        average = rng.uniform(.84, .97)
+        for _ in range(size):
+            roughness = average + rng.uniform(-.025, .025)
+            pixels.extend((1, roughness, 1, 1))
+    image = bpy.data.images.new('Firehawk brushed finish', width=size, height=size, alpha=False)
+    image.colorspace_settings.name = 'Non-Color'
+    image.pixels.foreach_set(pixels)
+    image.pack()
+    for mat in materials:
+        nodes = mat.node_tree.nodes
+        links = mat.node_tree.links
+        shader = nodes.get('Principled BSDF')
+        roughness = shader.inputs['Roughness'].default_value
+        texture = nodes.new('ShaderNodeTexImage')
+        texture.image = image
+        channels = nodes.new('ShaderNodeSeparateColor')
+        links.new(texture.outputs['Color'], channels.inputs['Color'])
+        scale = nodes.new('ShaderNodeMath')
+        scale.operation = 'MULTIPLY'
+        scale.inputs[1].default_value = roughness
+        links.new(channels.outputs['Green'], scale.inputs[0])
+        links.new(scale.outputs[0], shader.inputs['Roughness'])
+
+
+brushed_materials = (BASE, SILVER, METAL, DARK)
+brushed_finish(brushed_materials)
 
 
 def game_to_blender(point):
@@ -62,6 +100,11 @@ def mesh(name, vertices, faces, mat, smooth=True):
     obj = bpy.data.objects.new(name, data)
     bpy.context.collection.objects.link(obj)
     data.materials.append(mat)
+    if mat in brushed_materials:
+        uvs = data.uv_layers.new()
+        for loop in data.loops:
+            x, y, z = vertices[loop.vertex_index]
+            uvs.data[loop.index].uv = (z * .85, (x + y * .73) * 1.7)
     for polygon in data.polygons:
         polygon.use_smooth = smooth
     return obj
@@ -164,7 +207,7 @@ body_sections = [
     (2.55, .58, .39, -.015), (3.16, .51, .38, -.02),
     (3.64, .45, .36, -.02), (3.88, .42, .34, -.02),
 ]
-loft('Fuselage continuous white shell', body_sections, BASE, radial=48, square=.83)
+loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83)
 loft('Long charcoal radome', [
     (-5.02, .003, .003, -.10), (-4.92, .027, .024, -.09),
     (-4.73, .088, .078, -.08), (-4.48, .16, .14, -.065),
@@ -210,14 +253,11 @@ def station_at(x):
     return wing_stations[-1]
 
 
-def wing_point(side, x, fraction, upper=True, lift=.0):
-    x *= wing_span_factor
-    _, lead, trail, cy, thickness = station_at(x)
-    z = lead + (trail - lead) * fraction
+def wing_top(station, fraction):
+    x, lead, trail, cy, thickness = station
     camber = .016 * math.sin(math.pi * fraction)
     section = math.sin(math.pi * fraction) ** .72
-    y = cy + camber + thickness * section * (.62 if upper else -.38)
-    return (side * x, y + (lift if upper else -lift), z)
+    return x, cy + camber + thickness * section * .62, lead + (trail - lead) * fraction
 
 
 def wing_underside_y(x, z):
@@ -232,9 +272,8 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     perimeter = len(profile) * 2 - 2
     for x, lead, trail, cy, thickness in stations:
         for fraction in profile:
-            section = math.sin(math.pi * fraction) ** .72
-            y = cy + .016 * math.sin(math.pi * fraction) + thickness * thickness_factor * section * .62
-            vertices.append((side * x, y, lead + (trail - lead) * fraction))
+            px, py, pz = wing_top((x, lead, trail, cy, thickness * thickness_factor), fraction)
+            vertices.append((side * px, py, pz))
         for fraction in reversed(profile[1:-1]):
             section = math.sin(math.pi * fraction) ** .72
             y = cy + .016 * math.sin(math.pi * fraction) - thickness * thickness_factor * section * .38
@@ -245,8 +284,9 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
             b = i * perimeter + (j + 1) % perimeter
             c = (i + 1) * perimeter + j
             d = (i + 1) * perimeter + (j + 1) % perimeter
-            face = (a, b, d, c)
-            faces.append(face if side > 0 else tuple(reversed(face)))
+            # The paint overlay uses these same upper-surface triangles.
+            patch = ((a, b, d), (a, d, c)) if j < len(profile) - 1 else ((a, b, d, c),)
+            faces.extend(face if side > 0 else face[::-1] for face in patch)
     root_cap = tuple(range(perimeter))
     tip_cap = tuple(range((len(stations) - 1) * perimeter, len(stations) * perimeter))
     faces.append(tuple(reversed(root_cap)) if side > 0 else root_cap)
@@ -254,13 +294,66 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     return mesh(name, vertices, faces, mat)
 
 
-def upper_mark(name, side, coordinates, mat, lift=.009):
-    points = [wing_point(side, x, fraction, lift=lift) for x, fraction in coordinates]
-    # Top-facing winding for both mirrored sides.
-    a, b, c = [Vector(point) for point in points[:3]]
-    if (b - a).cross(c - a).y < 0:
-        points.reverse()
-    return ribbon(name, points, mat)
+def signed_area(a, b, p):
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+
+def clip_to_edge(polygon, a, b):
+    clipped = []
+    for index, end in enumerate(polygon):
+        start = polygon[index - 1]
+        ds, de = signed_area(a, b, start), signed_area(a, b, end)
+        if (ds > 0) != (de > 0):
+            t = ds / (ds - de)
+            clipped.append(start.lerp(end, t))
+        if de > 0:
+            clipped.append(end)
+    return clipped
+
+
+def wing_paint_surfaces():
+    for inner, outer in zip(wing_stations, wing_stations[1:]):
+        for front, back in zip(profile, profile[1:]):
+            a, b = wing_top(inner, front), wing_top(inner, back)
+            c, d = wing_top(outer, front), wing_top(outer, back)
+            for triangle in ((a, d, b), (a, c, d)):
+                yield [(x, z) for x, _, z in triangle], [y for _, y, _ in triangle]
+
+
+paint_surfaces = tuple(wing_paint_surfaces())
+
+
+def upper_mark(name, side, coordinates, mat, lift=.004):
+    # Trim each paint patch to the actual wing facets so a stripe cannot
+    # disappear into the airfoil or float above it during rotation.
+    outline = []
+    for x, fraction in coordinates:
+        x *= wing_span_factor
+        _, lead, trail, _, _ = station_at(x)
+        outline.append(Vector((x, lead + (trail - lead) * fraction)))
+    vertices, faces = [], []
+    for paint in tessellate_polygon([outline]):
+        paint = [outline[index] if isinstance(index, int) else index for index in paint]
+        for surface, heights in paint_surfaces:
+            polygon = list(paint)
+            for a, b in zip(surface, surface[1:] + surface[:1]):
+                polygon = clip_to_edge(polygon, a, b)
+            if len(polygon) < 3:
+                continue
+            winding = sum(signed_area(polygon[0], p, q) for p, q in zip(polygon[1:], polygon[2:]))
+            if abs(winding) <= 1e-9:
+                continue
+            a, b, c = surface
+            area = signed_area(a, b, c)
+            start = len(vertices)
+            for point in polygon:
+                u = signed_area(c, a, point) / area
+                v = signed_area(a, b, point) / area
+                y = heights[0] * (1 - u - v) + heights[1] * u + heights[2] * v
+                vertices.append((side * point.x, y + lift, point.y))
+            face = tuple(range(start, len(vertices)))
+            faces.append(face if winding * side < 0 else face[::-1])
+    mesh(name, vertices, faces, mat)
 
 
 for side in (-1, 1):
@@ -271,49 +364,27 @@ for side in (-1, 1):
         (1.38, .31, .51), (1.83, .23, .64), (2.57, .18, .69),
         (3.18, .19, .61), (3.24, .19, .25),
     ]
-    field_steps = 8
-    field_vertices = [
-        wing_point(side, x, front + (rear - front) * j / field_steps, lift=.006)
-        for x, front, rear in field_stations for j in range(field_steps + 1)
-    ]
-    field_faces = []
-    for i in range(len(field_stations) - 1):
-        for j in range(field_steps):
-            a = i * (field_steps + 1) + j
-            b = a + field_steps + 1
-            face = (a, b, b + 1, a + 1)
-            p, q, r = [Vector(field_vertices[index]) for index in face[:3]]
-            field_faces.append(face if (q - p).cross(r - p).y > 0 else tuple(reversed(face)))
-    mesh('Firehawk wing color field', field_vertices, field_faces, MARK)
-    # Each red field is a designed, multi-part wing motif. Slender silver
-    # separators and aileron seams make it read as aircraft paint, not tape.
-    upper_mark('Red racing feather forward', side, [
-        (.93, .26), (1.39, .22), (2.05, .16), (3.21, .10),
-        (3.31, .17), (2.75, .24), (2.33, .31), (1.74, .40), (.97, .43),
+    upper_mark('Firehawk wing color field', side, [(x, front) for x, front, _ in field_stations]
+               + [(x, rear) for x, _, rear in reversed(field_stations)], MARK, .002)
+    # Two tapered stripes follow the sweep and leave a clean metal break.
+    upper_mark('Forward red wing stripe', side, [
+        (.96, .26), (3.28, .13), (3.34, .20), (1.03, .43),
     ], RED)
-    upper_mark('Red racing feather aft', side, [
-        (1.14, .55), (1.62, .53), (2.18, .47), (3.16, .41),
-        (3.08, .49), (2.30, .60), (1.64, .69), (1.16, .68),
+    upper_mark('Aft red wing stripe', side, [
+        (1.15, .55), (3.17, .43), (3.10, .49), (1.22, .69),
     ], RED)
-    upper_mark('White falcon wing flash', side, [
-        (2.02, .22), (2.64, .17), (2.92, .16), (2.60, .22),
-        (2.32, .29), (2.45, .25), (2.13, .32),
-    ], MARK, .018)
-    upper_mark('White falcon trailing feather', side, [
-        (2.13, .32), (2.45, .25), (2.58, .25), (2.29, .35),
-    ], MARK, .018)
     upper_mark('Aileron hinge', side, [
         (1.22, .83), (3.36, .83), (3.36, .845), (1.22, .845),
-    ], PANEL)
+    ], PANEL, .0055)
     upper_mark('Leading edge panel break', side, [
         (.98, .13), (2.91, .12), (2.92, .127), (.98, .138),
-    ], PANEL)
+    ], PANEL, .0055)
     upper_mark('Outer wing panel seam', side, [
         (3.19, .08), (3.20, .08), (3.20, .92), (3.19, .92),
-    ], PANEL)
+    ], PANEL, .0055)
     upper_mark('Inner wing control seam', side, [
         (1.75, .78), (1.77, .78), (1.78, .94), (1.76, .94),
-    ], PANEL)
+    ], PANEL, .0055)
     # Visual-only stores follow the wing on both sides.
     tip_x = side * 3.51 * wing_span_factor
     store_x = side * 2.26 * wing_span_factor
@@ -541,7 +612,7 @@ def canopy_surface():
 canopy_surface()
 
 
-def body_surface_x(z, y):
+def body_section(z):
     for first, second in zip(body_sections, body_sections[1:]):
         if z <= second[0]:
             t = (z - first[0]) / (second[0] - first[0])
@@ -549,11 +620,51 @@ def body_surface_x(z, y):
             break
     else:
         _, width, height, cy = body_sections[-1]
+    return width, height, cy
+
+
+def body_surface_x(z, y):
+    width, height, cy = body_section(z)
     vertical = min(1, abs((y - cy) / height)) ** (2 / .83)
     return width * max(0, 1 - vertical) ** (.83 / 2)
 
 
+def body_band(name, z, start, end, width=.013):
+    # Match the shell's radial samples, allowing these seams to sit flush
+    # even across the shoulder of the fuselage.
+    vertices = []
+    for offset in (-width / 2, width / 2):
+        radius_x, radius_y, cy = body_section(z + offset)
+        for step in range(start, end + 1):
+            angle = math.tau * step / 48
+            c, s = math.cos(angle), math.sin(angle)
+            vertices.append(((radius_x + .003) * math.copysign(abs(c) ** .83, c),
+                             cy + (radius_y + .003) * math.copysign(abs(s) ** .83, s), z + offset))
+    count = end - start + 1
+    mesh(name, vertices, [(i, i + 1, count + i + 1, count + i) for i in range(count - 1)], PANEL, False)
+
+
+for z in (-3.464, -2.90, -.36, 1.55, 2.76, 3.57):
+    body_band('Fuselage skin joint', z, 0, 24)
+    body_band('Fuselage lower skin joint', z, 24, 48)
+
+
+def service_hatch(side, z, y, length, height):
+    outline = [(-.5, -.25), (-.38, -.5), (.38, -.5), (.5, -.25),
+               (.5, .25), (.38, .5), (-.38, .5), (-.5, .25)]
+    vertices = []
+    for inset in (1, .84):
+        for u, v in outline:
+            pz, py = z + u * length * inset, y + v * height * inset
+            vertices.append((side * (body_surface_x(pz, py) + .004), py, pz))
+    faces = [(i, (i + 1) % 8, 8 + (i + 1) % 8, 8 + i) for i in range(8)]
+    mesh('Flush service panel outline', vertices, faces if side < 0 else [face[::-1] for face in faces], PANEL, False)
+
+
 for side in (-1, 1):
+    for z, y, length, height in ((-2.91, .085, .21, .11), (-2.42, -.035, .26, .13),
+                                  (.82, .355, .37, .105), (2.24, .19, .28, .12)):
+        service_hatch(side, z, y, length, height)
     path = [(-2.21, .245, .215), (-1.52, .325, .270),
             (-.72, .370, .315), (.32, .380, .325),
             (1.33, .340, .290), (2.15, .260, .220),
@@ -612,11 +723,8 @@ def intake():
     faces = []
     for j in range(count):
         n = (j + 1) % count
-        faces.append((j, n, count + n, count + j))
+        faces.append((j, count + j, count + n, n))
     mesh('Formed intake lip', vertices, faces, DARK)
-    mouth = duct_ring((-2.14, .305, .175, -.64))
-    mesh('Deep black chin intake opening', mouth,
-         [tuple(range(count))], INLET, False)
     duct_loft('Recessed single inlet throat',
               [lip_inner, (-1.94, .28, .17, -.63), (-1.38, .21, .13, -.55)],
               INLET, inward=True)
@@ -670,7 +778,7 @@ centerline_tank()
 def nozzle():
     loft('Single jet nozzle sleeve', [(3.73, .43, .38, -.02),
                                       (3.96, .42, .39, -.02),
-                                      (4.17, .39, .37, -.02)], METAL, radial=32)
+                                      (4.17, .39, .37, -.02)], DARK, radial=32)
     loft('Deep dark engine interior', [(3.84, .32, .30, -.02),
                                        (4.15, .32, .30, -.02)], DARK, radial=32, inward=True)
     mesh('Engine tunnel depth',
@@ -685,7 +793,7 @@ def nozzle():
             (.433 * math.cos(b), -.02 + .385 * math.sin(b), 3.83),
             (.397 * math.cos(b), -.02 + .377 * math.sin(b), 4.16),
             (.397 * math.cos(a), -.02 + .377 * math.sin(a), 4.16),
-        ], SILVER)
+        ], METAL)
     vertices, faces = [], []
     for radius in (.39, .32):
         for j in range(32):
@@ -695,16 +803,14 @@ def nozzle():
         n = (j + 1) % 32
         faces.append((j, n, 32 + n, 32 + j))
     mesh('Concentric nozzle exit ring', vertices, faces, METAL)
-    exit_disk = []
-    for z in (4.155, 4.152):
-        exit_disk.append((0, -.02, z))
-        exit_disk.extend((.313 * math.cos(math.tau * j / 32),
-                          -.02 + .29 * math.sin(math.tau * j / 32), z)
-                         for j in range(32))
-    mesh('Dark recessed exhaust face', exit_disk,
-         [(0, 1 + j, 1 + (j + 1) % 32) for j in range(32)] +
-         [(33, 34 + (j + 1) % 32, 34 + j) for j in range(32)],
-         TIRE, False)
+    for j in range(16):
+        angle = math.tau * j / 16
+        ribbon('Recessed turbine vane', [
+            (radius * math.cos(angle + sweep), -.02 + radius * math.sin(angle + sweep), z)
+            for radius, sweep, z in ((.10, .23, 3.90), (.265, .01, 3.87),
+                                     (.265, .10, 3.87), (.10, .39, 3.90))
+        ], METAL)
+    beam('Recessed turbine hub', (0, -.02, 3.88), (0, -.02, 3.99), .11, .073, DARK, 16)
 
 
 nozzle()

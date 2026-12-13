@@ -55,7 +55,22 @@ test('Firehawk has a compact single-engine model and unchanged purchase identity
   const inferno = cosmeticCatalog.find(item => item.id === 'firehawk-inferno');
   assert.equal(inferno.aircraftRestriction, 'fighter');
   assert.equal(inferno.skyTokenPrice, 2_400);
-  assert.deepEqual(inferno.visualConfig, { base: 0xb2bec6, primary: 0xd52030, accent: 0x9eacb6 });
+  assert.deepEqual(inferno.visualConfig, { base: 0x929da7, primary: 0xd52030, accent: 0x84919d });
+});
+
+test('Firehawk embeds one shared brushed finish and opaque clear-coated canopy glass', () => {
+  const material = name => model.materials.find(entry => entry.name === name);
+  const airframe = material('AC_LIVERY_BASE').pbrMetallicRoughness;
+  const equipment = material('AC_LIVERY_ACCENT').pbrMetallicRoughness;
+  assert.equal(model.textures[airframe.metallicRoughnessTexture.index].source,
+    model.textures[equipment.metallicRoughnessTexture.index].source);
+  assert.equal(model.images.length, 1);
+  assert.ok(model.images[0].bufferView !== undefined);
+  assert.ok(airframe.metallicFactor >= 0.4 && airframe.roughnessFactor >= 0.35);
+  const canopy = material('AC_GLASS');
+  assert.equal(canopy.alphaMode ?? 'OPAQUE', 'OPAQUE');
+  assert.ok(canopy.extensions.KHR_materials_clearcoat.clearcoatFactor > 0.8);
+  assert.ok(canopy.extensions.KHR_materials_clearcoat.clearcoatRoughnessFactor < 0.15);
 });
 
 test('Firehawk muzzle, wheel contacts, and exhaust align with the normalized model', () => {
