@@ -25,6 +25,7 @@ const expected = [
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
   ['firehawk-neon-venom', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, 0x7139d5, 0xb9f12e, 0x261a53],
+  ['firehawk-crimson-royale', 'CRIMSON ROYALE', 'fighter', 'tokens', 0, 2_400, 0x800d2d, 0xf5f0e6, 0xe9aa32],
 ];
 
 test('catalog contains four purchasable Nightowl airliner paints and retained legacy entitlements', () => {
@@ -32,7 +33,7 @@ test('catalog contains four purchasable Nightowl airliner paints and retained le
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
-  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 4, cargo: 3, privateJet: 4, fighter: 4 });
+  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 4, cargo: 3, privateJet: 4, fighter: 5 });
   assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet']);
   assert.deepEqual(defaultCosmeticIds, ['bluejay-skybolt']);
   assert.deepEqual(fallbackLiveryIds, { trainer: 'bluejay-skybolt', cargo: undefined, privateJet: undefined, fighter: undefined });
@@ -54,7 +55,7 @@ test('all palettes and premium finishes apply through the shared local, preview,
     assert.deepEqual([baseMesh.material.roughness, baseMesh.material.metalness],
       grayFinish ?? (id === 'firehawk-neon-venom' ? [0.30, 0.68] : id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]));
     assert.deepEqual([primaryMesh.material.roughness, primaryMesh.material.metalness],
-      grayFinish ?? (id === 'firehawk-neon-venom' ? [0.52, 0.10] : id === 'firehawk-midnight-black' ? [0.24, 0.22] : id === 'firehawk-inferno' ? [0.46, 0.14] : [0.20, 0.28]));
+      grayFinish ?? (id === 'firehawk-neon-venom' ? [0.52, 0.10] : id === 'firehawk-midnight-black' ? [0.24, 0.22] : aircraft === 'fighter' ? [0.46, 0.14] : [0.20, 0.28]));
     assert.deepEqual([accentMesh.material.roughness, accentMesh.material.metalness],
       grayFinish ?? (id === 'firehawk-neon-venom' ? [0.30, 0.68] : id === 'firehawk-midnight-black' ? [0.28, 0.28] : aircraft === 'fighter' ? [0.39, 0.48] : [0.18, 0.42]));
   }

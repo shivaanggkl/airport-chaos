@@ -1,4 +1,5 @@
 export const firehawkNeonVenomId = 'firehawk-neon-venom';
+export const firehawkCrimsonRoyaleId = 'firehawk-crimson-royale';
 export const bluejayRoyalSkyId = 'bluejay-royal-sky';
 
 export const cosmeticCatalog = [
@@ -21,9 +22,14 @@ export const cosmeticCatalog = [
   ['firehawk-midnight-black', 'livery', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, { base: 0x35404c, primary: 0xf0c764, accent: 0x87929c }],
   ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x81878a, primary: 0x7d8386, accent: 0x969a99 }],
   [firehawkNeonVenomId, 'livery', 'NEON VENOM', 'fighter', 'tokens', 0, 2_400, { base: 0x7139d5, primary: 0xb9f12e, accent: 0x261a53 }],
+  [firehawkCrimsonRoyaleId, 'livery', 'CRIMSON ROYALE', 'fighter', 'tokens', 0, 2_400, { base: 0x800d2d, primary: 0xf5f0e6, accent: 0xe9aa32 }],
 ].map(([id, category, displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, visualConfig, retired]) => ({
   id, category, displayName, description: displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, requiredLevel: 0, visualConfig, retired: retired === true,
 }));
+
+export function isStandaloneFirehawkPaint(cosmeticId) {
+  return cosmeticId === firehawkNeonVenomId || cosmeticId === firehawkCrimsonRoyaleId;
+}
 
 // Keep historical included ownership/fallbacks intact for existing pilots.
 export const defaultCosmeticIds = ['bluejay-skybolt'];

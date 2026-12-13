@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { bluejayRoyalSkyId, cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, firehawkCrimsonRoyaleId, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { applyRoyalSkyMaterial, isRoyalSkyMaterial } from './bluejay-royal-sky';
-import { neonVenomReflection } from './firehawk-paint-lighting';
+import { firehawkPaintReflection } from './firehawk-paint-lighting';
+import { applyCrimsonRoyaleMaterial, isCrimsonRoyaleMaterial } from './firehawk-crimson-royale';
 
 const paintFinish = Object.freeze({
   AC_LIVERY_BASE: Object.freeze({ roughness: 0.24, metalness: 0.16 }),
@@ -74,6 +75,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
   const midnightBlack = item?.id === 'firehawk-midnight-black';
   const stealthGray = item?.id === 'firehawk-stealth-gray';
   const neonVenom = item?.id === firehawkNeonVenomId;
+  const crimsonRoyale = item?.id === firehawkCrimsonRoyaleId;
   const base = type === 'trainer' ? definition.livery : unpaintedAppearance[type];
   const palette = {
     AC_LIVERY_BASE: item?.visualConfig.base ?? ('base' in base ? base.base : base.baseColor),
@@ -93,7 +95,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     const source = Array.isArray(object.material) ? object.material : [object.material];
     if (!source.some(material => material.name in palette ||
       (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isRoyalSkyMaterial(material.name)) ||
-      (type === 'fighter' && (neonVenom || stealthGray || object.userData.cosmeticMaterialsCloned) &&
+      (type === 'fighter' && (neonVenom || stealthGray || crimsonRoyale || object.userData.cosmeticMaterialsCloned) &&
         material.name in firehawkVenomReflections))) return;
     const venomPaint = type === 'fighter' ? object.geometry.getAttribute('_venom_color') : undefined;
     if (neonVenom && venomPaint && object.geometry.getAttribute('color') !== venomPaint) {
@@ -109,6 +111,8 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         const paintUVs = object.userData.sharedAsset === true && object.geometry.hasAttribute('uv');
         if (applyRoyalSkyMaterial(material, royalSky, paintUVs) || !(slot in palette)) continue;
       }
+      if (type === 'fighter' && isCrimsonRoyaleMaterial(slot) &&
+        applyCrimsonRoyaleMaterial(material, crimsonRoyale, object.geometry.hasAttribute('uv2'))) continue;
       const finish = neonVenom && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN' || slot === 'AC_LIVERY_ACCENT') ? firehawkVenomMetal
         : neonVenom && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkVenomMarking
         : midnightBlack && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkGoldFinish
@@ -144,9 +148,9 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         }
         const intensity = type === 'fighter' ? firehawkVenomReflections[slot] : undefined;
         if (neonVenom && intensity !== undefined) {
-          material.envMap = neonVenomReflection();
+          material.envMap = firehawkPaintReflection();
           material.envMapIntensity = intensity;
-        } else if (intensity !== undefined && material.envMap?.name === 'Neon Venom studio reflection') {
+        } else if (intensity !== undefined && material.envMap?.name === 'Firehawk studio reflection') {
           material.envMap = null;
           material.envMapIntensity = 1;
         }

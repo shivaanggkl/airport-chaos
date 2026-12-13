@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 let reflectionMap: THREE.DataTexture | undefined;
 
-/** A small studio reflection shared by all Neon Venom materials and aircraft. */
-export function neonVenomReflection(): THREE.DataTexture {
+/** A small studio reflection shared by the metallic Firehawk paints. */
+export function firehawkPaintReflection(): THREE.DataTexture {
   if (reflectionMap) return reflectionMap;
 
   const width = 128;
@@ -45,7 +45,7 @@ export function neonVenomReflection(): THREE.DataTexture {
   reflectionMap.colorSpace = THREE.LinearSRGBColorSpace;
   reflectionMap.minFilter = THREE.LinearFilter;
   reflectionMap.magFilter = THREE.LinearFilter;
-  reflectionMap.name = 'Neon Venom studio reflection';
+  reflectionMap.name = 'Firehawk studio reflection';
   reflectionMap.needsUpdate = true;
   return reflectionMap;
 }

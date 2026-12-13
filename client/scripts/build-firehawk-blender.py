@@ -15,6 +15,9 @@ from mathutils.geometry import tessellate_polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from firehawk_stealth_surface import atlas_uv, write_stealth_surface
+from firehawk_crimson_royale import (
+    FUSELAGE_SCALE, TAILPLANE_SCALE, WING_SCALE, planar_uv, uv as crimson_atlas_uv, write_crimson_maps,
+)
 
 
 bpy.ops.object.select_all(action='SELECT')
@@ -106,6 +109,7 @@ def venom_color(obj, rgb):
     if attribute is None:
         attribute = data.attributes.new(VENOM_COLOR, 'FLOAT_VECTOR', 'POINT')
     attribute.data.foreach_set('vector', color(rgb) * len(data.vertices))
+    return obj
 
 
 def game_to_blender(point):
@@ -160,6 +164,34 @@ def stealth_wing(obj, perimeter=0):
         underside = perimeter and any(index % perimeter >= len(profile) for index in polygon.vertices)
         return atlas_uv('wing_bottom' if underside else 'wing_top', abs(x) / 3.12, (z + 2.56) / 6.25)
     return stealth_uvs(obj, project)
+
+
+crimson_defaults = {BASE: 'burgundy', RED: 'burgundy', FIN: 'burgundy', MARK: 'burgundy',
+                    SILVER: 'hardware', DARK: 'engine', RADOME: 'gold', MISSILE_NOSE: 'missile'}
+
+
+def crimson_uvs(obj, chart, project=None):
+    data = obj.data
+    # Keep the brushed and Stealth Gray coordinates in their existing slots.
+    if not data.uv_layers:
+        data.uv_layers.new(name='UVMap', do_init=False)
+    if not data.uv_layers.get('StealthSurface'):
+        data.uv_layers.new(name='StealthSurface', do_init=False)
+    surface = data.uv_layers.new(name='CrimsonSurface', do_init=False)
+    flat = crimson_atlas_uv(chart)
+    for loop in data.loops:
+        x, neg_z, y = data.vertices[loop.vertex_index].co
+        surface.data[loop.index].uv = project(x, y, -neg_z) if project else flat
+    return obj
+
+
+def crimson_wing(obj, tailplane=False):
+    chart, scale = ('tailplane', TAILPLANE_SCALE) if tailplane else ('wing', WING_SCALE)
+    return crimson_uvs(obj, chart, lambda x, _, z: planar_uv(chart, abs(x), z, scale))
+
+
+def crimson_fuselage(obj):
+    return crimson_uvs(obj, 'fuselage', lambda _, y, z: planar_uv('fuselage', z, y, FUSELAGE_SCALE))
 
 
 def loft(name, sections, mat, radial=32, square=.96, inward=False):
@@ -259,8 +291,8 @@ body_sections = [
     (2.55, .56, .38, -.008), (3.16, .49, .365, -.02),
     (3.64, .45, .36, -.02), (3.88, .42, .34, -.02),
 ]
-stealth_wrap(loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83),
-             'fuselage', body_sections[0][0], body_sections[-1][0], 48)
+crimson_fuselage(stealth_wrap(loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83),
+                            'fuselage', body_sections[0][0], body_sections[-1][0], 48))
 radome_sections = [
     (-5.02, .002, .002, -.123), (-4.88, .018, .014, -.114),
     (-4.71, .050, .042, -.105), (-4.49, .094, .08, -.093),
@@ -268,7 +300,8 @@ radome_sections = [
     (-3.55, .274, .241, -.031),
     body_sections[0],
 ]
-venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48, square=.83), '84919d')
+crimson_uvs(venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48, square=.83),
+                       '84919d'), 'hardware')
 venom_color(loft('Long charcoal radome', radome_sections[1:], RADOME, radial=48, square=.83), VENOM_VIOLET)
 
 
@@ -292,6 +325,8 @@ wing_stations = [
     (3.25 * wing_span_factor, -.39, 1.35, .040, .052),
     (3.51 * wing_span_factor, -.22, 1.24, .044, .039),
 ]
+tail_stations = [(.38, 2.23, 3.65, .16, .12), (.81, 2.42, 3.58, .18, .10),
+                 (1.32, 2.70, 3.43, .22, .067), (1.69, 2.84, 3.36, .25, .035)]
 profile = [0, .025, .085, .18, .32, .50, .68, .82, .92, .975, 1]
 
 
@@ -342,7 +377,7 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     tip_cap = tuple(range((len(stations) - 1) * perimeter, len(stations) * perimeter))
     faces.append(tuple(reversed(root_cap)) if side > 0 else root_cap)
     faces.append(tip_cap if side > 0 else tuple(reversed(tip_cap)))
-    return stealth_wing(mesh(name, vertices, faces, mat), perimeter)
+    return crimson_wing(stealth_wing(mesh(name, vertices, faces, mat), perimeter), stations is tail_stations)
 
 
 def signed_area(a, b, p):
@@ -405,7 +440,7 @@ def upper_mark(name, side, coordinates, mat, lift=.004):
             face = tuple(range(start, len(vertices)))
             faces.append(face if winding * side < 0 else face[::-1])
     patch = mesh(name, vertices, faces, mat)
-    return stealth_wing(patch) if mat in (RED, MARK) else patch
+    return crimson_wing(stealth_wing(patch)) if mat in (RED, MARK) else patch
 
 
 for side in (-1, 1):
@@ -451,14 +486,15 @@ for side in (-1, 1):
                     for radius in (.068 - .005 * (z + .75) / 1.51,)]
         segment = loft('Wingtip missile sleeve', sections, RED, radial=16, square=1)
         segment.location.x = missile_x
+        crimson_uvs(segment, 'gold' if index in (1, 3) else 'missile')
         if index not in (1, 3):
             venom_color(segment, VENOM_VIOLET)
     beam('Wingtip missile seeker', (missile_x, missile_y, -1.04),
          (missile_x, missile_y, -.75), .025, .068, MISSILE_NOSE, 16)
-    venom_color(beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
-                     (missile_x, missile_y, -1.04), .002, .025, BASE, 12), '84919d')
-    venom_color(beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
-                     (missile_x, missile_y, .87), .063, .025, RED, 12), VENOM_VIOLET)
+    crimson_uvs(venom_color(beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
+                                 (missile_x, missile_y, -1.04), .002, .025, BASE, 12), '84919d'), 'missile')
+    crimson_uvs(venom_color(beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
+                                 (missile_x, missile_y, .87), .063, .025, RED, 12), VENOM_VIOLET), 'missile')
     for direction, fin_mat in ((1, RED), (-1, SILVER)):
         vertical_fin = fin_plate('Wingtip missile vertical fin', [
             (missile_x, missile_y + direction * .04, .43),
@@ -474,6 +510,8 @@ for side in (-1, 1):
         ], (0, .012, 0), fin_mat)
         venom_color(vertical_fin, VENOM_VIOLET)
         venom_color(horizontal_fin, VENOM_VIOLET)
+        crimson_uvs(vertical_fin, 'missile')
+        crimson_uvs(horizontal_fin, 'missile')
     # A launch rail overlaps both the wing airfoil and the missile body.
     rail_top = wing_underside_y(missile_x, .23) + .018
     rail_bottom = missile_y + .03
@@ -494,6 +532,7 @@ for side in (-1, 1):
     ]
     store = loft('Large underwing store', store_sections, SILVER, radial=20)
     stealth_wrap(store, 'tank', store_sections[0][0], store_sections[-1][0], 20)
+    crimson_uvs(store, 'tank', lambda _, __, z: crimson_atlas_uv('tank', (z + 1.34) / 2.65))
     store.location.x = store_x
     venom_color(store, VENOM_PURPLE)
     # The pylon begins inside the airfoil and ends inside the store body, so
@@ -513,15 +552,13 @@ for side in (-1, 1):
 
 
 def tail_wing(side):
-    stations = [(.38, 2.23, 3.65, .16, .12), (.81, 2.42, 3.58, .18, .10),
-                (1.32, 2.70, 3.43, .22, .067), (1.69, 2.84, 3.36, .25, .035)]
-    wing_surface('Swept horizontal stabilizer', stations, side, BASE, .80)
-    stealth_wing(ribbon('Red tailplane sweep', [
+    wing_surface('Swept horizontal stabilizer', tail_stations, side, BASE, .80)
+    crimson_wing(stealth_wing(ribbon('Red tailplane sweep', [
         (side * .65, .255, 2.62), (side * 1.49, .275, 2.96),
         (side * 1.54, .275, 3.03), (side * .73, .255, 2.78),
-    ], RED))
-    beam('Red tailplane tip', (side * 1.69, .25, 2.88),
-         (side * 1.69, .25, 3.33), .038, .030, RED, 8)
+    ], RED)), tailplane=True)
+    crimson_uvs(beam('Red tailplane tip', (side * 1.69, .25, 2.88),
+                     (side * 1.69, .25, 3.33), .038, .030, RED, 8), 'gold')
 
 
 for side in (-1, 1):
@@ -561,10 +598,10 @@ def fin():
     for index, cap_material in enumerate((DARK, MARK, DARK)):
         lower_front, upper_front = cap_edges[index]
         lower_rear, upper_rear = cap_edges[index + 1]
-        fin_plate('Integrated stabilizer tip panel', [
+        crimson_uvs(fin_plate('Integrated stabilizer tip panel', [
             (0, 1.75, lower_front), (0, 1.75, lower_rear),
             (0, 1.93, upper_rear), (0, 1.93, upper_front),
-        ], (.06, 0, 0), cap_material)
+        ], (.06, 0, 0), cap_material), 'gold')
     # A mirrored, original falcon-wing silhouette, deliberately without text.
     graphic = [
         [(1.98, .62), (2.41, .79), (2.76, 1.08), (3.06, 1.20),
@@ -578,8 +615,8 @@ def fin():
     ]
     for side in (-1, 1):
         for points in graphic:
-            ribbon('Original white falcon fin mark',
-                   [(side * .067, y + .03, z) for z, y in points], MARK)
+            crimson_uvs(ribbon('Original white falcon fin mark',
+                               [(side * .067, y + .03, z) for z, y in points], MARK), 'gold')
         ribbon('Fin rudder hinge', [
             (side * .067, .70, 3.40), (side * .067, 1.55, 3.19),
             (side * .067, 1.55, 3.204), (side * .067, .70, 3.414),
@@ -730,7 +767,7 @@ for side in (-1, 1):
         a = i * 2
         face = (a, a + 1, a + 3, a + 2)
         faces.append(face if side > 0 else tuple(reversed(face)))
-    mesh('Sweeping red fuselage ribbon', vertices, faces, RED)
+    crimson_fuselage(mesh('Sweeping red fuselage ribbon', vertices, faces, RED))
 
 
 def intake():
@@ -768,6 +805,7 @@ def intake():
              (3.43, .08, .041, -.245)]
     duct = duct_loft('Integrated shallow chin duct', rings, SILVER)
     stealth_wrap(duct, 'intake', rings[0][0], rings[-1][0], len(section_profile))
+    crimson_uvs(duct, 'ivory')
     venom_color(duct, VENOM_PURPLE)
     lip_outer = rings[0]
     lip_inner = (-2.196, .378, .173, -.615)
@@ -791,12 +829,12 @@ intake()
 
 def centerline_tank():
     # One compact centerline store meets the duct along its upper surface.
-    venom_color(loft('Contoured centerline store', [
+    crimson_uvs(venom_color(loft('Contoured centerline store', [
         (-1.83, .014, .018, -.815), (-1.65, .09, .04, -.805),
         (-1.34, .14, .063, -.775), (-.85, .156, .076, -.745),
         (-.25, .152, .079, -.698), (.31, .125, .066, -.644),
         (.76, .071, .042, -.586), (1.02, .009, .01, -.534),
-    ], SILVER, radial=24, square=.72), VENOM_PURPLE)
+    ], SILVER, radial=24, square=.72), VENOM_PURPLE), 'burgundy')
     # Short swept strakes blend into the aft belly instead of hanging below
     # the underwing stores.
     plate_profile = [(-.37, 1.22), (-.32, 2.30),
@@ -915,6 +953,12 @@ beam('Nose lower torque link', (0, -.72, -2.53), (0, -.85, -2.657), .021, .019, 
 
 # Keep the visual landing gear separate so flight can stow it without touching
 # wheel contacts, collisions, or the ground/airborne state machine.
+for obj in bpy.data.objects:
+    if obj.type == 'MESH':
+        swatch = crimson_defaults.get(obj.data.materials[0])
+        if swatch and not obj.data.uv_layers.get('CrimsonSurface'):
+            crimson_uvs(obj, swatch)
+
 root = bpy.data.objects.new('Redspear_Fighter', None)
 bpy.context.collection.objects.link(root)
 gear_root = bpy.data.objects.new('FighterLandingGear', None)
@@ -951,4 +995,6 @@ bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
                           export_cameras=False, export_lights=False,
                           export_extras=True, export_attributes=True)
 write_stealth_surface(output.with_name('firehawk-stealth-surface.png'))
+write_crimson_maps(output.with_name('firehawk-crimson-royale.png'),
+                   output.with_name('firehawk-crimson-royale-finish.png'), wing_stations, tail_stations)
 print(f'Firehawk exported to {output}')

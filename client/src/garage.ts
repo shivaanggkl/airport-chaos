@@ -13,7 +13,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 import { confirmCatalogPurchase } from './purchase-confirmation';
 import { showFlightDialog } from './flight-dialog';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
@@ -674,7 +674,7 @@ export class AircraftGarage {
       const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
       if (!item || price === undefined) return;
       if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCommerceEnabled) this.onGetTokens?.(price - balance); return; }
-      const name = item.aircraftRestriction === 'trainer' || item.id === firehawkNeonVenomId ? item.displayName
+      const name = item.aircraftRestriction === 'trainer' || isStandaloneFirehawkPaint(item.id) ? item.displayName
         : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
           : `${aircraftDefinitions[item.aircraftRestriction as AircraftType].callsign} + ${item.displayName}`;
       confirmCatalogPurchase(name, currency, price, balance, () => this.submitCosmeticAction(id, currency));
@@ -767,11 +767,11 @@ export class AircraftGarage {
     }
     const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
     const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id))
-      && (selectedItem.id !== firehawkNeonVenomId || ownsAircraft) ? selectedItem : undefined;
+      && (!isStandaloneFirehawkPaint(selectedItem.id) || ownsAircraft) ? selectedItem : undefined;
     const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
     const tokenPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
-    const venomPrice = lockedAppearance?.id === firehawkNeonVenomId ? tokenPrice : undefined;
-    get.hidden = !lockedAppearance || (creditPrice === undefined && venomPrice === undefined);
+    const standalonePrice = isStandaloneFirehawkPaint(lockedAppearance?.id) ? tokenPrice : undefined;
+    get.hidden = !lockedAppearance || (creditPrice === undefined && standalonePrice === undefined);
     if (creditPrice !== undefined || tokenPrice !== undefined) {
       const price = this.element.querySelector<HTMLElement>('[data-garage-price]')!;
       const currencyAmount = (currency: 'credits' | 'sky-tokens', amount: number) => {
@@ -799,11 +799,11 @@ export class AircraftGarage {
           if (tokenPrice !== undefined && this.selected !== 'fighter') this.chooseCosmeticPayment(lockedAppearance!.id, name, creditPrice, tokenPrice);
           else this.beginCosmeticAction(lockedAppearance!.id, 'CREDITS');
         };
-      } else if (venomPrice !== undefined) {
+      } else if (lockedAppearance && standalonePrice !== undefined) {
         get.textContent = 'UNLOCK PAINT';
-        get.setAttribute('aria-label', `Unlock Neon Venom for ${venomPrice.toLocaleString()} Sky Tokens`);
+        get.setAttribute('aria-label', `Unlock ${lockedAppearance.displayName} for ${standalonePrice.toLocaleString()} Sky Tokens`);
         get.disabled = this.actionPending || !this.tokenCommerceEnabled || this.tokenCommercePreview;
-        get.onclick = () => this.beginCosmeticAction(firehawkNeonVenomId, 'SKY_TOKENS');
+        get.onclick = () => this.beginCosmeticAction(lockedAppearance.id, 'SKY_TOKENS');
       }
     }
     const aircraftUse = this.element.querySelector<HTMLButtonElement>('[data-garage-equip]')!;

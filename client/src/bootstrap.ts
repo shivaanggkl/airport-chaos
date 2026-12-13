@@ -24,7 +24,7 @@ import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotM
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { bluejayRoyalSkyId, cosmeticCatalog, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, firehawkCrimsonRoyaleId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { SkyTokenStore, type SkyTokenOffer } from './sky-token-store';
 import { PLAYER_STORAGE_KEY } from './player-storage';
@@ -1925,7 +1925,7 @@ async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKEN
     if (newlyUnlocked) audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
     else audioManager.playPurchaseSuccess();
     hapticsManager.emit('rewardSuccess', `store:${item.id}`);
-    const unlockedName = item.id === firehawkNeonVenomId ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
+    const unlockedName = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + 3 APPEARANCES'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${aircraftDefinitions[item.aircraftType].callsign} + ${item.name}` : item.name;
     return { ok: true, message: `${unlockedName} UNLOCKED` };
@@ -1983,7 +1983,7 @@ async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic'
     if (!response.ok) throw new Error(result.error ?? 'COSMETIC UPDATE FAILED');
     applyAuthoritativeHomeProfile(result as RemoteGarageProfile); garage.updateProfile(garageProfile);
     garage.showActionResult(action === 'equipCosmetic' ? 'COSMETIC EQUIPPED'
-      : id === bluejayRoyalSkyId ? 'PAINT UNLOCKED' : 'PAINT UNLOCKED AND EQUIPPED');
+      : id === bluejayRoyalSkyId || id === firehawkCrimsonRoyaleId ? 'PAINT UNLOCKED' : 'PAINT UNLOCKED AND EQUIPPED');
     if (action === 'purchaseCosmetic') { audioManager.playPurchaseSuccess(); hapticsManager.emit('rewardSuccess', `cosmetic:${id}`); }
     else hapticsManager.emit('confirmation');
   } catch (error) { garage.showActionResult(error instanceof Error ? error.message : 'SERVER UNAVAILABLE'); }
