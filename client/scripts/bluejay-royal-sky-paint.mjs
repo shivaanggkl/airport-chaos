@@ -108,13 +108,13 @@ function pngChunk(name, data) {
   return chunk;
 }
 
-export function buildRoyalSkyAtlas() {
+export function buildBluejayPaintAtlas(chartPaints) {
   const bytesPerRow = 1 + size * 3;
   const scanlines = Buffer.alloc(bytesPerRow * size, 255);
   for (let row = 0; row < size; row++) scanlines[row * bytesPerRow] = 0;
   const padding = 4;
   for (const [name, [left, top, width, height]] of Object.entries(charts)) {
-    const paint = paints[name];
+    const paint = chartPaints[name];
     for (let y = -padding; y < height + padding; y++) for (let x = -padding; x < width + padding; x++) {
       const samples = [.25, .75].flatMap(dy => [.25, .75].map(dx => paint(
         Math.max(0, Math.min(1, (x + dx) / width)), Math.max(0, Math.min(1, (y + dy) / height)))));
@@ -131,4 +131,8 @@ export function buildRoyalSkyAtlas() {
   header[9] = 2;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', header),
     pngChunk('IDAT', deflateSync(scanlines, { level: 9 })), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+export function buildRoyalSkyAtlas() {
+  return buildBluejayPaintAtlas(paints);
 }

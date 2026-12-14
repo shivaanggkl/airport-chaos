@@ -12,7 +12,7 @@ import { challengeForCity } from '../../shared/city-challenges.mjs';
 import { isValidPilotNumber, pilotNumberForId } from '../../shared/pilot-number.mjs';
 import { earnedRankIdForLevel, pilotLevelForXp, pilotTitleForLevel, pilotXpForLevel, utcDayId, weeklyRewardForRank } from '../../shared/pilot-progression.mjs';
 import { DAILY_REWARD_COOLDOWN_MS, dailyRewardCredits, dailyRewardForDay } from '../../shared/daily-rewards.mjs';
-import { bluejayRoyalSkyId, cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneFirehawkPaint, isWithdrawnAppearance, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneBluejayPaint, isStandaloneFirehawkPaint, isWithdrawnAppearance, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
 import { defaultAvatarFrameId, premiumBadgeIds, premiumFrameIds } from '../../shared/profile-cosmetics.mjs';
 import { activeSeasonAt, activeWeeklyEventAt, seasonPointsByActivity, seasonRewardStates, type SeasonActivity } from '../../shared/seasons.mjs';
 import { routeDefinition } from '../../shared/city-registry.mjs';
@@ -1247,7 +1247,7 @@ export class PlayerProfileStore {
         }
       }
       this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)').run(pilotId, cosmeticId, now);
-      if (!standaloneFirehawkPaint && item.id !== bluejayRoyalSkyId) {
+      if (!standaloneFirehawkPaint && !isStandaloneBluejayPaint(item.id)) {
         this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
           ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
           .run(pilotId, `livery:${item.aircraftRestriction}`, cosmeticId);

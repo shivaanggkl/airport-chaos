@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, defaultFirehawkAppearanceId, firehawkCrimsonRoyaleId, firehawkNeonVenomId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { bluejayEmeraldStormId, bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, defaultFirehawkAppearanceId, firehawkCrimsonRoyaleId, firehawkNeonVenomId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -16,7 +16,7 @@ export type StoreItem = {
 
 // Store visibility only: all cosmetics and existing entitlements remain registered.
 const paintOrder = [
-  'bluejay-classic', bluejayRoyalSkyId,
+  'bluejay-classic', bluejayRoyalSkyId, bluejayEmeraldStormId,
   'nightowl-sunset-red',
   'mammoth-sand',
   'firehawk-inferno', firehawkNeonVenomId, firehawkCrimsonRoyaleId,
@@ -63,7 +63,9 @@ export function storePurchaseTarget(item: StoreItem): StoreItem {
 
 // The aircraft card already sells its bundled paint as part of the same offer.
 const bundledPaintIds = new Set(storeAircraft.map(storePurchaseTarget).filter(item => item.kind === 'paint').map(item => item.id));
-export const storeAircraftTab = storeItems.filter(item => !bundledPaintIds.has(item.id) || storeFeatured.includes(item));
+export const storeAircraftTab = storeItems.filter(item =>
+  item.id !== 'trainer' && (!bundledPaintIds.has(item.id) || storeFeatured.includes(item)),
+);
 
 export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): boolean {
   return type === 'fighter'

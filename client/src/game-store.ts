@@ -14,7 +14,7 @@ import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { storeAircraft, storeAircraftTab, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
-import { cosmeticCatalog, defaultFirehawkAppearanceId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { bluejayEmeraldStormId, cosmeticCatalog, defaultFirehawkAppearanceId, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
 
 type Currency = 'CREDITS' | 'SKY_TOKENS';
 type ActionResult = { ok: boolean; message: string };
@@ -263,7 +263,9 @@ export class GameStore {
     const copy = document.createElement('div'); copy.className = 'store-card-copy';
     const aircraft = storeAircraft.find(candidate => candidate.aircraftType === item.aircraftType);
     const aircraftDetail = document.createElement('div'); aircraftDetail.className = 'store-card-detail';
-    const name = document.createElement('strong'); name.textContent = item.kind === 'aircraft' || standaloneFirehawkPaint ? item.name : aircraft?.name ?? item.name;
+    const name = document.createElement('strong');
+    name.textContent = item.kind === 'aircraft' || standaloneFirehawkPaint || item.id === bluejayEmeraldStormId
+      ? item.name : aircraft?.name ?? item.name;
     aircraftDetail.append(name); copy.append(aircraftDetail);
     const firehawkPaint = item.aircraftType === 'fighter'
       ? cosmeticCatalog.find(paint => paint.id === defaultFirehawkAppearanceId) : undefined;

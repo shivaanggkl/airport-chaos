@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { bluejayRoyalSkyId, cosmeticCatalog, firehawkCrimsonRoyaleId, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
-import { applyRoyalSkyMaterial, isRoyalSkyMaterial } from './bluejay-royal-sky';
+import { applyBluejayPaintMaterial, isBluejayPaintMaterial } from './bluejay-paint-material';
 import { firehawkPaintReflection } from './firehawk-paint-lighting';
 import { applyCrimsonRoyaleMaterial, isCrimsonRoyaleMaterial } from './firehawk-crimson-royale';
 
@@ -94,7 +94,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     if (!(object instanceof THREE.Mesh)) return;
     const source = Array.isArray(object.material) ? object.material : [object.material];
     if (!source.some(material => material.name in palette ||
-      (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isRoyalSkyMaterial(material.name)) ||
+      (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isBluejayPaintMaterial(material.name)) ||
       (type === 'fighter' && (neonVenom || stealthGray || crimsonRoyale || object.userData.cosmeticMaterialsCloned) &&
         material.name in firehawkVenomReflections))) return;
     const venomPaint = type === 'fighter' ? object.geometry.getAttribute('_venom_color') : undefined;
@@ -107,9 +107,9 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     }
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       const slot = material.name as keyof typeof palette;
-      if (type === 'trainer' && isRoyalSkyMaterial(slot)) {
+      if (type === 'trainer' && isBluejayPaintMaterial(slot)) {
         const paintUVs = object.userData.sharedAsset === true && object.geometry.hasAttribute('uv');
-        if (applyRoyalSkyMaterial(material, royalSky, paintUVs) || !(slot in palette)) continue;
+        if (applyBluejayPaintMaterial(material, item?.id, paintUVs, palette[slot]) || !(slot in palette)) continue;
       }
       if (type === 'fighter' && isCrimsonRoyaleMaterial(slot) &&
         applyCrimsonRoyaleMaterial(material, crimsonRoyale, object.geometry.hasAttribute('uv2'))) continue;

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildRoyalSkyAtlas, royalSkyPaint } from './bluejay-royal-sky-paint.mjs';
+import { buildEmeraldStormAtlas } from './bluejay-emerald-storm-paint.mjs';
 
 // Node does not expose FileReader, but GLTFExporter only needs these two
 // asynchronous Blob conversions for a texture-free binary GLB.
@@ -721,7 +722,10 @@ for (const [filename, root] of aircraft) {
   const output = path.join(outputDirectory, filename);
   await fs.writeFile(output, Buffer.from(binary));
   execFileSync('python3', [fileURLToPath(new URL('./rig-aircraft.py', import.meta.url)), output], { stdio: 'inherit' });
-  if (filename === 'trainer.glb') await fs.writeFile(path.join(outputDirectory, 'bluejay-royal-sky.png'), buildRoyalSkyAtlas());
+  if (filename === 'trainer.glb') {
+    await fs.writeFile(path.join(outputDirectory, 'bluejay-royal-sky.png'), buildRoyalSkyAtlas());
+    await fs.writeFile(path.join(outputDirectory, 'bluejay-emerald-storm.png'), buildEmeraldStormAtlas());
+  }
   const bounds = new THREE.Box3().setFromObject(root);
   const size = bounds.getSize(new THREE.Vector3());
   console.log(`${filename}: ${Buffer.byteLength(binary)} bytes, ${root.children.length} nodes, bounds ${size.x.toFixed(2)} x ${size.y.toFixed(2)} x ${size.z.toFixed(2)}`);

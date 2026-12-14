@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {bluejayRoyalSkyId,cosmeticCatalog,firehawkCrimsonRoyaleId,firehawkNeonVenomId,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
+import {bluejayEmeraldStormId,bluejayRoyalSkyId,cosmeticCatalog,firehawkCrimsonRoyaleId,firehawkNeonVenomId,newPilotLiveryIds} from '../../shared/cosmetics.mjs';
 import {storeAircraftTab,storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
 import {firehawkProduct} from '../../shared/aircraft-economy.mjs';
 import {publicStoreCatalog} from '../../shared/store-catalog.mjs';
@@ -12,11 +12,11 @@ import {PlayerProfileStore} from './player-profiles.js';
 
 const hidden=['bluejay-classic','mammoth-sand','firehawk-inferno','bluejay-skybolt','bluejay-aurora','mammoth-desert-sand','mammoth-arctic-rescue','nightowl-sky-blue','nightowl-forest-green','nightowl-premium-gold','firehawk-midnight-black','firehawk-stealth-gray'];
 
-test('Aircraft shows every available plane, including the Featured offer, without duplicating the Nightowl bundle', () => {
+test('Aircraft hides the starter Bluejay card and lists the purchasable Bluejay paints alongside the other aircraft', () => {
   const availableIds = new Set(publicStoreCatalog().map(item => item.id));
   const visible = storeAircraftTab.filter(item => availableIds.has(item.id));
   assert.deepEqual(visible.map(item => item.id), [
-    'trainer', 'privateJet', 'fighter', bluejayRoyalSkyId, firehawkNeonVenomId, firehawkCrimsonRoyaleId,
+    'privateJet', 'fighter', bluejayRoyalSkyId, bluejayEmeraldStormId, firehawkNeonVenomId, firehawkCrimsonRoyaleId,
   ]);
   for (const item of storeFeatured) assert.ok(visible.includes(item));
   assert.equal(storePurchaseTarget(visible.find(item => item.id === 'privateJet')).id, 'nightowl-sunset-red');
@@ -25,7 +25,7 @@ test('Aircraft shows every available plane, including the Featured offer, withou
 });
 
 test('Store hides only the requested paints; featured offers retain a visible, valid purchase target',()=>{
- assert.deepEqual(storePaints.map(p=>p.id),[bluejayRoyalSkyId,'nightowl-sunset-red',firehawkNeonVenomId,firehawkCrimsonRoyaleId]);
+ assert.deepEqual(storePaints.map(p=>p.id),[bluejayRoyalSkyId,bluejayEmeraldStormId,'nightowl-sunset-red',firehawkNeonVenomId,firehawkCrimsonRoyaleId]);
  for(const id of hidden){assert.ok(cosmeticCatalog.some(p=>p.id===id),'cosmetic asset/config must remain');assert.equal(storePaints.some(p=>p.id===id),false);}
  for(const item of storeFeatured)assert.ok(storePurchaseTarget(item));
  assert.deepEqual(storeFeatured.map(item=>item.id),['fighter']);
