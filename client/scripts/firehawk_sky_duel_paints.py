@@ -92,7 +92,8 @@ SWATCHES = {
 # straight across sections with different chord lengths.
 MAIN_PANEL = ((.77, -1.40), (2.73, -.17), (2.73, .20), (.91, .64))
 TAIL_PANEL = ((.65, 2.64), (1.46, 2.99), (1.46, 3.12), (.75, 3.22))
-SIDE_STRIPE = ((-2.57, -.08), (.71, .075), (2.57, .14), (.98, -.07), (-2.02, -.22))
+# Taper beneath the shoulder so the end never peeks through above the wing root.
+SIDE_STRIPE = ((-2.57, -.08), (.71, .075), (2.57, .025), (.98, -.07), (-2.02, -.22))
 
 
 def fuselage_paint(z, y):

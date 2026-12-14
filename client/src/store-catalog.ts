@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -17,7 +17,7 @@ export type StoreItem = {
 // Store visibility only: all cosmetics and existing entitlements remain registered.
 const paintOrder = [
   bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId,
-  'nightowl-sunset-red',
+  'nightowl-sunset-red', nightowlChampagneLuxuryId,
   'mammoth-sand',
 ];
 
@@ -70,9 +70,10 @@ export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): b
     : type === 'trainer' || profile.unlockedAircraft.includes(type);
 }
 
-/** Aircraft offers keep their current paint, except the Firehawk offer shown in Featured. */
+/** An aircraft bundle equips the same paint that its card previews and sells. */
 export function storeEquipAppearanceId(item: StoreItem): string | undefined {
-  return item.kind === 'paint' ? item.id : item.aircraftType === 'fighter' ? defaultFirehawkAppearanceId : undefined;
+  const target = storePurchaseTarget(item);
+  return target.kind === 'paint' ? target.id : target.aircraftType === 'fighter' ? defaultFirehawkAppearanceId : undefined;
 }
 
 export function isStoreItemEquipped(item: StoreItem, profile: GarageProfile): boolean {
@@ -81,7 +82,8 @@ export function isStoreItemEquipped(item: StoreItem, profile: GarageProfile): bo
   return !appearance || profile.cosmetics?.equipped?.[`livery:${item.aircraftType}`] === appearance;
 }
 
-export function storeItemState(item: StoreItem, profile: GarageProfile): 'FREE' | 'OWNED' | 'EQUIPPED' | 'INCLUDED' | 'LOCKED' | 'REQUIRES AIRCRAFT' {
+export function storeItemState(listing: StoreItem, profile: GarageProfile): 'FREE' | 'OWNED' | 'EQUIPPED' | 'INCLUDED' | 'LOCKED' | 'REQUIRES AIRCRAFT' {
+  const item = storePurchaseTarget(listing);
   if (item.kind === 'aircraft') {
     if (item.aircraftType === 'trainer') return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'FREE';
     if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';

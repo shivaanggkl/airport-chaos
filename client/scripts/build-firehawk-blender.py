@@ -16,11 +16,14 @@ from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from firehawk_stealth_surface import atlas_uv, write_stealth_surface
+from firehawk_stealth_surface import atlas_uv, wing_uv, write_stealth_surface
 from firehawk_sky_duel_paints import (
     FUSELAGE_SCALE, TAILPLANE_SCALE, WING_SCALE, planar_uv, uv as duel_atlas_uv, write_sky_duel_maps,
     interpolate_edges, wing_span_factor, wing_stations as paint_wing, tail_stations as paint_tail,
 )
+
+rig = run_path(str(Path(__file__).with_name("rig-aircraft.py")))
+wing_hinge, tail_hinge, fin_hinge = rig['DESIGNS']['fighter']
 
 
 bpy.ops.object.select_all(action='SELECT')
@@ -71,9 +74,9 @@ def brushed_finish(materials):
     rng = random.Random(412)
     pixels = []
     for _ in range(size):
-        average = rng.uniform(.84, .97)
+        average = rng.uniform(.89, .92)
         for _ in range(size):
-            roughness = average + rng.uniform(-.025, .025)
+            roughness = average + rng.uniform(-.009, .009)
             pixels.extend((1, roughness, 1, 1))
     image = bpy.data.images.new('Firehawk brushed finish', width=size, height=size, alpha=False)
     image.colorspace_settings.name = 'Non-Color'
@@ -154,11 +157,11 @@ def wing_atlas_point(x, z, tailplane):
     return u, start + (z - front) / (rear - front) * (end - start)
 
 
-def stealth_wing(obj, perimeter=0, tailplane=False):
+def stealth_wing(obj, perimeter, tailplane):
     def project(polygon, vertex_index, x, y, z):
-        underside = perimeter and any(index % perimeter >= len(profile) for index in polygon.vertices)
-        u, v = wing_atlas_point(x, z, tailplane)
-        return atlas_uv('wing_bottom' if underside else 'wing_top', u / 3.12, (v + 2.56) / 6.25)
+        underside = any(index % perimeter >= len(profile) for index in polygon.vertices)
+        chart = 'tail' if tailplane else 'wing_bottom' if underside else 'wing_top'
+        return atlas_uv(chart, *wing_uv(x, z, tailplane))
     return stealth_uvs(obj, project)
 
 
@@ -333,7 +336,8 @@ def shoulder(side):
     obj = mesh('Blended wing root shoulder', vertices, faces, BASE)
     # Keep the side stripe below the shoulder instead of projecting a
     # second copy across the top of the shelf.
-    stealth_wrap(obj, 'fuselage', body_sections[0][0], body_sections[-1][0], stride)
+    # Sample clean wing-root paint, without repeating the cabin hatches.
+    stealth_uvs(obj, lambda _face, _index, x, y, z: atlas_uv('wing_top', .04, .5))
     duel_uvs(obj, 'body')
 
 
@@ -405,7 +409,11 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     faces.append(tuple(reversed(root_cap)) if side > 0 else root_cap)
     faces.append(tip_cap if side > 0 else tuple(reversed(tip_cap)))
     tailplane = stations is tail_stations
-    return duel_wing(stealth_wing(mesh(name, vertices, faces, mat), perimeter, tailplane), tailplane)
+    wing = mesh(name, vertices, faces, mat)
+    # Keep the end caps from bending the highlights across the outer panels.
+    for cap in wing.data.polygons[-2:]:
+        cap.use_smooth = False
+    return duel_wing(stealth_wing(wing, perimeter, tailplane), tailplane)
 
 
 def signed_area(a, b, p):
@@ -440,11 +448,16 @@ paint_surfaces = tuple(wing_paint_surfaces())
 def upper_mark(name, side, coordinates, mat, lift=.004):
     # Trim each paint patch to the actual wing facets so a stripe cannot
     # disappear into the airfoil or float above it during rotation.
-    outline = []
-    for x, fraction in coordinates:
-        x *= wing_span_factor
-        _, lead, trail, _, _ = station_at(x)
-        outline.append(Vector((x, lead + (trail - lead) * fraction)))
+    # Panel lines use the rig's X/Z coordinates. Legacy stripes use fractions
+    # of the original paint layout.
+    if mat == PANEL:
+        outline = [Vector(point) for point in coordinates]
+    else:
+        outline = []
+        for x, fraction in coordinates:
+            x *= wing_span_factor
+            _, lead, trail, _, _ = station_at(x)
+            outline.append(Vector((x, lead + (trail - lead) * fraction)))
     vertices, faces = [], []
     for paint in tessellate_polygon([outline]):
         paint = [outline[index] if isinstance(index, int) else index for index in paint]
@@ -468,7 +481,13 @@ def upper_mark(name, side, coordinates, mat, lift=.004):
             face = tuple(range(start, len(vertices)))
             faces.append(face if winding * side < 0 else face[::-1])
     patch = mesh(name, vertices, faces, mat)
-    return duel_wing(stealth_wing(patch)) if mat in (RED, MARK) else patch
+    return duel_wing(patch) if mat in (RED, MARK) else patch
+
+
+def hinge_point(x, offset=0):
+    start, end = wing_hinge[1]
+    t = (x - start[0]) / (end[0] - start[0])
+    return x, start[2] + t * (end[2] - start[2]) + offset
 
 
 for side in (-1, 1):
@@ -489,18 +508,18 @@ for side in (-1, 1):
     upper_mark('Aft red wing stripe', side, [
         (1.15, .55), (3.17, .43), (3.10, .49), (1.22, .69),
     ], RED)
+    # Draw one continuous hinge and end the dividers at the actual trailing
+    # edge. Use the same stations as the rig, including the flap/aileron split.
+    bounds = wing_hinge[0]
     upper_mark('Aileron hinge', side, [
-        (1.23, .77), (3.25, .77), (3.25, .78), (1.23, .78),
+        hinge_point(bounds[0], -.012), hinge_point(bounds[-1], -.012),
+        hinge_point(bounds[-1]), hinge_point(bounds[0]),
     ], PANEL, .0055)
-    upper_mark('Leading edge panel break', side, [
-        (.98, .13), (2.91, .12), (2.92, .127), (.98, .138),
-    ], PANEL, .0055)
-    upper_mark('Outer wing panel seam', side, [
-        (3.19, .08), (3.20, .08), (3.20, .92), (3.19, .92),
-    ], PANEL, .0055)
-    upper_mark('Inner wing control seam', side, [
-        (1.75, .78), (1.77, .78), (1.78, .94), (1.76, .94),
-    ], PANEL, .0055)
+    for x in bounds:
+        left, right = x - .006, x + .006
+        upper_mark('Wing control seam', side, [
+            hinge_point(left), hinge_point(right), (right, station_at(right)[2]), (left, station_at(left)[2]),
+        ], PANEL, .0055)
     # Visual-only stores follow the wing on both sides.
     tip_shift = wing_stations[-1][1] - .02
     tip_before = set(bpy.data.objects)
@@ -540,7 +559,8 @@ for side in (-1, 1):
         duel_uvs(vertical_fin, 'missile')
         duel_uvs(horizontal_fin, 'missile')
     # A launch rail overlaps both the wing airfoil and the missile body.
-    rail_top = wing_underside_y(missile_x, .23 + tip_shift) + .018
+    # Keep the top of the decorative mesh inside the thin wingtip skin.
+    rail_top = wing_stations[-1][3]
     rail_bottom = missile_y + .03
     fin_plate('Wingtip missile launch rail', [
         (missile_x, rail_top, .02),
@@ -591,7 +611,7 @@ def tail_wing(side):
         for face in ((a, a + 1, a + 3), (a, a + 3, a + 2)):
             faces.append(face if side > 0 else face[::-1])
     stripe = mesh('Red tailplane sweep', vertices, faces, RED)
-    duel_wing(stealth_wing(stripe, tailplane=True), tailplane=True)
+    duel_wing(stripe, tailplane=True)
     x, lead, trail, cy, _ = tail_stations[-1]
     duel_uvs(beam('Red tailplane tip', (side * x, cy, lead),
                      (side * x, cy, trail), .017, .014, RED, 8), 'gold')
@@ -667,9 +687,13 @@ def fin():
             mark = [surface_point(y + .03, 2.09 + .74 * (z - 1.86) + .52 * (y - .50))
                     for z, y in points]
             duel_uvs(ribbon('Original white falcon fin mark', mark, MARK), 'gold')
+        def hinge_edge(y, offset):
+            start, end, _ = fin_hinge
+            t = (height(y) - start[1]) / (end[1] - start[1])
+            return surface_point(y, start[2] + t * (end[2] - start[2]) + offset)
         ribbon('Fin rudder hinge', [
-            surface_point(.64, 3.289), surface_point(1.765, 3.799),
-            surface_point(1.765, 3.811), surface_point(.64, 3.301),
+            hinge_edge(.62, -.012), hinge_edge(1.77, -.012),
+            hinge_edge(1.77, 0), hinge_edge(.62, 0),
         ], PANEL)
         ribbon('Lower fin aft registration band', [
             (side * (fairing_width(.42) + .007), .42, 3.36),
@@ -781,9 +805,9 @@ def service_hatch(side, z, y, length, height):
     outline = [(-.5, -.25), (-.38, -.5), (.38, -.5), (.5, -.25),
                (.5, .25), (.38, .5), (-.38, .5), (-.5, .25)]
     vertices = []
-    for inset in (1, .84):
+    for inset in (0, .012):
         for u, v in outline:
-            pz, py = z + u * length * inset, y + v * height * inset
+            pz, py = z + u * (length - 2 * inset), y + v * (height - 2 * inset)
             vertices.append((side * (body_surface_x(pz, py) + .004), py, pz))
     faces = [(i, (i + 1) % 8, 8 + (i + 1) % 8, 8 + i) for i in range(8)]
     mesh('Flush service panel outline', vertices, faces if side < 0 else [face[::-1] for face in faces], PANEL, False)
@@ -1005,10 +1029,17 @@ for obj in bpy.data.objects:
             duel_uvs(obj, swatch)
 
 # Carry the source surface identities through material batching.
-surface_roles = (('Shaped swept main wing', 'Firehawk wing color field', 'Forward red wing stripe', 'Aft red wing stripe', 'Aileron hinge', 'Outer wing panel seam', 'Inner wing control seam'), ('Swept horizontal stabilizer', 'Red tailplane sweep'), ('Swept upper vertical stabilizer', 'Original white falcon fin mark', 'Fin rudder hinge', 'Lower fin aft registration band', 'Painted FH fin code', 'Integrated stabilizer tip panel'))
+wing_decals = ('Firehawk wing color field', 'Forward red wing stripe', 'Aft red wing stripe')
+surface_roles = (('Shaped swept main wing', *wing_decals, 'Aileron hinge', 'Wing control seam'),
+                 ('Swept horizontal stabilizer', 'Red tailplane sweep'),
+                 ('Swept upper vertical stabilizer', 'Original white falcon fin mark', 'Fin rudder hinge',
+                  'Lower fin aft registration band', 'Painted FH fin code', 'Integrated stabilizer tip panel'))
 for obj in bpy.data.objects:
     if obj.type != 'MESH':
         continue
+    if obj.name.startswith((*wing_decals, 'Red tailplane sweep', 'Sweeping red fuselage ribbon')):
+        tag = obj.data.attributes.new('_PAINT_OVERLAY', 'FLOAT', 'POINT')
+        tag.data.foreach_set('value', [1.] * len(tag.data))
     for role, prefixes in enumerate(surface_roles, 1):
         if obj.name.startswith(prefixes):
             tag = obj.data.attributes.new('_FLIGHT_SURFACE', 'FLOAT', 'POINT')
@@ -1052,7 +1083,7 @@ bpy.context.scene['aircraftChaseTop'] = [0, 1.90, 4.12]
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
                           export_cameras=False, export_lights=False,
                           export_extras=True, export_attributes=True)
-write_stealth_surface(output.with_name('firehawk-stealth-surface.png'))
+write_stealth_surface(output.with_name('firehawk-stealth-surface.png'), wing_hinge, tail_hinge)
 write_sky_duel_maps(output.parent)
-run_path(str(Path(__file__).with_name("rig-aircraft.py")))["rig_aircraft"](output)
+rig["rig_aircraft"](output)
 print(f'Firehawk exported to {output}')

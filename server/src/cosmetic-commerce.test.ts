@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, cosmeticUnlockPrice } from '../../shared/cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, cosmeticUnlockPrice, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import { publicStoreCatalog } from '../../shared/store-catalog.mjs';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PlayerWallet } from './player-wallet.js';
@@ -24,6 +24,7 @@ const prices: Record<string, [number | undefined, number]> = {
   [bluejayCrimsonRedGoldId]: [1_500, 125],
   'mammoth-sand': [15_000, 600], 'mammoth-desert-sand': [15_000, 600], 'mammoth-arctic-rescue': [15_000, 600],
   'nightowl-sunset-red': [15_000, 600],
+  [nightowlChampagneLuxuryId]: [15_000, 600],
   'firehawk-inferno': [undefined, 2_400],
   'firehawk-midnight-black': [undefined, 2_400],
   'firehawk-stealth-gray': [undefined, 2_400],
@@ -31,7 +32,7 @@ const prices: Record<string, [number | undefined, number]> = {
 const firehawkPaintIds = cosmeticCatalog.filter(item => item.aircraftRestriction === 'fighter' && !item.retired).map(item => item.id);
 
 test('every aircraft and appearance combination has one fixed catalog price', () => {
-  assert.equal(cosmeticCatalog.filter(item => !item.retired).length, 8);
+  assert.equal(cosmeticCatalog.filter(item => !item.retired).length, 9);
   for (const item of cosmeticCatalog) {
     if (item.retired) {
       assert.equal(cosmeticUnlockPrice(item), undefined);
@@ -42,27 +43,50 @@ test('every aircraft and appearance combination has one fixed catalog price', ()
   }
 });
 
-test('Nightowl unlocks atomically with its appearance in either currency', () => {
-  const { store, database, wallet, path, cleanup } = fixture();
+for (const id of ['nightowl-sunset-red', nightowlChampagneLuxuryId]) {
+  test(`Nightowl unlocks atomically with ${id} in either currency`, () => {
+    const { store, database, wallet, path, cleanup } = fixture();
+    try {
+      const type = 'privateJet';
+      assert.match(store.purchaseAircraft('pilot', type).reason ?? '', /CHOOSE AN APPEARANCE/);
+      assert.match(store.purchaseAircraftWithSkyTokens('pilot', type).reason ?? '', /CHOOSE AN APPEARANCE/);
+      for (const currency of ['CREDITS', 'SKY_TOKENS'] as const) {
+        const pilotId = `${id}-${currency}`;
+        const price = prices[id]![currency === 'CREDITS' ? 0 : 1]!;
+        store.getOrCreate(pilotId, 'Pilot');
+        if (currency === 'CREDITS') store.awardServerReward(pilotId, price, undefined, 'ADMIN_ADJUSTMENT');
+        else wallet.credit({ pilotId, currency, amount: price, reason: 'ADMIN_ADJUSTMENT' });
+        const bought = store.purchaseCosmetic(pilotId, id, currency);
+        assert.equal(bought.ok, true);
+        assert.ok(bought.profile?.unlockedAircraft.includes(type));
+        assert.ok(bought.profile?.cosmetics.ownedIds.includes(id));
+        assert.equal(bought.profile?.cosmetics.equipped[`livery:${type}`], id);
+        assert.equal(new PlayerProfileStore(path).purchaseCosmetic(pilotId, id, currency).ok, false);
+        assert.equal(store.walletBalances(pilotId)?.[currency === 'CREDITS' ? 'credits' : 'skyTokens'], 0);
+        assert.equal((database.prepare('SELECT COUNT(*) n FROM wallet_transactions WHERE pilot_id=? AND reference_id=?').get(pilotId, `cosmetic:${id}`) as { n: number }).n, 1);
+      }
+    } finally { cleanup(); }
+  });
+}
+
+test('Champagne Luxury preserves Sunset Red ownership and persists independently across equips', () => {
+  const { store, path, cleanup } = fixture();
   try {
-    const type = 'privateJet', id = 'nightowl-sunset-red';
-    assert.match(store.purchaseAircraft('pilot', type).reason ?? '', /CHOOSE AN APPEARANCE/);
-    assert.match(store.purchaseAircraftWithSkyTokens('pilot', type).reason ?? '', /CHOOSE AN APPEARANCE/);
-    for (const currency of ['CREDITS', 'SKY_TOKENS'] as const) {
-      const pilotId = `${id}-${currency}`;
-      const price = prices[id]![currency === 'CREDITS' ? 0 : 1]!;
-      store.getOrCreate(pilotId, 'Pilot');
-      if (currency === 'CREDITS') store.awardServerReward(pilotId, price, undefined, 'ADMIN_ADJUSTMENT');
-      else wallet.credit({ pilotId, currency, amount: price, reason: 'ADMIN_ADJUSTMENT' });
-      const bought = store.purchaseCosmetic(pilotId, id, currency);
-      assert.equal(bought.ok, true);
-      assert.ok(bought.profile?.unlockedAircraft.includes(type));
-      assert.ok(bought.profile?.cosmetics.ownedIds.includes(id));
-      assert.equal(bought.profile?.cosmetics.equipped[`livery:${type}`], id);
-      assert.equal(new PlayerProfileStore(path).purchaseCosmetic(pilotId, id, currency).ok, false);
-      assert.equal(store.walletBalances(pilotId)?.[currency === 'CREDITS' ? 'credits' : 'skyTokens'], 0);
-      assert.equal((database.prepare('SELECT COUNT(*) n FROM wallet_transactions WHERE pilot_id=? AND reference_id=?').get(pilotId, `cosmetic:${id}`) as { n: number }).n, 1);
-    }
+    const pilot = 'nightowl-pilot';
+    const sunset = 'nightowl-sunset-red';
+    store.getOrCreate(pilot, 'Pilot');
+    store.awardServerReward(pilot, 30_000, undefined, 'ADMIN_ADJUSTMENT');
+    assert.equal(store.purchaseCosmetic(pilot, sunset).ok, true);
+    assert.equal(store.equipCosmetic(pilot, nightowlChampagneLuxuryId).ok, false);
+    const bought = store.purchaseCosmetic(pilot, nightowlChampagneLuxuryId);
+    assert.equal(bought.ok, true);
+    assert.equal(bought.profile?.credits, 0);
+    assert.equal(bought.profile?.cosmetics.equipped['livery:privateJet'], nightowlChampagneLuxuryId);
+    assert.equal(store.equipCosmetic(pilot, sunset).ok, true);
+    const reopened = new PlayerProfileStore(path);
+    assert.equal(reopened.getOrCreate(pilot, 'Pilot').cosmetics.equipped['livery:privateJet'], sunset);
+    assert.equal(reopened.equipCosmetic(pilot, nightowlChampagneLuxuryId).ok, true);
+    assert.equal(store.getOrCreate(pilot, 'Pilot').cosmetics.equipped['livery:privateJet'], nightowlChampagneLuxuryId);
   } finally { cleanup(); }
 });
 

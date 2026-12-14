@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, defaultFirehawkAppearanceId, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import {journeyMissionOrder,journeyMissionSlot} from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
@@ -113,7 +113,7 @@ test('local QA grants every available aircraft and its Store appearances without
       assert.deepEqual(profile.unlockedAircraft, aircraftDisplayOrder);
       assert.equal(profile.tutorial.dallasUnlocked, true);
       assert.equal(profile.cosmetics.equipped['livery:privateJet'], 'nightowl-sunset-red');
-      for (const id of [bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId, 'nightowl-sunset-red', defaultFirehawkAppearanceId]) {
+      for (const id of [bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId, 'nightowl-sunset-red', nightowlChampagneLuxuryId, defaultFirehawkAppearanceId]) {
         assert.ok(profile.cosmetics.ownedIds.includes(id));
       }
       assert.equal(profile.cosmetics.equipped['livery:fighter'], defaultFirehawkAppearanceId);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { storeFeatured, storeAircraft, storeItemState, isStoreItemEquipped, storeEquipAppearanceId } from '../../client/src/store-catalog.ts';
+import { storeFeatured, storeAircraft, storeItemById, storeItemState, isStoreItemEquipped, storeEquipAppearanceId } from '../../client/src/store-catalog.ts';
 
 const defaultOffer = storeFeatured.find(item => item.id === 'fighter');
 const profile = () => ({ selectedAircraft: 'fighter', unlockedAircraft: ['trainer', 'fighter'],
@@ -23,10 +23,26 @@ test('only the active Firehawk appearance is equipped; ownership remains indepen
  current.selectedAircraft = 'trainer';
  assert.equal(isStoreItemEquipped(defaultOffer, current), false);
  assert.equal(storeItemState(defaultOffer, current), 'OWNED');
- for (const item of storeAircraft.filter(item => item.aircraftType !== 'fighter'))
-  assert.equal(storeEquipAppearanceId(item), undefined, 'other aircraft offers preserve the current appearance');
+ assert.equal(storeEquipAppearanceId(storeAircraft.find(item => item.id === 'trainer')), undefined);
  const store = readFileSync(new URL('../../client/src/game-store.ts', import.meta.url), 'utf8');
  assert.match(store, /const equipped = this.profile \? isStoreItemEquipped\(item, this.profile\) : false/);
+});
+
+test('Nightowl cards track their own purchases, swatches and equipped appearance', () => {
+ const original = storeItemById('privateJet');
+ const champagne = storeItemById('nightowl-champagne-luxury');
+ assert.deepEqual(champagne.colors, [0xf0d9ad, 0x286b70, 0xc6a477]);
+ assert.equal(storeEquipAppearanceId(champagne), champagne.id);
+ assert.equal(storeEquipAppearanceId(original), 'nightowl-sunset-red');
+ const current = { selectedAircraft: 'privateJet', unlockedAircraft: ['privateJet'],
+  cosmetics: { ownedIds: [champagne.id], equipped: { 'livery:privateJet': champagne.id } } };
+ assert.equal(storeItemState(original, current), 'LOCKED');
+ assert.equal(storeItemState(champagne, current), 'EQUIPPED');
+ current.cosmetics.ownedIds.push('nightowl-sunset-red');
+ assert.equal(storeItemState(original, current), 'OWNED');
+ current.cosmetics.equipped['livery:privateJet'] = 'nightowl-sunset-red';
+ assert.equal(storeItemState(original, current), 'EQUIPPED');
+ assert.equal(storeItemState(champagne, current), 'OWNED');
 });
 
 const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');

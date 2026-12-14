@@ -7199,14 +7199,16 @@ html.custom-control-layout #game-root #radar-panel {
 .menu-card-artwork { position: absolute; inset: 0; overflow: hidden; border-radius: 8% / 10%; }
 .home-hangar-mode .menu-card-artwork { background: #fff; }
 .home-mode-action, .home-mode-info {
-  position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer;
+  position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto;
 }
 .home-mode-action { inset: 0; width: 100%; height: 100%; border-radius: 8% / 10%; }
 .home-mode-action:focus-visible, .home-mode-info:focus-visible { outline: 3px solid #197bdb; outline-offset: -3px; }
 .home-hangar-mode .menu-card-visual, .home-mode-back {
+  -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
   transition: transform .36s ease-in-out;
 }
+.home-hangar-mode .menu-card-visual { transform: perspective(900px) rotateY(0deg); }
 .home-mode-back {
   position: absolute; inset: 0; border-radius: 8% / 10%; background: #fff;
   display: grid; grid-template-rows: max(18%, 40px) 1fr; padding: 0 5% 4%;
@@ -7224,7 +7226,6 @@ html.custom-control-layout #game-root #radar-panel {
 }
 .home-hangar-mode.is-flipped .menu-card-visual { transform: perspective(900px) rotateY(-180deg); }
 .home-hangar-mode.is-flipped .home-mode-back { transform: perspective(900px) rotateY(0deg); }
-.home-hangar-mode.is-flipped .home-mode-action { display: none; }
 .home-mode-info {
   top: 0; right: 0; z-index: 4; width: max(14%, 44px); height: max(18%, 44px);
   display: grid; place-items: center; color: #000;

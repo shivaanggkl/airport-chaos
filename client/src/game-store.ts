@@ -302,12 +302,12 @@ export class GameStore {
       const note = document.createElement('span'); note.className = 'store-card-includes';
       note.textContent = `OWN ${required?.name ?? 'AIRCRAFT'} FIRST`; copy.append(note);
       footer.append(this.button(item.aircraftType === 'trainer' ? 'OPEN IN HANGAR' : 'VIEW AIRCRAFT OPTIONS',
-        () => item.aircraftType === 'trainer' ? this.handlers.viewGarage(item) : this.showAircraftCard(item),
+        () => item.aircraftType === 'trainer' ? this.handlers.viewGarage(item) : this.showAircraftCard(item.aircraftType),
         'context-action context-action--gold store-card-action'));
     } else if (owned || item.included || (item.kind === 'aircraft' && item.aircraftType === 'trainer')) {
       const equipped = this.profile ? isStoreItemEquipped(item, this.profile) : false;
       const actionLabel = equipped ? 'EQUIPPED'
-        : item.kind === 'paint' && this.profile?.selectedAircraft === item.aircraftType ? 'USE APPEARANCE' : 'EQUIP AIRCRAFT';
+        : purchaseItem.kind === 'paint' && this.profile?.selectedAircraft === item.aircraftType ? 'USE APPEARANCE' : 'EQUIP AIRCRAFT';
       const equip = this.button(actionLabel, () => void this.performEquip(item), equipped ? 'context-action store-card-action store-card-owned'
         : 'context-action context-action--gold store-card-action');
       equip.disabled = this.busy || equipped;
@@ -380,10 +380,10 @@ export class GameStore {
     row.append(cost, buy); return row;
   }
 
-  private showAircraftCard(item: StoreItem): void {
+  showAircraftCard(itemId: string): void {
     this.setCategory('AIRCRAFT');
     const card = [...this.grid.querySelectorAll<HTMLElement>('.store-item-card')]
-      .find(candidate => candidate.dataset.storeItemId === item.aircraftType);
+      .find(candidate => candidate.dataset.storeItemId === itemId);
     if (card) { this.productRail.reveal(card); card.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true }); }
   }
 

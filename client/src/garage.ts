@@ -1,4 +1,5 @@
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
+import { isMetallicNightowlPaint } from './aircraft-paint-material';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
@@ -652,7 +653,8 @@ export class AircraftGarage {
     const paint = qaPaint?.aircraftType === this.selected ? qaPaint : item;
     if (paint) equipped[`livery:${this.selected}`] = paint.id;
     if (!this.showcaseHost) {
-      const neutralLighting = qaPaint?.aircraftType === this.selected || isBluejaySkyDuelPaint(item?.id) || item?.id === 'firehawk-stealth-gray';
+      const neutralLighting = qaPaint?.aircraftType === this.selected || isBluejaySkyDuelPaint(item?.id)
+        || isMetallicNightowlPaint(item?.id) || item?.id === 'firehawk-stealth-gray';
       this.ambientLight.color.setHex(neutralLighting ? 0xe7f2ff : 0xffe5c2);
       this.ambientLight.groundColor.setHex(neutralLighting ? 0x798898 : 0x23313a);
       this.keyLight.color.setHex(neutralLighting ? 0xfff4e3 : 0xffd6a0);

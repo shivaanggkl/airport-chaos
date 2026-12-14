@@ -56,7 +56,7 @@ type HomeHangarHandlers = {
 export class HomeHangar {
   readonly stage: HTMLElement;
   private modeIndex = 0;
-  private openInfo?: { card: HTMLElement; button: HTMLButtonElement; back: HTMLElement };
+  private openInfo?: { button: HTMLButtonElement; close: () => void };
   private duelPresence:SkyDuelPresenceBadge|undefined;
   private duelCard:HTMLElement|undefined;
   private modeClickBlockedUntil = 0;
@@ -114,7 +114,7 @@ export class HomeHangar {
         visual.append(badge);
       }
       card.dataset.audioManual = '';
-      card.append(action);
+      (infoTitle ? visual : card).append(action);
       action.addEventListener('click', () => {
         if(performance.now()<this.modeClickBlockedUntil)return;
         if (index !== this.modeIndex) {
@@ -146,10 +146,23 @@ export class HomeHangar {
         info.setAttribute('aria-controls', back.id);
         info.setAttribute('aria-pressed', 'false');
         info.textContent = 'i';
-        info.addEventListener('click', () => {
+        const backInfo = info.cloneNode(true) as HTMLButtonElement;
+        backInfo.setAttribute('aria-pressed', 'true');
+        visual.append(info);
+        back.append(backInfo);
+        card.append(back);
+
+        const flip = (showBack: boolean): void => {
+          const transferFocus = document.activeElement === (showBack ? info : backInfo);
+          visual.inert = showBack;
+          back.inert = !showBack;
+          card.classList.toggle('is-flipped', showBack);
+          if (transferFocus) (showBack ? backInfo : info).focus({ preventScroll: true });
+        };
+        const toggleInfo = (): void => {
           if (performance.now() < this.modeClickBlockedUntil) return;
           audioManager.playUiClick();
-          if (this.openInfo?.card === card) {
+          if (this.openInfo?.button === backInfo) {
             this.closeInfo();
             return;
           }
@@ -157,14 +170,13 @@ export class HomeHangar {
             this.modeIndex = index;
             this.refreshModes();
           }
-          this.openInfo = { card, button: info, back };
-          back.inert = false;
-          card.classList.add('is-flipped');
-          info.setAttribute('aria-pressed', 'true');
+          this.openInfo = { button: backInfo, close: () => flip(false) };
+          flip(true);
           document.addEventListener('click', this.dismissInfo, true);
           document.addEventListener('focusin', this.dismissInfo, true);
-        });
-        card.append(info, back);
+        };
+        info.addEventListener('click', toggleInfo);
+        backInfo.addEventListener('click', toggleInfo);
       }
       modes.append(card);
     };
@@ -255,12 +267,10 @@ export class HomeHangar {
 
   private closeInfo(): void {
     if (!this.openInfo) return;
-    this.openInfo.back.inert = true;
-    this.openInfo.card.classList.remove('is-flipped');
-    this.openInfo.button.setAttribute('aria-pressed', 'false');
-    this.openInfo = undefined;
     document.removeEventListener('click', this.dismissInfo, true);
     document.removeEventListener('focusin', this.dismissInfo, true);
+    this.openInfo.close();
+    this.openInfo = undefined;
   }
 
   setSponsor(value: PublicSponsor | null, measurementAllowed = false): void {

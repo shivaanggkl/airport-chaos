@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {bluejayCrimsonRedGoldId,bluejayRoyalBlueGoldId,bluejayRoyalSkyId,cosmeticCatalog} from '../../shared/cosmetics.mjs';
+import {bluejayCrimsonRedGoldId,bluejayRoyalBlueGoldId,bluejayRoyalSkyId,cosmeticCatalog,nightowlChampagneLuxuryId} from '../../shared/cosmetics.mjs';
 import {storeAircraftTab,storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
 import {firehawkProduct} from '../../shared/aircraft-economy.mjs';
 import {publicStoreCatalog} from '../../shared/store-catalog.mjs';
@@ -22,7 +22,7 @@ test('Aircraft hides the starter Bluejay card and lists the purchasable Bluejay 
   const availableIds = new Set(publicStoreCatalog().map(item => item.id));
   const visible = storeAircraftTab.filter(item => availableIds.has(item.id));
   assert.deepEqual(visible.map(item => item.id), [
-    'privateJet', 'fighter', bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId,
+    'privateJet', 'fighter', bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId, nightowlChampagneLuxuryId,
   ]);
   for (const item of storeFeatured) assert.ok(visible.includes(item));
   assert.equal(storePurchaseTarget(visible.find(item => item.id === 'privateJet')).id, 'nightowl-sunset-red');
@@ -31,7 +31,7 @@ test('Aircraft hides the starter Bluejay card and lists the purchasable Bluejay 
 });
 
 test('Store hides only the requested paints; featured offers retain a visible, valid purchase target',()=>{
- assert.deepEqual(storePaints.map(p=>p.id),[bluejayRoyalSkyId,bluejayRoyalBlueGoldId,bluejayCrimsonRedGoldId,'nightowl-sunset-red']);
+ assert.deepEqual(storePaints.map(p=>p.id),[bluejayRoyalSkyId,bluejayRoyalBlueGoldId,bluejayCrimsonRedGoldId,'nightowl-sunset-red',nightowlChampagneLuxuryId]);
  for(const id of hidden){assert.ok(cosmeticCatalog.some(p=>p.id===id),'cosmetic asset/config must remain');assert.equal(storePaints.some(p=>p.id===id),false);}
  for(const item of storeFeatured)assert.ok(storePurchaseTarget(item));
  assert.deepEqual(storeFeatured.map(item=>item.id),['fighter']);

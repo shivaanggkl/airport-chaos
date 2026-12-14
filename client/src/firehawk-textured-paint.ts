@@ -37,9 +37,9 @@ function loadSurface(paint: FirehawkTexturedPaint): Promise<Surface | undefined>
 
   const loader = new THREE.TextureLoader();
   const root = `/assets/models/aircraft/${paint}`;
-  const version = paint === royalBlueGold.id ? 3 : 1;
+  const version = 4;
   // Both Sky Duel paints use the same roughness and metalness on every texel.
-  const finishMap = skyDuelFinish ??= loader.loadAsync(`/assets/models/aircraft/${royalBlueGold.id}-finish.png?v=3`)
+  const finishMap = skyDuelFinish ??= loader.loadAsync(`/assets/models/aircraft/${royalBlueGold.id}-finish.png?v=${version}`)
     .catch(error => { skyDuelFinish = undefined; throw error; });
   const request = Promise.all([loader.loadAsync(`${root}.png?v=${version}`), finishMap])
     .then(([color, finish]) => {

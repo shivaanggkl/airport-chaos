@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyAircraftCosmetics, applyReinforcementEscortPaint } from '../../client/src/aircraft-cosmetics.js';
+import { firehawkPaintReflection } from '../../client/src/firehawk-paint-lighting.js';
 import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, fallbackLiveryIds } from '../../shared/cosmetics.mjs';
 import { journeyDallas08, journeyDallas09 } from '../../shared/journey-mission.mjs';
 
@@ -14,6 +16,7 @@ const expected = [
   ['mammoth-arctic-rescue', 'ARCTIC RESCUE', 'cargo', 'credits', 15_000, 600, 0xd9e1e8, 0xf39a5a, 0x5b7fa3],
   ['mammoth-desert-sand', 'FOREST TITAN', 'cargo', 'credits', 15_000, 600, 0x8fae73, 0xc7b88c, 0x626b73],
   ['nightowl-sunset-red', 'SUNSET RED', 'privateJet', 'credits', 15_000, 600, 0xe8f2fa, 0xb92832, 0x5c2027],
+  ['nightowl-champagne-luxury', 'CHAMPAGNE LUXURY', 'privateJet', 'credits', 15_000, 600, 0xf0d9ad, 0x286b70, 0xc6a477],
   ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
@@ -24,7 +27,7 @@ test('catalog contains the remaining purchasable aircraft paints', () => {
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
-  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 1, fighter: 1 });
+  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 2, fighter: 1 });
   assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['firehawk-inferno', 'firehawk-midnight-black']);
   assert.deepEqual(fallbackLiveryIds, { trainer: undefined, cargo: undefined, privateJet: undefined, fighter: 'firehawk-stealth-gray' });
 });
@@ -43,7 +46,7 @@ test('all palettes and premium finishes apply through the shared local, preview,
     // The fallback mesh has no paint atlas. Its primary surfaces use the body color.
     assert.equal(primaryMesh.material.color.getHex(), skyDuel ? base : primary);
     assert.equal(accentMesh.material.color.getHex(), accent);
-    const uniformFinish = id === 'firehawk-stealth-gray' ? [0.63, 0.16]
+    const uniformFinish = id === 'firehawk-stealth-gray' ? [0.21, 0.50]
       : skyDuel ? [0.15, 0.62] : undefined;
     assert.deepEqual([baseMesh.material.roughness, baseMesh.material.metalness],
       uniformFinish ?? (id === 'firehawk-midnight-black' ? [0.28, 0.18] : aircraft === 'fighter' ? [0.48, 0.44] : [0.24, 0.16]));
@@ -89,29 +92,55 @@ test('Royal Blue & Gold and Royal Sky keep independent shared maps when Bluejay 
   assert.equal(base.map, null);
 });
 
-test('Stealth Gray uses a shared surface without repainting other Firehawk instances', t => {
+test('Stealth Gray shares polished reflections and panel details without leaking them to other Firehawk paints', async t => {
+  const bytes = readFileSync(new URL('../../client/public/assets/models/aircraft/fighter.glb', import.meta.url));
+  const { scene } = await new GLTFLoader().register(() => ({
+    name: 'geometry-test', loadTexture: () => Promise.resolve(null),
+  })).parseAsync(Uint8Array.from(bytes).buffer, '');
   const surface = new THREE.Texture({ width: 512, height: 512 });
   const loadSurface = t.mock.method(THREE.TextureLoader.prototype, 'load', () => surface);
-  const geometry = new THREE.BoxGeometry();
-  geometry.setAttribute('uv1', geometry.getAttribute('uv').clone());
-  const material = new THREE.MeshStandardMaterial();
-  material.name = 'AC_LIVERY_PRIMARY';
-  const preview = new THREE.Mesh(geometry, material);
-  const remote = new THREE.Mesh(geometry, material);
+  const preview = scene.clone();
+  const remote = scene.clone();
   const gray = { 'livery:fighter': 'firehawk-stealth-gray' };
   applyAircraftCosmetics(remote, 'fighter', gray);
   applyAircraftCosmetics(preview, 'fighter', gray);
+  const polishedSlots = ['AC_LIVERY_BASE', 'AC_LIVERY_PRIMARY', 'AC_LIVERY_ACCENT', 'AC_FIREHAWK_MARK', 'AC_FIREHAWK_FIN', 'AC_FIREHAWK_RADOME'];
+  const coatings = polishedSlots.map(slot => preview.getObjectByName(slot).material);
+  applyAircraftCosmetics(preview, 'fighter', gray);
+  for (const [index, slot] of polishedSlots.entries()) {
+    const material = preview.getObjectByName(slot).material;
+    assert.equal(material, coatings[index]);
+    assert.ok(material instanceof THREE.MeshPhysicalMaterial);
+    assert.equal(material.envMap, firehawkPaintReflection());
+    assert.equal(material.envMap, remote.getObjectByName(slot).material.envMap);
+    assert.deepEqual([material.clearcoat, material.clearcoatRoughness, material.envMapIntensity], [1, .10, 1.18]);
+    assert.deepEqual([material.roughness, material.metalness], [.21, .50]);
+  }
+  for (const slot of ['AC_PANEL_LINES', 'AC_GLASS', 'AC_METAL', 'Gear_AC_TIRE']) {
+    assert.equal(preview.getObjectByName(slot).material.envMap, null);
+  }
   assert.equal(loadSurface.mock.callCount(), 1);
-  assert.equal(preview.material.map, surface);
+  const primary = plane => plane.getObjectByName('AC_LIVERY_PRIMARY').material;
+  assert.equal(primary(preview).map, surface);
   assert.equal(surface.channel, 1);
   assert.equal(surface.flipY, false);
   applyAircraftCosmetics(preview, 'fighter', { 'livery:fighter': 'firehawk-inferno' });
-  assert.equal(preview.material.map, null);
-  assert.equal(preview.material.color.getHex(), 0xd52030);
-  assert.equal(remote.material.map, surface);
-  assert.equal(remote.material.color.getHex(), 0x7d8386);
-  assert.equal(remote.material.envMap, null);
-  assert.equal(material.map, null);
+  assert.equal(primary(preview).map, null);
+  assert.equal(primary(preview).color.getHex(), 0xd52030);
+  assert.equal(primary(remote).map, surface);
+  assert.equal(primary(remote).color.getHex(), 0x7d8386);
+  assert.equal(primary(remote).envMap, firehawkPaintReflection());
+  assert.equal(primary(preview).envMap, null);
+  assert.equal(primary(scene).envMap, null);
+  assert.equal(primary(scene).map, null);
+  for (const slot of ['AC_LIVERY_PRIMARY', 'AC_FIREHAWK_MARK']) {
+    const full = scene.getObjectByName(slot).geometry;
+    const clean = remote.getObjectByName(slot).geometry;
+    assert.equal(preview.getObjectByName(slot).geometry, full);
+    assert.equal(clean.index, full.index);
+    assert.equal(clean.drawRange.count, full.userData.paintIndexCount);
+    assert.ok(clean.drawRange.count > 0 && clean.drawRange.count < full.index.count);
+  }
 });
 
 test('Firehawk fin, emblem, and wing field use independent Midnight Black colors', () => {
@@ -142,7 +171,7 @@ test('Firehawk fin, emblem, and wing field use independent Midnight Black colors
   assert.equal(panels.material.color.getHex(), 0x65717c);
   applyAircraftCosmetics(root, 'fighter', { 'livery:fighter': 'firehawk-stealth-gray' });
   assert.equal(fin.material.color.getHex(), 0x70787b);
-  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.63, 0.16]);
+  assert.deepEqual([fin.material.roughness, fin.material.metalness], [0.21, 0.50]);
   assert.equal(mark.material.color.getHex(), 0x8a9092);
   assert.equal(missileNose.material.color.getHex(), 0xb2b7b7);
   assert.equal(radome.material.color.getHex(), 0x666c70);

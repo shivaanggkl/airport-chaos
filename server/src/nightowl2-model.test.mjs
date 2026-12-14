@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { Raycaster, Vector3 } from 'three';
+import { Raycaster, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyAircraftCosmetics } from '../../client/src/aircraft-cosmetics.js';
 import { cloneAircraftWithRig, cloneNeutralAircraft } from '../../client/src/aircraft-control-surfaces.js';
 import { aircraftDefinitions } from '../../client/src/aircraft.js';
+import { firehawkPaintReflection } from '../../client/src/firehawk-paint-lighting.js';
+import { nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import { aircraftMuzzleSockets } from '../../shared/aircraft-muzzles.mjs';
 import { aircraftVisualConfig } from '../../shared/aircraft-visual-rules.mjs';
 import { aircraftHitRadii } from '../../shared/remote-aircraft-visual-rules.mjs';
@@ -30,7 +32,9 @@ function renderedDimensions(type, path) {
   const source = max.map((value, axis) => value - min[axis]);
   const definition = aircraftDefinitions[type];
   const scale = Math.min(definition.wingSpan / source[0], (definition.bodyLength + definition.noseLength) / source[2]);
-  return { model, min, max, scale, span: source[0] * scale, height: source[1] * scale, length: source[2] * scale };
+  // Anchors use local units. Compare the aircraft in their displayed world scale.
+  const [span, height, length] = source.map(value => value * scale * aircraftPresentationScale[type]);
+  return { model, min, max, scale, span, height, length };
 }
 
 test('active Nightowl is the compact airliner with authored flight anchors', () => {
@@ -89,14 +93,102 @@ test('Nightowl preview and rigged aircraft switch between Sunset Red and neutral
   const equipped = { 'livery:privateJet': 'nightowl-sunset-red' };
   applyAircraftCosmetics(preview, 'privateJet', equipped);
   applyAircraftCosmetics(aircraft, 'privateJet', equipped);
+  const finishes = {
+    N2_PEARL_WHITE: [0xe8f2fa, .30, .18],
+    N2_PAINT_PRIMARY: [0xb92832, .62, .15],
+    N2_PAINT_ACCENT: [0x5c2027, .62, .15],
+  };
+  for (const plane of [preview, aircraft]) {
+    plane.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const original = scene.getObjectByName(mesh.name);
+      assert.equal(mesh.geometry, original.geometry);
+      const material = mesh.material;
+      const finish = finishes[original.material.name];
+      if (!finish) return assert.equal(material, original.material);
+      assert.deepEqual([material.color.getHex(), material.metalness, material.roughness], finish);
+      assert.deepEqual([material.clearcoat, material.clearcoatRoughness, material.envMapIntensity], [1, .1, 1.5]);
+      assert.equal(material.envMap, firehawkPaintReflection());
+      assert.equal(material.map, null);
+    });
+  }
   const stripe = plane => plane.getObjectByName('NIGHTOWL2_N2_PAINT_PRIMARY');
   assert.equal(stripe(preview).geometry, stripe(aircraft).geometry);
   assert.equal(stripe(preview).material.color.getHex(), 0xb92832);
   applyAircraftCosmetics(preview, 'privateJet', {});
   assert.equal(stripe(preview).material.color.getHex(), 0xe0e8ed);
+  assert.equal(stripe(preview).material.envMap, null);
   assert.equal(stripe(aircraft).material.color.getHex(), 0xb92832);
   assert.equal(stripe(aircraft).material.map, null);
   assert.equal(stripe(aircraft).geometry.hasAttribute('uv3'), false);
+});
+
+test('Champagne Luxury shares maps across Nightowls and restores Sunset Red even during loading', async t => {
+  const { binary } = readGlb(nightowlPath);
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(binary).buffer, '');
+  scene.traverse(node => { if (node.isMesh) node.userData.sharedAsset = true; });
+  const preview = cloneNeutralAircraft(scene);
+  const aircraft = cloneAircraftWithRig(scene);
+  const champagne = { 'livery:privateJet': nightowlChampagneLuxuryId };
+  const sunset = { 'livery:privateJet': 'nightowl-sunset-red' };
+  const color = new Texture(), finish = new Texture();
+  const maps = new Map([
+    ['/assets/models/aircraft/nightowl-champagne-luxury.png', color],
+    ['/assets/models/aircraft/nightowl-champagne-luxury-finish.png', finish],
+  ]);
+  const load = t.mock.method(TextureLoader.prototype, 'loadAsync', async path => maps.get(path.split('?')[0]));
+  applyAircraftCosmetics(preview, 'privateJet', sunset);
+  applyAircraftCosmetics(preview, 'privateJet', champagne);
+  applyAircraftCosmetics(aircraft, 'privateJet', champagne);
+  applyAircraftCosmetics(preview, 'privateJet', sunset);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(color.colorSpace, SRGBColorSpace);
+  assert.notEqual(finish.colorSpace, SRGBColorSpace);
+  const primary = 'NIGHTOWL2_N2_PAINT_PRIMARY';
+  aircraft.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const { material, geometry, name } = mesh;
+    const original = scene.getObjectByName(name);
+    if (name === primary) {
+      // Only the raised legacy decals are skipped. The rig and buffers stay shared.
+      const { index, attributes, userData } = original.geometry;
+      assert.equal(geometry.index, index);
+      for (const [key, value] of Object.entries(attributes)) assert.equal(geometry.attributes[key], value);
+      assert.equal(geometry.drawRange.count, userData.paintIndexCount);
+      assert.ok(geometry.drawRange.count > 0 && geometry.drawRange.count < index.count);
+      for (let i = 0; i < index.count; i++) {
+        assert.equal(attributes.uv.getX(index.getX(i)) === 0, i >= geometry.drawRange.count);
+      }
+      assert.equal(preview.getObjectByName(name).geometry, original.geometry);
+      assert.equal(original.geometry.drawRange.count, Infinity);
+    } else assert.equal(geometry, original.geometry);
+    if (!['N2_PEARL_WHITE', 'N2_PAINT_PRIMARY', 'N2_PAINT_ACCENT'].includes(original.material.name)) {
+      assert.equal(material, original.material, name);
+      return;
+    }
+    assert.equal(material.envMap, firehawkPaintReflection());
+    assert.deepEqual([material.clearcoat, material.clearcoatRoughness, material.envMapIntensity], [1, .1, 1.5]);
+    if (original.material.name === 'N2_PAINT_ACCENT') {
+      assert.equal(material.color.getHex(), 0xc6a477);
+    } else {
+      assert.ok(geometry.hasAttribute('uv'), name);
+      assert.equal(material.map, color);
+      assert.equal(material.roughnessMap, finish);
+      assert.equal(material.metalnessMap, finish);
+    }
+    const restored = preview.getObjectByName(name).material;
+    assert.equal(restored.map, null);
+    assert.equal(restored.envMap, firehawkPaintReflection());
+    if (original.material.name === 'N2_PAINT_PRIMARY') assert.equal(restored.color.getHex(), 0xb92832);
+  });
+  applyAircraftCosmetics(preview, 'privateJet', champagne);
+  assert.equal(preview.getObjectByName(primary).geometry, aircraft.getObjectByName(primary).geometry);
+  applyAircraftCosmetics(aircraft, 'privateJet', sunset);
+  assert.equal(aircraft.getObjectByName(primary).geometry, scene.getObjectByName(primary).geometry);
+  assert.equal(load.mock.callCount(), 2);
+  assert.equal(preview.getObjectByName('NIGHTOWL2_N2_PEARL_WHITE').material.map, color);
+  assert.equal(aircraft.getObjectByName('NIGHTOWL2_N2_PEARL_WHITE').material.map, null);
 });
 
 test('original aircraft models remain outside the game asset path for future reuse', () => {

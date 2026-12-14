@@ -8,6 +8,7 @@ Blender's glTF exporter converts the temporary Blender axes back to game axes.
 The previous private jet model is preserved in qa-assets/nightowl-backup1.glb.
 """
 
+import json
 import math
 from pathlib import Path
 
@@ -234,7 +235,17 @@ for side in (-1, 1):
     loft_perimeters(f"Swept horizontal stabilizer {side}", stabilizer, WHITE)
 
 
-def side_patch(name, side, outline, mat, offset=0.022):
+def cabin_skin_radius(z):
+    # Follow the actual loft between rings at the steep nose. Evaluating the
+    # design curve between stations can put the pane beneath the cabin skin.
+    for front, back in zip(stations, stations[1:]):
+        if front[0] <= z <= back[0]:
+            t = (z - front[0]) / (back[0] - front[0])
+            return front[3] + (back[3] - front[3]) * t
+    return radius(z)
+
+
+def side_patch(name, side, outline, mat, offset=0.022, profile=radius):
     # A four-corner decal must follow the curved pressure cabin. A single
     # planar quad cuts through the fuselage between its corners, leaving white
     # gaps in cockpit glass and broken patches around the aft windows.
@@ -252,7 +263,7 @@ def side_patch(name, side, outline, mat, offset=0.022):
             weights = ((1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v)
             z = sum(point[0] * weight for point, weight in zip(outline, weights))
             y = sum(point[1] * weight for point, weight in zip(outline, weights))
-            r = radius(z)
+            r = profile(z)
             yy = min(abs(y / (r * 0.945)), 0.97)
             x = side * (r * math.sqrt(1 - yy * yy) + offset)
             verts.append((x, y, z))
@@ -267,7 +278,7 @@ def side_patch(name, side, outline, mat, offset=0.022):
             a = row * (across + 1) + col
             face = (a, a + 1, a + across + 2, a + across + 1)
             faces.append(tuple(reversed(face)) if reverse else face)
-    mesh(name, verts, faces, [mat], smooth=False)
+    mesh(name, verts, faces, [mat], smooth=mat in (DEEP, GLASS))
 
 
 def side_frame(name, side, z0, z1, y0, y1, mat, offset=0.060, stroke=0.025):
@@ -298,7 +309,7 @@ def top_patch(name, outline, mat, offset=0.045):
             back_z = outline[3][1] * (1 - u) + outline[2][1] * u
             x = front_x * (1 - v) + back_x * v
             z = front_z * (1 - v) + back_z * v
-            r = radius(z)
+            r = cabin_skin_radius(z)
             ratio = min(abs(x / r), 0.98)
             verts.append((x, r * 0.945 * math.sqrt(1 - ratio * ratio) + offset, z))
     faces = []
@@ -307,7 +318,7 @@ def top_patch(name, outline, mat, offset=0.045):
             a = j * (steps + 1) + i
             face = (a, a + 1, a + steps + 2, a + steps + 1)
             faces.append(tuple(reversed(face)) if outline[1][0] > outline[0][0] else face)
-    mesh(name, verts, faces, [mat], smooth=False)
+    mesh(name, verts, faces, [mat], smooth=True)
 
 
 # Two forward windscreen panes cross the nose crown. The adjoining side panes
@@ -318,7 +329,7 @@ for side in (-1, 1):
     top_patch(f"Forward windscreen frame {side}", windshield, DEEP, 0.064)
     glass = [(side * 0.12, -17.52), (side * 0.76, -17.22),
              (side * 0.96, -15.68), (side * 0.12, -15.80)]
-    top_patch(f"Forward windscreen glass {side}", glass, GLASS, 0.080)
+    top_patch(f"Forward windscreen glass {side}", glass, GLASS, 0.088)
 
 
 # The low blue sweep is curved and tapering against the fuselage skin.
@@ -355,9 +366,12 @@ for side in (-1, 1):
         [(-17.10, 0.60), (-16.62, 1.24), (-15.78, 1.37), (-15.80, 0.82)],
         [(-15.76, 0.84), (-15.73, 1.38), (-14.62, 1.36), (-14.75, 0.87)],
     ]):
-        side_patch(f"Cockpit pane trim {side} {pane}", side, outline, DEEP, 0.060)
-        zys = [(z + (0.035 if z < -16 else -0.02), y - 0.035) for z, y in outline]
-        side_patch(f"Cockpit glass pane {side} {pane}", side, zys, GLASS, 0.069)
+        side_patch(f"Cockpit pane trim {side} {pane}", side, outline, DEEP, .060, cabin_skin_radius)
+        # Inset all four edges along the slant of each frame.
+        center_z = sum(z for z, y in outline) / 4
+        center_y = sum(y for z, y in outline) / 4
+        glass = [(z + .07 * (center_z - z), y + .12 * (center_y - y)) for z, y in outline]
+        side_patch(f"Cockpit glass pane {side} {pane}", side, glass, GLASS, .088, cabin_skin_radius)
     # White stylized mountain mark: simple original geometry on both fin sides.
     mark = [(15.13, 4.24), (15.70, 5.62), (16.10, 5.13),
             (16.64, 6.38), (17.48, 4.36), (16.76, 4.36),
@@ -533,6 +547,46 @@ tail_reference.location = fin_root + (tail_reference.location - fin_root) * .5
 # Preserve the original normalization origin so the smaller fin cannot shift
 # the airframe relative to wheel contacts, exhausts and the muzzle.
 bpy.context.scene["aircraftNormalizationCenter"] = [0, 2.325, 0]
+
+# Map both sides identically before batching and cutting the control surfaces.
+def paint_uv(name, vertex):
+    x, z, y = vertex
+    x, z = abs(x), -z
+    if name.startswith("Smooth pressure cabin"):
+        return "body", (z + 18.78) / 37.56, (y + 2) / 4
+    if name.startswith("Continuous swept airfoil"):
+        # Follow the chord so the pinstripe stays parallel to the swept edge.
+        lead, trail, *_ = min(WING_SECTIONS, key=lambda section: abs(section[2] - x))
+        return "wing", x / 17.55, (z - lead) / (trail - lead)
+    if name.startswith("Curved blue sharklet"):
+        return "winglet", (y - .16) / 2.18, .5
+    if name.startswith("Single swept vertical tail"):
+        return "fin", (z - 13.2) / 3.4, (y - .9) / 3.85
+    if name.startswith("Swept horizontal stabilizer"):
+        return "tail", x / 6.5, (z - 12.7) / 5.4
+    if name.startswith("Underwing turbofan nacelle"):
+        return "engine", (z + 5.80 - (2.5 if name.endswith("_Outer") else 0)) / 4.98, .5
+    if name.startswith("Original mountain mark"):
+        return "primary", .5, .5
+    if name.startswith("Original NIGHTOWL2 wordmark"):
+        return "bronze", .5, .5
+    return "champagne", .5, .5
+
+
+charts = json.loads(Path(__file__).with_name("nightowl-paint-layout.json").read_text())
+for obj in objects:
+    if obj.data.materials[0] not in (WHITE, BLUE):
+        continue
+    layer = obj.data.uv_layers.new(name="Paint")
+    if obj.name.startswith(("Cabin sweep stripe", "Wingtip sweep paint")):
+        # glTF UV (0, 0) marks raised decals used only by the original paint.
+        layer.data.foreach_set("uv", [0.0, 1.0] * len(layer.data))
+        continue
+    for loop in obj.data.loops:
+        key, u, v = paint_uv(obj.name, obj.data.vertices[loop.vertex_index].co)
+        left, top, width, height = charts[key]
+        layer.data[loop.index].uv = ((left + .5 + u * (width - 1)) / 512,
+                                     1 - (top + .5 + v * (height - 1)) / 256)
 
 # Carry the source surface identities through material batching.
 surface_roles = (('Continuous swept airfoil', 'Flap seam'), ('Swept horizontal stabilizer',), ('Single swept vertical tail', 'Original mountain mark'))

@@ -86,9 +86,9 @@ test('Sky Duel Firehawks share UVs and finish while switching paints independent
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [512, 512]);
     assert.equal(png[25], asset.endsWith('-finish') ? 2 : 6);
   }
-  const royalTexture = textures.get(`/assets/models/aircraft/${royalBlueGoldId}.png?v=3`);
-  const royalFinish = textures.get(`/assets/models/aircraft/${royalBlueGoldId}-finish.png?v=3`);
-  const redTexture = textures.get(`/assets/models/aircraft/${crimsonRedGold.id}.png?v=1`);
+  const royalTexture = textures.get(`/assets/models/aircraft/${royalBlueGoldId}.png?v=4`);
+  const royalFinish = textures.get(`/assets/models/aircraft/${royalBlueGoldId}-finish.png?v=4`);
+  const redTexture = textures.get(`/assets/models/aircraft/${crimsonRedGold.id}.png?v=4`);
   assert.equal(redTexture.channel, 2);
   assert.equal(red.children[0].material.map, redTexture);
   assert.equal(red.children[0].material.roughnessMap, royalFinish);
