@@ -14,6 +14,7 @@ export type HomeHangarData = {
   rewardsAvailableInMs?: number;
 };
 
+const missionsCard = '/media/hub/missions-card.webp';
 const skyDuelCard = '/media/multiplayer/sky-duel-card.webp';
 
 export const homeMultiplayerModes = [
@@ -37,6 +38,7 @@ type HomeHangarHandlers = {
 export class HomeHangar {
   readonly stage: HTMLElement;
   private modeIndex = 0;
+  private openInfo?: { card: HTMLElement; button: HTMLButtonElement };
   private duelPresence:SkyDuelPresenceBadge|undefined;
   private duelCard:HTMLElement|undefined;
   private modeClickBlockedUntil = 0;
@@ -67,21 +69,23 @@ export class HomeHangar {
     modes.classList.add('menu-card-carousel-track');
     const cards: HTMLElement[] = [];
     const addMode = (label: string, image: string, run: () => void, multiplayer = false, locked = false): void => {
-      const {card,art,copy} = createMenuCarouselCard('home-hangar-mode', '', '', 'button');
-      (card as HTMLButtonElement).type = 'button';
+      const {card,art,copy} = createMenuCarouselCard('home-hangar-mode', '', '');
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'home-mode-action';
       art.remove();copy.remove();
       const index=cards.length;cards.push(card);
-      card.setAttribute('aria-label', multiplayer ? `${label}, Multiplayer` : label);
+      action.setAttribute('aria-label', multiplayer ? `${label}, Multiplayer` : label);
       const visual = createMenuCarouselArtwork(image, 'home-hangar-card-image', multiplayer ? 'MULTIPLAYER' : 'SINGLE PLAYER');
       card.append(visual);
       if (image === skyDuelCard) {
         visual.classList.add('sky-duel-presence-host');
         this.duelPresence=new SkyDuelPresenceBadge();this.duelCard=card;
-        visual.append(this.duelPresence.element);card.setAttribute('aria-describedby',this.duelPresence.element.id);
+        visual.append(this.duelPresence.element);action.setAttribute('aria-describedby',this.duelPresence.element.id);
       }
       if (locked) {
         card.classList.add('is-locked');
-        card.setAttribute('aria-disabled', 'true');
+        action.setAttribute('aria-disabled', 'true');
         const badge = document.createElement('span');
         badge.className = 'home-mode-lock';
         badge.setAttribute('aria-hidden', 'true');
@@ -89,7 +93,8 @@ export class HomeHangar {
         visual.append(badge);
       }
       card.dataset.audioManual = '';
-      card.addEventListener('click', () => {
+      card.append(action);
+      action.addEventListener('click', () => {
         if(performance.now()<this.modeClickBlockedUntil)return;
         if (index !== this.modeIndex) {
           audioManager.playUiClick();
@@ -98,9 +103,39 @@ export class HomeHangar {
           return;
         }
         if (!locked) { audioManager.playUiClick(); run(); }
-      }); modes.append(card);
+      });
+      const infoTitle = image === missionsCard ? 'Missions' : image === skyDuelCard ? 'Sky Duel' : undefined;
+      if (infoTitle) {
+        const back = document.createElement('div');
+        back.className = 'home-mode-back';
+        const info = document.createElement('button');
+        info.type = 'button';
+        info.className = 'home-mode-info';
+        info.setAttribute('aria-label', `${infoTitle} information`);
+        info.setAttribute('aria-pressed', 'false');
+        info.textContent = 'i';
+        info.addEventListener('click', () => {
+          if (performance.now() < this.modeClickBlockedUntil) return;
+          audioManager.playUiClick();
+          if (this.openInfo?.card === card) {
+            this.closeInfo();
+            return;
+          }
+          if (this.modeIndex !== index) {
+            this.modeIndex = index;
+            this.refreshModes();
+          }
+          this.openInfo = { card, button: info };
+          card.classList.add('is-flipped');
+          info.setAttribute('aria-pressed', 'true');
+          document.addEventListener('click', this.dismissInfo, true);
+          document.addEventListener('focusin', this.dismissInfo, true);
+        });
+        card.append(back, info);
+      }
+      modes.append(card);
     };
-    addMode('Single Player', '/media/hub/missions-card.webp', handlers.missions);
+    addMode('Single Player', missionsCard, handlers.missions);
     addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore);
     for (const mode of homeMultiplayerModes.filter((mode): boolean => mode.playable)) addMode(
       `${mode.title}${mode.playable ? ', 1 versus 1' : ', coming soon'}`,
@@ -110,20 +145,30 @@ export class HomeHangar {
     const previous=element.querySelector<HTMLButtonElement>('[data-home-mode-previous]')!;
     const next=element.querySelector<HTMLButtonElement>('[data-home-mode-next]')!;
     this.refreshModes=()=>{
-      cards.forEach((card,index)=>{positionMenuCarouselCard(card,index-this.modeIndex);card.tabIndex=Math.abs(index-this.modeIndex)<=1?0:-1;});
+      this.closeInfo();
+      cards.forEach((card, index) => {
+        positionMenuCarouselCard(card, index - this.modeIndex);
+        card.inert = Math.abs(index - this.modeIndex) > 1;
+      });
       previous.hidden=this.modeIndex===0;next.hidden=this.modeIndex===cards.length-1;
       this.syncDuelPresence();
     };
     const move = (direction: number, swiped = false) => {
       const index = Math.max(0, Math.min(cards.length - 1, this.modeIndex + direction));
-      if (index === this.modeIndex) return;
+      if (index === this.modeIndex) return this.closeInfo();
       this.modeIndex = index;
       this.refreshModes();
       if (swiped) audioManager.playCue('26D', { scope: 'ui' }, 'swipe');
     };
     previous.addEventListener('click',()=>move(-1));next.addEventListener('click',()=>move(1));
     installMenuCarouselSwipe(carousel,direction=>{this.modeClickBlockedUntil=performance.now()+250;move(direction, true);});
-    carousel.addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}});
+    carousel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') this.closeInfo();
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        move(event.key === 'ArrowLeft' ? -1 : 1);
+      }
+    });
     carousel.addEventListener('wheel',event=>{if(Math.abs(event.deltaX)<15&&Math.abs(event.deltaY)<15)return;event.preventDefault();if(performance.now()<this.modeClickBlockedUntil)return;this.modeClickBlockedUntil=performance.now()+250;move((Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)>0?1:-1);},{passive:false});
     this.refreshModes();
     element.querySelector('[data-home-store]')!.addEventListener('click', handlers.store);
@@ -148,7 +193,11 @@ export class HomeHangar {
       this.syncSponsorRotation();
     }, { threshold: [0, 0.5, 1] });
     this.sponsorObserver.observe(this.sponsor);
-    const syncVisibility = (): void => { element.classList.toggle('is-backgrounded', document.hidden); this.measureSponsor();this.syncDuelPresence(); this.syncSponsorRotation(); };
+    const syncVisibility = (): void => {
+      if (document.hidden) this.closeInfo();
+      element.classList.toggle('is-backgrounded', document.hidden);
+      this.measureSponsor();this.syncDuelPresence(); this.syncSponsorRotation();
+    };
     document.addEventListener('visibilitychange', syncVisibility);
     syncVisibility();
     this.renderIdentity();
@@ -165,7 +214,20 @@ export class HomeHangar {
     this.syncSponsorRotation();
   }
 
-  hide(): void { this.element.hidden = true;this.syncDuelPresence(); this.measureSponsor(); this.syncSponsorRotation(); void flushSponsorMeasurements(); }
+  hide(): void { this.element.hidden = true;this.closeInfo();this.syncDuelPresence(); this.measureSponsor(); this.syncSponsorRotation(); void flushSponsorMeasurements(); }
+
+  private readonly dismissInfo = (event: Event): void => {
+    if (event.target !== this.openInfo?.button) this.closeInfo();
+  };
+
+  private closeInfo(): void {
+    if (!this.openInfo) return;
+    this.openInfo.card.classList.remove('is-flipped');
+    this.openInfo.button.setAttribute('aria-pressed', 'false');
+    this.openInfo = undefined;
+    document.removeEventListener('click', this.dismissInfo, true);
+    document.removeEventListener('focusin', this.dismissInfo, true);
+  }
 
   setSponsor(value: PublicSponsor | null, measurementAllowed = false): void {
     this.measuredSponsor = value;
