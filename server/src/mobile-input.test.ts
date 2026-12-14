@@ -82,9 +82,56 @@ test('mobile radar stays available and shares the existing map action',()=>{
   assert.match(html,/id="radar-panel" role="button" tabindex="0"/);
   assert.match(main,/bindGameplayTap\(flightMapButtonElement, toggleWorldMapFromHud\);/);
   assert.match(main,/bindGameplayTap\(radarPanelElement, openTutorialMapFromRadar\);/);
+  assert.match(main,/const toggleWorldMapFromHud = \(\) => \{[\s\S]*?if \(!worldMap\.isOpen\(\)\) \{\s*mobileInput\.reset\(\);\s*resetCameraPointers\(\);\s*\}\s*worldMap\.toggle\(\);/);
+  assert.match(main,/if \(event\.code === menuBindings\.map\) \{\s*event\.preventDefault\(\);\s*toggleWorldMapFromHud\(\);/);
   assert.doesNotMatch(css,/\.touch-controls-active :is\([^)]*#radar-panel/);
   assert.match(css,/\.touch-controls-active #right-flight-stack\{[^}]*top:[^;}]+;right:max\(8px,env\(safe-area-inset-right\)\);width:124px;/);
   assert.match(css,/\.touch-controls-active #radar-panel\{[^}]*width:88px;/);
+});
+
+test('a captured joystick touch stays finite when the map hides the control', async () => {
+  const { MobileInputControls } = await import('../../client/src/mobile-input.ts');
+  const handlers = new Map<string, (event: PointerEvent) => void>();
+  const captured = new Set<number>();
+  let size = 100;
+  const stick = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: size, height: size }),
+    addEventListener: (type: string, handler: (event: PointerEvent) => void) => handlers.set(type, handler),
+    setPointerCapture: (id: number) => captured.add(id),
+    hasPointerCapture: (id: number) => captured.has(id),
+    releasePointerCapture: (id: number) => captured.delete(id),
+    classList: { add() {}, remove() {} },
+    style: { setProperty() {}, removeProperty() {} },
+  };
+  const controls = Object.assign(Object.create(MobileInputControls.prototype), {
+    root: { hidden: false },
+    steeringInput: { x: 0, y: 0 },
+  }) as MobileInputControls;
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+  try {
+    (controls as unknown as { bindStick(element: typeof stick): void }).bindStick(stick);
+    const move = (type: string, pointerId: number) => handlers.get(type)!({
+      pointerId, clientX: 80, clientY: 35, preventDefault() {},
+    } as PointerEvent);
+    move('pointerdown', 1);
+    assert.ok(controls.getSteeringInput().x > 0);
+    assert.ok(captured.has(1));
+
+    size = 0;
+    move('pointermove', 1);
+    const steering = controls.getSteeringInput();
+    assert.deepEqual(steering, { x: 0, y: 0 });
+    assert.deepEqual(smoothMobileSteering({ x: 0, y: 0 }, steering, 1 / 60), { x: 0, y: 0 });
+    assert.equal(captured.size, 0);
+
+    size = 100;
+    move('pointerdown', 2);
+    assert.ok(controls.getSteeringInput().x > 0);
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
 });
 
 test('default mobile controls fit the compact lower-right cluster in landscape', async () => {

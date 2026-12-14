@@ -438,6 +438,11 @@ export class MobileInputControls {
       const rect = stick.getBoundingClientRect();
       const x = (event.clientX - (rect.left + rect.width / 2)) / (rect.width * 0.48);
       const y = (event.clientY - (rect.top + rect.height / 2)) / (rect.height * 0.48);
+      // An overlay can hide the stick before a captured pointer sends its last move.
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        this.resetJoystick(stick, event.pointerId);
+        return;
+      }
       const tenEdgeInput = joystickTenEdgeInput(x, y);
       this.steeringInput = joystickInput(tenEdgeInput.x, tenEdgeInput.y);
       const knob = joystickKnobPosition(x, y);

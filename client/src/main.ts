@@ -8702,6 +8702,10 @@ activeMissionOverlayElement.addEventListener('keydown', (event) => {
 const toggleWorldMapFromHud = () => {
   if (pilotMenu.isOpen()) pilotMenu.close();
   contextualHints.dismiss();
+  if (!worldMap.isOpen()) {
+    mobileInput.reset();
+    resetCameraPointers();
+  }
   worldMap.toggle();
   if(trainingSlides.isPlayerTurn('approach')&&worldMap.isOpen()){screenplayMapViewed=true;trainingSlides.beginAction('approach');}
   if (worldMap.isOpen()) contextualHints.trigger('firstDestination');
@@ -8727,10 +8731,7 @@ window.addEventListener('keydown', (event) => {
   if (pilotMenu.isOpen() || aircraftGarage.isOpen()) return;
   if (event.code === menuBindings.map) {
     event.preventDefault();
-    contextualHints.dismiss();
-    worldMap.toggle();
-    if(trainingSlides.isPlayerTurn('approach')&&worldMap.isOpen()){screenplayMapViewed=true;trainingSlides.beginAction('approach');}
-    if (worldMap.isOpen()) contextualHints.trigger('firstDestination');
+    toggleWorldMapFromHud();
   }
 });
 
