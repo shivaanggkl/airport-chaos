@@ -69,8 +69,8 @@ test('Air Assault retains its direct route while unavailable Hub cards remain lo
     assert.match(home, new RegExp(`id: '${mode}'.*playable: ${mode === 'sky'}`));
     if (i > 0) assert.ok(home.indexOf(`id: '${modeOrder[i - 1]}'`) < home.indexOf(`id: '${mode}'`));
   }
-  assert.match(home,/if \(!locked\) run\(\)/);
-  assert.match(home,/card\.setAttribute\('aria-disabled', 'true'\)/);
+  assert.match(home,/if \(!locked\) \{ audioManager\.playUiClick\(\); run\(\); \}/);
+  assert.match(home,/action\.setAttribute\('aria-disabled', 'true'\)/);
   assert.match(home,/mode.id !== 'assault'/);
 });
 
