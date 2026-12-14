@@ -1,6 +1,7 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { bindGameplayTap } from './gameplay-tap';
 import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
+import { fighterExhaustGeometry, fighterExhaustMaterial } from './firehawk-exhaust';
 import { bonusRibbonMarkup } from './bonus-badge';
 import {DallasFinale} from './dallas-finale';
 import { aircraftCameraProfile, normalAircraftCameraProfile, cacheAircraftSafetyPoints, fitAircraftChase, requiredChaseDistance } from './chase-camera-framing';
@@ -47,6 +48,7 @@ import { transportTuning, transportScaleForMission, transportLockParts, type Tra
 import {GiantIncomingView,type TransportStateMessage} from './giant-incoming';
 import { CrashSequence, type CrashSurface } from './crash-sequence';
 import { applyAircraftCosmetics as applyEquippedLivery, applyReinforcementEscortPaint } from './aircraft-cosmetics';
+import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { PLAYER_STORAGE_KEY } from './player-storage';
 import { queueVerifiedRankHelmetUnlock } from './rank-helmet-unlock';
 import { storeJourneyRewardReceipt } from './journey-reward-receipt';
@@ -189,6 +191,7 @@ const trainingRequested = new URLSearchParams(window.location.search).get('train
 let journeyAttemptId = new URLSearchParams(window.location.search).get('journeyAttempt') ?? '';
 const launchMode = launchModeFromUrl(window.location.search);
 const soloExploreMode = launchMode === 'solo-free-fly';
+const flightPaintPreview = soloExploreMode && !trainingRequested && !flightTestMode && selectedFirehawkQaPaint();
 let cityRules = soloExploreMode ? {...baseCityRules,practiceMode:false,progressionEnabled:false,competitiveEnabled:false,territoriesEnabled:false,tutorialEnabled:false} : baseCityRules;
 const skyDuelMode = launchMode === 'sky-duel' && cityId === 'dallas';
 const airAssaultMode = launchMode === 'air-assault' && cityId === 'dallas';
@@ -872,12 +875,7 @@ const aircraftNoseGeometry = new THREE.ConeGeometry(1, 1, 14);
 const aircraftCockpitGeometry = new THREE.SphereGeometry(1, 14, 8);
 const aircraftBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
 const aircraftEngineGeometry = new THREE.CylinderGeometry(1, 1, 1, 12);
-// Wide end at the engine nozzle, point trailing aft after the X rotation.
-// This reads as a faint heat plume rather than a projectile-shaped blob.
 const aircraftExhaustGeometry = new THREE.ConeGeometry(1, 1, 8);
-// Fighter plume geometry has its wide/base end at local zero, so changing its
-// length never pulls the source away from the authored rear-nozzle socket.
-const fighterExhaustGeometry = new THREE.ConeGeometry(1, 1, 10).translate(0, 0.5, 0);
 const aircraftHubGeometry = new THREE.SphereGeometry(1, 10, 6);
 const fighterWingGeometry = new THREE.BufferGeometry();
 fighterWingGeometry.setAttribute(
@@ -1063,17 +1061,12 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
   const accentMaterial = new THREE.MeshStandardMaterial({ color: remote && type !== 'fighter' ? 0x9e1f2b : definition.accentColor, roughness: 0.5 });
   accentMaterial.name = 'AC_LIVERY_PRIMARY';
   const dark = new THREE.MeshStandardMaterial({ color: 0x18323f, roughness: 0.35 });
-  const exhaustMaterial = type === 'trainer'
-    ? null
+  const exhaustMaterial = type === 'trainer' ? null : type === 'fighter' ? fighterExhaustMaterial(0xff853e)
     : new THREE.MeshBasicMaterial({
-      color: type === 'fighter' ? 0xff7a32 : 0x7adfff,
-      transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-  const boostMaterial = new THREE.MeshBasicMaterial({
-    color: type === 'fighter' ? 0xff4d1f : type === 'trainer' ? 0xd8f4ff : 0x9eeaff,
+      color: 0x7adfff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+  const boostMaterial = type === 'fighter' ? fighterExhaustMaterial(0xff4d1f) : new THREE.MeshBasicMaterial({
+    color: type === 'trainer' ? 0xd8f4ff : 0x9eeaff,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -1128,7 +1121,7 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
       fighterExhaustSocket.position.set(x, y, z);
       const exhaust = new THREE.Mesh(fighterExhaustGeometry, exhaustMaterial!);
       exhaust.rotation.x = Math.PI / 2;
-      exhaust.scale.set(radius * 0.58, baseLength, radius * 0.58);
+      exhaust.scale.set(radius * 0.83, baseLength, radius * 0.83);
       exhaust.userData.baseLength = baseLength;
       fighterExhaustSocket.add(exhaust);
       visuals.exhausts.push(exhaust);
@@ -1137,16 +1130,16 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
       const boostLength = baseLength * 1.2;
       const outer = new THREE.Mesh(fighterExhaustGeometry, boostMaterial);
       outer.rotation.x = Math.PI / 2;
-      outer.scale.set(radius * 0.6, boostLength, radius * 0.6);
+      outer.scale.set(radius * 0.9, boostLength, radius * 0.9);
       outer.userData.baseLength = boostLength;
       outer.visible = false;
       fighterExhaustSocket.add(outer);
       visuals.boostTrails.push(outer);
 
-      const coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffe49a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const coreMaterial = fighterExhaustMaterial(0xffe49a);
       const core = new THREE.Mesh(fighterExhaustGeometry, coreMaterial);
       core.rotation.x = Math.PI / 2;
-      core.scale.set(radius * 0.28, boostLength * 0.74, radius * 0.28);
+      core.scale.set(radius * 0.48, boostLength * 0.74, radius * 0.48);
       core.userData.baseLength = boostLength * 0.74;
       core.visible = false;
       fighterExhaustSocket.add(core);
@@ -1304,7 +1297,12 @@ let waitingForAuthoritativeAircraft = (launchMode === 'free-fly' || soloExploreM
 let aircraftType: AircraftType = flightTestMode ? persistedPlayer.selectedAircraft : launchAircraft?.type ?? 'trainer';
 let currentAircraft = aircraftDefinitions[aircraftType];
 let airplane = createAirplane(aircraftType);
-if (launchAircraft) applyEquippedLivery(airplane, aircraftType, launchAircraft.equippedCosmetics);
+function paintPlayerAircraft(equipped: Record<string, string>): void {
+  applyEquippedLivery(airplane, aircraftType, flightPaintPreview && aircraftType === flightPaintPreview.aircraftType
+    ? { ...equipped, [`livery:${aircraftType}`]: flightPaintPreview.id } : equipped);
+}
+
+if (launchAircraft) paintPlayerAircraft(launchAircraft.equippedCosmetics);
 if (waitingForAuthoritativeAircraft) airplane.visible = false;
 airplane.position.set(centralAirport.x, groundPlaneY(centralAirport.x, centralAirport.z + centralAirport.spawnOffset), centralAirport.z + centralAirport.spawnOffset);
 scene.add(airplane);
@@ -4979,7 +4977,7 @@ function applyServerSelectedAircraft(nextType: AircraftType, resetFlight = true,
   maxHealth = skyDuelMode ? 100 : maxHealthForAircraft(aircraftType);
   health = Math.min(health, maxHealth);
   airplane = createAirplane(aircraftType);
-  applyEquippedLivery(airplane, aircraftType, serverProfile.cosmetics.equipped);
+  paintPlayerAircraft(serverProfile.cosmetics.equipped);
   scene.add(airplane);
   if (resetFlight) restartGame(notifyServer);
 }
@@ -10749,7 +10747,7 @@ function updatePlaneEngineVisuals(plane: THREE.Group, power: number, boostStreng
   }
   const isFighter = type === 'fighter';
   if (visuals.exhaustMaterial) {
-    visuals.exhaustMaterial.opacity = 0.012 + power * (isFighter ? 0.055 : 0.085);
+    visuals.exhaustMaterial.opacity = 0.012 + power * (isFighter ? 0.12 : 0.085);
     for (const exhaust of visuals.exhausts) {
       exhaust.scale.y = (exhaust.userData.baseLength as number) * (0.72 + power * (isFighter ? 0.35 : 0.42));
     }
@@ -10759,14 +10757,14 @@ function updatePlaneEngineVisuals(plane: THREE.Group, power: number, boostStreng
   // envelope to local and remote Redspears without extra network traffic.
   if (isFighter) visuals.fighterBoostEnvelope += (requestedBoost - visuals.fighterBoostEnvelope) * (1 - Math.exp(-(requestedBoost > visuals.fighterBoostEnvelope ? 15 : 10) * delta));
   const boost = isFighter ? visuals.fighterBoostEnvelope : requestedBoost;
-  visuals.boostMaterial.opacity = boost * (isFighter ? 0.78 : type === 'trainer' ? 0.16 : 0.42);
+  visuals.boostMaterial.opacity = boost * (isFighter ? 0.49 : type === 'trainer' ? 0.16 : 0.42);
   for (const trail of visuals.boostTrails) {
     trail.visible = boost > 0.015;
     trail.scale.y = (trail.userData.baseLength as number) * (0.62 + boost * 0.92);
   }
   if (visuals.fighterBoostCore && visuals.fighterBoostCoreMaterial) {
     visuals.fighterBoostCore.visible = boost > 0.015;
-    visuals.fighterBoostCoreMaterial.opacity = boost * 0.9;
+    visuals.fighterBoostCoreMaterial.opacity = boost * 0.62;
     visuals.fighterBoostCore.scale.y = (visuals.fighterBoostCore.userData.baseLength as number) * (0.62 + boost * 0.92);
   }
 }
@@ -11399,6 +11397,12 @@ function refreshCameraFraming(): void {
     cameraFrameLocalBounds.makeEmpty();
     cameraFramePoints.length = 0;
     airplane.traverse((object) => {
+      const chaseTop = object.userData.aircraftChaseTop;
+      if (Array.isArray(chaseTop) && chaseTop.length === 3) {
+        cameraFrameVertex.fromArray(chaseTop).applyMatrix4(object.matrixWorld).applyMatrix4(cameraFrameRootInverse);
+        cameraFrameLocalBounds.expandByPoint(cameraFrameVertex);
+        cameraFramePoints.push(cameraFrameVertex.x, cameraFrameVertex.y, cameraFrameVertex.z);
+      }
       if (!(object instanceof THREE.Mesh) || !object.visible) return;
       let ancestor: THREE.Object3D | null = object.parent;
       while (ancestor && ancestor !== airplane) {
@@ -12962,7 +12966,7 @@ function applyServerProfile(profile: unknown, rewardId?: string, revision = sele
   selectionRevision = revision;
   authoritativeSelectionApplied = true;
   serverProfile = profile;
-  applyEquippedLivery(airplane, aircraftType, profile.cosmetics.equipped);
+  paintPlayerAircraft(profile.cosmetics.equipped);
   activeMissionAttemptId = profileActiveMissionAttempt(profile)?.attemptId;
   refreshTerritoryBorders();
   updateMissionHud();

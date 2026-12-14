@@ -14,6 +14,8 @@ export type HomeHangarData = {
   rewardsAvailableInMs?: number;
 };
 
+const skyDuelCard = '/media/multiplayer/sky-duel-card.webp';
+
 export const homeMultiplayerModes = [
   { id: 'sky', title: 'SKY DUEL', artwork: 'sky-duel', playable: true },
   { id: 'assault', title: 'AIR ASSAULT', artwork: 'air-assault', playable: false },
@@ -72,7 +74,7 @@ export class HomeHangar {
       card.setAttribute('aria-label', multiplayer ? `${label}, Multiplayer` : label);
       const visual = createMenuCarouselArtwork(image, 'home-hangar-card-image', multiplayer ? 'MULTIPLAYER' : 'SINGLE PLAYER');
       card.append(visual);
-      if(image==='/media/multiplayer/sky-duel-card.png'){
+      if (image === skyDuelCard) {
         visual.classList.add('sky-duel-presence-host');
         this.duelPresence=new SkyDuelPresenceBadge();this.duelCard=card;
         visual.append(this.duelPresence.element);card.setAttribute('aria-describedby',this.duelPresence.element.id);
@@ -98,11 +100,11 @@ export class HomeHangar {
         if (!locked) { audioManager.playUiClick(); run(); }
       }); modes.append(card);
     };
-    addMode('Single Player', '/media/hub/missions-card.jpg', handlers.missions);
-    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.jpg', handlers.explore);
+    addMode('Single Player', '/media/hub/missions-card.webp', handlers.missions);
+    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore);
     for (const mode of homeMultiplayerModes.filter((mode): boolean => mode.playable)) addMode(
       `${mode.title}${mode.playable ? ', 1 versus 1' : ', coming soon'}`,
-      `/media/multiplayer/${mode.artwork}-card.${mode.id === 'assault' ? 'jpg' : 'png'}`,
+      mode.id === 'sky' ? skyDuelCard : `/media/multiplayer/${mode.artwork}-card.${mode.id === 'assault' ? 'jpg' : 'png'}`,
       () => handlers.multiplayer(mode.id), mode.id !== 'assault', !mode.playable,
     );
     const previous=element.querySelector<HTMLButtonElement>('[data-home-mode-previous]')!;

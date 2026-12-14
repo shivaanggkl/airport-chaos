@@ -24,9 +24,9 @@ DESIGNS = {
         ((0, 1.65, 16.13), (0, 4.65, 16.48), .24),
     ),
     "fighter": (
-        ((1.07, 2.0445, 2.8275), ((1.07, .07, 1.1854), (2.8275, .045, 1.0368))),
-        ((.81, 1.32), ((.81, .18, 3.16), (1.32, .22, 3.12))),
-        ((0, .50, 2.91), (0, 1.33, 2.83), .15),
+        ((1.07, 2.0445, 2.8275), ((1.07, .09, 1.3672), (2.8275, .054, 1.6553))),
+        ((.81, 1.62), ((.81, -.04, 3.57), (1.62, -.097, 3.84))),
+        ((0, .62, 3.28), (0, 1.74, 3.86), .15),
     ),
 }
 
@@ -160,6 +160,9 @@ def rig_aircraft(path):
                 continue
             material = gltf["materials"][primitive["material"]]["name"]
             seal = material in ("AC_LIVERY_BASE", "AC_LIVERY_PRIMARY", "AC_FIREHAWK_FIN", "N2_PEARL_WHITE", "N2_PAINT_PRIMARY")
+            # Preserve the existing Bluejay fin accent across the rudder cut.
+            if path.stem == "trainer" and material == "AC_LIVERY_ACCENT":
+                seal = True
             if path.stem == "fighter" and material == "AC_LIVERY_PRIMARY":
                 seal = False
             tags = read(tag)

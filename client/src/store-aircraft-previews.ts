@@ -8,8 +8,7 @@ import { aircraftPresentationScale } from '../../shared/aircraft-presentation-sc
 type Preview = { scene: THREE.Scene; aircraft: THREE.Group; size: THREE.Vector3 };
 type Card = { art: HTMLElement; item: StoreItem; viewport?: HTMLElement };
 
-const cameraPitch = 0.18;
-const detailCameraPitch = 0.18;
+const defaultPitch = 0.18;
 const heroYaw = 0.75;
 const clockwiseRadiansPerSecond = 0.22;
 const manualRotationPauseMs = 2_000;
@@ -25,19 +24,19 @@ export class StoreAircraftPreviews {
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
   private readonly previews = new Map<string, Preview>();
   private cards: Card[] = [];
-  private detail?: Card;
+  private detail?: Card & { specs?: HTMLElement | null };
+  private pitch = defaultPitch;
   private detailYaw = heroYaw;
   private listingYaw = heroYaw;
   private lastFrameAt?: number;
   private detailResumeAt = 0;
-  private drag?: { pointerId: number; x: number };
+  private drag?: { pointerId: number; x: number; y: number; width: number; height: number };
   private frameId = 0;
   private width = 0;
   private height = 0;
 
   constructor(private readonly rail: HTMLElement, private readonly grid: HTMLElement) {
-    this.camera.position.set(0, Math.sin(cameraPitch) * 30, Math.cos(cameraPitch) * 30);
-    this.camera.lookAt(0, 0, 0);
+    this.setCameraPitch(defaultPitch);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.setClearColor(0xffffff, 0);
     this.renderer.autoClear = false;
@@ -65,16 +64,16 @@ export class StoreAircraftPreviews {
   }
 
   showDetail(art: HTMLElement, item: StoreItem): void {
-    this.detail = { art, item };
+    this.detail = { art, item, specs: art.parentElement?.querySelector<HTMLElement>('.store-detail-specs') };
     this.detailYaw = heroYaw;
     this.detailResumeAt = 0;
     art.addEventListener('pointerdown', this.onDetailPointerDown);
     art.addEventListener('pointermove', this.onDetailPointerMove);
     art.addEventListener('pointerup', this.onDetailPointerEnd);
     art.addEventListener('pointercancel', this.onDetailPointerEnd);
+    art.addEventListener('lostpointercapture', this.onDetailPointerEnd);
     art.prepend(this.renderer.domElement);
-    this.camera.position.set(0, Math.sin(detailCameraPitch) * 30, Math.cos(detailCameraPitch) * 30);
-    this.camera.lookAt(0, 0, 0);
+    this.setCameraPitch(defaultPitch);
     this.start();
   }
 
@@ -86,11 +85,11 @@ export class StoreAircraftPreviews {
     art.removeEventListener('pointermove', this.onDetailPointerMove);
     art.removeEventListener('pointerup', this.onDetailPointerEnd);
     art.removeEventListener('pointercancel', this.onDetailPointerEnd);
+    art.removeEventListener('lostpointercapture', this.onDetailPointerEnd);
     if (this.drag && art.hasPointerCapture(this.drag.pointerId)) art.releasePointerCapture(this.drag.pointerId);
     this.drag = undefined;
     this.detail = undefined;
-    this.camera.position.set(0, Math.sin(cameraPitch) * 30, Math.cos(cameraPitch) * 30);
-    this.camera.lookAt(0, 0, 0);
+    this.setCameraPitch(defaultPitch);
     if (this.cards.length) this.rail.prepend(this.renderer.domElement);
     else this.renderer.domElement.remove();
     this.start();
@@ -102,17 +101,30 @@ export class StoreAircraftPreviews {
     this.lastFrameAt = undefined;
   }
 
+  private setCameraPitch(pitch: number): void {
+    this.pitch = THREE.MathUtils.clamp(pitch, -Math.PI / 2, Math.PI / 2);
+    this.camera.position.set(0, Math.sin(this.pitch) * 30, Math.cos(this.pitch) * 30);
+    // Explicit rotation keeps the view stable when looking straight up or down.
+    this.camera.rotation.x = -this.pitch;
+  }
+
   private readonly onDetailPointerDown = (event: PointerEvent): void => {
-    if (this.drag || event.pointerType === 'mouse' && event.button !== 0) return;
-    this.drag = { pointerId: event.pointerId, x: event.clientX };
-    this.detail?.art.setPointerCapture(event.pointerId);
+    if (!this.detail || this.drag || event.pointerType === 'mouse' && event.button !== 0) return;
+    const { art, specs } = this.detail;
+    this.drag = {
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      width: Math.max(1, art.clientWidth),
+      height: Math.max(1, art.clientHeight - (specs?.offsetHeight ?? 0)),
+    };
+    art.setPointerCapture(event.pointerId);
   };
 
   private readonly onDetailPointerMove = (event: PointerEvent): void => {
     if (!this.drag || event.pointerId !== this.drag.pointerId) return;
-    const width = this.detail?.art.clientWidth ?? 1;
-    this.detailYaw += (event.clientX - this.drag.x) / width * Math.PI;
+    this.detailYaw += (event.clientX - this.drag.x) / this.drag.width * Math.PI;
+    this.setCameraPitch(this.pitch + (event.clientY - this.drag.y) / this.drag.height * Math.PI);
     this.drag.x = event.clientX;
+    this.drag.y = event.clientY;
     this.start();
     event.preventDefault();
   };
@@ -186,7 +198,7 @@ export class StoreAircraftPreviews {
       if (!this.drag && now >= this.detailResumeAt) this.detailYaw -= delta * clockwiseRadiansPerSecond;
     } else this.listingYaw -= delta * clockwiseRadiansPerSecond;
     const railRect = host.getBoundingClientRect();
-    const gridRect = (this.detail?.art ?? this.grid).getBoundingClientRect();
+    const gridRect = this.detail ? railRect : this.grid.getBoundingClientRect();
     const width = Math.round(railRect.width);
     const height = Math.round(railRect.height);
     if (width < 1 || height < 1) return;
@@ -198,21 +210,23 @@ export class StoreAircraftPreviews {
     this.renderer.clear();
     this.renderer.setScissorTest(true);
     for (const { art, item, viewport } of this.detail ? [this.detail] : this.cards) {
-      const rect = (viewport ?? art).getBoundingClientRect();
+      const rect = this.detail ? railRect : (viewport ?? art).getBoundingClientRect();
       const left = Math.max(rect.left, gridRect.left, railRect.left);
       const right = Math.min(rect.right, gridRect.right, railRect.right);
       const top = Math.max(rect.top, gridRect.top, railRect.top);
-      const bottom = Math.min(rect.bottom, gridRect.bottom, railRect.bottom);
+      // The stats overlay covers the bottom of the expanded preview.
+      const viewBottom = this.detail?.specs?.getBoundingClientRect().top ?? rect.bottom;
+      const bottom = Math.min(viewBottom, gridRect.bottom, railRect.bottom);
       if (right <= left || bottom <= top) continue;
       const preview = this.getPreview(item);
-      this.renderer.setViewport(rect.left - railRect.left, railRect.bottom - rect.bottom, rect.width, rect.height);
+      const viewHeight = viewBottom - rect.top;
+      this.renderer.setViewport(rect.left - railRect.left, railRect.bottom - viewBottom, rect.width, viewHeight);
       this.renderer.setScissor(left - railRect.left, railRect.bottom - bottom, right - left, bottom - top);
-      const aspect = rect.width / rect.height;
-      const pitch = this.detail ? detailCameraPitch : cameraPitch;
-      // Fit the full rotation so the lens stays fixed as the aircraft turns.
+      const aspect = rect.width / viewHeight;
+      // Frame at the opening angle. Dragging changes the view, never the zoom.
       const aircraftRadius = Math.hypot(preview.size.x, preview.size.z) * 0.5;
-      const verticalRadius = preview.size.y * 0.5 * Math.cos(pitch) + aircraftRadius * Math.sin(pitch);
-      const halfHeight = Math.max(aircraftRadius / aspect, verticalRadius) / (this.detail ? .92 : .84);
+      const openingRadius = preview.size.y * 0.5 * Math.cos(defaultPitch) + aircraftRadius * Math.sin(defaultPitch);
+      const halfHeight = Math.max(aircraftRadius / aspect, openingRadius) / (this.detail ? .92 : .84);
       this.camera.left = -halfHeight * aspect;
       this.camera.right = halfHeight * aspect;
       this.camera.top = halfHeight;

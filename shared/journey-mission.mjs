@@ -1,4 +1,4 @@
-import { bluejayEmeraldStormId, bluejayRoyalSkyId, nightowlSapphireGoldId } from './cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId } from './cosmetics.mjs';
 import { COMBAT_RANGE } from './protocol.mjs';
 import { cityDisplayNames } from './city-display-names.mjs';
 import { dallasDisplayNames as airportName } from './dallas-display-names.mjs';
@@ -174,7 +174,7 @@ const baseJourneyDallas08 = Object.freeze({
   startAirportId: 'dfw', timeLimitMs: 260_000, bossHealth: transportTuning.health,
   escortHealth: 300, escortCount: 2, escortScale: remoteAircraftScale, escortFireDelayMs: 5_000,
   escortAircraft: Object.freeze(['trainer', 'trainer']),
-  escortLiveries: Object.freeze([bluejayRoyalSkyId, bluejayEmeraldStormId]),
+  escortLiveries: Object.freeze([bluejayRoyalSkyId, bluejayRoyalBlueGoldId]),
   escortBurstIntervalMs: 6_000, escortShotSpacingMs: 250, escortShotDamage: 10,
   followMs: 15_000,
   minDistance: 80, maxDistance: 450, maxTailAngle: 40 * Math.PI / 180,
@@ -199,7 +199,7 @@ const baseJourneyDallas09 = Object.freeze({
   escortCount: 3, initialEscortCount: 3, escortScale: remoteAircraftScale,
   escortHealth: Object.freeze([75, 125, 175]),
   escortAircraft: Object.freeze(['trainer', 'cargo', 'privateJet']),
-  escortLiveries: Object.freeze([bluejayEmeraldStormId, 'mammoth-sand', 'nightowl-sunset-red']),
+  escortLiveries: Object.freeze([bluejayRoyalBlueGoldId, 'mammoth-sand', 'nightowl-sunset-red']),
   reinforcementThreshold: 0.5, reinforcementWarningMs: 3_000, reinforcementFireDelayMs: 3_000,
   escortFireDelayMs: 5_000, escortBurstIntervalMs: 4_000,
   initialEscortBurstIntervalMs: 6_000, escortShotSpacingMs: 250, escortShotDamage: 10,
@@ -212,7 +212,7 @@ const baseJourneyDallas10 = Object.freeze({
   escortCount: 4, escortScale: remoteAircraftScale,
   escortHealth: Object.freeze([175, 225, 175, 225]),
   escortAircraft: Object.freeze(['privateJet', 'cargo', 'privateJet', 'cargo']),
-  escortLiveries: Object.freeze(['nightowl-sunset-red', 'mammoth-sand', nightowlSapphireGoldId, 'mammoth-desert-sand']),
+  escortLiveries: Object.freeze(['nightowl-sunset-red', 'mammoth-sand', 'nightowl-standard', 'mammoth-desert-sand']),
   escortFireDelayMs: 5_000, escortBurstIntervalMs: 6_000,
   escortShotSpacingMs: 250, escortShotDamage: 10,
   gunBurstIntervalMs: 3_000, gunWarningMs: 1_000,
@@ -264,7 +264,7 @@ const baseJourneyDallas13 = Object.freeze({
 const baseJourneyDallas14 = Object.freeze({
   id: 'journey-dallas-14', cityId: 'dallas', name: 'SURPRISE ATTACK',
   chapter: 'SKY HUNTERS', timeLimitMs: 60_000, firstClearCredits: 1_800,
-  startAirportId: 'love', enemyAircraft: 'trainer', enemyLivery: bluejayEmeraldStormId,
+  startAirportId: 'love', enemyAircraft: 'trainer', enemyLivery: bluejayCrimsonRedGoldId,
   enemyHealth: 300, enemyAltitude: 800, aggressionDistance: 10_000,
   patrolRadius: 1_500, cruiseSpeed: 460, warningMs: 3_000, rearApproachMs: 18_000,
   // Trailing Love Field’s northbound departure, 16 km from the airport center.

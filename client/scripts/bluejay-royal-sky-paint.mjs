@@ -31,10 +31,21 @@ function uv(chart, u = .5, v = .5) {
     (y + .5 + Math.max(0, Math.min(1, v)) * (height - 1)) / size];
 }
 
+// Existing paints use span alone. The second coordinate follows the chord
+// so edge trim stays flush through the taper and on both control surfaces.
+function airfoilUV(chart, span, rootLead, tipLead, rootChord, tipChord) {
+  return (x, _, z) => {
+    const u = Math.abs(x) / span;
+    const lead = rootLead + u * (tipLead - rootLead);
+    const chord = rootChord + u * (tipChord - rootChord);
+    return uv(chart, u, (z - lead) / chord);
+  };
+}
+
 export const royalSkyPaint = {
   fuselage: (_, y, z) => uv('fuselage', (z + 2.94) / 6.11, (y + .53) / 1.54),
-  wing: x => uv('wing', Math.abs(x) / 4.2),
-  tailplane: x => uv('tailplane', Math.abs(x) / 1.66),
+  wing: airfoilUV('wing', 4.2, -.78, -.48, 1.42, .73),
+  tailplane: airfoilUV('tailplane', 1.66, 2.23, 2.42, .83, .47),
   fin: (_, y, z) => uv('fin', (z - 1.8) / 1.34, (y - .18) / 1.22),
   wheelCover: (centerY, centerZ) => (_, y, z) => uv('wheelCover', (z - centerZ + .4) / .8, (y - centerY + .15) / .31),
   propeller: (_, y) => uv('propeller', Math.abs(y) / .84),

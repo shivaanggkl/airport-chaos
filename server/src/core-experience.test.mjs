@@ -31,16 +31,16 @@ test('cosmetic path isolates instances, preserves glass and repaints late loaded
   const glass = new THREE.MeshStandardMaterial({color:0x123456}); glass.name='AC_GLASS';
   const root=new THREE.Group(),other=new THREE.Mesh(new THREE.BoxGeometry(),shared);
   const paint=new THREE.Mesh(new THREE.BoxGeometry(),shared);root.add(paint,new THREE.Mesh(new THREE.BoxGeometry(),glass));
-  const equipped={'livery:trainer':'bluejay-emerald-storm'};
+  const equipped={'livery:trainer':'bluejay-crimson-red-gold'};
   applyAircraftCosmetics(root,'trainer',equipped);
-  assert.equal(paint.material.color.getHex(),0xe8c77b);assert.equal(other.material.color.getHex(),0xffffff);assert.equal(glass.color.getHex(),0x123456);
+  assert.equal(paint.material.color.getHex(),0xe50920);assert.equal(other.material.color.getHex(),0xffffff);assert.equal(glass.color.getHex(),0x123456);
   const late=new THREE.Mesh(new THREE.BoxGeometry(),shared);root.add(late);
   applyAircraftCosmetics(root,'trainer',root.userData.equippedCosmetics);
-  assert.equal(late.material.color.getHex(),0xe8c77b);
+  assert.equal(late.material.color.getHex(),0xe50920);
   applyAircraftCosmetics(root,'trainer',{'livery:trainer':'unknown'});
   assert.equal(paint.material.color.getHex(),0x626b73);
-  assert.equal(cosmeticCatalog.filter(item=>!item.retired).length,10);
-  assert.deepEqual(Object.fromEntries(['trainer','cargo','privateJet','fighter'].map(type=>[type,cosmeticCatalog.filter(item=>item.aircraftRestriction===type&&!item.retired).length])),{trainer:2,cargo:3,privateJet:2,fighter:3});
+  assert.equal(cosmeticCatalog.filter(item=>!item.retired).length,11);
+  assert.deepEqual(Object.fromEntries(['trainer','cargo','privateJet','fighter'].map(type=>[type,cosmeticCatalog.filter(item=>item.aircraftRestriction===type&&!item.retired).length])),{trainer:3,cargo:3,privateJet:2,fighter:3});
 });
 test('Dallas core is deterministic, at least 80% high-rise, with 15 facades and safe airport approaches',()=>{
   const buildings=generateDallasSkyline(cityAirports.dallas);

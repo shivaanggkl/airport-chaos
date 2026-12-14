@@ -22,33 +22,61 @@ const authoredCenter = model.scenes[model.scene ?? 0].extras.aircraftNormalizati
 const centerY = authoredCenter[1];
 const centerZ = authoredCenter[2];
 
-test('Firehawk raises the stabilizer while retaining its root and airframe alignment', () => {
+function readVectors(accessor) {
+  const view = model.bufferViews[accessor.bufferView];
+  const start = 28 + binary.readUInt32LE(12) + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  return Array.from({ length: accessor.count }, (_, i) =>
+    [0, 1, 2].map(axis => binary.readFloatLE(start + i * (view.byteStride ?? 12) + axis * 4)));
+}
+
+test('Firehawk wings sweep back to a straight trailing edge with separate rear stabilizers', () => {
+  const shell = primitives.find(part => model.materials[part.material].name === 'AC_LIVERY_BASE');
+  const positions = readVectors(model.accessors[shell.attributes.POSITION]);
+  for (const side of [-1, 1]) {
+    // Check the actual skin on both sides, independent of the hanging details.
+    for (const [span, front, rear] of [[1.07, -.38, 1.86], [3.0537, 1.138, 1.84], [1.80, 3.57, 3.94]]) {
+      const section = positions.filter(([x]) => Math.abs(x - side * span) < .0001).map(([, , z]) => z);
+      assert.ok(Math.abs(Math.min(...section) - front) < .001, `leading edge at ${side * span}`);
+      assert.ok(Math.abs(Math.max(...section) - rear) < .001, `trailing edge at ${side * span}`);
+    }
+  }
+});
+
+test('Firehawk has a lower tapered fin and retains its original chase framing', () => {
   assert.deepEqual(authoredCenter, [0, .34, -.425]);
+  assert.deepEqual(model.scenes[model.scene ?? 0].extras.aircraftChaseTop, [0, 1.90, 4.12]);
+  assert.ok(Math.abs(bounds.max[1] - 1.74) < .0001, 'tip cap and markings align with the shortened fin');
   const fin = primitives.filter(primitive => model.materials[primitive.material].name === 'AC_FIREHAWK_FIN')
     .map(primitive => model.accessors[primitive.attributes.POSITION]);
   const min = [0, 1, 2].map(axis => Math.min(...fin.map(accessor => accessor.min[axis])));
   const max = [0, 1, 2].map(axis => Math.max(...fin.map(accessor => accessor.max[axis])));
-  for (const [actual, expected] of [[min[0], -.065], [max[0], .065],
-    [min[1], .24], [max[1], 1.3423], [min[2], 1.97], [max[2], 3.05]]) {
+  for (const [actual, expected] of [[min[0], -.13], [max[0], .13],
+    [min[1], .24], [max[1], 1.62625], [min[2], 1.03], [max[2], 4.07]]) {
     assert.ok(Math.abs(actual - expected) < .0001, `fin bound ${actual} should be ${expected}`);
   }
+  const skin = fin.flatMap(readVectors);
+  const widthAt = y => Math.max(...skin.filter(p => Math.abs(p[1] - y) < .0001).map(p => Math.abs(p[0])));
+  assert.ok(widthAt(.62) > widthAt(1.62625));
 });
 
-test('Firehawk has a lower-profile chin inlet with a recessed backing', () => {
+test('Firehawk keeps a compact chin inlet tucked under the fuselage with a recessed backing', () => {
   const inlet = primitives.find(primitive => model.materials[primitive.material].name === 'AC_INLET_VOID');
   const { min, max } = model.accessors[inlet.attributes.POSITION];
+  const width = max[0] - min[0], height = max[1] - min[1];
+  assert.ok(min[2] > -1.8 && min[2] < -1.6);
   assert.ok(max[2] - min[2] > 0.35);
-  assert.ok(max[0] - min[0] > 0.7);
-  assert.ok(max[1] - min[1] < 0.35);
-  assert.ok(min[1] > -0.8);
+  assert.ok(width > 0.55 && width < 0.60);
+  assert.ok(height > 0.15 && height < 0.18);
+  assert.ok(min[1] > -0.60 && max[1] < -0.40);
 });
 
-test('Firehawk canopy stays low across the full foredeck', () => {
+test('Firehawk bubble canopy sits ahead of the swept wings', () => {
   const canopy = primitives.find(primitive => model.materials[primitive.material].name === 'AC_GLASS');
   const { min, max } = model.accessors[canopy.attributes.POSITION];
-  assert.ok(min[2] < -3.1);
-  assert.ok(max[2] > 0.1);
-  assert.ok(max[1] < 0.71);
+  assert.ok(min[2] > -3.22 && min[2] < -3.15);
+  assert.ok(max[2] > -1.12 && max[2] < -1.06);
+  assert.ok(max[1] > .80 && max[1] < .82);
+  assert.ok(max[0] - min[0] > .50 && max[0] - min[0] < .53);
 });
 
 test('Firehawk has a compact single-engine model and unchanged purchase identity', () => {
@@ -90,28 +118,12 @@ test('Firehawk embeds one shared brushed finish and opaque clear-coated canopy g
   assert.ok(canopy.extensions.KHR_materials_clearcoat.clearcoatRoughnessFactor < 0.15);
 });
 
-test('Neon Venom uses an alternate color stream on the original Firehawk primitives', () => {
-  const dataStart = 28 + binary.readUInt32LE(12);
-  const linear = value => {
-    const channel = value / 255;
-    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
-  };
-  for (const [slot, swatches] of [
-    ['AC_LIVERY_PRIMARY', [0xb9f12e, 0x261a53]], ['AC_FIREHAWK_MARK', [0xb9f12e, 0x7139d5]],
-    ['AC_LIVERY_ACCENT', [0x7139d5]], ['AC_FIREHAWK_RADOME', [0x261a53]],
-  ]) {
-    const primitive = primitives.find(part => model.materials[part.material].name === slot);
-    const accessor = model.accessors[primitive.attributes._VENOM_COLOR];
-    assert.equal(accessor.count, model.accessors[primitive.attributes.POSITION].count);
-    const view = model.bufferViews[accessor.bufferView];
-    const start = dataStart + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-    const colors = Array.from({ length: accessor.count }, (_, i) =>
-      [0, 1, 2].map(axis => binary.readFloatLE(start + i * (view.byteStride ?? 12) + axis * 4)));
-    for (const swatch of swatches) {
-      const expected = [16, 8, 0].map(shift => linear((swatch >> shift) & 255));
-      assert.ok(colors.some(rgb => rgb.every((value, axis) => Math.abs(value - expected[axis]) < .0001)), slot);
+test('Firehawk keeps shared paint UVs without carrying alternate vertex colors', () => {
+  for (const { attributes } of primitives) {
+    assert.ok(Object.keys(attributes).every(name => !name.includes('COLOR')));
+    if (attributes.TEXCOORD_1 !== undefined) {
+      assert.equal(model.accessors[attributes.TEXCOORD_2].count, model.accessors[attributes.POSITION].count);
     }
-    assert.equal(primitive.attributes.COLOR_0, undefined, 'legacy paints must not opt into the alternate stream');
   }
 });
 

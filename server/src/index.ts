@@ -1246,6 +1246,7 @@ const contentTypes: Record<string, string> = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.webm': 'video/webm',
+  '.webp': 'image/webp',
 };
 
 function cacheControlFor(filePath: string): string {

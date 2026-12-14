@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { getCity } from '../../client/src/cities.js';
 const source = readFileSync('client/src/bootstrap.ts', 'utf8');
 const ast = ts.createSourceFile('bootstrap.ts', source, ts.ScriptTarget.Latest, true);
 const choose = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'chooseCity')!;
@@ -51,7 +52,8 @@ test('Single Player retains the mission journey and homepage reuses all existing
   assert.match(home, /addMode\('Single Player'/);
   for (const mode of ['sky-duel', 'squad-battle', 'fleet-war', 'city-control']) {
     assert.ok(home.includes(`artwork: '${mode}'`));
-    assert.ok(existsSync(`client/public/media/multiplayer/${mode}-card.png`));
+    const extension = mode === 'sky-duel' ? 'webp' : 'png';
+    assert.ok(existsSync(`client/public/media/multiplayer/${mode}-card.${extension}`));
   }
   assert.doesNotMatch(source, /function showDallasMultiplayerCards/);
 });
@@ -72,14 +74,14 @@ test('Air Assault retains its direct route while unavailable Hub cards remain lo
   assert.match(home,/mode.id !== 'assault'/);
 });
 
-test('Solo Free Fly uses Dallas day exploration without missions, matchmaking or time selection',()=>{
+test('Solo Free Fly uses Sky Plains evening exploration without missions, matchmaking or time selection',()=>{
  const calls:unknown[][]=[];let abandoned=0;
  const context={cityJourneyMode:'solo-free-fly',recordProductIntent(){},abandonPendingJourneyLaunch(){abandoned++;},enterCity:(...args:unknown[])=>{calls.push(args);return Promise.resolve();},showSelector(){throw new Error('unexpected error');}};
- runInNewContext(`${code}; chooseCity({id:'milwaukee',status:'available'}); chooseCity({id:'dallas',status:'available'});`,context);
- assert.equal(calls.length,1);assert.equal(abandoned,1);assert.deepEqual(calls[0]?.slice(1),['day',false,'solo-free-fly']);
+ runInNewContext(`${code}; chooseCity(city);`,{...context,city:getCity('dallas')});
+ assert.equal(calls.length,1);assert.equal(abandoned,1);assert.deepEqual(calls[0]?.slice(1),['evening',false,'solo-free-fly']);
  const home=readFileSync('client/src/home-hangar.ts','utf8');
- assert.match(home,/free-fly-card.jpg', handlers.explore/);
- assert.ok(existsSync('client/public/media/hub/free-fly-card.jpg'));
+ assert.match(home,/free-fly-card\.webp', handlers.explore/);
+ assert.ok(existsSync('client/public/media/hub/free-fly-card.webp'));
  const client=readFileSync('client/src/main.ts','utf8');
  assert.match(client,/!airAssaultMode && !soloExploreMode && cityWorld.ambientTrafficConfig/);
  assert.match(client,/skyDuelMode \|\| soloExploreMode \? \[\] : territoriesForCity/);
