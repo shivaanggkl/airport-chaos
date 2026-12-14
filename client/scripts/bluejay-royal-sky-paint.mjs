@@ -120,24 +120,29 @@ function pngChunk(name, data) {
 }
 
 export function buildBluejayPaintAtlas(chartPaints) {
-  const bytesPerRow = 1 + size * 3;
-  const scanlines = Buffer.alloc(bytesPerRow * size, 255);
-  for (let row = 0; row < size; row++) scanlines[row * bytesPerRow] = 0;
+  return buildPaintAtlas(chartPaints, charts, size, size);
+}
+
+export function buildPaintAtlas(chartPaints, layout, atlasWidth, atlasHeight, samplesPerAxis = 2) {
+  const bytesPerRow = 1 + atlasWidth * 3;
+  const scanlines = Buffer.alloc(bytesPerRow * atlasHeight, 255);
+  for (let row = 0; row < atlasHeight; row++) scanlines[row * bytesPerRow] = 0;
   const padding = 4;
-  for (const [name, [left, top, width, height]] of Object.entries(charts)) {
+  const offsets = Array.from({ length: samplesPerAxis }, (_, i) => (i + .5) / samplesPerAxis);
+  for (const [name, [left, top, width, height]] of Object.entries(layout)) {
     const paint = chartPaints[name];
     for (let y = -padding; y < height + padding; y++) for (let x = -padding; x < width + padding; x++) {
-      const samples = [.25, .75].flatMap(dy => [.25, .75].map(dx => paint(
+      const samples = offsets.flatMap(dy => offsets.map(dx => paint(
         Math.max(0, Math.min(1, (x + dx) / width)), Math.max(0, Math.min(1, (y + dy) / height)))));
       const offset = (y + top) * bytesPerRow + 1 + (x + left) * 3;
       for (let channel = 0; channel < 3; channel++) {
-        scanlines[offset + channel] = Math.round(samples.reduce((sum, rgb) => sum + rgb[channel], 0) / 4);
+        scanlines[offset + channel] = Math.round(samples.reduce((sum, rgb) => sum + rgb[channel], 0) / samples.length);
       }
     }
   }
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(size, 0);
-  header.writeUInt32BE(size, 4);
+  header.writeUInt32BE(atlasWidth, 0);
+  header.writeUInt32BE(atlasHeight, 4);
   header[8] = 8;
   header[9] = 2;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', header),

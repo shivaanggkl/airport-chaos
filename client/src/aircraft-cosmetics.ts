@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
-import { applyBluejayPaintMaterial, applyBluejaySkyDuelPaint, isBluejayPaintMaterial } from './bluejay-paint-material';
+import { applyBluejayPaintMaterial, applyMetallicPaint, isBluejayPaintMaterial, isMetallicNightowlPaint, metallicPaintMaterial, paintedRange } from './aircraft-paint-material';
 import { applyFirehawkTexturedPaint } from './firehawk-textured-paint';
 import { firehawkQaPaintById } from './firehawk-qa-paints';
 
@@ -22,13 +22,12 @@ const firehawkAccentFinish = Object.freeze({ roughness: 0.39, metalness: 0.48 })
 const firehawkMidnightFinish = Object.freeze({ roughness: 0.28, metalness: 0.18 });
 const firehawkMidnightAccentFinish = Object.freeze({ roughness: 0.28, metalness: 0.28 });
 const firehawkGoldFinish = Object.freeze({ roughness: 0.24, metalness: 0.22 });
-const firehawkGraySatin = Object.freeze({ roughness: 0.63, metalness: 0.16 });
-const firehawkGrayRadome = Object.freeze({ roughness: 0.73, metalness: 0.06 });
 const firehawkGraySurfaceSlots = new Set(['AC_LIVERY_BASE', 'AC_LIVERY_PRIMARY', 'AC_LIVERY_ACCENT', 'AC_FIREHAWK_MARK']);
+const stealthOriginals = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
 let stealthSurface: THREE.Texture | undefined;
 function firehawkStealthSurface(): THREE.Texture {
   if (!stealthSurface) {
-    stealthSurface = new THREE.TextureLoader().load('/assets/models/aircraft/firehawk-stealth-surface.png?v=1');
+    stealthSurface = new THREE.TextureLoader().load('/assets/models/aircraft/firehawk-stealth-surface.png?v=2');
     stealthSurface.colorSpace = THREE.SRGBColorSpace;
     stealthSurface.flipY = false;
     stealthSurface.channel = 1;
@@ -84,6 +83,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     if (!(object instanceof THREE.Mesh)) return;
     const source = Array.isArray(object.material) ? object.material : [object.material];
     if (!source.some(material => material.name in palette ||
+      (type === 'privateJet' && material.name === 'N2_PEARL_WHITE' && (isMetallicNightowlPaint(item?.id) || object.userData.cosmeticMaterialsCloned)) ||
       (type === 'trainer' && (item || object.userData.cosmeticMaterialsCloned) && isBluejayPaintMaterial(material.name)) ||
       (type === 'fighter' && (
         (stealthGray || qaPaint || object.userData.cosmeticMaterialsCloned) && material.name === 'AC_GLASS' ||
@@ -93,37 +93,56 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
       object.material = Array.isArray(object.material) ? source.map(material => material.clone()) : source[0].clone();
       object.userData.cosmeticMaterialsCloned = true;
     }
-    if (type === 'trainer' && applyBluejaySkyDuelPaint(object, item)) return;
-    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+    if ((type === 'trainer' || type === 'privateJet') && applyMetallicPaint(object, item)) return;
+    if (type === 'fighter') object.geometry = paintedRange(object.geometry, stealthGray || !!qaPaint);
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (let i = 0; i < materials.length; i++) {
+      let material = materials[i];
       const slot = material.name as keyof typeof palette;
+      const color = palette[slot];
       if (type === 'trainer' && isBluejayPaintMaterial(slot)) {
         const paintUVs = object.userData.sharedAsset === true && object.geometry.hasAttribute('uv');
         if (applyBluejayPaintMaterial(material, item?.id, paintUVs) || !(slot in palette)) continue;
       }
-      if (type === 'fighter' && applyFirehawkTexturedPaint(material, qaPaint?.id, object.geometry.hasAttribute('uv2'))) continue;
+      if (type === 'fighter') {
+        const original = stealthOriginals.get(material);
+        if (original) {
+          if (stealthGray) continue;
+          material.dispose();
+          materials[i] = original;
+          material = original;
+        }
+        // Restore any pending Sky Duel paint before reusing the original brushed maps.
+        if (applyFirehawkTexturedPaint(material, qaPaint?.id, object.geometry.hasAttribute('uv2'))) continue;
+        const detailed = firehawkGraySurfaceSlots.has(slot);
+        if (stealthGray && color !== undefined && material instanceof THREE.MeshStandardMaterial &&
+          (detailed || slot === 'AC_FIREHAWK_FIN' || slot === 'AC_FIREHAWK_RADOME')) {
+          // Broaden the studio highlights on neutral gray to keep the panel lines visible.
+          const polished = metallicPaintMaterial(color, .21, .50, 1.18);
+          polished.name = slot;
+          polished.side = material.side;
+          polished.roughnessMap = material.roughnessMap;
+          polished.metalnessMap = material.metalnessMap;
+          if (detailed && object.geometry.hasAttribute('uv1')) polished.map = firehawkStealthSurface();
+          stealthOriginals.set(polished, material);
+          material.dispose();
+          materials[i] = polished;
+          continue;
+        }
+      }
       const finish = midnightBlack && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkGoldFinish
         : midnightBlack && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN') ? firehawkMidnightFinish
         : midnightBlack && slot === 'AC_LIVERY_ACCENT' ? firehawkMidnightAccentFinish
-        : stealthGray && slot === 'AC_FIREHAWK_RADOME' ? firehawkGrayRadome
-        : stealthGray && (firehawkGraySurfaceSlots.has(slot) || slot === 'AC_FIREHAWK_FIN') ? firehawkGraySatin
         : slot === 'AC_FIREHAWK_RADOME' ? paintFinish.AC_DARK
         : type === 'fighter' && !stealthGray && slot === 'AC_LIVERY_PRIMARY' ? paintFinish.AC_FIREHAWK_FIN
         : type === 'fighter' && slot === 'AC_LIVERY_BASE' ? firehawkSilverFinish
         : type === 'fighter' && slot === 'AC_LIVERY_ACCENT' ? firehawkAccentFinish
           : paintFinish[slot];
-      if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhongMaterial) {
-        const color = palette[slot];
-        if (color !== undefined) material.color.setHex(color);
-      }
+      if (color !== undefined && (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhongMaterial)) material.color.setHex(color);
       if (material instanceof THREE.MeshStandardMaterial) {
         if (finish) {
           material.roughness = finish.roughness;
           material.metalness = finish.metalness;
-        }
-        if (stealthGray && firehawkGraySurfaceSlots.has(slot) && object.geometry.hasAttribute('uv1')) {
-          material.map = firehawkStealthSurface();
-        } else if (stealthSurface && material.map === stealthSurface) {
-          material.map = null;
         }
         if (type === 'fighter' && material.name === 'AC_GLASS' && material instanceof THREE.MeshPhysicalMaterial) {
           material.color.setHex(stealthGray ? 0x20272a : 0x101820);
@@ -137,6 +156,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
         material.needsUpdate = true;
       }
     }
+    if (!Array.isArray(object.material)) object.material = materials[0];
   });
   const visuals = root.userData.visuals;
   if (visuals?.boostMaterial) visuals.boostMaterial.color.setHex(type === 'fighter' ? 0xff4d1f : type === 'trainer' ? 0xd8f4ff : 0x9eeaff);

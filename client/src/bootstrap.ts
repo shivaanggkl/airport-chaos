@@ -21,7 +21,7 @@ import { GameStore } from './game-store';
 import { localQaPaintParameter, selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { MissionJourney, missionJourneyStages } from './mission-journey';
-import { storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
+import { storeAircraftTab, storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
 import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotMenuSection, type PilotProfileSummary } from './pilot-menu';
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
@@ -2660,9 +2660,13 @@ async function start(): Promise<void> {
     else await requestHubFly();
   } else {
     await showHome();
-    if (selectedFirehawkQaPaint() || isBluejaySkyDuelPaint(`bluejay-${localQaPaintParameter('bluejayPaint')}`)) {
+    const nightowlPaint = localQaPaintParameter('nightowlPaint');
+    const nightowlCard = nightowlPaint && storeAircraftTab.find(item =>
+      item.aircraftType === 'privateJet' && storeEquipAppearanceId(item) === `nightowl-${nightowlPaint}`);
+    if (nightowlCard || selectedFirehawkQaPaint() || isBluejaySkyDuelPaint(`bluejay-${localQaPaintParameter('bluejayPaint')}`)) {
       gameStore.restoreContext('AIRCRAFT');
       await openGameStore();
+      if (nightowlCard && gameStore.isOpen()) gameStore.showAircraftCard(nightowlCard.id);
     } else if (inviteLanding && hubAccount.state === 'guest') await openHubPilotMenu('PROFILE', false);
   }
   const storeContext = pendingStoreContext();

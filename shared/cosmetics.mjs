@@ -1,6 +1,7 @@
 export const bluejayRoyalSkyId = 'bluejay-royal-sky';
 export const bluejayRoyalBlueGoldId = 'bluejay-royal-blue-gold';
 export const bluejayCrimsonRedGoldId = 'bluejay-crimson-red-gold';
+export const nightowlChampagneLuxuryId = 'nightowl-champagne-luxury';
 
 export const defaultFirehawkAppearanceId = 'firehawk-stealth-gray';
 
@@ -16,6 +17,7 @@ export const cosmeticCatalog = [
   ['mammoth-arctic-rescue', 'livery', 'ARCTIC RESCUE', 'cargo', 'credits', 15_000, 600, { base: 0xd9e1e8, primary: 0xf39a5a, accent: 0x5b7fa3 }],
   ['mammoth-desert-sand', 'livery', 'FOREST TITAN', 'cargo', 'credits', 15_000, 600, { base: 0x8fae73, primary: 0xc7b88c, accent: 0x626b73 }],
   ['nightowl-sunset-red', 'livery', 'SUNSET RED', 'privateJet', 'credits', 15_000, 600, { base: 0xe8f2fa, primary: 0xb92832, accent: 0x5c2027 }],
+  [nightowlChampagneLuxuryId, 'livery', 'CHAMPAGNE LUXURY', 'privateJet', 'credits', 15_000, 600, { base: 0xf0d9ad, primary: 0x286b70, accent: 0xc6a477 }],
   ['firehawk-inferno', 'livery', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, { base: 0x929da7, primary: 0xd52030, accent: 0x84919d }],
   ['firehawk-midnight-black', 'livery', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, { base: 0x35404c, primary: 0xf0c764, accent: 0x87929c }],
   ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x81878a, primary: 0x7d8386, accent: 0x969a99 }],

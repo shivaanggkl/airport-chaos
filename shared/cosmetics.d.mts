@@ -4,6 +4,7 @@ export declare const cosmeticCatalog:CosmeticDefinition[];
 export declare const bluejayRoyalSkyId:'bluejay-royal-sky';
 export declare const bluejayRoyalBlueGoldId:'bluejay-royal-blue-gold';
 export declare const bluejayCrimsonRedGoldId:'bluejay-crimson-red-gold';
+export declare const nightowlChampagneLuxuryId:'nightowl-champagne-luxury';
 export type BluejaySkyDuelPaintId=typeof bluejayRoyalBlueGoldId|typeof bluejayCrimsonRedGoldId;
 export declare function isBluejaySkyDuelPaint(cosmeticId:string|undefined):cosmeticId is BluejaySkyDuelPaintId;
 export declare function isStandaloneBluejayPaint(cosmeticId:string|undefined):boolean;

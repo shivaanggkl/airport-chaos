@@ -159,7 +159,7 @@ def rig_aircraft(path):
             if tag is None:
                 continue
             material = gltf["materials"][primitive["material"]]["name"]
-            seal = material in ("AC_LIVERY_BASE", "AC_LIVERY_PRIMARY", "AC_FIREHAWK_FIN", "N2_PEARL_WHITE", "N2_PAINT_PRIMARY")
+            seal = material in ("AC_LIVERY_BASE", "AC_LIVERY_PRIMARY", "AC_FIREHAWK_FIN", "N2_PEARL_WHITE", "N2_PAINT_PRIMARY", "N2_PANEL_TRIM")
             # Preserve the existing Bluejay fin accent across the rudder cut.
             if path.stem == "trainer" and material == "AC_LIVERY_ACCENT":
                 seal = True
@@ -168,7 +168,11 @@ def rig_aircraft(path):
             tags = read(tag)
             if not any(value for value, in tags):
                 continue
+            overlay = attrs.pop("_PAINT_OVERLAY", None)
+            raised = read(overlay) if overlay is not None else None
+            overlay_indices = []
             keys = ["POSITION", *[key for key in attrs if key != "POSITION"]]
+            paint_uv = keys.index("TEXCOORD_0") if path.stem == "private-jet" and "TEXCOORD_0" in keys else None
             columns = [read(attrs[key]) for key in keys]
             source = list(zip(*columns))
             indices = [n for n, in read(primitive["indices"])] if "indices" in primitive else range(len(source))
@@ -177,6 +181,7 @@ def rig_aircraft(path):
                 remaining = [[source[indices[offset + corner]] for corner in range(3)]]
                 moving = []
                 role = tags[indices[offset]][0]
+                target = overlay_indices if raised and raised[indices[offset]][0] else index_out
                 for joint, (name, _, _, planes) in enumerate(rig, 1):
                     if role != (2 if name.startswith("Elevator") else 3 if name.startswith("Rudder") else 1):
                         continue
@@ -195,7 +200,12 @@ def rig_aircraft(path):
                     used_bones.add(joint)
                     face = []
                     for vertex in polygon:
+                        # Opposite cuts on one edge can interpolate the same UV
+                        # with slightly different rounding. Weld at atlas precision.
                         key = (joint, vertex)
+                        if paint_uv is not None:
+                            uv = tuple(round(v * 65535) for v in vertex[paint_uv])
+                            key = (joint, vertex[:paint_uv], uv, vertex[paint_uv + 1:])
                         if key not in lookup:
                             lookup[key] = len(rows)
                             rows.append(vertex)
@@ -213,13 +223,26 @@ def rig_aircraft(path):
                         u = tuple(y - x for x, y in zip(a, b))
                         v = tuple(y - x for x, y in zip(a, c))
                         if any(abs(u[j] * v[k] - u[k] * v[j]) > 1e-12 for j, k in ((0, 1), (1, 2), (2, 0))):
-                            index_out.extend(((face[0],), (face[i],), (face[i + 1],)))
+                            target.extend(((face[0],), (face[i],), (face[i + 1],)))
             for sides in edges.values():
                 if len(sides) != 2 or sides[0][0] == sides[1][0]:
                     continue
                 _, a, b = sides[0]
                 _, c, d = sides[1]
                 index_out.extend(((b,), (a,), (d,), (b,), (d,), (c,)))
+            if overlay_indices:
+                primitive.setdefault("extras", {})["paintIndexCount"] = len(index_out)
+                index_out.extend(overlay_indices)
+            if material == "N2_PAINT_PRIMARY" and paint_uv is not None:
+                # Keep the full index for legacy paints. Atlas paints draw only
+                # the prefix, avoiding a second layer over the cabin and wings.
+                skin_faces, decals = [], []
+                for i in range(0, len(index_out), 3):
+                    face = index_out[i:i + 3]
+                    legacy = all(rows[n][paint_uv] == (0, 0) for n, in face)
+                    (decals if legacy else skin_faces).extend(face)
+                primitive.setdefault("extras", {})["paintIndexCount"] = len(skin_faces)
+                index_out = skin_faces + decals
             for key, values in zip(keys, zip(*rows)):
                 entry = accessors[attrs[key]]
                 if key == "NORMAL":
@@ -236,6 +259,12 @@ def rig_aircraft(path):
         raise ValueError(f"{path.stem} has unweighted flight surfaces: {set(range(len(bones))) - used_bones}")
     # Compact the export so replaced vertex and index data is not shipped.
     primitives = [primitive for mesh in gltf["meshes"] for primitive in mesh["primitives"]]
+    if path.stem == "private-jet":
+        for primitive in primitives:
+            attrs = primitive["attributes"]
+            if "TEXCOORD_0" in attrs:
+                coords = [(u * 65535, v * 65535) for u, v in read(attrs["TEXCOORD_0"])]
+                attrs["TEXCOORD_0"] = write(coords, "VEC2", 5123, normalized=True)
     skin = gltf["skins"][0]
     live = {index for primitive in primitives for index in primitive["attributes"].values()}
     live.update(p["indices"] for p in primitives if "indices" in p)
