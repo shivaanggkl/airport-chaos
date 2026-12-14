@@ -36,15 +36,18 @@ test('Store hides only the requested paints; featured offers retain a visible, v
  for(const id of hidden){assert.ok(cosmeticCatalog.some(p=>p.id===id),'cosmetic asset/config must remain');assert.equal(storePaints.some(p=>p.id===id),false);}
  for(const item of storeFeatured)assert.ok(storePurchaseTarget(item));
  assert.deepEqual(storeFeatured.map(item=>item.id),['fighter']);
- for (const id of [bluejayRoyalSkyId,bluejayRoyalBlueGoldId,bluejayCrimsonRedGoldId]) {
+ const starter = storePaints.find(p=>p.id===bluejayRoyalSkyId);
+ for (const id of [bluejayRoyalBlueGoldId,bluejayCrimsonRedGoldId]) {
   const paint=storePaints.find(p=>p.id===id);
   assert.equal(storePurchaseTarget(paint),paint);
   const profile={selectedAircraft:'trainer',unlockedAircraft:['trainer'],cosmetics:{ownedIds:[],equipped:{}}};
+  assert.equal(storeItemState(starter,profile),'EQUIPPED');
   assert.equal(storeItemState(paint,profile),'LOCKED');
   profile.cosmetics.ownedIds.push(id);
   assert.equal(storeItemState(paint,profile),'OWNED');
   profile.cosmetics.equipped['livery:trainer']=id;
   assert.equal(storeItemState(paint,profile),'EQUIPPED');
+  assert.equal(storeItemState(starter,profile),'OWNED');
  }
  const fighter = storeFeatured[0];
  const profile={selectedAircraft:'trainer',aircraftEntitlements:[],unlockedAircraft:['trainer'],cosmetics:{ownedIds:[],equipped:{}}};
@@ -61,14 +64,15 @@ test('removed paints cannot be bought, equipped, or returned in a pilot profile'
   try {
     const fresh = store.getOrCreate('new', 'Pilot');
     assert.deepEqual(fresh.unlockedAircraft, ['trainer']);
-    assert.deepEqual(fresh.cosmetics, { ownedIds: [], equipped: {} });
+    assert.deepEqual(fresh.cosmetics, { ownedIds: [bluejayRoyalSkyId], equipped: { 'livery:trainer': bluejayRoyalSkyId } });
+    assert.equal(storeItemState(storeAircraftTab[0], fresh), 'EQUIPPED');
 
     store.getOrCreate('legacy', 'Pilot');
     db.prepare('UPDATE player_profiles SET owned_aircraft=?, selected_aircraft=? WHERE pilot_id=?')
       .run(JSON.stringify(['trainer', 'privateJet']), 'privateJet', 'legacy');
     const grant = db.prepare('INSERT INTO pilot_cosmetics VALUES(?,?,?)');
     for (const id of [...removed, 'nightowl-sunset-red']) grant.run('legacy', id, 1);
-    const equip = db.prepare('INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)');
+    const equip = db.prepare('INSERT OR REPLACE INTO pilot_equipped_cosmetics VALUES(?,?,?)');
     equip.run('legacy', 'livery:trainer', 'bluejay-emerald-storm');
     equip.run('legacy', 'livery:privateJet', 'nightowl-sapphire-gold');
     const before = store.walletBalances('legacy');
@@ -76,8 +80,8 @@ test('removed paints cannot be bought, equipped, or returned in a pilot profile'
     const profile = reopened.getOrCreate('legacy', 'Pilot');
     assert.equal(profile.selectedAircraft, 'privateJet');
     assert.deepEqual(profile.cosmetics, {
-      ownedIds: ['nightowl-sunset-red'],
-      equipped: { 'livery:privateJet': 'nightowl-sunset-red' },
+      ownedIds: [bluejayRoyalSkyId, 'nightowl-sunset-red'],
+      equipped: { 'livery:trainer': bluejayRoyalSkyId, 'livery:privateJet': 'nightowl-sunset-red' },
     });
     const currentCatalog = publicStoreCatalog();
     for (const id of removed) {

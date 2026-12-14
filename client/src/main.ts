@@ -48,6 +48,7 @@ import { transportTuning, transportScaleForMission, transportLockParts, type Tra
 import {GiantIncomingView,type TransportStateMessage} from './giant-incoming';
 import { CrashSequence, type CrashSurface } from './crash-sequence';
 import { applyAircraftCosmetics as applyEquippedLivery, applyReinforcementEscortPaint } from './aircraft-cosmetics';
+import { fallbackLiveryIds } from '../../shared/cosmetics.mjs';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { PLAYER_STORAGE_KEY } from './player-storage';
 import { queueVerifiedRankHelmetUnlock } from './rank-helmet-unlock';
@@ -1275,7 +1276,9 @@ function paintPlayerAircraft(equipped: Record<string, string>): void {
     ? { ...equipped, [`livery:${aircraftType}`]: flightPaintPreview.id } : equipped);
 }
 
+const starterLivery = { 'livery:trainer': fallbackLiveryIds.trainer };
 if (launchAircraft) paintPlayerAircraft(launchAircraft.equippedCosmetics);
+else if (aircraftType === 'trainer' && !waitingForAuthoritativeAircraft) paintPlayerAircraft(starterLivery);
 if (waitingForAuthoritativeAircraft) airplane.visible = false;
 airplane.position.set(centralAirport.x, groundPlaneY(centralAirport.x, centralAirport.z + centralAirport.spawnOffset), centralAirport.z + centralAirport.spawnOffset);
 scene.add(airplane);
@@ -6507,7 +6510,7 @@ function createSafeNetworkProfile(): NetworkProfile {
     dailyStreak: { current: 0, longest: 0, cycleDay: 0, nextReward: 50 },
     personalRecords: {},
     referral: { code: '---- ----', status: 'none', rewardedCount: 0 },
-    cosmetics: { ownedIds: [], equipped: {} },
+    cosmetics: { ownedIds: [fallbackLiveryIds.trainer], equipped: { ...starterLivery } },
     tutorial:{version:'tutorial_v1',status:'new'},
     // This local placeholder is never awarded from. It keeps the profile
     // session structurally safe until a version-validated server welcome.

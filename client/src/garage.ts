@@ -851,6 +851,7 @@ export class AircraftGarage {
       ? profile.aircraftEntitlements?.includes(firehawkProduct.entitlement) === true
       : unlockedAircraft.includes(type);
     const ownedIds = new Set((profile.cosmetics?.ownedIds ?? []).filter(id => cosmeticCatalog.some(item => item.id === id)));
+    ownedIds.add(fallbackLiveryIds.trainer);
     const equipped: Record<string, string> = {};
     for (const type of aircraftDisplayOrder) {
       if (!permanentlyOwned(type)) continue;
@@ -860,9 +861,8 @@ export class AircraftGarage {
         cosmeticCatalog.some(item => item.id === current && item.aircraftRestriction === type);
       if (valid) equipped[slot] = current;
       else {
-        const fallback = fallbackLiveryIds[type] ?? (type !== 'trainer' || current !== undefined
-          ? cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id
-          : undefined);
+        const fallback = fallbackLiveryIds[type] ??
+          cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id;
         if (fallback && ownedIds.has(fallback)) equipped[slot] = fallback;
       }
     }

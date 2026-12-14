@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, fallbackLiveryIds, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -80,7 +80,9 @@ export function storeEquipAppearanceId(item: StoreItem): string | undefined {
 export function isStoreItemEquipped(item: StoreItem, profile: GarageProfile): boolean {
   if (profile.selectedAircraft !== item.aircraftType) return false;
   const appearance = storeEquipAppearanceId(item);
-  return !appearance || profile.cosmetics?.equipped?.[`livery:${item.aircraftType}`] === appearance;
+  const equipped = profile.cosmetics?.equipped?.[`livery:${item.aircraftType}`]
+    ?? (item.aircraftType === 'trainer' ? fallbackLiveryIds.trainer : undefined);
+  return !appearance || equipped === appearance;
 }
 
 export function storeItemState(listing: StoreItem, profile: GarageProfile): 'FREE' | 'OWNED' | 'EQUIPPED' | 'INCLUDED' | 'LOCKED' | 'REQUIRES AIRCRAFT' {
@@ -91,7 +93,7 @@ export function storeItemState(listing: StoreItem, profile: GarageProfile): 'FRE
     return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';
   }
   if (item.included) return ownsStoreAircraft(profile, item.aircraftType) ? 'INCLUDED' : 'REQUIRES AIRCRAFT';
-  const owned = profile.cosmetics?.ownedIds.includes(item.id) === true;
+  const owned = item.id === fallbackLiveryIds.trainer || profile.cosmetics?.ownedIds.includes(item.id) === true;
   if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';
   if (!owned) return 'LOCKED';
   return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';

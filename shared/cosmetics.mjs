@@ -10,7 +10,7 @@ export function isWithdrawnAppearance(id) {
 }
 
 export const cosmeticCatalog = [
-  [bluejayRoyalSkyId, 'livery', 'ROYAL SKY', 'trainer', 'credits', 1_500, 125, { base: 0xf1f3f5, primary: 0x112d58, accent: 0xffd028 }],
+  [bluejayRoyalSkyId, 'livery', 'ROYAL SKY', 'trainer', 'free', 0, 0, { base: 0xf1f3f5, primary: 0x112d58, accent: 0xffd028 }],
   [bluejayRoyalBlueGoldId, 'livery', 'ROYAL BLUE & GOLD', 'trainer', 'credits', 1_500, 125, { base: 0x0052d9, primary: 0xf4f7fb, accent: 0xffc125 }],
   [bluejayCrimsonRedGoldId, 'livery', 'CRIMSON RED & GOLD', 'trainer', 'credits', 1_500, 125, { base: 0xe50920, primary: 0xf4f7fb, accent: 0xffc125 }],
   ['mammoth-sand', 'livery', 'LEGACY GOLD', 'cargo', 'credits', 15_000, 600, { base: 0xd8b76a, primary: 0xc7ccd2, accent: 0xa9783e }],
@@ -34,7 +34,7 @@ export function isStandaloneBluejayPaint(cosmeticId) {
 }
 
 export const fallbackLiveryIds = Object.freeze({
-  trainer: undefined,
+  trainer: bluejayRoyalSkyId,
   cargo: undefined,
   privateJet: undefined,
   fighter: defaultFirehawkAppearanceId,

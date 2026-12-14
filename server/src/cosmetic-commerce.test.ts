@@ -18,8 +18,8 @@ function fixture() {
   return { store, database, wallet, path, cleanup: () => { database.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
-const prices: Record<string, [number | undefined, number]> = {
-  [bluejayRoyalSkyId]: [1_500, 125],
+const prices: Record<string, [number | undefined, number | undefined]> = {
+  [bluejayRoyalSkyId]: [undefined, undefined],
   [bluejayRoyalBlueGoldId]: [1_500, 125],
   [bluejayCrimsonRedGoldId]: [1_500, 125],
   'mammoth-sand': [15_000, 600], 'mammoth-desert-sand': [15_000, 600], 'mammoth-arctic-rescue': [15_000, 600],
@@ -90,14 +90,54 @@ test('Champagne Luxury preserves Sunset Red ownership and persists independently
   } finally { cleanup(); }
 });
 
+test('Royal Sky is free, cannot be purchased in either currency and has no wallet transaction', () => {
+  const { store, database, wallet, cleanup } = fixture();
+  try {
+    const pilotId = 'starter';
+    const offer = publicStoreCatalog().find(item => item.id === bluejayRoyalSkyId);
+    assert.deepEqual(offer, { id: bluejayRoyalSkyId, kind: 'paint', free: true, included: false });
+    const initial = store.getOrCreate(pilotId, 'Pilot');
+    assert.deepEqual(initial.cosmetics, { ownedIds: [bluejayRoyalSkyId], equipped: { 'livery:trainer': bluejayRoyalSkyId } });
+    for (const currency of ['CREDITS', 'SKY_TOKENS'] as const) {
+      wallet.credit({ pilotId, currency, amount: 2_000, reason: 'ADMIN_ADJUSTMENT' });
+      const before = store.walletBalances(pilotId);
+      assert.equal(store.purchaseCosmetic(pilotId, bluejayRoyalSkyId, currency).reason, 'ALREADY OWNED');
+      assert.deepEqual(store.walletBalances(pilotId), before);
+    }
+    assert.equal(database.prepare('SELECT 1 FROM wallet_transactions WHERE pilot_id=? AND reference_id=?')
+      .get(pilotId, `cosmetic:${bluejayRoyalSkyId}`), undefined);
+  } finally { cleanup(); }
+});
+
+test('returning pilots get Royal Sky without losing their equipped paint or changing their balance', () => {
+  const { store, database, path, cleanup } = fixture();
+  try {
+    for (const pilotId of ['unpainted', 'custom']) {
+      store.getOrCreate(pilotId, 'Pilot');
+      if (pilotId === 'custom') {
+        store.awardServerReward(pilotId, 1_500, undefined, 'ADMIN_ADJUSTMENT');
+        assert.equal(store.purchaseCosmetic(pilotId, bluejayRoyalBlueGoldId).ok, true);
+        assert.equal(store.equipCosmetic(pilotId, bluejayRoyalBlueGoldId).ok, true);
+      }
+      database.prepare('DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND cosmetic_id=?').run(pilotId, bluejayRoyalSkyId);
+      database.prepare('DELETE FROM pilot_cosmetics WHERE pilot_id=? AND cosmetic_id=?').run(pilotId, bluejayRoyalSkyId);
+      const before = store.walletBalances(pilotId);
+      const reopened = new PlayerProfileStore(path);
+      const profile = reopened.getOrCreate(pilotId, 'Pilot');
+      assert.ok(profile.cosmetics.ownedIds.includes(bluejayRoyalSkyId));
+      assert.equal(profile.cosmetics.equipped['livery:trainer'], pilotId === 'custom' ? bluejayRoyalBlueGoldId : bluejayRoyalSkyId);
+      assert.equal(reopened.equipCosmetic(pilotId, bluejayRoyalSkyId).ok, true);
+      assert.deepEqual(reopened.walletBalances(pilotId), before);
+    }
+  } finally { cleanup(); }
+});
+
 test('buying another appearance keeps its full listed price, even after reload', () => {
   const { store, database, path, cleanup } = fixture();
   try {
     const pilotId = 'multiple-paints';
     store.getOrCreate(pilotId, 'Pilot');
     store.awardServerReward(pilotId, 5_000, undefined, 'ADMIN_ADJUSTMENT');
-    assert.equal(store.purchaseCosmetic(pilotId, bluejayRoyalSkyId).ok, true);
-    assert.equal(store.equipCosmetic(pilotId, bluejayRoyalSkyId).ok, true);
     const before = store.walletBalances(pilotId)!.credits;
     const reopened = new PlayerProfileStore(path);
     assert.equal(reopened.purchaseCosmetic(pilotId, bluejayRoyalBlueGoldId).ok, true);
@@ -107,14 +147,9 @@ test('buying another appearance keeps its full listed price, even after reload',
   } finally { cleanup(); }
 });
 
-test('Bluejay paints are separate; one Firehawk unlock includes every Firehawk appearance', () => {
+test('one Firehawk unlock includes every Firehawk appearance', () => {
   const { store, wallet, path, cleanup } = fixture();
   try {
-    assert.deepEqual(store.getOrCreate('bluejay', 'Pilot').cosmetics.ownedIds, []);
-    assert.equal(wallet.credit({ pilotId: 'bluejay', currency: 'CREDITS', amount: 1_500, reason: 'ADMIN_ADJUSTMENT' }).ok, true);
-    assert.equal(store.purchaseCosmetic('bluejay', bluejayRoyalSkyId).ok, true);
-    assert.equal(store.getOrCreate('bluejay', 'Pilot').cosmetics.equipped['livery:trainer'], undefined);
-    assert.deepEqual(store.getOrCreate('bluejay', 'Pilot').cosmetics.ownedIds, [bluejayRoyalSkyId]);
     store.getOrCreate('firehawk', 'Pilot');
     wallet.credit({ pilotId: 'firehawk', currency: 'SKY_TOKENS', amount: 2_400, reason: 'ADMIN_ADJUSTMENT' });
     assert.equal(store.purchaseCosmetic('firehawk', 'firehawk-inferno', 'CREDITS').ok, false);
@@ -172,9 +207,8 @@ test('existing Firehawk entitlements retain historical Midnight Black ownership 
 });
 
 for (const [paint, name, alternate] of [
-  [bluejayRoyalSkyId, 'Royal Sky', bluejayRoyalBlueGoldId],
   [bluejayRoyalBlueGoldId, 'Royal Blue & Gold', bluejayCrimsonRedGoldId],
-  [bluejayCrimsonRedGoldId, 'Crimson Red & Gold', bluejayRoyalSkyId],
+  [bluejayCrimsonRedGoldId, 'Crimson Red & Gold', bluejayRoyalBlueGoldId],
 ] as const) {
   test(`${name} charges the chosen currency once and requires explicit equip`, () => {
     const { store, database, wallet, path, cleanup } = fixture();
@@ -187,7 +221,7 @@ for (const [paint, name, alternate] of [
         const pilotId = `${paint}-${currency}`;
         const initial = store.getOrCreate(pilotId, 'Pilot');
         assert.equal(initial.cosmetics.ownedIds.includes(paint), false);
-        assert.equal(initial.cosmetics.equipped['livery:trainer'], undefined);
+        assert.equal(initial.cosmetics.equipped['livery:trainer'], bluejayRoyalSkyId);
         assert.equal(store.equipCosmetic(pilotId, paint).reason, 'COSMETIC NOT OWNED');
         assert.equal(store.purchaseCosmetic(pilotId, paint, currency).ok, false);
         assert.equal(wallet.credit({ pilotId, currency: 'CREDITS', amount: 5_000, reason: 'ADMIN_ADJUSTMENT' }).ok, true);
@@ -196,7 +230,7 @@ for (const [paint, name, alternate] of [
         const bought = store.purchaseCosmetic(pilotId, paint, currency);
         assert.equal(bought.purchased, true);
         assert.ok(bought.profile?.cosmetics.ownedIds.includes(paint));
-        assert.equal(bought.profile.cosmetics.equipped['livery:trainer'], undefined);
+        assert.equal(bought.profile.cosmetics.equipped['livery:trainer'], bluejayRoyalSkyId);
         assert.deepEqual(bought.profile.unlockedAircraft, initial.unlockedAircraft);
         const expectedCredits = before.credits - (currency === 'CREDITS' ? 1_500 : 0);
         const expectedTokens = before.skyTokens - (currency === 'SKY_TOKENS' ? 125 : 0);
@@ -235,7 +269,7 @@ test('removed Firehawk appearances revert to Stealth Gray and retain the aircraf
       const restored = new PlayerProfileStore(path).getOrCreate(id, 'Pilot');
       assert.equal(restored.selectedAircraft, 'fighter');
       assert.ok(restored.unlockedAircraft.includes('fighter'));
-      assert.deepEqual(restored.cosmetics.ownedIds, ['firehawk-stealth-gray']);
+      assert.deepEqual(restored.cosmetics.ownedIds, [bluejayRoyalSkyId, 'firehawk-stealth-gray']);
       assert.equal(restored.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
     }
   } finally { cleanup(); }

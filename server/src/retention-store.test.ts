@@ -77,12 +77,12 @@ test('aircraft and selected paint unlock together, persist, and cannot be charge
   assert.equal(db.equipCosmetic('cosmetic-pilot', 'unknown').ok, false);
 });
 
-test('new pilots start with the standard Bluejay; verified Firehawk grants include Stealth Gray', () => {
+test('new pilots start with Royal Sky and verified Firehawk grants include Stealth Gray', () => {
   const db = store();
   const initial = db.getOrCreate('cosmetic-defaults', 'Pilot');
-  assert.deepEqual(initial.cosmetics.ownedIds, []);
-  assert.equal(initial.cosmetics.equipped['livery:trainer'], undefined);
-  assert.equal(db.equipCosmetic('cosmetic-defaults', 'bluejay-royal-sky').ok, false);
+  assert.deepEqual(initial.cosmetics.ownedIds, ['bluejay-royal-sky']);
+  assert.equal(initial.cosmetics.equipped['livery:trainer'], 'bluejay-royal-sky');
+  assert.equal(db.equipCosmetic('cosmetic-defaults', 'bluejay-royal-sky').ok, true);
   db.awardServerReward('cosmetic-defaults', 100_000, undefined, 'ADMIN_ADJUSTMENT');
   assert.equal(db.purchaseCosmetic('cosmetic-defaults', 'mammoth-sand').ok, false);
   assert.equal(db.purchaseCosmetic('cosmetic-defaults', 'nightowl-sunset-red').profile?.cosmetics.equipped['livery:privateJet'], 'nightowl-sunset-red');
@@ -107,7 +107,7 @@ test('legacy cosmetic ids remain stored but are hidden and invalid equipped slot
   raw.close();
   const profile = db.getOrCreate('legacy-cosmetic', 'Legacy Pilot');
   assert.equal(profile.cosmetics.ownedIds.includes('bluejay-sunset'), false);
-  assert.equal(profile.cosmetics.equipped['livery:trainer'], undefined);
+  assert.equal(profile.cosmetics.equipped['livery:trainer'], 'bluejay-royal-sky');
 });
 
 test('Chaos Event reward and active-event persistence are reconnect idempotent', () => {
