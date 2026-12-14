@@ -17,8 +17,9 @@ from mathutils.geometry import tessellate_polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from firehawk_stealth_surface import atlas_uv, write_stealth_surface
-from firehawk_crimson_royale import (
-    FUSELAGE_SCALE, TAILPLANE_SCALE, WING_SCALE, planar_uv, uv as crimson_atlas_uv, write_crimson_maps,
+from firehawk_sky_duel_paints import (
+    FUSELAGE_SCALE, TAILPLANE_SCALE, WING_SCALE, planar_uv, uv as duel_atlas_uv, write_sky_duel_maps,
+    interpolate_edges, wing_span_factor, wing_stations as paint_wing, tail_stations as paint_tail,
 )
 
 
@@ -97,23 +98,6 @@ def brushed_finish(materials):
 brushed_materials = (BASE, SILVER, METAL, DARK, RADOME)
 brushed_finish(brushed_materials)
 
-# The alternate color stream lets Neon Venom separate paint regions that
-# share a legacy material. It adds no draw calls, texture, or shader pass.
-VENOM_PURPLE, VENOM_LIME, VENOM_VIOLET = '7139d5', 'b9f12e', '261a53'
-VENOM_COLOR = '_venom_color'
-venom_defaults = {BASE: VENOM_PURPLE, RED: VENOM_LIME, MARK: VENOM_LIME,
-                  SILVER: '84919d', DARK: '282e34'}
-
-
-def venom_color(obj, rgb):
-    data = obj.data
-    attribute = data.attributes.get(VENOM_COLOR)
-    if attribute is None:
-        attribute = data.attributes.new(VENOM_COLOR, 'FLOAT_VECTOR', 'POINT')
-    attribute.data.foreach_set('vector', color(rgb) * len(data.vertices))
-    return obj
-
-
 def game_to_blender(point):
     x, y, z = point
     return (x, -z, y)
@@ -131,8 +115,6 @@ def mesh(name, vertices, faces, mat, smooth=True):
         for loop in data.loops:
             x, y, z = vertices[loop.vertex_index]
             uvs.data[loop.index].uv = (z * .85, (x + y * .73) * 1.7)
-    if mat in venom_defaults:
-        venom_color(obj, venom_defaults[mat])
     for polygon in data.polygons:
         polygon.use_smooth = smooth
     return obj
@@ -161,51 +143,67 @@ def stealth_wrap(obj, chart, front, rear, radial):
     return stealth_uvs(obj, project)
 
 
-def stealth_wing(obj, perimeter=0):
+def wing_atlas_point(x, z, tailplane):
+    # Parameterize the existing artwork by distance from the leading edge.
+    # All paints (including cut control surfaces) then share one UV layout.
+    stations, atlas = (tail_stations, paint_tail) if tailplane else (wing_stations, paint_wing)
+    x = abs(x)
+    front, rear = interpolate_edges(x, stations)
+    u = x * atlas[-1][0] / stations[-1][0]
+    start, end = interpolate_edges(u, atlas)
+    return u, start + (z - front) / (rear - front) * (end - start)
+
+
+def stealth_wing(obj, perimeter=0, tailplane=False):
     def project(polygon, vertex_index, x, y, z):
         underside = perimeter and any(index % perimeter >= len(profile) for index in polygon.vertices)
-        return atlas_uv('wing_bottom' if underside else 'wing_top', abs(x) / 3.12, (z + 2.56) / 6.25)
+        u, v = wing_atlas_point(x, z, tailplane)
+        return atlas_uv('wing_bottom' if underside else 'wing_top', u / 3.12, (v + 2.56) / 6.25)
     return stealth_uvs(obj, project)
 
 
-crimson_defaults = {BASE: 'burgundy', RED: 'burgundy', FIN: 'burgundy', MARK: 'burgundy',
-                    SILVER: 'hardware', DARK: 'engine', RADOME: 'gold', MISSILE_NOSE: 'missile'}
+duel_defaults = {BASE: 'body', RED: 'body', FIN: 'body', MARK: 'body',
+                 SILVER: 'hardware', DARK: 'engine', RADOME: 'gold', MISSILE_NOSE: 'missile'}
 
 
-def crimson_uvs(obj, chart, project=None):
+def duel_uvs(obj, chart, project=None):
     data = obj.data
     # Keep the brushed and Stealth Gray coordinates in their existing slots.
     if not data.uv_layers:
         data.uv_layers.new(name='UVMap', do_init=False)
     if not data.uv_layers.get('StealthSurface'):
         data.uv_layers.new(name='StealthSurface', do_init=False)
-    surface = data.uv_layers.new(name='CrimsonSurface', do_init=False)
-    flat = crimson_atlas_uv(chart)
+    surface = data.uv_layers.new(name='SkyDuelSurface', do_init=False)
+    flat = duel_atlas_uv(chart)
     for loop in data.loops:
         x, neg_z, y = data.vertices[loop.vertex_index].co
         surface.data[loop.index].uv = project(x, y, -neg_z) if project else flat
     return obj
 
 
-def crimson_wing(obj, tailplane=False):
+def duel_wing(obj, tailplane=False):
     chart, scale = ('tailplane', TAILPLANE_SCALE) if tailplane else ('wing', WING_SCALE)
-    return crimson_uvs(obj, chart, lambda x, _, z: planar_uv(chart, abs(x), z, scale))
+    return duel_uvs(obj, chart, lambda x, _, z: planar_uv(chart, *wing_atlas_point(x, z, tailplane), scale))
 
 
-def crimson_fuselage(obj):
-    return crimson_uvs(obj, 'fuselage', lambda _, y, z: planar_uv('fuselage', z, y, FUSELAGE_SCALE))
+def duel_fuselage(obj):
+    return duel_uvs(obj, 'fuselage', lambda _, y, z: planar_uv('fuselage', z, y, FUSELAGE_SCALE))
+
+
+def section_ring(section, radial, square=1):
+    z, width, height, cy = section
+    for j in range(radial):
+        angle = math.tau * j / radial
+        c, s = math.cos(angle), math.sin(angle)
+        x = width * math.copysign(abs(c) ** square, c)
+        y = cy + height * math.copysign(abs(s) ** square, s)
+        yield x, y, z
 
 
 def loft(name, sections, mat, radial=32, square=.96, inward=False):
     """Cross-section loft: (Z, width, height, Y-center)."""
-    vertices, faces = [], []
-    for z, width, height, cy in sections:
-        for j in range(radial):
-            angle = math.tau * j / radial
-            c, s = math.cos(angle), math.sin(angle)
-            x = width * math.copysign(abs(c) ** square, c)
-            y = cy + height * math.copysign(abs(s) ** square, s)
-            vertices.append((x, y, z))
+    vertices = [point for section in sections for point in section_ring(section, radial, square)]
+    faces = []
     for i in range(len(sections) - 1):
         for j in range(radial):
             a = i * radial + j
@@ -284,52 +282,79 @@ def fin_plate(name, outline, half_thickness, mat):
 
 
 body_sections = [
-    (-3.22, .31, .27, -.02), (-2.99, .36, .30, -.01),
-    (-2.73, .41, .33, .006), (-2.44, .47, .37, .02),
-    (-2.00, .54, .41, .03), (-1.52, .61, .43, .035),
-    (-1.04, .67, .45, .03), (-.55, .73, .465, .015),
-    (0, .78, .48, .015), (.63, .80, .47, .015),
-    (1.25, .75, .445, .01), (1.91, .66, .41, .005),
-    (2.55, .56, .38, -.008), (3.16, .49, .365, -.02),
-    (3.64, .45, .36, -.02), (3.88, .42, .34, -.02),
+    (-3.22, .352, .290, .016), (-2.99, .371, .315, .026),
+    (-2.73, .395, .345, .035), (-2.44, .420, .380, .044),
+    (-2.00, .455, .423, .057), (-1.52, .495, .454, .060),
+    (-1.04, .540, .477, .052), (-.55, .605, .482, .031),
+    (0, .660, .488, .014), (.63, .700, .482, .004),
+    (1.25, .685, .470, 0), (1.91, .620, .440, -.006),
+    (2.55, .550, .412, -.012), (3.16, .490, .390, -.018),
+    (3.64, .455, .375, -.020), (3.74, .444, .377, -.020),
 ]
-crimson_fuselage(stealth_wrap(loft('Fuselage painted metal shell', body_sections, BASE, radial=48, square=.83),
-                            'fuselage', body_sections[0][0], body_sections[-1][0], 48))
+body_radial = 40
+duel_fuselage(stealth_wrap(loft('Fuselage painted metal shell', body_sections, BASE, radial=body_radial, square=.83),
+                              'fuselage', body_sections[0][0], body_sections[-1][0], body_radial))
 radome_sections = [
-    (-5.02, .002, .002, -.123), (-4.88, .018, .014, -.114),
-    (-4.71, .050, .042, -.105), (-4.49, .094, .08, -.093),
-    (-4.20, .16, .136, -.075), (-3.90, .22, .196, -.053),
-    (-3.55, .274, .241, -.031),
-    body_sections[0],
+    (-5.02, .002, .002, -.123), (-4.78, .014, .014, -.107),
+    (-4.72, .056, .048, -.097), (-4.50, .141, .122, -.072),
+    (-4.15, .235, .198, -.039), (-3.77, .296, .253, -.012),
+    (-3.50, .328, .276, .004), body_sections[0],
 ]
-crimson_uvs(venom_color(loft('Radome metallic tip', radome_sections[:2], DARK, radial=48, square=.83),
-                       '84919d'), 'hardware')
-venom_color(loft('Long charcoal radome', radome_sections[1:], RADOME, radial=48, square=.83), VENOM_VIOLET)
+duel_uvs(loft('Radome metallic tip', radome_sections[:2], DARK, radial=body_radial, square=.83), 'hardware')
+loft('Curved charcoal radome', radome_sections[1:], RADOME, radial=body_radial, square=.83)
 
 
-# Main wing stations specify an actual airfoil volume instead of a flat
-# extruded triangle. The near-root leading-edge extension flows into the
-# fuselage; spanwise curvature and taper continue into a thin clipped tip.
-# The fighter's source silhouette is roughly one-and-a-half times as long as
-# it is wide. Keep that proportion in the authored mesh, not in camera zoom.
-wing_span_factor = .87
+def shoulder(side):
+    # The narrow forebody strake flares out under the wing root, then tapers
+    # into the shelf above the stabilizer. Both ends close inside the shell.
+    # Z, outer X, edge height, top and bottom at the fuselage.
+    stations = [
+        (-3.05, .325, .040, .102, -.016), (-2.50, .449, .059, .155, -.031),
+        (-1.84, .570, .085, .225, -.059), (-1.24, .735, .099, .266, -.077),
+        (-.84, .838, .091, .291, -.096), (-.54, .883, .078, .303, -.112),
+        (0, .862, .063, .319, -.143), (.92, .810, .046, .306, -.151),
+        (1.86, .752, .025, .264, -.157), (2.65, .710, .010, .193, -.136),
+        (3.42, .655, -.006, .125, -.110), (3.66, .618, -.015, .068, -.088),
+        (3.72, .381, -.018, .052, -.077),
+    ]
+    vertices, faces = [], []
+    for z, width, edge, top, bottom in stations:
+        section = ((.48, top), (.70, edge + .55 * (top - edge)),
+                   (.92, edge + .15 * (top - edge)), (1, edge),
+                   (.96, edge + .18 * (bottom - edge)), (.72, edge + .8 * (bottom - edge)),
+                   (.48, bottom))
+        vertices.extend((side * x * width, y, z) for x, y in section)
+    stride = len(section)
+    for i in range(len(stations) - 1):
+        for j in range(stride):
+            a, b = i * stride + j, i * stride + (j + 1) % stride
+            face = (a, a + stride, b + stride, b)
+            faces.append(face if side > 0 else face[::-1])
+    obj = mesh('Blended wing root shoulder', vertices, faces, BASE)
+    # Keep the side stripe below the shoulder instead of projecting a
+    # second copy across the top of the shelf.
+    stealth_wrap(obj, 'fuselage', body_sections[0][0], body_sections[-1][0], stride)
+    duel_uvs(obj, 'body')
+
+
+# Z of each leading and trailing edge at a given half-span, centre height
+# and thickness. The flared root meets the shoulder behind the cockpit.
 wing_stations = [
-    # The leading-edge shoulder and outer wing share one closed airfoil.
-    (.30, -2.51, .91, .235, .14),
-    (.48, -2.34, 1.39, .203, .18),
-    (.65, -2.15, 1.71, .147, .20),
-    (.86, -1.84, 1.85, .082, .215),
-    (1.07, -1.66, 1.81, .052, .178),
-    (1.42 * wing_span_factor, -1.53, 1.76, .041, .148),
-    (1.88 * wing_span_factor, -1.24, 1.67, .031, .122),
-    (2.35 * wing_span_factor, -.95, 1.57, .030, .095),
-    (2.83 * wing_span_factor, -.65, 1.45, .034, .072),
-    (3.25 * wing_span_factor, -.39, 1.35, .040, .052),
-    (3.51 * wing_span_factor, -.22, 1.24, .044, .039),
+    (.44, -1.32, 1.84, .110, .265), (.65, -.86, 1.86, .092, .219),
+    (.86, -.54, 1.86, .078, .184), (1.07, -.38, 1.86, .070, .162),
+    (1.42 * wing_span_factor, -.254, 1.86, .064, .14),
+    (1.88 * wing_span_factor, .052, 1.86, .055, .12),
+    (2.35 * wing_span_factor, .365, 1.86, .049, .09),
+    (2.83 * wing_span_factor, .685, 1.86, .043, .071),
+    (3.25 * wing_span_factor, .965, 1.85, .040, .056),
+    (3.51 * wing_span_factor, 1.138, 1.84, .040, .04),
 ]
-tail_stations = [(.38, 2.23, 3.65, .16, .12), (.81, 2.42, 3.58, .18, .10),
-                 (1.32, 2.70, 3.43, .22, .067), (1.69, 2.84, 3.36, .25, .035)]
-profile = [0, .025, .085, .18, .32, .50, .68, .82, .92, .975, 1]
+tail_stations = [
+    (.38, 2.26, 4.02, -.040, .129), (.81, 2.64, 4.065, -.058, .110),
+    (1.32, 3.12, 4.065, -.080, .083), (1.62, 3.40, 4.065, -.110, .049),
+    (1.80, 3.57, 3.94, -.130, .034),
+]
+profile = [0, .025, .085, .18, .32, .50, .68, .78, .92, .975, 1]
 
 
 def station_at(x):
@@ -379,7 +404,8 @@ def wing_surface(name, stations, side, mat, thickness_factor=1):
     tip_cap = tuple(range((len(stations) - 1) * perimeter, len(stations) * perimeter))
     faces.append(tuple(reversed(root_cap)) if side > 0 else root_cap)
     faces.append(tip_cap if side > 0 else tuple(reversed(tip_cap)))
-    return crimson_wing(stealth_wing(mesh(name, vertices, faces, mat), perimeter), stations is tail_stations)
+    tailplane = stations is tail_stations
+    return duel_wing(stealth_wing(mesh(name, vertices, faces, mat), perimeter, tailplane), tailplane)
 
 
 def signed_area(a, b, p):
@@ -442,10 +468,11 @@ def upper_mark(name, side, coordinates, mat, lift=.004):
             face = tuple(range(start, len(vertices)))
             faces.append(face if winding * side < 0 else face[::-1])
     patch = mesh(name, vertices, faces, mat)
-    return crimson_wing(stealth_wing(patch)) if mat in (RED, MARK) else patch
+    return duel_wing(stealth_wing(patch)) if mat in (RED, MARK) else patch
 
 
 for side in (-1, 1):
+    shoulder(side)
     wing_surface('Shaped swept main wing', wing_stations, side, BASE)
     # This inset matches the hull on Inferno and becomes a broad gold wing
     # field on Midnight Black, below the existing raised feather markings.
@@ -453,8 +480,8 @@ for side in (-1, 1):
         (1.38, .31, .51), (1.83, .23, .64), (2.57, .18, .69),
         (3.18, .19, .61), (3.24, .19, .25),
     ]
-    venom_color(upper_mark('Firehawk wing color field', side, [(x, front) for x, front, _ in field_stations]
-                           + [(x, rear) for x, _, rear in reversed(field_stations)], MARK, .002), VENOM_PURPLE)
+    upper_mark('Firehawk wing color field', side, [(x, front) for x, front, _ in field_stations]
+               + [(x, rear) for x, _, rear in reversed(field_stations)], MARK, .002)
     # Two tapered stripes follow the sweep and leave a clean metal break.
     upper_mark('Forward red wing stripe', side, [
         (.96, .26), (3.28, .13), (3.34, .20), (1.03, .43),
@@ -463,7 +490,7 @@ for side in (-1, 1):
         (1.15, .55), (3.17, .43), (3.10, .49), (1.22, .69),
     ], RED)
     upper_mark('Aileron hinge', side, [
-        (1.22, .83), (3.36, .83), (3.36, .845), (1.22, .845),
+        (1.23, .77), (3.25, .77), (3.25, .78), (1.23, .78),
     ], PANEL, .0055)
     upper_mark('Leading edge panel break', side, [
         (.98, .13), (2.91, .12), (2.92, .127), (.98, .138),
@@ -475,7 +502,9 @@ for side in (-1, 1):
         (1.75, .78), (1.77, .78), (1.78, .94), (1.76, .94),
     ], PANEL, .0055)
     # Visual-only stores follow the wing on both sides.
-    tip_x = side * 3.51 * wing_span_factor
+    tip_shift = wing_stations[-1][1] - .02
+    tip_before = set(bpy.data.objects)
+    tip_x = side * wing_stations[-1][0]
     store_x = side * 2.26 * wing_span_factor
     store_y = -.38
     missile_x = tip_x - side * .08
@@ -488,15 +517,13 @@ for side in (-1, 1):
                     for radius in (.068 - .005 * (z + .75) / 1.51,)]
         segment = loft('Wingtip missile sleeve', sections, RED, radial=16, square=1)
         segment.location.x = missile_x
-        crimson_uvs(segment, 'gold' if index in (1, 3) else 'missile')
-        if index not in (1, 3):
-            venom_color(segment, VENOM_VIOLET)
+        duel_uvs(segment, 'gold' if index in (1, 3) else 'missile')
     beam('Wingtip missile seeker', (missile_x, missile_y, -1.04),
          (missile_x, missile_y, -.75), .025, .068, MISSILE_NOSE, 16)
-    crimson_uvs(venom_color(beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
-                                 (missile_x, missile_y, -1.04), .002, .025, BASE, 12), '84919d'), 'missile')
-    crimson_uvs(venom_color(beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
-                                 (missile_x, missile_y, .87), .063, .025, RED, 12), VENOM_VIOLET), 'missile')
+    duel_uvs(beam('Wingtip missile nose', (missile_x, missile_y, -1.13),
+                   (missile_x, missile_y, -1.04), .002, .025, BASE, 12), 'missile')
+    duel_uvs(beam('Wingtip missile aft taper', (missile_x, missile_y, .76),
+                   (missile_x, missile_y, .87), .063, .025, RED, 12), 'missile')
     for direction, fin_mat in ((1, RED), (-1, SILVER)):
         vertical_fin = fin_plate('Wingtip missile vertical fin', [
             (missile_x, missile_y + direction * .04, .43),
@@ -510,12 +537,10 @@ for side in (-1, 1):
             (missile_x + side * direction * .18, missile_y, .82),
             (missile_x + side * direction * .04, missile_y, .77),
         ], (0, .012, 0), fin_mat)
-        venom_color(vertical_fin, VENOM_VIOLET)
-        venom_color(horizontal_fin, VENOM_VIOLET)
-        crimson_uvs(vertical_fin, 'missile')
-        crimson_uvs(horizontal_fin, 'missile')
+        duel_uvs(vertical_fin, 'missile')
+        duel_uvs(horizontal_fin, 'missile')
     # A launch rail overlaps both the wing airfoil and the missile body.
-    rail_top = wing_underside_y(missile_x, .23) + .018
+    rail_top = wing_underside_y(missile_x, .23 + tip_shift) + .018
     rail_bottom = missile_y + .03
     fin_plate('Wingtip missile launch rail', [
         (missile_x, rail_top, .02),
@@ -523,6 +548,8 @@ for side in (-1, 1):
         (missile_x, rail_bottom, .56),
         (missile_x, rail_bottom, .08),
     ], (.026, 0, 0), SILVER)
+    for detail in set(bpy.data.objects) - tip_before:
+        detail.location.y -= tip_shift  # Blender -Y is the model's aft direction.
     # The inboard store is a larger drop-tank shape than the outer missile.
     # Keep its nose just ahead of the wing and its tapered rear below the wing.
     store_sections = [
@@ -534,17 +561,17 @@ for side in (-1, 1):
     ]
     store = loft('Large underwing store', store_sections, SILVER, radial=20)
     stealth_wrap(store, 'tank', store_sections[0][0], store_sections[-1][0], 20)
-    crimson_uvs(store, 'tank', lambda _, __, z: crimson_atlas_uv('tank', (z + 1.34) / 2.65))
-    store.location.x = store_x
-    venom_color(store, VENOM_PURPLE)
+    duel_uvs(store, 'tank', lambda _, __, z: duel_atlas_uv('tank', (z + 1.34) / 2.65))
+    store_shift = .96
+    store.location = (store_x, -store_shift, 0)
     # The pylon begins inside the airfoil and ends inside the store body, so
     # neither side can show a gap as the wing tapers across its span.
     pylon_profile = [
-        (-.32, wing_underside_y(store_x, -.32) + .06),
-        (.58, wing_underside_y(store_x, .58) + .06),
+        (-.32, wing_underside_y(store_x, -.32 + store_shift) + .04),
+        (.48, wing_underside_y(store_x, .48 + store_shift) + .04),
         (.43, store_y + .06), (-.16, store_y + .06),
     ]
-    pylon_vertices = [(store_x + offset, y, z)
+    pylon_vertices = [(store_x + offset, y, z + store_shift)
                       for offset in (-.045, .045)
                       for z, y in pylon_profile]
     pylon_faces = [(3, 2, 1, 0), (4, 5, 6, 7)]
@@ -555,12 +582,19 @@ for side in (-1, 1):
 
 def tail_wing(side):
     wing_surface('Swept horizontal stabilizer', tail_stations, side, BASE, .80)
-    crimson_wing(stealth_wing(ribbon('Red tailplane sweep', [
-        (side * .65, .255, 2.62), (side * 1.49, .275, 2.96),
-        (side * 1.54, .275, 3.03), (side * .73, .255, 2.78),
-    ], RED)), tailplane=True)
-    crimson_uvs(beam('Red tailplane tip', (side * 1.69, .25, 2.88),
-                     (side * 1.69, .25, 3.33), .038, .030, RED, 8), 'gold')
+    vertices, faces = [], []
+    for x, lead, trail, cy, thickness in tail_stations:
+        for fraction in (.18, .32):
+            _, y, z = wing_top((x, lead, trail, cy, thickness * .80), fraction)
+            vertices.append((side * x, y + .003, z))
+    for a in range(0, len(vertices) - 2, 2):
+        for face in ((a, a + 1, a + 3), (a, a + 3, a + 2)):
+            faces.append(face if side > 0 else face[::-1])
+    stripe = mesh('Red tailplane sweep', vertices, faces, RED)
+    duel_wing(stealth_wing(stripe, tailplane=True), tailplane=True)
+    x, lead, trail, cy, _ = tail_stations[-1]
+    duel_uvs(beam('Red tailplane tip', (side * x, cy, lead),
+                     (side * x, cy, trail), .030, .022, RED, 8), 'gold')
 
 
 for side in (-1, 1):
@@ -568,42 +602,55 @@ for side in (-1, 1):
 
 
 def fin():
-    def shell(name, outline, half_width):
-        vertices = [(side * half_width(y), y, z)
-                    for side in (-1, 1) for z, y in outline]
+    # Keep the artwork in its original coordinates and taper every layer
+    # together, from the fixed shoulder to the tip of the moving rudder.
+    def height(y):
+        return .62 + (y - .62) * .875
+
+    def fin_width(y):
+        return .062 - .018 * (y - .62) / 1.12
+
+    def shell(name, outline, half_width, bevel, mat=FIN):
+        # The two aft corners get matching chamfers to catch the rim light.
+        vertices = [(side * half_width(y), y, z - (bevel if i in (1, 2) else 0))
+                    for side in (-1, 1) for i, (z, y) in enumerate(outline)]
         count = len(outline)
-        faces = [tuple(range(count - 1, -1, -1)),
-                 tuple(range(count, count * 2))]
+        faces = [tuple(range(count)), tuple(reversed(range(count, count * 2)))]
         for i in range(count):
             n = (i + 1) % count
-            faces.append((i, n, count + n, count + i))
-        mesh(name, vertices, faces, FIN, False)
+            if i != 1 or not bevel:
+                faces.append((i, count + i, count + n, n))
+                continue
+            low, high = outline[1:3]
+            a = len(vertices)
+            vertices.extend((side * (half_width(y) - bevel), y, z)
+                            for z, y in (low, high) for side in (-1, 1))
+            faces.extend([(i, a, a + 2, n), (a, a + 1, a + 3, a + 2),
+                          (a + 1, count + i, count + n, a + 3),
+                          (i, count + i, a + 1, a), (n, a + 2, a + 3, count + n)])
+        return mesh(name, vertices, faces, mat, False)
 
     # The broad root fairing blends into the fuselage. The thinner swept fin
     # sits inside its top, leaving a real step rather than a painted divider.
     def fairing_width(y):
-        return .13 - .055 * max(0, min(1, (y - .24) / .36))
+        return .13 - .06 * (y - .24) / .38
 
     shell('Tapered lower fin fairing', [
-        (1.43, .24), (3.59, .25), (3.48, .54),
-        (3.42, .60), (1.93, .60),
-    ], fairing_width)
+        (1.03, .24), (3.73, .24), (3.67, .62),
+        (2.045, .62), (1.53, .509), (1.03, .439),
+    ], fairing_width, .035)
     shell('Swept upper vertical stabilizer', [
-        (1.86, .50), (3.48, .50), (3.38, .93),
-        (3.18, 1.58), (3.1314, 1.75), (2.66, 1.75),
-        (2.61, 1.65), (2.43, 1.27),
-    ], lambda y: .06)
-    # The three-panel tip belongs inside the original fin silhouette. Its
-    # sides share the fin's thickness and its lower edge meets the red shell.
-    cap_edges = ((2.66, 2.75), (2.8171, 2.86),
-                 (2.9271, 2.937), (3.1314, 3.08))
+        (1.96, height(.54)), (3.63, height(.54)), (4.07, height(1.77)), (3.34, height(1.77)),
+    ], fin_width, .015)
+    cap_edges = ((3.34, 3.49), (3.59, 3.701),
+                 (3.79, 3.87), (4.07, 4.12))
     for index, cap_material in enumerate((DARK, MARK, DARK)):
         lower_front, upper_front = cap_edges[index]
         lower_rear, upper_rear = cap_edges[index + 1]
-        crimson_uvs(fin_plate('Integrated stabilizer tip panel', [
-            (0, 1.75, lower_front), (0, 1.75, lower_rear),
-            (0, 1.93, upper_rear), (0, 1.93, upper_front),
-        ], (.06, 0, 0), cap_material), 'gold')
+        duel_uvs(shell('Integrated stabilizer tip panel', [
+            (lower_front, height(1.77)), (lower_rear, height(1.77)),
+            (upper_rear, height(1.90)), (upper_front, height(1.90)),
+        ], fin_width, .015 if index == 2 else 0, cap_material), 'gold')
     # A mirrored, original falcon-wing silhouette, deliberately without text.
     graphic = [
         [(1.98, .62), (2.41, .79), (2.76, 1.08), (3.06, 1.20),
@@ -616,19 +663,24 @@ def fin():
          (2.70, 1.09), (2.38, .94)],
     ]
     for side in (-1, 1):
+        def surface_point(y, z):
+            return (side * (fin_width(height(y)) + .004), height(y), z)
+
         for points in graphic:
-            crimson_uvs(ribbon('Original white falcon fin mark',
-                               [(side * .067, y + .03, z) for z, y in points], MARK), 'gold')
+            # Shear the falcon mark along the rake of the fin.
+            mark = [surface_point(y + .03, 2.09 + .74 * (z - 1.86) + .52 * (y - .50))
+                    for z, y in points]
+            duel_uvs(ribbon('Original white falcon fin mark', mark, MARK), 'gold')
         ribbon('Fin rudder hinge', [
-            (side * .067, .70, 3.40), (side * .067, 1.55, 3.19),
-            (side * .067, 1.55, 3.204), (side * .067, .70, 3.414),
+            surface_point(.64, 3.289), surface_point(1.765, 3.799),
+            surface_point(1.765, 3.811), surface_point(.64, 3.301),
         ], PANEL)
-        venom_color(ribbon('Lower fin aft registration band', [
+        ribbon('Lower fin aft registration band', [
             (side * (fairing_width(.42) + .007), .42, 3.36),
             (side * (fairing_width(.42) + .007), .42, 3.52),
             (side * (fairing_width(.54) + .007), .54, 3.48),
             (side * (fairing_width(.54) + .007), .54, 3.36),
-        ], MARK), VENOM_PURPLE)
+        ], MARK)
         # The aircraft designation is flat fin paint, like the reference tail
         # code. Separate, non-overlapping bars keep its two letters crisp.
         bars = (
@@ -646,20 +698,10 @@ def fin():
                 y = .43 + .14 * v
                 letters.append((side * (fairing_width(y) + .007), y, z))
             faces.append(tuple(range(first, first + 4)))
-        venom_color(mesh('Painted FH fin code', letters, faces, MARK, False), VENOM_PURPLE)
+        mesh('Painted FH fin code', letters, faces, MARK, False)
 
 
-fin_objects_before = set(bpy.data.objects)
 fin()
-# Keep the root footprint and sweep, raising the fin and its markings for
-# a readable silhouette behind the canopy.
-fin_root = Vector(game_to_blender((0, .24, 2.51)))
-for obj in set(bpy.data.objects) - fin_objects_before:
-    if obj.type == 'MESH':
-        for vertex in obj.data.vertices:
-            offset = vertex.co - fin_root
-            vertex.co = fin_root + Vector((offset.x * .5, offset.y * .5, offset.z * .73))
-        obj.data.update()
 
 
 def body_section(z):
@@ -674,13 +716,13 @@ def canopy_surface():
     # The windscreen begins on the foredeck and the rear glazing tapers
     # back into the same fuselage shell. Each rail follows that shell.
     sections = [
-        (-3.12, .012, .270), (-2.92, .115, .343),
-        (-2.70, .215, .444), (-2.45, .304, .549),
-        (-2.18, .374, .629), (-1.90, .420, .678),
-        (-1.59, .450, .701), (-1.27, .454, .700),
-        (-.94, .427, .678), (-.61, .370, .626),
-        (-.30, .275, .557), (-.06, .141, .507),
-        (.11, .025, .489),
+        (-3.20, .032, .304), (-3.14, .115, .405),
+        (-2.99, .194, .560), (-2.80, .226, .690),
+        (-2.55, .250, .775), (-2.30, .256, .810),
+        (-2.08, .257, .808), (-1.86, .254, .786),
+        (-1.67, .235, .730), (-1.50, .201, .660),
+        (-1.32, .139, .590), (-1.17, .077, .550),
+        (-1.09, .016, .529),
     ]
     frames = []
     for z, width, crown in sections:
@@ -693,7 +735,7 @@ def canopy_surface():
         z, width, crown, rail_y = frame
         return width * math.cos(angle), rail_y + (crown - rail_y) * math.sin(angle) + offset, z
 
-    steps = 32
+    steps = 24
     vertices = [canopy_point(frame, math.pi * j / steps, -.003)
                 for frame in frames for j in range(steps + 1)]
     faces = []
@@ -702,12 +744,12 @@ def canopy_surface():
             a = i * (steps + 1) + j
             c = a + steps + 1
             faces.append((a, a + 1, c + 1, c))
-    mesh('Low integrated canopy and windshield', vertices, faces, GLASS)
+    mesh('Rounded bubble canopy and windshield', vertices, faces, GLASS)
     for angle in (0, math.pi):
         rail = [canopy_point(frame, angle, .005) for frame in frames]
-        tube_polyline('Canopy lower rail', rail, .010, METAL, 8)
-    arch = [canopy_point(frames[5], math.pi * j / steps, .005) for j in range(steps + 1)]
-    tube_polyline('Canopy transverse frame', arch, .010, METAL, 8)
+        tube_polyline('Canopy lower rail', rail, .010, METAL, 6)
+    arch = [canopy_point(frames[8], math.pi * j / steps, .005) for j in range(steps + 1)]
+    tube_polyline('Canopy transverse frame', arch, .014, METAL, 6)
 
 
 canopy_surface()
@@ -726,7 +768,7 @@ def body_band(name, z, start, end, width=.013):
     for offset in (-width / 2, width / 2):
         radius_x, radius_y, cy = body_section(z + offset)
         for step in range(start, end + 1):
-            angle = math.tau * step / 48
+            angle = math.tau * step / body_radial
             c, s = math.cos(angle), math.sin(angle)
             vertices.append(((radius_x + .003) * math.copysign(abs(c) ** .83, c),
                              cy + (radius_y + .003) * math.copysign(abs(s) ** .83, s), z + offset))
@@ -735,8 +777,8 @@ def body_band(name, z, start, end, width=.013):
 
 
 for z in (-3.204, -2.66, -.36, 1.55, 2.76, 3.57):
-    body_band('Fuselage skin joint', z, 0, 24)
-    body_band('Fuselage lower skin joint', z, 24, 48)
+    body_band('Fuselage skin joint', z, 0, body_radial // 2)
+    body_band('Fuselage lower skin joint', z, body_radial // 2, body_radial)
 
 
 def service_hatch(side, z, y, length, height):
@@ -769,23 +811,23 @@ for side in (-1, 1):
         a = i * 2
         face = (a, a + 1, a + 3, a + 2)
         faces.append(face if side > 0 else tuple(reversed(face)))
-    crimson_fuselage(mesh('Sweeping red fuselage ribbon', vertices, faces, RED))
+    duel_fuselage(mesh('Sweeping red fuselage ribbon', vertices, faces, RED))
 
 
 def intake():
-    # The real chin duct is flattened across its crown and belly, with cut
-    # shoulders rather than a circular pipe. Carry that section aft into the
-    # ventral fairing; its crown remains buried inside the fuselage.
+    # Tuck the shoulders into the fuselage and taper the sides towards the
+    # lower lip. The mouth sweeps aft from the crown to the belly.
     section_profile = [
-        (1, .42), (.98, .68), (.88, .89), (.72, .98), (.51, 1),
-        (-.51, 1), (-.72, .98), (-.88, .89), (-.98, .68), (-1, .42),
-        (-1, -.40), (-.95, -.74), (-.78, -.94), (-.55, -1),
-        (.55, -1), (.78, -.94), (.95, -.74), (1, -.40),
+        (1, .50), (.985, .74), (.93, .91), (.82, .985), (.56, 1),
+        (-.56, 1), (-.82, .985), (-.93, .91), (-.985, .74), (-1, .50),
+        (-.92, -.36), (-.85, -.71), (-.72, -.93), (-.51, -1),
+        (.51, -1), (.72, -.93), (.85, -.71), (.92, -.36),
     ]
 
     def duct_ring(section):
-        z, width, height, cy = section
-        return [(width * x, cy + height * y, z) for x, y in section_profile]
+        z, width, crown, belly, sweep = section
+        return [(width * x, crown + (belly - crown) * (1 - y) / 2, z + sweep * (1 - y) / 2)
+                for x, y in section_profile]
 
     def duct_loft(name, sections, mat, inward=False):
         count = len(section_profile)
@@ -799,18 +841,17 @@ def intake():
                 faces.append(tuple(reversed(face)) if inward else face)
         return mesh(name, vertices, faces, mat)
 
-    rings = [(-2.18, .43, .215, -.61), (-2.01, .46, .23, -.605),
-             (-1.69, .48, .25, -.58), (-1.17, .50, .24, -.55),
-             (-.48, .53, .20, -.505), (.25, .56, .17, -.465),
-             (.89, .55, .14, -.42), (1.58, .47, .115, -.345),
-             (2.27, .32, .09, -.31), (2.91, .20, .065, -.267),
-             (3.43, .08, .041, -.245)]
+    rings = [(-1.76, .321, -.320, -.610, .120), (-1.59, .340, -.298, -.624, .080),
+             (-1.27, .363, -.270, -.639, .030), (-.94, .390, -.238, -.640, 0),
+             (-.48, .421, -.220, -.621, 0), (.25, .441, -.195, -.570, 0),
+             (.89, .417, -.185, -.503, 0), (1.46, .350, -.177, -.420, 0),
+             (1.80, .230, -.175, -.365, 0)]
     duct = duct_loft('Integrated shallow chin duct', rings, SILVER)
     stealth_wrap(duct, 'intake', rings[0][0], rings[-1][0], len(section_profile))
-    crimson_uvs(duct, 'ivory')
-    venom_color(duct, VENOM_PURPLE)
+    duel_uvs(duct, 'intake')
     lip_outer = rings[0]
-    lip_inner = (-2.196, .378, .173, -.615)
+    # Recess the inner rim just behind the same sloping face at both edges.
+    lip_inner = (-1.715, .286, -.411, -.579, .070)
     count = len(section_profile)
     vertices = duct_ring(lip_outer) + duct_ring(lip_inner)
     faces = []
@@ -818,9 +859,9 @@ def intake():
         n = (j + 1) % count
         faces.append((j, count + j, count + n, n))
     mesh('Thin metallic intake lip', vertices, faces, METAL)
-    duct_back = (-1.79, .31, .13, -.61)
+    duct_back = (-1.22, .225, -.436, -.550, 0)
     duct_loft('Recessed single inlet throat',
-              [lip_inner, (-2.02, .351, .154, -.615), duct_back],
+              [lip_inner, (-1.54, .267, -.421, -.570, .060), duct_back],
               INLET, inward=True)
     mesh('Closed dark intake backing', duct_ring(duct_back),
          [tuple(reversed(range(count)))], INLET, False)
@@ -831,62 +872,68 @@ intake()
 
 def centerline_tank():
     # One compact centerline store meets the duct along its upper surface.
-    crimson_uvs(venom_color(loft('Contoured centerline store', [
-        (-1.83, .014, .018, -.815), (-1.65, .09, .04, -.805),
-        (-1.34, .14, .063, -.775), (-.85, .156, .076, -.745),
-        (-.25, .152, .079, -.698), (.31, .125, .066, -.644),
-        (.76, .071, .042, -.586), (1.02, .009, .01, -.534),
-    ], SILVER, radial=24, square=.72), VENOM_PURPLE), 'burgundy')
+    duel_uvs(loft('Contoured centerline store', [
+        (-1.41, .014, .018, -.606), (-1.29, .075, .034, -.612),
+        (-1.06, .115, .050, -.607), (-.73, .135, .064, -.587),
+        (-.22, .140, .068, -.552), (.31, .122, .058, -.524),
+        (.70, .075, .031, -.493), (1.02, .009, .010, -.458),
+    ], SILVER, radial=16, square=.72), 'body')
     # Short swept strakes blend into the aft belly instead of hanging below
     # the underwing stores.
-    plate_profile = [(-.37, 1.22), (-.32, 2.30),
-                     (-.63, 2.19), (-.65, 1.64)]
+    plate_profile = [(-.31, 1.34), (-.25, 2.67),
+                     (-.65, 2.88), (-.76, 1.84)]
     for side, name in ((-1, 'Left'), (1, 'Right')):
-        venom_color(fin_plate(f'{name} red ventral plate', [
-            (side * (.27 + .30 * (-.37 - y)), y, z)
+        fin_plate(f'{name} red ventral plate', [
+            (side * (.30 + .38 * (-.31 - y)), y, z)
             for y, z in plate_profile
-        ], (.035, 0, 0), RED), VENOM_PURPLE)
+        ], (.019, 0, 0), RED)
 
 
 centerline_tank()
 
 
 def nozzle():
-    loft('Single jet nozzle sleeve', [(3.73, .43, .38, -.02),
-                                      (3.96, .42, .39, -.02),
-                                      (4.17, .39, .37, -.02)], DARK, radial=32)
-    loft('Deep dark engine interior', [(3.84, .32, .30, -.02),
-                                       (4.15, .32, .30, -.02)], DARK, radial=32, inward=True)
-    mesh('Engine tunnel depth',
-         [(0, -.02, 3.84)] + [(math.cos(math.tau * j / 32) * .32,
-                              -.02 + math.sin(math.tau * j / 32) * .30, 3.84) for j in range(32)],
-         [(0, 1 + j, 1 + (j + 1) % 32) for j in range(32)], DARK, False)
-    for j in range(16):
-        a = math.tau * j / 16
-        b = math.tau * (j + .82) / 16
-        ribbon('Individual metallic nozzle petal', [
-            (.433 * math.cos(a), -.02 + .385 * math.sin(a), 3.83),
-            (.433 * math.cos(b), -.02 + .385 * math.sin(b), 3.83),
-            (.397 * math.cos(b), -.02 + .377 * math.sin(b), 4.16),
-            (.397 * math.cos(a), -.02 + .377 * math.sin(a), 4.16),
-        ], METAL)
-    vertices, faces = [], []
-    for radius in (.39, .32):
-        for j in range(32):
-            a = math.tau * j / 32
-            vertices.append((radius * math.cos(a), -.02 + radius * math.sin(a), 4.17))
-    for j in range(32):
-        n = (j + 1) % 32
-        faces.append((j, n, 32 + n, 32 + j))
-    mesh('Concentric nozzle exit ring', vertices, faces, METAL)
-    for j in range(16):
-        angle = math.tau * j / 16
-        ribbon('Recessed turbine vane', [
-            (radius * math.cos(angle + sweep), -.02 + radius * math.sin(angle + sweep), z)
-            for radius, sweep, z in ((.10, .23, 3.90), (.265, .01, 3.87),
-                                     (.265, .10, 3.87), (.10, .39, 3.90))
-        ], METAL)
-    beam('Recessed turbine hub', (0, -.02, 3.88), (0, -.02, 3.99), .11, .073, DARK, 16)
+    # Match the fuselage seam exactly. The collar, stepped lip and recessed
+    # liner reuse the existing two metal batches, including on parked models.
+    count = body_radial
+    shoulder = list(section_ring(body_sections[-1], count, .83))
+
+    def ring(z, width, height):
+        return list(section_ring((z, width, height, -.02), count))
+
+    collar = ring(3.84, .441, .400)
+    band = ring(3.90, .426, .396)
+    outer = ring(4.145, .372, .360)
+    lip = ring(4.17, .354, .343)
+    inner = ring(4.17, .322, .311)
+    throat = ring(4.13, .302, .292)
+    liner = ring(3.99, .278, .269)
+    recess = ring(3.96, .252, .244)
+    back = ring(3.79, .211, .204)
+    strip = [(j, (j + 1) % count, count + (j + 1) % count, count + j) for j in range(count)]
+    mesh('Jet shroud band', shoulder + collar, strip, DARK)
+    mesh('Shroud collar bevel', collar + band, strip, METAL)
+    mesh('Outer lip bevel', outer + lip, strip, METAL)
+    mesh('Concentric nozzle exit ring', lip + inner, strip, DARK)
+    mesh('Inner lip bevel', inner + throat, strip, METAL)
+    mesh('Recessed liner', throat + liner, strip, DARK)
+    mesh('Inner sleeve bevel', liner + recess, strip, METAL)
+    mesh('Recessed tunnel', recess + back, strip, DARK)
+    mesh('Engine tunnel depth', back, [tuple(range(count))], DARK, False)
+    # A shallow fold gives each panel a separate highlight. Its ends stay
+    # on the adjoining rings so the silhouette remains continuous.
+    panels, gaps, vertices = [], [], []
+    for j in range(0, count, 2):
+        first = len(vertices)
+        n = (j + 2) % count
+        for edge in (band, outer):
+            a, b = Vector(edge[j]), Vector(edge[n])
+            vertices.extend((a, edge[j + 1], b.lerp(Vector(edge[j + 1]), .18), b))
+        for k, faces in enumerate((panels, panels, gaps)):
+            a = first + k
+            faces.append((a, a + 1, a + 5, a + 4))
+    mesh('Segmented metallic nozzle', vertices, panels, METAL, False)
+    mesh('Shroud panel joints', vertices, gaps, DARK, False)
 
 
 nozzle()
@@ -957,9 +1004,9 @@ beam('Nose lower torque link', (0, -.72, -2.53), (0, -.85, -2.657), .021, .019, 
 # wheel contacts, collisions, or the ground/airborne state machine.
 for obj in bpy.data.objects:
     if obj.type == 'MESH':
-        swatch = crimson_defaults.get(obj.data.materials[0])
-        if swatch and not obj.data.uv_layers.get('CrimsonSurface'):
-            crimson_uvs(obj, swatch)
+        swatch = duel_defaults.get(obj.data.materials[0])
+        if swatch and not obj.data.uv_layers.get('SkyDuelSurface'):
+            duel_uvs(obj, swatch)
 
 # Carry the source surface identities through material batching.
 surface_roles = (('Shaped swept main wing', 'Firehawk wing color field', 'Forward red wing stripe', 'Aft red wing stripe', 'Aileron hinge', 'Outer wing panel seam', 'Inner wing control seam'), ('Swept horizontal stabilizer', 'Red tailplane sweep'), ('Swept upper vertical stabilizer', 'Original white falcon fin mark', 'Fin rudder hinge', 'Lower fin aft registration band', 'Painted FH fin code', 'Integrated stabilizer tip panel'))
@@ -1001,14 +1048,15 @@ socket.parent = root
 
 output = Path(__file__).resolve().parents[1] / 'public/assets/models/aircraft/fighter.glb'
 output.parent.mkdir(parents=True, exist_ok=True)
-# Retain the original airframe origin when the smaller fin changes its bounds.
+# Retain the original airframe origin independent of the fin height.
 # Wheel contacts, muzzle and exhaust anchors use this authored reference.
 bpy.context.scene['aircraftNormalizationCenter'] = [0, .34, -.425]
+# Preserve the previous chase framing without adding any visible geometry.
+bpy.context.scene['aircraftChaseTop'] = [0, 1.90, 4.12]
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
                           export_cameras=False, export_lights=False,
                           export_extras=True, export_attributes=True)
 write_stealth_surface(output.with_name('firehawk-stealth-surface.png'))
-write_crimson_maps(output.with_name('firehawk-crimson-royale.png'),
-                   output.with_name('firehawk-crimson-royale-finish.png'), wing_stations, tail_stations)
+write_sky_duel_maps(output.parent)
 run_path(str(Path(__file__).with_name("rig-aircraft.py")))["rig_aircraft"](output)
 print(f'Firehawk exported to {output}')

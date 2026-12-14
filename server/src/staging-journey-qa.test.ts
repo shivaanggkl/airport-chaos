@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 import {journeyMissionOrder,journeyMissionSlot} from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
@@ -95,7 +97,7 @@ test('QA unlock allows every Dallas mission without recording false completion o
   }
 });
 
-test('local QA grants every aircraft with a usable appearance without changing balances', () => {
+test('local QA grants every available aircraft and its Store appearances without changing balances', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-aircraft-qa-'));
   const path = join(directory, 'profiles.sqlite');
   try {
@@ -103,23 +105,25 @@ test('local QA grants every aircraft with a usable appearance without changing b
     const existing = regular.getOrCreate('existing-pilot', 'Pilot');
     const startingCredits = existing.credits;
     assert.deepEqual(existing.unlockedAircraft, ['trainer']);
+    assert.deepEqual(existing.cosmetics.ownedIds, []);
 
     const qa = new PlayerProfileStore(path, true, true);
     for (const pilotId of ['existing-pilot', 'new-pilot']) {
       const profile = qa.getOrCreate(pilotId, 'Pilot');
-      assert.deepEqual(profile.unlockedAircraft, ['trainer', 'cargo', 'privateJet', 'fighter']);
+      assert.deepEqual(profile.unlockedAircraft, aircraftDisplayOrder);
       assert.equal(profile.tutorial.dallasUnlocked, true);
-      assert.equal(profile.cosmetics.equipped['livery:cargo'], 'mammoth-sand');
       assert.equal(profile.cosmetics.equipped['livery:privateJet'], 'nightowl-sunset-red');
-      for (const id of ['nightowl-sunset-red', 'nightowl-sapphire-gold']) {
+      for (const id of [bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId, 'nightowl-sunset-red', defaultFirehawkAppearanceId]) {
         assert.ok(profile.cosmetics.ownedIds.includes(id));
       }
-      assert.equal(profile.cosmetics.equipped['livery:fighter'], 'firehawk-inferno');
+      assert.equal(profile.cosmetics.equipped['livery:fighter'], defaultFirehawkAppearanceId);
       assert.equal(profile.credits, startingCredits);
       assert.equal(profile.skyTokens, 0);
+      assert.equal(qa.equipAircraft(pilotId, 'fighter')?.selectedAircraft, 'fighter');
+      assert.equal(qa.equipCosmetic(pilotId, bluejayCrimsonRedGoldId).profile?.cosmetics.equipped['livery:trainer'], bluejayCrimsonRedGoldId);
     }
     const reopened = new PlayerProfileStore(path);
-    assert.deepEqual(reopened.getOrCreate('existing-pilot', 'Pilot').unlockedAircraft, ['trainer', 'cargo', 'privateJet', 'fighter']);
+    assert.deepEqual(reopened.getOrCreate('existing-pilot', 'Pilot').unlockedAircraft, aircraftDisplayOrder);
     assert.equal(reopened.getOrCreate('existing-pilot', 'Pilot').tutorial.dallasUnlocked, false);
   } finally {
     rmSync(directory, { recursive: true, force: true });

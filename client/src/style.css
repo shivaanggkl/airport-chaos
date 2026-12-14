@@ -7197,6 +7197,7 @@ html.custom-control-layout #game-root #radar-panel {
 .menu-card-carousel .menu-card-carousel-card.menu-selection-card { box-sizing: border-box; }
 .menu-card-visual { position: absolute; inset: 0; pointer-events: none; }
 .menu-card-artwork { position: absolute; inset: 0; overflow: hidden; border-radius: 8% / 10%; }
+.home-hangar-mode .menu-card-artwork { background: #fff; }
 .menu-card-artwork > img { position: absolute; display: block; max-width: none; max-height: none; margin: 0; pointer-events: none; }
 .city-journey-card:not(.is-full-card-display) > .menu-card-visual { display: none; }
 

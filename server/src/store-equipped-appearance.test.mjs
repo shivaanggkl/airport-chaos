@@ -4,29 +4,25 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { storeFeatured, storePaints, storeAircraft, storeItemState, isStoreItemEquipped, storeEquipAppearanceId } from '../../client/src/store-catalog.ts';
+import { storeFeatured, storeAircraft, storeItemState, isStoreItemEquipped, storeEquipAppearanceId } from '../../client/src/store-catalog.ts';
 
 const defaultOffer = storeFeatured.find(item => item.id === 'fighter');
-const neon = storePaints.find(item => item.id === 'firehawk-neon-venom');
 const profile = () => ({ selectedAircraft: 'fighter', unlockedAircraft: ['trainer', 'fighter'],
  aircraftEntitlements: [firehawkProduct.entitlement], cosmetics: {
- ownedIds: ['firehawk-neon-venom', 'firehawk-stealth-gray', 'firehawk-midnight-black'],
- equipped: { 'livery:fighter': 'firehawk-neon-venom' },
+ ownedIds: ['firehawk-stealth-gray', 'firehawk-midnight-black'],
+ equipped: { 'livery:fighter': 'firehawk-midnight-black' },
  }});
 
 test('only the active Firehawk appearance is equipped; ownership remains independent', () => {
  const current = profile();
- for (const [appearance, defaultEquipped, neonEquipped] of [
-  ['firehawk-stealth-gray', true, false], ['firehawk-neon-venom', false, true], ['firehawk-midnight-black', false, false],
- ]) {
-  current.cosmetics.equipped['livery:fighter'] = appearance;
-  assert.deepEqual([isStoreItemEquipped(defaultOffer, current), isStoreItemEquipped(neon, current)], [defaultEquipped, neonEquipped]);
-  assert.equal(storeItemState(defaultOffer, current), defaultEquipped ? 'EQUIPPED' : 'OWNED');
-  assert.equal(storeItemState(neon, current), neonEquipped ? 'EQUIPPED' : 'OWNED');
- }
+ assert.equal(isStoreItemEquipped(defaultOffer, current), false);
+ assert.equal(storeItemState(defaultOffer, current), 'OWNED');
+ current.cosmetics.equipped['livery:fighter'] = 'firehawk-stealth-gray';
+ assert.equal(isStoreItemEquipped(defaultOffer, current), true);
+ assert.equal(storeItemState(defaultOffer, current), 'EQUIPPED');
  current.selectedAircraft = 'trainer';
- assert.equal(isStoreItemEquipped(neon, current), false);
- assert.equal(storeItemState(neon, current), 'OWNED');
+ assert.equal(isStoreItemEquipped(defaultOffer, current), false);
+ assert.equal(storeItemState(defaultOffer, current), 'OWNED');
  for (const item of storeAircraft.filter(item => item.aircraftType !== 'fighter'))
   assert.equal(storeEquipAppearanceId(item), undefined, 'other aircraft offers preserve the current appearance');
  const store = readFileSync(new URL('../../client/src/game-store.ts', import.meta.url), 'utf8');
@@ -52,7 +48,7 @@ function fixture(confirmAppearance = true) {
  vm.runInContext(ts.transpileModule(equipSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }}).outputText, context);
  return { current, requests, equip: item => context.equipStoreItem(item) };
 }
-test('equipping either Firehawk offer selects its shown appearance through the existing server API', async () => {
+test('equipping Firehawk selects its shown appearance through the existing server API', async () => {
  const { current, requests, equip } = fixture();
  assert.equal((await equip(defaultOffer)).ok, true);
  assert.equal(current.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
@@ -60,10 +56,10 @@ test('equipping either Firehawk offer selects its shown appearance through the e
  assert.equal((await equip(defaultOffer)).ok, true);
  assert.equal(requests.length, 1, 'already selected appearance makes no repeat request');
  current.selectedAircraft = 'trainer';
- assert.equal((await equip(neon)).ok, true);
- assert.deepEqual(requests.slice(1), [{ equipCosmetic: 'firehawk-neon-venom' }, { equipAircraft: 'fighter' }]);
- assert.equal(isStoreItemEquipped(neon, current), true);
- assert.equal(isStoreItemEquipped(defaultOffer, current), false);
+ current.cosmetics.equipped['livery:fighter'] = 'firehawk-midnight-black';
+ assert.equal((await equip(defaultOffer)).ok, true);
+ assert.deepEqual(requests.slice(1), [{ equipCosmetic: 'firehawk-stealth-gray' }, { equipAircraft: 'fighter' }]);
+ assert.equal(isStoreItemEquipped(defaultOffer, current), true);
 });
 test('unconfirmed appearance changes do not report a successful equip', async () => {
  const { equip } = fixture(false);

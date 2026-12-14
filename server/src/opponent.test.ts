@@ -98,7 +98,7 @@ test('predicted dodges follow the same aircraft integrator and require a genuine
 test('Air Assault alternate authored appearances use common opponents without changing its roster or hull rules',()=>{
  const manifest=airAssaultManifest();
  const encounter=new AirAssaultEncounter('dallas','owner',{elevation:()=>100,activate(){},move(){},remove(){},fire:()=>false,bullets:()=>[],heal(){},finish:()=>({reward:0,dailyClaimed:false})},0,
-  manifest.map((row,i)=>({...row,aircraft:i%2?'cargo':'trainer',livery:i%2?'mammoth-sand':'bluejay-emerald-storm'})));
+  manifest.map((row,i)=>({...row,aircraft:i%2?'cargo':'trainer',livery:i%2?'mammoth-sand':'bluejay-royal-blue-gold'})));
  assert.equal(encounter.enemies.length,30);
  for(const enemy of encounter.enemies){assert.equal(enemy.opponent.profile,airAssaultTiers[enemy.tier].ai);assert.equal(enemy.health,airAssaultTiers[enemy.tier].health);assert.equal(enemy.aircraftType,enemy.opponent.definition.aircraft);}
  const source=readFileSync('server/src/index.ts','utf8');

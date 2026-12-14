@@ -8,13 +8,15 @@ import { hapticsManager } from './haptics-manager';
 import { HorizontalRail } from './horizontal-rail';
 import { confirmCatalogPurchase } from './purchase-confirmation';
 import { StoreAircraftPreviews } from './store-aircraft-previews';
+import { firehawkQaPaintById, selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
+import { aircraftDefinitions } from './aircraft';
 import { aircraftFlightEnvelope, MPH_PER_METER_PER_SECOND } from '../../shared/aircraft-flight-envelope.mjs';
 import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { storeAircraft, storeAircraftTab, storeFeatured, storeItemById, storeItemState, isStoreItemEquipped, storePurchaseTarget, type StoreCategory, type StoreItem } from './store-catalog';
-import { bluejayEmeraldStormId, cosmeticCatalog, defaultFirehawkAppearanceId, isStandaloneFirehawkPaint, nightowlSapphireGoldId } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 
 type Currency = 'CREDITS' | 'SKY_TOKENS';
 type ActionResult = { ok: boolean; message: string };
@@ -217,6 +219,8 @@ export class GameStore {
       this.grid.removeAttribute('aria-busy');
       const items = (this.category === 'FEATURED' ? storeFeatured : storeAircraftTab)
         .filter(item => this.catalog?.has(item.id));
+      const qaPreview = selectedFirehawkQaPaint();
+      if (this.category === 'AIRCRAFT' && qaPreview) items.unshift(qaPreview);
       if (items.length) for (const item of items) this.grid.append(this.card(item));
       else {
         const empty = document.createElement('div'); empty.className = 'store-empty';
@@ -228,7 +232,10 @@ export class GameStore {
     const art = [...this.grid.querySelectorAll<HTMLElement>('[data-store-preview-id]')];
     if (art.length) {
       this.previews ??= new StoreAircraftPreviews(this.element.querySelector<HTMLElement>('.store-rail')!, this.grid);
-      this.previews.setCards(art.map(element => ({ art: element, item: storeItemById(element.dataset.storePreviewId!)! })));
+      this.previews.setCards(art.map(element => {
+        const id = element.dataset.storePreviewId!;
+        return { art: element, item: firehawkQaPaintById(id) ?? storeItemById(id)! };
+      }));
     } else this.previews?.setCards([]);
   }
 
@@ -242,12 +249,12 @@ export class GameStore {
   private card(item: StoreItem): HTMLElement {
     const card = document.createElement('article'); card.className = 'game-card-frame store-item-card';
     card.dataset.storeItemId = item.id;
-    const owned = isOwned(item, this.profile);
-    const standaloneFirehawkPaint = isStandaloneFirehawkPaint(item.id);
-    const firehawkBundle = item.aircraftType === 'fighter' && !standaloneFirehawkPaint;
+    const previewOnly = !!firehawkQaPaintById(item.id);
+    const owned = !previewOnly && isOwned(item, this.profile);
+    const firehawkBundle = item.aircraftType === 'fighter' && !previewOnly;
     card.classList.toggle('is-premium', item.aircraftType === 'fighter');
     const purchaseItem = storePurchaseTarget(item);
-    const state = this.profile ? storeItemState(item, this.profile) : undefined;
+    const state = this.profile && !previewOnly ? storeItemState(item, this.profile) : undefined;
     const art = artwork(item);
     art.addEventListener('click', () => this.openDetail(item, art));
     art.addEventListener('keydown', event => {
@@ -261,11 +268,9 @@ export class GameStore {
     if (owned) art.append(this.statusBadge('OWNED'));
     card.append(art);
     const copy = document.createElement('div'); copy.className = 'store-card-copy';
-    const aircraft = storeAircraft.find(candidate => candidate.aircraftType === item.aircraftType);
     const aircraftDetail = document.createElement('div'); aircraftDetail.className = 'store-card-detail';
     const name = document.createElement('strong');
-    name.textContent = item.kind === 'aircraft' || standaloneFirehawkPaint || item.id === bluejayEmeraldStormId || item.id === nightowlSapphireGoldId
-      ? item.name : aircraft?.name ?? item.name;
+    name.textContent = aircraftDefinitions[item.aircraftType].callsign;
     aircraftDetail.append(name); copy.append(aircraftDetail);
     const firehawkPaint = item.aircraftType === 'fighter'
       ? cosmeticCatalog.find(paint => paint.id === defaultFirehawkAppearanceId) : undefined;
@@ -287,10 +292,12 @@ export class GameStore {
     }
     if (firehawkBundle && !owned) {
       const bundle = document.createElement('span'); bundle.className = 'store-card-includes';
-      bundle.textContent = 'STEALTH GRAY INCLUDED'; copy.append(bundle);
+      bundle.textContent = 'APPEARANCE INCLUDED'; copy.append(bundle);
     }
     const footer = document.createElement('div'); footer.className = 'store-card-footer';
-    if (state === 'REQUIRES AIRCRAFT' || (item.included && !this.profile)) {
+    if (previewOnly) {
+      footer.append(this.button('PREVIEW', () => this.openDetail(item, art), 'context-action context-action--gold store-card-action'));
+    } else if (state === 'REQUIRES AIRCRAFT' || (item.included && !this.profile)) {
       const required = storeAircraft.find(aircraft => aircraft.aircraftType === item.aircraftType);
       const note = document.createElement('span'); note.className = 'store-card-includes';
       note.textContent = `OWN ${required?.name ?? 'AIRCRAFT'} FIRST`; copy.append(note);
@@ -328,6 +335,9 @@ export class GameStore {
     if (!this.previews) return;
     this.detailTrigger = trigger;
     renderAircraftDetailPanel(this.detailOverlay.querySelector<HTMLElement>('.store-detail-panel')!, item.aircraftType);
+    if (firehawkQaPaintById(item.id)) {
+      this.detailOverlay.querySelector<HTMLElement>('.store-detail-title')!.textContent = `${item.subtitle} · ${item.name}`;
+    }
     this.detailOverlay.hidden = false;
     this.frame.inert = true;
     this.previews.showDetail(this.element.querySelector<HTMLElement>('.store-detail-preview')!, item);
@@ -412,7 +422,7 @@ export class GameStore {
     if (missing) { if (currency === 'SKY_TOKENS') this.handlers.getTokens(missing); return; }
     if (!this.profile || (currency === 'SKY_TOKENS' && !this.tokenSpendingAvailable)) return;
     const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
-    const name = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
+    const name = item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${storeAircraft.find(aircraft => aircraft.aircraftType === item.aircraftType)?.name} + ${item.name}` : item.name;
     confirmCatalogPurchase(name, currency, price, balance, () => { void this.submitUnlock(item, currency); });

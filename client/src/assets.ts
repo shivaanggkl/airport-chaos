@@ -50,9 +50,9 @@ const urls: Record<AssetKey, string> = {
 
 const loader = new GLTFLoader();
 const cache = new Map<AssetKey, Promise<THREE.Group>>();
-const bluejayAssetVersion = 'bluejay-control-surfaces-v11';
+const bluejayAssetVersion = 'bluejay-wing-uv-v12';
 const aircraftAssetVersion = 'mammoth-control-surfaces-v10';
-const fighterAssetVersion = 'firehawk-control-surfaces-v28';
+const fighterAssetVersion = 'firehawk-silhouette-v32';
 const nightowlAssetVersion = 'nightowl-control-surfaces-v5';
 const bounds = new THREE.Box3();
 const size = new THREE.Vector3();

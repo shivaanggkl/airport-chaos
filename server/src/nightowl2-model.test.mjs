@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { Raycaster, Triangle, Vector3 } from 'three';
+import { Raycaster, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyAircraftCosmetics } from '../../client/src/aircraft-cosmetics.js';
 import { cloneAircraftWithRig, cloneNeutralAircraft } from '../../client/src/aircraft-control-surfaces.js';
 import { aircraftDefinitions } from '../../client/src/aircraft.js';
-import { nightowlSapphireGoldId } from '../../shared/cosmetics.mjs';
 import { aircraftMuzzleSockets } from '../../shared/aircraft-muzzles.mjs';
 import { aircraftVisualConfig } from '../../shared/aircraft-visual-rules.mjs';
 import { aircraftHitRadii } from '../../shared/remote-aircraft-visual-rules.mjs';
@@ -82,64 +81,22 @@ test('all four Nightowl engines have separate intake lips and recessed hubs', as
   }
 });
 
-test('Sapphire Gold reuses the rig and applies the three-color split on the actual Nightowl skin', async () => {
+test('Nightowl preview and rigged aircraft switch between Sunset Red and neutral independently', async () => {
   const { binary } = readGlb(nightowlPath);
   const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(binary).buffer, '');
   const preview = cloneNeutralAircraft(scene);
   const aircraft = cloneAircraftWithRig(scene);
-  const equipped = { 'livery:privateJet': nightowlSapphireGoldId };
+  const equipped = { 'livery:privateJet': 'nightowl-sunset-red' };
   applyAircraftCosmetics(preview, 'privateJet', equipped);
   applyAircraftCosmetics(aircraft, 'privateJet', equipped);
-
-  const paintAreas = new Map([[0x2458c6, 0], [0xe8c36a, 0], [0x173580, 0]]);
-  const triangle = new Triangle();
-  const samples = 12;
-  const atlases = new Set();
-  aircraft.traverse(mesh => {
-    if (!mesh.isMesh || !['N2_PEARL_WHITE', 'N2_PAINT_PRIMARY', 'N2_PAINT_ACCENT'].includes(mesh.material.name)) return;
-    assert.equal(mesh.material.roughness, .21);
-    assert.equal(mesh.material.metalness, .47);
-    const { index, attributes } = mesh.geometry;
-    const map = mesh.material.map;
-    if (map) atlases.add(map);
-    for (let offset = 0; offset < index.count; offset += 3) {
-      const a = index.getX(offset), b = index.getX(offset + 1), c = index.getX(offset + 2);
-      triangle.a.fromBufferAttribute(attributes.position, a);
-      triangle.b.fromBufferAttribute(attributes.position, b);
-      triangle.c.fromBufferAttribute(attributes.position, c);
-      const area = triangle.getArea();
-      if (!map) {
-        const color = mesh.material.color.getHex();
-        paintAreas.set(color, paintAreas.get(color) + area);
-        continue;
-      }
-      const uv = attributes.uv3;
-      const row = uv.getY(a) < .5 ? 0 : 1;
-      const start = uv.getX(a), du = uv.getX(b) - start, dv = uv.getX(c) - start;
-      let right = 0;
-      for (let i = 0; i < samples; i++) for (let j = 0; j < samples - i; j++) {
-        if (start + ((i + 1/3) * du + (j + 1/3) * dv) / samples >= .5) right++;
-        if (i + j < samples - 1 && start + ((i + 2/3) * du + (j + 2/3) * dv) / samples >= .5) right++;
-      }
-      for (const [column, share] of [[0, 1 - right / samples**2], [1, right / samples**2]]) {
-        const [red, green, blue] = map.image.data.subarray(4 * (row * 2 + column));
-        const color = red * 65_536 + green * 256 + blue;
-        paintAreas.set(color, paintAreas.get(color) + area * share);
-      }
-    }
-  });
-  const total = [...paintAreas.values()].reduce((sum, area) => sum + area, 0);
-  assert.deepEqual([...paintAreas.values()].map(area => Math.round(100 * area / total)), [75, 15, 10]);
-  assert.equal(atlases.size, 1);
-
-  const skinName = 'NIGHTOWL2_N2_PEARL_WHITE';
-  const sharedAtlas = aircraft.getObjectByName(skinName).material.map;
-  assert.equal(preview.getObjectByName(skinName).material.map, sharedAtlas);
-  assert.equal(aircraft.getObjectByName(skinName).geometry, preview.getObjectByName(skinName).geometry);
-  applyAircraftCosmetics(preview, 'privateJet', { 'livery:privateJet': 'nightowl-sunset-red' });
-  assert.equal(preview.getObjectByName(skinName).material.map, null);
-  assert.equal(preview.getObjectByName(skinName).material.color.getHex(), scene.getObjectByName(skinName).material.color.getHex());
-  assert.equal(aircraft.getObjectByName(skinName).material.map, sharedAtlas);
+  const stripe = plane => plane.getObjectByName('NIGHTOWL2_N2_PAINT_PRIMARY');
+  assert.equal(stripe(preview).geometry, stripe(aircraft).geometry);
+  assert.equal(stripe(preview).material.color.getHex(), 0xb92832);
+  applyAircraftCosmetics(preview, 'privateJet', {});
+  assert.equal(stripe(preview).material.color.getHex(), 0xe0e8ed);
+  assert.equal(stripe(aircraft).material.color.getHex(), 0xb92832);
+  assert.equal(stripe(aircraft).material.map, null);
+  assert.equal(stripe(aircraft).geometry.hasAttribute('uv3'), false);
 });
 
 test('original aircraft models remain outside the game asset path for future reuse', () => {

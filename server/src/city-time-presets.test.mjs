@@ -5,21 +5,23 @@ import { createTimeVisuals } from '../../client/src/time-visuals.ts';
 import { readFileSync } from 'node:fs';
 import { DiscoverySystem } from '../../client/src/discoveries.ts';
 
-test('Dallas always resolves to Evening, including old URL, portal and mode preferences', () => {
-  const dallas = getCity('dallas');
-  assert.ok(dallas);
-  assert.deepEqual(dallas.timePresets, ['evening']);
-  for (const value of ['day','dusk','night','evening','satellite',null,undefined])
-    assert.equal(resolveCityTimePreset(dallas, value), 'evening');
+test('Sky Plains stays Evening-only in Free Fly, including old Day links and preferences', () => {
+  const city = getCity('sky-plains');
+  assert.ok(city);
+  assert.deepEqual(city.timePresets, ['evening']);
+  for (const value of ['day', 'dusk', 'night', 'evening', 'satellite', null, undefined])
+    assert.equal(resolveCityTimePreset(city, value), 'evening');
 });
 
 test('multiplayer mode defaults pass through city policy before launch and initial rendering', () => {
   const bootstrap=readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
-  assert.match(bootstrap,/const timePreset = resolveCityTimePreset\(city, modeOverride === 'air-assault'/);
-  assert.match(main,/let worldTimeOfDay: CityTimeOfDay = resolveCityTimePreset\(activeCity, airAssaultMode/);
-  assert.match(main,/const preset = resolveCityTimePreset\(activeCity!, requestedPreset\)/);
-  assert.match(main,/worldTimeOfDay = resolveCityTimePreset\(definition,/);
+  assert.match(bootstrap, /const timePreset = resolveCityTimePreset\(city, modeOverride === 'air-assault'/);
+  assert.match(bootstrap, /resolveCityTimePreset\(city, url\.searchParams\.get\('time'\)\)/);
+  assert.match(main, /let worldTimeOfDay: CityTimeOfDay = resolveCityTimePreset\(activeCity, airAssaultMode/);
+  assert.match(main, /resolveCityTimePreset\(activeCity!, requestedPreset\)/);
+  assert.match(main, /worldTimeOfDay = resolveCityTimePreset\(definition, isDallas \? portalDallasTimeOfDay : 'day'\)/);
+  assert.match(main, /resolveCityTimePreset\(getCity\('dallas'\)!,\s*message\.portalDallasTimePreset\)/);
 });
 
 test('Milwaukee remains Day-only even with a Dallas preference or URL value', () => {

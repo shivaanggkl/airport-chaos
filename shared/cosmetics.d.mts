@@ -1,12 +1,11 @@
 export type CosmeticCategory='livery';
 export type CosmeticDefinition={id:string;category:CosmeticCategory;displayName:string;description:string;aircraftRestriction:string;unlockType:'free'|'credits'|'included'|'tokens';creditPrice:number;skyTokenPrice:number;requiredLevel:number;visualConfig:{base:number;primary:number;accent:number};retired:boolean};
 export declare const cosmeticCatalog:CosmeticDefinition[];
-export declare const firehawkNeonVenomId:'firehawk-neon-venom';
-export declare const firehawkCrimsonRoyaleId:'firehawk-crimson-royale';
 export declare const bluejayRoyalSkyId:'bluejay-royal-sky';
-export declare const bluejayEmeraldStormId:'bluejay-emerald-storm';
-export declare const nightowlSapphireGoldId:'nightowl-sapphire-gold';
-export declare function isStandaloneFirehawkPaint(cosmeticId:string|undefined):boolean;
+export declare const bluejayRoyalBlueGoldId:'bluejay-royal-blue-gold';
+export declare const bluejayCrimsonRedGoldId:'bluejay-crimson-red-gold';
+export type BluejaySkyDuelPaintId=typeof bluejayRoyalBlueGoldId|typeof bluejayCrimsonRedGoldId;
+export declare function isBluejaySkyDuelPaint(cosmeticId:string|undefined):cosmeticId is BluejaySkyDuelPaintId;
 export declare function isStandaloneBluejayPaint(cosmeticId:string|undefined):boolean;
 export declare const defaultFirehawkAppearanceId:'firehawk-stealth-gray';
 export declare function isWithdrawnAppearance(id:string|undefined):boolean;

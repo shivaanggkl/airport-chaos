@@ -1,4 +1,5 @@
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
+import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
 import { closeTopUiLayer, registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
@@ -13,7 +14,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { cosmeticCatalog, cosmeticUnlockPrice, fallbackLiveryIds, isStandaloneFirehawkPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, fallbackLiveryIds, isBluejaySkyDuelPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
 import { confirmCatalogPurchase } from './purchase-confirmation';
 import { showFlightDialog } from './flight-dialog';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
@@ -483,11 +484,15 @@ export class AircraftGarage {
   }
 
   private renderEquippedPage(): void {
-    const type = this.profile.selectedAircraft;
+    const qaPaint = selectedFirehawkQaPaint();
+    const type = qaPaint?.aircraftType ?? this.profile.selectedAircraft;
     this.selected = type;
     renderAircraftDetailPanel(this.equippedPanel, type);
+    if (qaPaint) {
+      this.equippedPanel.querySelector<HTMLElement>('.store-detail-title')!.textContent = `${qaPaint.subtitle} · ${qaPaint.name}`;
+    }
     const preview = this.equippedPanel.querySelector<HTMLElement>('.store-detail-preview')!;
-    const equippedPaint = this.profile.cosmetics?.equipped?.[`livery:${type}`];
+    const equippedPaint = qaPaint?.id ?? this.profile.cosmetics?.equipped?.[`livery:${type}`];
     preview.prepend(this.renderer.domElement);
     this.resize();
     if (this.equippedPreviewType !== type || this.equippedPreviewPaint !== equippedPaint) {
@@ -643,12 +648,14 @@ export class AircraftGarage {
   private paintPreview(): void {
     const equipped = { ...this.profile.cosmetics?.equipped };
     const item = this.previewAppearance();
-    if (item) equipped[`livery:${this.selected}`] = item.id;
+    const qaPaint = this.previewCosmetic ? undefined : selectedFirehawkQaPaint();
+    const paint = qaPaint?.aircraftType === this.selected ? qaPaint : item;
+    if (paint) equipped[`livery:${this.selected}`] = paint.id;
     if (!this.showcaseHost) {
-      const stealthGray = item?.id === 'firehawk-stealth-gray';
-      this.ambientLight.color.setHex(stealthGray ? 0xe7f2ff : 0xffe5c2);
-      this.ambientLight.groundColor.setHex(stealthGray ? 0x798898 : 0x23313a);
-      this.keyLight.color.setHex(stealthGray ? 0xfff4e3 : 0xffd6a0);
+      const neutralLighting = qaPaint?.aircraftType === this.selected || isBluejaySkyDuelPaint(item?.id) || item?.id === 'firehawk-stealth-gray';
+      this.ambientLight.color.setHex(neutralLighting ? 0xe7f2ff : 0xffe5c2);
+      this.ambientLight.groundColor.setHex(neutralLighting ? 0x798898 : 0x23313a);
+      this.keyLight.color.setHex(neutralLighting ? 0xfff4e3 : 0xffd6a0);
     }
     for (const plane of this.previewContent.children) applyAircraftCosmetics(plane, this.selected, equipped);
   }
@@ -676,7 +683,7 @@ export class AircraftGarage {
       const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
       if (!item || price === undefined) return;
       if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCommerceEnabled) this.onGetTokens?.(price - balance); return; }
-      const name = item.aircraftRestriction === 'trainer' || isStandaloneFirehawkPaint(item.id) ? item.displayName
+      const name = item.aircraftRestriction === 'trainer' ? item.displayName
         : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
           : `${aircraftDefinitions[item.aircraftRestriction as AircraftType].callsign} + ${item.displayName}`;
       confirmCatalogPurchase(name, currency, price, balance, () => this.submitCosmeticAction(id, currency));
@@ -768,12 +775,10 @@ export class AircraftGarage {
       list.append(card);
     }
     const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
-    const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id))
-      && (!isStandaloneFirehawkPaint(selectedItem.id) || ownsAircraft) ? selectedItem : undefined;
+    const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
     const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
     const tokenPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
-    const standalonePrice = isStandaloneFirehawkPaint(lockedAppearance?.id) ? tokenPrice : undefined;
-    get.hidden = !lockedAppearance || (creditPrice === undefined && standalonePrice === undefined);
+    get.hidden = creditPrice === undefined;
     if (creditPrice !== undefined || tokenPrice !== undefined) {
       const price = this.element.querySelector<HTMLElement>('[data-garage-price]')!;
       const currencyAmount = (currency: 'credits' | 'sky-tokens', amount: number) => {
@@ -801,11 +806,6 @@ export class AircraftGarage {
           if (tokenPrice !== undefined && this.selected !== 'fighter') this.chooseCosmeticPayment(lockedAppearance!.id, name, creditPrice, tokenPrice);
           else this.beginCosmeticAction(lockedAppearance!.id, 'CREDITS');
         };
-      } else if (lockedAppearance && standalonePrice !== undefined) {
-        get.textContent = 'UNLOCK PAINT';
-        get.setAttribute('aria-label', `Unlock ${lockedAppearance.displayName} for ${standalonePrice.toLocaleString()} Sky Tokens`);
-        get.disabled = this.actionPending || !this.tokenCommerceEnabled || this.tokenCommercePreview;
-        get.onclick = () => this.beginCosmeticAction(lockedAppearance.id, 'SKY_TOKENS');
       }
     }
     const aircraftUse = this.element.querySelector<HTMLButtonElement>('[data-garage-equip]')!;

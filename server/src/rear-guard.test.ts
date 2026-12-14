@@ -19,7 +19,7 @@ test('Rear Guard uses the compact transport corridor and a true 4:20 escape', ()
   assert.equal(journeyDallas08.escortCount, 2);
   assert.equal(journeyDallas08.escortHealth, 300);
   assert.deepEqual(journeyDallas08.escortAircraft, ['trainer', 'trainer']);
-  assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-royal-sky', 'bluejay-emerald-storm']);
+  assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-royal-sky', 'bluejay-royal-blue-gold']);
   assert.deepEqual({ x: transportPose(0).x, z: transportPose(0).z }, transportCourse.start);
   const end = transportPose(journeyDallas08.timeLimitMs, 900, journeyDallas08.timeLimitMs,journeyDallas08.id);
   assert.ok(Math.abs(end.x - transportCourse.end.x) < 0.001);

@@ -1,6 +1,6 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { bluejayEmeraldStormId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, firehawkCrimsonRoyaleId, firehawkNeonVenomId, isStandaloneFirehawkPaint, nightowlSapphireGoldId } from '../../shared/cosmetics.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
 export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
@@ -16,10 +16,9 @@ export type StoreItem = {
 
 // Store visibility only: all cosmetics and existing entitlements remain registered.
 const paintOrder = [
-  bluejayRoyalSkyId, bluejayEmeraldStormId,
-  'nightowl-sunset-red', nightowlSapphireGoldId,
+  bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId,
+  'nightowl-sunset-red',
   'mammoth-sand',
-  'firehawk-inferno', firehawkNeonVenomId, firehawkCrimsonRoyaleId,
 ];
 
 export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
@@ -40,9 +39,7 @@ export const storePaints = paintOrder
     return {
       id: paint.id, kind: 'paint', aircraftType, name: paint.displayName,
       subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
-        : isStandaloneFirehawkPaint(paint.id) ? 'FIREHAWK APPEARANCE'
-          : aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
-          : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
+        : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
       colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
       included: paint.unlockType === 'included',
     };
@@ -91,7 +88,6 @@ export function storeItemState(item: StoreItem, profile: GarageProfile): 'FREE' 
     return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';
   }
   if (item.included) return ownsStoreAircraft(profile, item.aircraftType) ? 'INCLUDED' : 'REQUIRES AIRCRAFT';
-  if (isStandaloneFirehawkPaint(item.id) && !ownsStoreAircraft(profile, item.aircraftType)) return 'REQUIRES AIRCRAFT';
   const owned = profile.cosmetics?.ownedIds.includes(item.id) === true;
   if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';
   if (!owned) return 'LOCKED';

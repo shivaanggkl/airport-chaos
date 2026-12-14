@@ -38,8 +38,7 @@ test('Free Fly advertises only supported city features and keeps time selection'
   assert.match(bootstrap, /cityJourneyMode !== 'missions' \|\| entry\.id !== 'dallas' \|\| dallasUnlocked\(\)/);
   assert.match(bootstrap, /for \(const \[index, preset\] of city\.timePresets\.entries\(\)\)/);
   assert.match(bootstrap, /void enterCity\(city, preset/);
-  assert.match(bootstrap, /citySelectTitle\.textContent = 'CHOOSE CITY'/);
-  assert.match(bootstrap, /!citySelector\.hidden && citySelector\.dataset\.view === 'time' \? 'CHOOSE TIME'[\s\S]*entryState === 'MISSION_JOURNEY' \? 'CHOOSE MISSION'/);
+  assert.match(bootstrap, /citySelectTitle\.textContent = 'CHOOSE TIME'/);
   assert.match(bootstrap, /cityHelpCopy\.textContent = cityJourneyMode === 'missions'/);
 });
 

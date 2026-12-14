@@ -18,6 +18,7 @@ import { showPendingRankHelmetUnlock } from './rank-helmet-unlock';
 import { createLockIcon } from './lock-icon';
 import { HubInfoDialog } from './hub-info-dialog';
 import { GameStore } from './game-store';
+import { localQaPaintParameter, selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { MissionJourney, missionJourneyStages } from './mission-journey';
 import { storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
@@ -25,7 +26,7 @@ import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotM
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { cosmeticCatalog, firehawkCrimsonRoyaleId, isStandaloneBluejayPaint, isStandaloneFirehawkPaint } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, isBluejaySkyDuelPaint, isStandaloneBluejayPaint } from '../../shared/cosmetics.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { SkyTokenStore, type SkyTokenOffer } from './sky-token-store';
 import { PLAYER_STORAGE_KEY } from './player-storage';
@@ -1941,7 +1942,7 @@ async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKEN
     if (newlyUnlocked) audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
     else audioManager.playPurchaseSuccess();
     hapticsManager.emit('rewardSuccess', `store:${item.id}`);
-    const unlockedName = isStandaloneFirehawkPaint(item.id) ? item.name : item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
+    const unlockedName = item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
       : item.kind === 'paint' && item.aircraftType !== 'trainer'
         ? `${aircraftDefinitions[item.aircraftType].callsign} + ${item.name}` : item.name;
     return { ok: true, message: `${unlockedName} UNLOCKED` };
@@ -1999,7 +2000,7 @@ async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic'
     if (!response.ok) throw new Error(result.error ?? 'COSMETIC UPDATE FAILED');
     applyAuthoritativeHomeProfile(result as RemoteGarageProfile); garage.updateProfile(garageProfile);
     garage.showActionResult(action === 'equipCosmetic' ? 'COSMETIC EQUIPPED'
-      : isStandaloneBluejayPaint(id) || id === firehawkCrimsonRoyaleId ? 'PAINT UNLOCKED' : 'PAINT UNLOCKED AND EQUIPPED');
+      : isStandaloneBluejayPaint(id) ? 'PAINT UNLOCKED' : 'PAINT UNLOCKED AND EQUIPPED');
     if (action === 'purchaseCosmetic') { audioManager.playPurchaseSuccess(); hapticsManager.emit('rewardSuccess', `cosmetic:${id}`); }
     else hapticsManager.emit('confirmation');
   } catch (error) { garage.showActionResult(error instanceof Error ? error.message : 'SERVER UNAVAILABLE'); }
@@ -2293,6 +2294,7 @@ async function startTrainingFromHub(replayConfirmed = false): Promise<void> {
 async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDay = 'day', trainingSession = false, modeOverride?: LaunchMode, resumeExistingFlight=false): Promise<void> {
   if (pendingAircraftSelection && !await pendingAircraftSelection) throw new Error('Aircraft change was not confirmed');
   if (city.status !== 'available' || !city.loadWorld) return;
+  const resolvedLaunchMode = modeOverride ?? (cityJourneyMode === 'multiplayer' ? 'free-fly' : cityJourneyMode);
   const timePreset = resolveCityTimePreset(city, modeOverride === 'air-assault' ? 'day' : modeOverride === 'sky-duel' ? 'evening' : requestedTimePreset);
   if (cityJourneyMode === 'missions' && city.id === 'dallas' && !dallasUnlocked()) { showSelector(`Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.`); return; }
   const launchProgress = authoritativeHomeProfile?.pilotProgress;
@@ -2308,7 +2310,6 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   } : null);
   missionJourneyReturnPending = false;
 
-  const resolvedLaunchMode = modeOverride ?? cityJourneyMode;
   if (!gameRoot.hidden) {
     missionJourney.hide();
     appHeader.hide();
@@ -2358,7 +2359,7 @@ function chooseCity(city: CityDefinition): void {
   if(cityJourneyMode === 'solo-free-fly'){
     if(city.id!=='dallas' && city.id!=='milwaukee')return;
     abandonPendingJourneyLaunch();
-    void enterCity(city,'day',false,city.id==='milwaukee'?'free-fly':'solo-free-fly').catch(()=>showSelector('Unable to load Free Fly.',{mode:'solo-free-fly',preferDallas:true}));
+    void enterCity(city, city.timePresets[0], false, city.id === 'milwaukee' ? 'free-fly' : 'solo-free-fly').catch(()=>showSelector('Unable to load Free Fly.',{mode:'solo-free-fly',preferDallas:true}));
     return;
   }
   if (cityJourneyMode === 'multiplayer') {
@@ -2434,6 +2435,7 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
   citySelectDescription.textContent = `${city.displayName} · Choose a time to fly.`;
   let preferred = 'dusk';
   try { preferred = localStorage.getItem(`airport-chaos-time-${city.id}`) ?? 'dusk'; } catch { /* default dusk */ }
+  const mode = cityJourneyMode === 'multiplayer' ? 'free-fly' : cityJourneyMode;
   preferred = resolveCityTimePreset(city, preferred);
   const track = document.createElement('div');
   track.className = 'menu-card-carousel-track';
@@ -2449,7 +2451,7 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
     audioManager.playUiClick();
     hapticsManager.emit('selection');
     try { localStorage.setItem(`airport-chaos-time-${city.id}`, preset); } catch { /* no persistence available */ }
-    void enterCity(city, preset, false, cityJourneyMode === 'multiplayer' ? 'free-fly' : undefined).catch((error: unknown) => {
+    void enterCity(city, preset, false, mode).catch((error: unknown) => {
       console.error('[city-entry] Unable to initialize gameplay.', error);
       launching = false;
       showSelector('Unable to load this city.');
@@ -2649,14 +2651,19 @@ async function start(): Promise<void> {
     await showHome();
   } else if ((url.searchParams.get('launchMode')==='solo-free-fly'||url.searchParams.get('launchMode')==='free-fly')&&getCity(url.searchParams.get('city'))){
     const mode=url.searchParams.get('launchMode') as 'solo-free-fly'|'free-fly';
-    cityJourneyMode=mode;await enterCity(getCity(url.searchParams.get('city'))!,resolveCityTimePreset(getCity(url.searchParams.get('city'))!,url.searchParams.get('time')),false,mode,true);
+    const city = getCity(url.searchParams.get('city'))!;
+    cityJourneyMode = mode;
+    await enterCity(city, resolveCityTimePreset(city, url.searchParams.get('time')), false, mode, true);
   } else if (directCityEntry) {
     await showHome();
     if (pendingDallasUnlock) showSelector('', { mode: 'missions' });
     else await requestHubFly();
   } else {
     await showHome();
-    if (inviteLanding && hubAccount.state === 'guest') await openHubPilotMenu('PROFILE', false);
+    if (selectedFirehawkQaPaint() || isBluejaySkyDuelPaint(`bluejay-${localQaPaintParameter('bluejayPaint')}`)) {
+      gameStore.restoreContext('AIRCRAFT');
+      await openGameStore();
+    } else if (inviteLanding && hubAccount.state === 'guest') await openHubPilotMenu('PROFILE', false);
   }
   const storeContext = pendingStoreContext();
   if (storeContext && hubAccount.state === 'account') {

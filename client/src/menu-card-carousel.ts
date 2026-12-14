@@ -65,14 +65,29 @@ export function installMenuCarouselSwipe(container: HTMLElement, onGestureEnd: (
 type ArtworkBounds = readonly [x: number, y: number, width: number, height: number, sourceWidth: number, sourceHeight: number];
 // Source artwork bounds only. Frame dimensions and layout are shared by all cards.
 const artworkBounds: Readonly<Record<string, ArtworkBounds>> = {
-  '/media/hub/missions-card.jpg': [102, 24, 1076, 804, 1280, 853],
   '/media/multiplayer/air-assault-card.jpg': [102, 22, 1076, 806, 1280, 853],
 };
 
+// Leave room for the live badges above each emblem, accounting for its white margins.
+const emblemLayout: Readonly<Record<string, { maxWidth: string; maxHeight: string; top: string }>> = {
+  '/media/hub/missions-card.webp': { maxWidth: '112%', maxHeight: '90%', top: '58.5%' },
+  '/media/hub/free-fly-card.webp': { maxWidth: '121%', maxHeight: '104%', top: '65%' },
+  '/media/multiplayer/sky-duel-card.webp': { maxWidth: '109%', maxHeight: '88%', top: '57.5%' },
+};
+
 export function setMenuCarouselArtwork(image: HTMLImageElement, src: string): void {
-  const [x, y, width, height, sourceWidth, sourceHeight] = artworkBounds[src] ?? [0, 0, 1, 1, 1, 1];
   image.src = src;
+  const emblem = emblemLayout[src];
+  if (emblem) {
+    Object.assign(image.style, emblem, {
+      left: '50%', width: 'auto', height: 'auto', objectFit: 'contain',
+      transform: 'translate(-50%, -50%)', clipPath: 'inset(1% round 6% / 8%)',
+    });
+    return;
+  }
+  const [x, y, width, height, sourceWidth, sourceHeight] = artworkBounds[src] ?? [0, 0, 1, 1, 1, 1];
   Object.assign(image.style, {
+    maxWidth: 'none', maxHeight: 'none',
     left: `${-x / width * 100}%`, top: `${-y / height * 100}%`,
     width: `${sourceWidth / width * 100}%`, height: `${sourceHeight / height * 100}%`,
     objectFit: 'fill', borderRadius: '0', transform: 'none', clipPath: 'none',

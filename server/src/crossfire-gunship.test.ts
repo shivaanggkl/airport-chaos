@@ -23,7 +23,9 @@ test('Crossfire uses the 4:20 Dallas transport course and four specified escorts
   assert.equal(journeyDallas10.escortCount, 4);
   assert.deepEqual(journeyDallas10.escortAircraft, ['privateJet', 'cargo', 'privateJet', 'cargo']);
   assert.deepEqual(journeyDallas10.escortHealth, [175, 225, 175, 225]);
-  assert.deepEqual(journeyDallas10.escortLiveries, ['nightowl-sunset-red', 'mammoth-sand', 'nightowl-sapphire-gold', 'mammoth-desert-sand']);
+  assert.deepEqual(journeyDallas10.escortLiveries, ['nightowl-sunset-red', 'mammoth-sand', 'nightowl-standard', 'mammoth-desert-sand']);
+  // The health HUD identifies each escort by aircraft and paint.
+  assert.equal(new Set(journeyDallas10.escortLiveries).size, journeyDallas10.escortCount);
   assert.deepEqual(journeyDallas12.escortAircraft, ['privateJet', 'fighter']);
   assert.deepEqual(journeyDallas12.escortLiveries, ['nightowl-sunset-red', 'firehawk-inferno']);
   for (let index = 0; index < 2; index++)
