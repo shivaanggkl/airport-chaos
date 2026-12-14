@@ -231,13 +231,14 @@ test('verified refunds never make a wallet negative and later purchases settle d
     store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS');
     const refund = store.refundVerifiedSkyTokenPurchase('stripe', 'cs_refund_1200', 1200);
     assert.equal(refund.applied, true); assert.equal(refund.profile?.skyTokens, 0);
-    assert.match(store.purchaseCosmetic('token-pilot', 'bluejay-royal-sky', 'SKY_TOKENS').reason ?? '', /REFUNDED SKY TOKENS/);
+    assert.equal(store.equipCosmetic('token-pilot', 'bluejay-royal-sky').ok, true);
+    assert.match(store.purchaseCosmetic('token-pilot', 'bluejay-royal-blue-gold', 'SKY_TOKENS').reason ?? '', /REFUNDED SKY TOKENS/);
     assert.equal(store.refundVerifiedSkyTokenPurchase('stripe', 'cs_refund_1200', 1200).applied, false);
     assert.equal(stripePurchase(store, 'cs_refund_1200', 'SKY_TOKENS_1200').applied, false);
-    assert.equal((db.prepare("SELECT sky_token_deficit AS n FROM player_profiles WHERE pilot_id='token-pilot'").get() as { n: number }).n, 1150);
-    assert.equal(stripePurchase(store, 'cs_replenish_500', 'SKY_TOKENS_500').profile.skyTokens, 0);
-    assert.equal((db.prepare("SELECT sky_token_deficit AS n FROM player_profiles WHERE pilot_id='token-pilot'").get() as { n: number }).n, 650);
-    assert.equal(stripePurchase(store, 'cs_replenish_1200', 'SKY_TOKENS_1200').profile.skyTokens, 550);
+    assert.equal((db.prepare("SELECT sky_token_deficit AS n FROM player_profiles WHERE pilot_id='token-pilot'").get() as { n: number }).n, 400);
+    assert.equal(stripePurchase(store, 'cs_replenish_100', 'SKY_TOKENS_100').profile.skyTokens, 0);
+    assert.equal((db.prepare("SELECT sky_token_deficit AS n FROM player_profiles WHERE pilot_id='token-pilot'").get() as { n: number }).n, 300);
+    assert.equal(stripePurchase(store, 'cs_replenish_1200', 'SKY_TOKENS_1200').profile.skyTokens, 900);
     assert.equal((db.prepare("SELECT sky_token_deficit AS n FROM player_profiles WHERE pilot_id='token-pilot'").get() as { n: number }).n, 0);
   } finally { cleanup(); }
 });

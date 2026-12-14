@@ -10,5 +10,5 @@ export declare function isBluejaySkyDuelPaint(cosmeticId:string|undefined):cosme
 export declare function isStandaloneBluejayPaint(cosmeticId:string|undefined):boolean;
 export declare const defaultFirehawkAppearanceId:'firehawk-stealth-gray';
 export declare function isWithdrawnAppearance(id:string|undefined):boolean;
-export declare const fallbackLiveryIds:Readonly<{trainer:undefined;cargo:undefined;privateJet:undefined;fighter:string}>;
+export declare const fallbackLiveryIds:Readonly<{trainer:typeof bluejayRoyalSkyId;cargo:undefined;privateJet:undefined;fighter:string}>;
 export declare function cosmeticUnlockPrice(item:CosmeticDefinition,currency?:'CREDITS'|'SKY_TOKENS'):number|undefined;

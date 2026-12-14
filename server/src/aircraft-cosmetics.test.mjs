@@ -9,7 +9,7 @@ import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cos
 import { journeyDallas08, journeyDallas09 } from '../../shared/journey-mission.mjs';
 
 const expected = [
-  ['bluejay-royal-sky', 'ROYAL SKY', 'trainer', 'credits', 1_500, 125, 0xf1f3f5, 0x112d58, 0xffd028],
+  ['bluejay-royal-sky', 'ROYAL SKY', 'trainer', 'free', 0, 0, 0xf1f3f5, 0x112d58, 0xffd028],
   [bluejayRoyalBlueGoldId, 'ROYAL BLUE & GOLD', 'trainer', 'credits', 1_500, 125, 0x0052d9, 0xf4f7fb, 0xffc125],
   [bluejayCrimsonRedGoldId, 'CRIMSON RED & GOLD', 'trainer', 'credits', 1_500, 125, 0xe50920, 0xf4f7fb, 0xffc125],
   ['mammoth-sand', 'LEGACY GOLD', 'cargo', 'credits', 15_000, 600, 0xd8b76a, 0xc7ccd2, 0xa9783e],
@@ -22,14 +22,14 @@ const expected = [
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
 ];
 
-test('catalog contains the remaining purchasable aircraft paints', () => {
+test('catalog contains Royal Sky as the default Bluejay paint and preserves other paint prices', () => {
   assert.deepEqual(cosmeticCatalog.map(item => [
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
   assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 3, cargo: 3, privateJet: 2, fighter: 1 });
   assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['firehawk-inferno', 'firehawk-midnight-black']);
-  assert.deepEqual(fallbackLiveryIds, { trainer: undefined, cargo: undefined, privateJet: undefined, fighter: 'firehawk-stealth-gray' });
+  assert.deepEqual(fallbackLiveryIds, { trainer: bluejayRoyalSkyId, cargo: undefined, privateJet: undefined, fighter: 'firehawk-stealth-gray' });
 });
 
 test('all palettes and premium finishes apply through the shared local, preview, and remote material path', () => {

@@ -12,7 +12,7 @@ import { challengeForCity } from '../../shared/city-challenges.mjs';
 import { isValidPilotNumber, pilotNumberForId } from '../../shared/pilot-number.mjs';
 import { earnedRankIdForLevel, pilotLevelForXp, pilotTitleForLevel, pilotXpForLevel, utcDayId, weeklyRewardForRank } from '../../shared/pilot-progression.mjs';
 import { DAILY_REWARD_COOLDOWN_MS, dailyRewardCredits, dailyRewardForDay } from '../../shared/daily-rewards.mjs';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneBluejayPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, cosmeticUnlockPrice, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneBluejayPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
 import { defaultAvatarFrameId, premiumBadgeIds, premiumFrameIds } from '../../shared/profile-cosmetics.mjs';
 import { activeSeasonAt, activeWeeklyEventAt, seasonPointsByActivity, seasonRewardStates, type SeasonActivity } from '../../shared/seasons.mjs';
 import { routeDefinition } from '../../shared/city-registry.mjs';
@@ -951,6 +951,10 @@ export class PlayerProfileStore {
     const activeIds = new Set(cosmeticCatalog.map(item => item.id));
     const ownedIds = new Set((this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(pilotId) as Array<{ cosmetic_id: string }>)
       .map(item => item.cosmetic_id).filter(id => activeIds.has(id)));
+    if (!ownedIds.has(bluejayRoyalSkyId)) {
+      insertOwned.run(pilotId, bluejayRoyalSkyId, now);
+      ownedIds.add(bluejayRoyalSkyId);
+    }
     if (ownedAircraft.includes('fighter') && !ownedIds.has(defaultFirehawkAppearanceId)) {
       insertOwned.run(pilotId, defaultFirehawkAppearanceId, now);
       ownedIds.add(defaultFirehawkAppearanceId);
@@ -974,10 +978,8 @@ export class PlayerProfileStore {
         if (included) { insertOwned.run(pilotId, included, now); ownedIds.add(included); }
       }
       if (aircraftAvailable && currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) continue;
-      // Buying a Bluejay paint leaves the standard finish active until the pilot equips it.
-      const fallback = fallbackLiveryIds[type] ?? (type !== 'trainer' || current !== undefined
-        ? cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id
-        : undefined);
+      const fallback = fallbackLiveryIds[type] ??
+        cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id;
       if (aircraftAvailable && fallback && ownedIds.has(fallback)) equip.run(pilotId, slot, fallback);
       else remove.run(pilotId, slot);
     }
