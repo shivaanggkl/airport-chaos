@@ -1064,7 +1064,8 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
       color: 0x7adfff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
     });
   const boostMaterial = new THREE.MeshBasicMaterial({
-    color: type === 'trainer' ? 0xd8f4ff : 0x9eeaff,
+    color: type === 'fighter' ? 0xff4d1f : type === 'trainer' ? 0xd8f4ff : 0x9eeaff,
+    toneMapped: type !== 'fighter',
     vertexColors: type === 'fighter',
     transparent: true,
     opacity: 0,
