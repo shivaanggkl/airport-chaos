@@ -34,7 +34,7 @@ test('Firehawk wings sweep back to a straight trailing edge with separate rear s
   const positions = readVectors(model.accessors[shell.attributes.POSITION]);
   for (const side of [-1, 1]) {
     // Check the actual skin on both sides, independent of the hanging details.
-    for (const [span, front, rear] of [[1.07, -.38, 1.86], [3.0537, 1.138, 1.84], [1.80, 3.57, 3.94]]) {
+    for (const [span, front, rear] of [[1.07, -.38, 1.86], [3.0537, 1.138, 1.84], [1.51, 3.44, 3.82]]) {
       const section = positions.filter(([x]) => Math.abs(x - side * span) < .0001).map(([, , z]) => z);
       assert.ok(Math.abs(Math.min(...section) - front) < .001, `leading edge at ${side * span}`);
       assert.ok(Math.abs(Math.max(...section) - rear) < .001, `trailing edge at ${side * span}`);
@@ -45,12 +45,12 @@ test('Firehawk wings sweep back to a straight trailing edge with separate rear s
 test('Firehawk has a lower tapered fin and retains its original chase framing', () => {
   assert.deepEqual(authoredCenter, [0, .34, -.425]);
   assert.deepEqual(model.scenes[model.scene ?? 0].extras.aircraftChaseTop, [0, 1.90, 4.12]);
-  assert.ok(Math.abs(bounds.max[1] - 1.74) < .0001, 'tip cap and markings align with the shortened fin');
+  assert.ok(Math.abs(bounds.max[1] - 1.665) < .0001, 'tip cap and markings align with the shortened fin');
   const fin = primitives.filter(primitive => model.materials[primitive.material].name === 'AC_FIREHAWK_FIN')
     .map(primitive => model.accessors[primitive.attributes.POSITION]);
   const min = [0, 1, 2].map(axis => Math.min(...fin.map(accessor => accessor.min[axis])));
   const max = [0, 1, 2].map(axis => Math.max(...fin.map(accessor => accessor.max[axis])));
-  for (const [actual, expected] of [[min[0], -.13], [max[0], .13],
+  for (const [actual, expected] of [[min[0], -.115], [max[0], .115],
     [min[1], .24], [max[1], 1.62625], [min[2], 1.03], [max[2], 4.07]]) {
     assert.ok(Math.abs(actual - expected) < .0001, `fin bound ${actual} should be ${expected}`);
   }

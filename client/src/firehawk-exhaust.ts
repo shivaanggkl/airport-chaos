@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 
-// A streak and an end-on glow share a single draw per existing plume layer.
-// Local Y starts at the socket and stretches with power.
+// The end-on glow sits at the socket. Start the streak just inside it so the
+// two blend smoothly when looking straight down the exhaust.
 export const fighterExhaustGeometry = new THREE.BufferGeometry();
 fighterExhaustGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
   -1, 0, -1,  1, 0, -1,  1, 0, 1,  -1, 0, 1,
-  -.9, 0, 0,  .9, 0, 0,  -.9, .16, 0,  .9, .16, 0,  -.9, 1, 0,  .9, 1, 0,
+  -.9, -.06, 0,  .9, -.06, 0,  -.9, .16, 0,  .9, .16, 0,  -.9, 1, 0,  .9, 1, 0,
 ], 3));
 fighterExhaustGeometry.setAttribute('uv', new THREE.Float32BufferAttribute([
   0, 0, 1, 0, 1, 1, 0, 1,
@@ -25,9 +25,44 @@ const falloff = new THREE.DataTexture(pixels, size, size);
 falloff.magFilter = falloff.minFilter = THREE.LinearFilter;
 falloff.needsUpdate = true;
 
-export function fighterExhaustMaterial(color: number): THREE.MeshBasicMaterial {
+// Pack the glowing opening and tapered flame into one shared texture. The
+// normal exhaust keeps its original UVs and falloff when Boost is released.
+const resolution = 64;
+const inset = .5 / (2 * resolution);
+fighterExhaustGeometry.setAttribute('uv1', new THREE.Float32BufferAttribute([
+  0, inset, 1, inset, 1, .5 - inset, 0, .5 - inset,
+  0, .5 + inset, 1, .5 + inset, 0, .58, 1, .58, 0, 1, 1, 1,
+], 2));
+const flame = new Uint8Array(resolution * resolution * 2 * 4);
+for (let row = 0; row < 2 * resolution; row++) {
+  const face = row < resolution;
+  const t = (row % resolution) / (resolution - 1);
+  const width = (1 - .82 * t) * (.94 + .06 * Math.cos(t * 6 * Math.PI));
+  for (let col = 0; col < resolution; col++) {
+    const x = 2 * col / (resolution - 1) - 1;
+    const r = face ? Math.hypot(x, 2 * t - 1) : Math.abs(x) / width;
+    const heat = Math.max(0, 1 - r * r - (face ? 0 : t * .9));
+    const opacity = face
+      ? 1 - THREE.MathUtils.smoothstep(r, .48, .96)
+      : THREE.MathUtils.smoothstep(t, 0, .09) * (1 - t) ** .9 * Math.max(0, 1 - r * r) ** 2;
+    const offset = (row * resolution + col) * 4;
+    flame[offset] = 255;
+    flame[offset + 1] = 40 + 212 * heat ** 3;
+    flame[offset + 2] = 6 + 220 * heat ** 6;
+    flame[offset + 3] = Math.round(255 * opacity);
+  }
+}
+const boostMap = new THREE.DataTexture(flame, resolution, 2 * resolution);
+boostMap.channel = 1;
+boostMap.colorSpace = THREE.SRGBColorSpace;
+boostMap.magFilter = boostMap.minFilter = THREE.LinearFilter;
+boostMap.needsUpdate = true;
+
+export function fighterExhaustMaterial(mode: 'normal' | 'boost'): THREE.MeshBasicMaterial {
+  const boost = mode === 'boost';
   const material = new THREE.MeshBasicMaterial({
-    color, map: falloff, transparent: true, opacity: 0, depthWrite: false,
+    color: boost ? 0xffffff : 0xff853e, map: boost ? boostMap : falloff, toneMapped: !boost,
+    transparent: true, opacity: 0, depthWrite: false,
     blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true,
   });
   // Only the streak (local Z = 0) pivots around the exhaust axis. This keeps

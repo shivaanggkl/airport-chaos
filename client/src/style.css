@@ -7209,24 +7209,30 @@ html.custom-control-layout #game-root #radar-panel {
 }
 .home-mode-back {
   position: absolute; inset: 0; border-radius: 8% / 10%; background: #fff;
+  display: grid; grid-template-rows: max(18%, 40px) 1fr; padding: 0 5% 4%;
+  color: var(--menu-card-ink); text-align: left;
+  font: 600 clamp(11px, min(var(--menu-carousel-card-width) * .044, var(--menu-carousel-card-height) * .067), 17px)/1.2 var(--font-body);
   transform: perspective(900px) rotateY(180deg);
+}
+.home-mode-back h2 {
+  margin: 0; align-self: center; text-align: center; text-transform: uppercase;
+  font: 900 1.4em/1 var(--font-display);
+}
+.home-mode-back ul {
+  display: flex; flex-direction: column; justify-content: space-around;
+  margin: 0; padding: 0 0 0 1.15em;
 }
 .home-hangar-mode.is-flipped .menu-card-visual { transform: perspective(900px) rotateY(-180deg); }
 .home-hangar-mode.is-flipped .home-mode-back { transform: perspective(900px) rotateY(0deg); }
 .home-hangar-mode.is-flipped .home-mode-action { display: none; }
 .home-mode-info {
-  top: 3.2%; right: 0; width: 12%; height: 12%; z-index: 4;
-  display: grid; place-items: center; border-radius: 10px 0 0 10px;
-  background: var(--menu-gold-fill); color: var(--ui-bright-gold);
-  box-shadow: 0 2px 3px rgb(0 13 35 / 28%);
-  font: bold clamp(14px, 2.4dvh, 21px)/1 Georgia, serif;
+  top: 0; right: 0; z-index: 4; width: max(14%, 44px); height: max(18%, 44px);
+  display: grid; place-items: center; color: #000;
+  font: bold clamp(14px, 2.2dvh, 18px)/1 Georgia, serif;
 }
 .home-mode-info::before {
-  content: ''; position: absolute; z-index: -1; height: 78%; aspect-ratio: 1;
-  border-radius: 50%; background: #142540;
-}
-.home-mode-info::after {
-  content: ''; position: absolute; right: 0; width: max(100%, 44px); height: max(100%, 44px);
+  content: ''; position: absolute; width: 1.4em; height: 1.4em;
+  border: 1.5px solid currentColor; border-radius: 50%;
 }
 @media (prefers-reduced-motion: reduce) {
   .home-hangar-mode .menu-card-visual, .home-mode-back { transition: none; }

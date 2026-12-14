@@ -314,7 +314,7 @@ def shoulder(side):
         (-.84, .838, .091, .291, -.096), (-.54, .883, .078, .303, -.112),
         (0, .862, .063, .319, -.143), (.92, .810, .046, .306, -.151),
         (1.86, .752, .025, .264, -.157), (2.65, .710, .010, .193, -.136),
-        (3.42, .655, -.006, .125, -.110), (3.66, .618, -.015, .068, -.088),
+        (3.42, .552, -.034, .115, -.101), (3.66, .450, -.051, .068, -.088),
         (3.72, .381, -.018, .052, -.077),
     ]
     vertices, faces = [], []
@@ -350,9 +350,9 @@ wing_stations = [
     (3.51 * wing_span_factor, 1.138, 1.84, .040, .04),
 ]
 tail_stations = [
-    (.38, 2.26, 4.02, -.040, .129), (.81, 2.64, 4.065, -.058, .110),
-    (1.32, 3.12, 4.065, -.080, .083), (1.62, 3.40, 4.065, -.110, .049),
-    (1.80, 3.57, 3.94, -.130, .034),
+    (.38, 2.26, 3.98, -.040, .129), (.74, 2.61, 4.025, -.066, .104),
+    (1.12, 3.02, 4.00, -.120, .074), (1.38, 3.30, 3.97, -.158, .045),
+    (1.51, 3.44, 3.82, -.177, .029),
 ]
 profile = [0, .025, .085, .18, .32, .50, .68, .78, .92, .975, 1]
 
@@ -594,7 +594,7 @@ def tail_wing(side):
     duel_wing(stealth_wing(stripe, tailplane=True), tailplane=True)
     x, lead, trail, cy, _ = tail_stations[-1]
     duel_uvs(beam('Red tailplane tip', (side * x, cy, lead),
-                     (side * x, cy, trail), .030, .022, RED, 8), 'gold')
+                     (side * x, cy, trail), .017, .014, RED, 8), 'gold')
 
 
 for side in (-1, 1):
@@ -608,7 +608,7 @@ def fin():
         return .62 + (y - .62) * .875
 
     def fin_width(y):
-        return .062 - .018 * (y - .62) / 1.12
+        return .054 - .030 * (y - .62)
 
     def shell(name, outline, half_width, bevel, mat=FIN):
         # The two aft corners get matching chamfers to catch the rim light.
@@ -633,7 +633,7 @@ def fin():
     # The broad root fairing blends into the fuselage. The thinner swept fin
     # sits inside its top, leaving a real step rather than a painted divider.
     def fairing_width(y):
-        return .13 - .06 * (y - .24) / .38
+        return .115 - .055 * (y - .24) / .38
 
     shell('Tapered lower fin fairing', [
         (1.03, .24), (3.73, .24), (3.67, .62),
@@ -642,15 +642,11 @@ def fin():
     shell('Swept upper vertical stabilizer', [
         (1.96, height(.54)), (3.63, height(.54)), (4.07, height(1.77)), (3.34, height(1.77)),
     ], fin_width, .015)
-    cap_edges = ((3.34, 3.49), (3.59, 3.701),
-                 (3.79, 3.87), (4.07, 4.12))
-    for index, cap_material in enumerate((DARK, MARK, DARK)):
-        lower_front, upper_front = cap_edges[index]
-        lower_rear, upper_rear = cap_edges[index + 1]
-        duel_uvs(shell('Integrated stabilizer tip panel', [
-            (lower_front, height(1.77)), (lower_rear, height(1.77)),
-            (upper_rear, height(1.90)), (upper_front, height(1.90)),
-        ], fin_width, .015 if index == 2 else 0, cap_material), 'gold')
+    # One slim stripe follows the fin rake, sharing its full upper edge.
+    duel_uvs(shell('Integrated stabilizer tip panel', [
+        (3.34, height(1.77)), (4.07, height(1.77)),
+        (4.086, 1.665), (3.391, 1.665),
+    ], fin_width, .015, DARK), 'gold')
     # A mirrored, original falcon-wing silhouette, deliberately without text.
     graphic = [
         [(1.98, .62), (2.41, .79), (2.76, 1.08), (3.06, 1.20),
