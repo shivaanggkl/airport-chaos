@@ -2661,12 +2661,12 @@ async function start(): Promise<void> {
   } else {
     await showHome();
     const nightowlPaint = localQaPaintParameter('nightowlPaint');
-    const nightowlCard = nightowlPaint && storeAircraftTab.find(item =>
-      item.aircraftType === 'privateJet' && storeEquipAppearanceId(item) === `nightowl-${nightowlPaint}`);
-    if (nightowlCard || selectedFirehawkQaPaint() || isBluejaySkyDuelPaint(`bluejay-${localQaPaintParameter('bluejayPaint')}`)) {
+    const previewCard = (nightowlPaint && storeAircraftTab.find(item =>
+      item.aircraftType === 'privateJet' && storeEquipAppearanceId(item) === `nightowl-${nightowlPaint}`)) || selectedFirehawkQaPaint();
+    if (previewCard || isBluejaySkyDuelPaint(`bluejay-${localQaPaintParameter('bluejayPaint')}`)) {
       gameStore.restoreContext('AIRCRAFT');
       await openGameStore();
-      if (nightowlCard && gameStore.isOpen()) gameStore.showAircraftCard(nightowlCard.id);
+      if (previewCard && gameStore.isOpen()) gameStore.showAircraftCard(previewCard.id);
     } else if (inviteLanding && hubAccount.state === 'guest') await openHubPilotMenu('PROFILE', false);
   }
   const storeContext = pendingStoreContext();

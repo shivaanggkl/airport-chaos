@@ -60,8 +60,9 @@ export function storePurchaseTarget(item: StoreItem): StoreItem {
 
 // The aircraft card already sells its bundled paint as part of the same offer.
 const bundledPaintIds = new Set(storeAircraft.map(storePurchaseTarget).filter(item => item.kind === 'paint').map(item => item.id));
-export const storeAircraftTab = storeItems.filter(item =>
-  item.id !== 'trainer' && (!bundledPaintIds.has(item.id) || storeFeatured.includes(item)),
+export const storeAircraftTab = aircraftDisplayOrder.flatMap(type =>
+  storeItems.filter(item => item.aircraftType === type && item.id !== 'trainer' &&
+    (!bundledPaintIds.has(item.id) || storeFeatured.includes(item))),
 );
 
 export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): boolean {

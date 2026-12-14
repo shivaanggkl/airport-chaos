@@ -220,7 +220,7 @@ export class GameStore {
       const items = (this.category === 'FEATURED' ? storeFeatured : storeAircraftTab)
         .filter(item => this.catalog?.has(item.id));
       const qaPreview = selectedFirehawkQaPaint();
-      if (this.category === 'AIRCRAFT' && qaPreview) items.unshift(qaPreview);
+      if (this.category === 'AIRCRAFT' && qaPreview) items.push(qaPreview);
       if (items.length) for (const item of items) this.grid.append(this.card(item));
       else {
         const empty = document.createElement('div'); empty.className = 'store-empty';

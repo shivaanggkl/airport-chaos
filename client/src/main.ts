@@ -1,7 +1,7 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { bindGameplayTap } from './gameplay-tap';
 import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
-import { fighterExhaustGeometry, fighterExhaustMaterial } from './firehawk-exhaust';
+import { fighterBoostGeometry, fighterExhaustColor, fighterExhaustGeometry, fighterExhaustMaterial } from './firehawk-exhaust';
 import { bonusRibbonMarkup } from './bonus-badge';
 import {DallasFinale} from './dallas-finale';
 import { aircraftCameraProfile, normalAircraftCameraProfile, cacheAircraftSafetyPoints, fitAircraftChase, requiredChaseDistance } from './chase-camera-framing';
@@ -1059,12 +1059,13 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
   const accentMaterial = new THREE.MeshStandardMaterial({ color: remote && type !== 'fighter' ? 0x9e1f2b : definition.accentColor, roughness: 0.5 });
   accentMaterial.name = 'AC_LIVERY_PRIMARY';
   const dark = new THREE.MeshStandardMaterial({ color: 0x18323f, roughness: 0.35 });
-  const exhaustMaterial = type === 'trainer' ? null : type === 'fighter' ? fighterExhaustMaterial('normal')
+  const exhaustMaterial = type === 'trainer' ? null : type === 'fighter' ? fighterExhaustMaterial()
     : new THREE.MeshBasicMaterial({
       color: 0x7adfff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
     });
-  const boostMaterial = type === 'fighter' ? fighterExhaustMaterial('boost') : new THREE.MeshBasicMaterial({
+  const boostMaterial = new THREE.MeshBasicMaterial({
     color: type === 'trainer' ? 0xd8f4ff : 0x9eeaff,
+    vertexColors: type === 'fighter',
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -1121,18 +1122,7 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
       exhaust.userData.baseLength = baseLength;
       fighterExhaustSocket.add(exhaust);
       visuals.exhausts.push(exhaust);
-
-      // Keep Firehawk's boost plume compact behind the nozzle in chase view.
-      const plume = new THREE.Mesh(fighterExhaustGeometry, boostMaterial);
-      plume.rotation.x = Math.PI / 2;
-      plume.scale.set(radius, baseLength, radius);
-      plume.userData.baseLength = baseLength;
-      plume.visible = false;
-      fighterExhaustSocket.add(plume);
-      visuals.boostTrails.push(plume);
-      return;
-    }
-    if (exhaustMaterial) {
+    } else if (exhaustMaterial) {
       const exhaust = new THREE.Mesh(aircraftExhaustGeometry, exhaustMaterial);
       exhaust.rotation.x = Math.PI / 2;
       exhaust.scale.set(radius * 0.34, baseLength, radius * 0.34);
@@ -1141,17 +1131,15 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
       airframeRoot.add(exhaust);
       visuals.exhausts.push(exhaust);
     }
-    // A second, normally transparent tapered plume is enabled only for boost.
-    // It shares the existing exhaust geometry and stays model-local for GLB and
-    // primitive aircraft alike.
-    const boostTrail = new THREE.Mesh(aircraftExhaustGeometry, boostMaterial);
-    const boostLength = configuredBoostLength ?? baseLength * (type === 'fighter' ? 2.4 : 1.9);
+    const boostTrail = new THREE.Mesh(fighterExhaustSocket ? fighterBoostGeometry : aircraftExhaustGeometry, boostMaterial);
+    const boostLength = configuredBoostLength ?? (fighterExhaustSocket ? 0.9 : baseLength * 1.9);
+    const boostRadius = radius * (fighterExhaustSocket ? 0.6 : 0.52);
     boostTrail.rotation.x = Math.PI / 2;
-    boostTrail.scale.set(radius * 0.52, boostLength, radius * 0.52);
-    boostTrail.position.set(x, y, z + boostLength * 0.46);
+    boostTrail.scale.set(boostRadius, boostLength, boostRadius);
+    if (!fighterExhaustSocket) boostTrail.position.set(x, y, z + boostLength * 0.46);
+    (fighterExhaustSocket ?? airframeRoot).add(boostTrail);
     boostTrail.userData.baseLength = boostLength;
     boostTrail.visible = false;
-    airframeRoot.add(boostTrail);
     visuals.boostTrails.push(boostTrail);
   };
 
@@ -1226,8 +1214,7 @@ function createAirplane(type: AircraftType, remote = false): THREE.Group {
   }
 
   for (const anchor of aircraftEffectAnchors[type]) {
-    const baseLength = type === 'fighter' ? 1.25 : 1.45;
-    addExhaustEffect(anchor.x, anchor.y, anchor.z, anchor.radius, anchor.boostLength ?? baseLength * (type === 'fighter' ? 2.4 : 1.9));
+    addExhaustEffect(anchor.x, anchor.y, anchor.z, anchor.radius, anchor.boostLength);
   }
 
   plane.traverse((part) => {
@@ -10731,25 +10718,24 @@ function updatePlaneEngineVisuals(plane: THREE.Group, power: number, boostStreng
     blur.scale.setScalar(Math.min(1, power * 1.25));
   }
   const isFighter = type === 'fighter';
-  if (visuals.exhaustMaterial) {
-    visuals.exhaustMaterial.opacity = 0.012 + power * (isFighter ? 0.12 : 0.085);
-    for (const exhaust of visuals.exhausts) {
-      exhaust.scale.y = (exhaust.userData.baseLength as number) * (0.72 + power * (isFighter ? 0.35 : 0.42));
-    }
-  }
   const requestedBoost = THREE.MathUtils.clamp(boostStrength, 0, 1);
   // Remote transforms carry only Boost's boolean. Give the same short visual
   // envelope to local and remote Redspears without extra network traffic.
   if (isFighter) visuals.fighterBoostEnvelope += (requestedBoost - visuals.fighterBoostEnvelope) * (1 - Math.exp(-(requestedBoost > visuals.fighterBoostEnvelope ? 15 : 10) * delta));
   const boost = isFighter ? visuals.fighterBoostEnvelope : requestedBoost;
-  visuals.boostMaterial.opacity = boost * (isFighter ? 1 : type === 'trainer' ? 0.16 : 0.42);
+  if (visuals.exhaustMaterial) {
+    if (isFighter) {
+      visuals.exhaustMaterial.color.lerpColors(fighterExhaustColor, visuals.boostMaterial.color, boost);
+      visuals.exhaustMaterial.opacity = THREE.MathUtils.lerp(0.012 + power * 0.12, 0.34, boost);
+    } else visuals.exhaustMaterial.opacity = 0.012 + power * 0.085;
+    for (const exhaust of visuals.exhausts) {
+      exhaust.scale.y = (exhaust.userData.baseLength as number) * (0.72 + power * (isFighter ? 0.35 : 0.42));
+    }
+  }
+  visuals.boostMaterial.opacity = boost * (type === 'trainer' ? 0.16 : 0.42);
   for (const trail of visuals.boostTrails) {
     trail.visible = boost > 0.015;
     trail.scale.y = (trail.userData.baseLength as number) * (0.62 + boost * 0.92);
-    if (isFighter && trail.visible) {
-      const time = performance.now() * .001 + plane.id;
-      trail.scale.y *= 1 + .035 * Math.sin(time * 32) + .02 * Math.sin(time * 53);
-    }
   }
 }
 
