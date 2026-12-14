@@ -14,8 +14,26 @@ export type HomeHangarData = {
   rewardsAvailableInMs?: number;
 };
 
-const missionsCard = '/media/hub/missions-card.webp';
 const skyDuelCard = '/media/multiplayer/sky-duel-card.webp';
+
+const modeInfo = {
+  Missions: [
+    'Play exciting missions across cities.',
+    'Complete different challenges.',
+    'Improve your flying and combat skills.',
+    'Unlock new missions as you progress.',
+    'Earn Credits and rewards.',
+    'Replay missions and beat your best.',
+  ],
+  'Free Fly': [
+    'Fly freely at your own pace.',
+    'Explore cities and landmarks.',
+    'Practice takeoffs and landings.',
+    'Travel between cities through portals.',
+    'No enemies or missions.',
+    'No time limits.',
+  ],
+} as const;
 
 export const homeMultiplayerModes = [
   { id: 'sky', title: 'SKY DUEL', artwork: 'sky-duel', playable: true },
@@ -38,7 +56,7 @@ type HomeHangarHandlers = {
 export class HomeHangar {
   readonly stage: HTMLElement;
   private modeIndex = 0;
-  private openInfo?: { card: HTMLElement; button: HTMLButtonElement };
+  private openInfo?: { card: HTMLElement; button: HTMLButtonElement; back: HTMLElement };
   private duelPresence:SkyDuelPresenceBadge|undefined;
   private duelCard:HTMLElement|undefined;
   private modeClickBlockedUntil = 0;
@@ -68,7 +86,10 @@ export class HomeHangar {
     carousel.tabIndex = 0;
     modes.classList.add('menu-card-carousel-track');
     const cards: HTMLElement[] = [];
-    const addMode = (label: string, image: string, run: () => void, multiplayer = false, locked = false): void => {
+    const addMode = (
+      label: string, image: string, run: () => void,
+      { infoTitle, multiplayer = false, locked = false }: { infoTitle?: keyof typeof modeInfo; multiplayer?: boolean; locked?: boolean },
+    ): void => {
       const {card,art,copy} = createMenuCarouselCard('home-hangar-mode', '', '');
       const action = document.createElement('button');
       action.type = 'button';
@@ -104,14 +125,25 @@ export class HomeHangar {
         }
         if (!locked) { audioManager.playUiClick(); run(); }
       });
-      const infoTitle = image === missionsCard ? 'Missions' : image === skyDuelCard ? 'Sky Duel' : undefined;
       if (infoTitle) {
         const back = document.createElement('div');
         back.className = 'home-mode-back';
+        back.id = `home-mode-description-${index}`;
+        back.inert = true;
+        const heading = document.createElement('h2');
+        heading.textContent = infoTitle;
+        const list = document.createElement('ul');
+        for (const line of modeInfo[infoTitle]) {
+          const item = document.createElement('li');
+          item.textContent = line;
+          list.append(item);
+        }
+        back.append(heading, list);
         const info = document.createElement('button');
         info.type = 'button';
         info.className = 'home-mode-info';
         info.setAttribute('aria-label', `${infoTitle} information`);
+        info.setAttribute('aria-controls', back.id);
         info.setAttribute('aria-pressed', 'false');
         info.textContent = 'i';
         info.addEventListener('click', () => {
@@ -125,22 +157,23 @@ export class HomeHangar {
             this.modeIndex = index;
             this.refreshModes();
           }
-          this.openInfo = { card, button: info };
+          this.openInfo = { card, button: info, back };
+          back.inert = false;
           card.classList.add('is-flipped');
           info.setAttribute('aria-pressed', 'true');
           document.addEventListener('click', this.dismissInfo, true);
           document.addEventListener('focusin', this.dismissInfo, true);
         });
-        card.append(back, info);
+        card.append(info, back);
       }
       modes.append(card);
     };
-    addMode('Single Player', missionsCard, handlers.missions);
-    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore);
+    addMode('Single Player', '/media/hub/missions-card.webp', handlers.missions, { infoTitle: 'Missions' });
+    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore, { infoTitle: 'Free Fly' });
     for (const mode of homeMultiplayerModes.filter((mode): boolean => mode.playable)) addMode(
       `${mode.title}${mode.playable ? ', 1 versus 1' : ', coming soon'}`,
       mode.id === 'sky' ? skyDuelCard : `/media/multiplayer/${mode.artwork}-card.${mode.id === 'assault' ? 'jpg' : 'png'}`,
-      () => handlers.multiplayer(mode.id), mode.id !== 'assault', !mode.playable,
+      () => handlers.multiplayer(mode.id), { multiplayer: mode.id !== 'assault', locked: !mode.playable },
     );
     const previous=element.querySelector<HTMLButtonElement>('[data-home-mode-previous]')!;
     const next=element.querySelector<HTMLButtonElement>('[data-home-mode-next]')!;
@@ -222,6 +255,7 @@ export class HomeHangar {
 
   private closeInfo(): void {
     if (!this.openInfo) return;
+    this.openInfo.back.inert = true;
     this.openInfo.card.classList.remove('is-flipped');
     this.openInfo.button.setAttribute('aria-pressed', 'false');
     this.openInfo = undefined;
