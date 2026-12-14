@@ -158,8 +158,6 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     }
     if (!Array.isArray(object.material)) object.material = materials[0];
   });
-  const visuals = root.userData.visuals;
-  if (visuals?.boostMaterial) visuals.boostMaterial.color.setHex(type === 'fighter' ? 0xff4d1f : type === 'trainer' ? 0xd8f4ff : 0x9eeaff);
 }
 
 export function applyReinforcementEscortPaint(root: THREE.Object3D, type: AircraftType, scale: number, equipped: Record<string, string>): void {

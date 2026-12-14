@@ -18,11 +18,12 @@ const removed = [
   'nightowl-sapphire-gold', 'firehawk-neon-venom', 'firehawk-crimson-royale',
 ];
 
-test('Aircraft hides the starter Bluejay card and lists the purchasable Bluejay paints alongside the other aircraft', () => {
+test('Aircraft groups Bluejays first, then Nightowls, then the featured Firehawk', () => {
   const availableIds = new Set(publicStoreCatalog().map(item => item.id));
   const visible = storeAircraftTab.filter(item => availableIds.has(item.id));
   assert.deepEqual(visible.map(item => item.id), [
-    'privateJet', 'fighter', bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId, nightowlChampagneLuxuryId,
+    bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId,
+    'privateJet', nightowlChampagneLuxuryId, 'fighter',
   ]);
   for (const item of storeFeatured) assert.ok(visible.includes(item));
   assert.equal(storePurchaseTarget(visible.find(item => item.id === 'privateJet')).id, 'nightowl-sunset-red');
