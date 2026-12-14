@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { aircraftDefinitions, aircraftPresentationDimensions } from './aircraft';
 import { attachAircraftAsset } from './assets';
 import type { StoreItem } from './store-catalog';
-import { defaultFirehawkAppearanceId, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
+import { defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 import { aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
 
 type Preview = { scene: THREE.Scene; aircraft: THREE.Group; size: THREE.Vector3 };
@@ -14,10 +14,10 @@ const heroYaw = 0.75;
 const clockwiseRadiansPerSecond = 0.22;
 const manualRotationPauseMs = 2_000;
 
-function appearanceId(item: StoreItem): string {
+function appearanceId(item: StoreItem): string | undefined {
   if (item.kind === 'paint') return item.id;
   return item.aircraftType === 'fighter' ? defaultFirehawkAppearanceId
-    : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : newPilotLiveryIds.trainer;
+    : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : undefined;
 }
 
 export class StoreAircraftPreviews {
@@ -150,7 +150,8 @@ export class StoreAircraftPreviews {
     fallback.add(body, wing);
     fallback.scale.setScalar(aircraftPresentationScale[item.aircraftType]);
     aircraft.add(fallback);
-    aircraft.userData.equippedCosmetics = { [`livery:${item.aircraftType}`]: appearanceId(item) };
+    const appearance = appearanceId(item);
+    aircraft.userData.equippedCosmetics = appearance ? { [`livery:${item.aircraftType}`]: appearance } : {};
     scene.add(aircraft);
     const preview = { scene, aircraft, size: new THREE.Box3().setFromObject(aircraft).getSize(new THREE.Vector3()) };
     this.previews.set(item.id, preview);

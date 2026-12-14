@@ -12,7 +12,7 @@ import { challengeForCity } from '../../shared/city-challenges.mjs';
 import { isValidPilotNumber, pilotNumberForId } from '../../shared/pilot-number.mjs';
 import { earnedRankIdForLevel, pilotLevelForXp, pilotTitleForLevel, pilotXpForLevel, utcDayId, weeklyRewardForRank } from '../../shared/pilot-progression.mjs';
 import { DAILY_REWARD_COOLDOWN_MS, dailyRewardCredits, dailyRewardForDay } from '../../shared/daily-rewards.mjs';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneBluejayPaint, isStandaloneFirehawkPaint, isWithdrawnAppearance, newPilotLiveryIds } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, defaultFirehawkAppearanceId, fallbackLiveryIds, isStandaloneBluejayPaint, isStandaloneFirehawkPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
 import { defaultAvatarFrameId, premiumBadgeIds, premiumFrameIds } from '../../shared/profile-cosmetics.mjs';
 import { activeSeasonAt, activeWeeklyEventAt, seasonPointsByActivity, seasonRewardStates, type SeasonActivity } from '../../shared/seasons.mjs';
 import { routeDefinition } from '../../shared/city-registry.mjs';
@@ -637,7 +637,7 @@ export class PlayerProfileStore {
       for (const profile of profiles) {
         const owned = parseOwnedAircraft(profile.owned_aircraft, parseEntitlements(profile.aircraft_entitlements));
         const paints = new Set((ownedPaints.all(profile.pilot_id) as Array<{ cosmetic_id: string }>).map(row => row.cosmetic_id));
-        for (const [type, firstPaint] of [['cargo', 'mammoth-sand'], ['privateJet', 'nightowl-forest'], ['fighter', 'firehawk-inferno']] as const) {
+        for (const [type, firstPaint] of [['cargo', 'mammoth-sand'], ['fighter', 'firehawk-inferno']] as const) {
           if (owned.includes(type) && !cosmeticCatalog.some(item => item.aircraftRestriction === type && paints.has(item.id)))
             grantPaint.run(profile.pilot_id, firstPaint, Date.now());
         }
@@ -667,8 +667,6 @@ export class PlayerProfileStore {
       const profiles = this.database.prepare('SELECT pilot_id,aircraft_entitlements FROM player_profiles').all() as
         Array<Pick<ProfileRow, 'pilot_id' | 'aircraft_entitlements'>>;
       for (const profile of profiles) {
-        grant.run(profile.pilot_id, 'bluejay-classic', now);
-        grant.run(profile.pilot_id, 'bluejay-aurora', now);
         if (parseEntitlements(profile.aircraft_entitlements).includes(aircraftEntitlement('fighter')!))
           grant.run(profile.pilot_id, 'firehawk-inferno', now);
       }
@@ -949,7 +947,6 @@ export class PlayerProfileStore {
   private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): void {
     const insertOwned = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
     const now = Date.now();
-    for (const id of defaultCosmeticIds) insertOwned.run(pilotId, id, now);
 
     const activeIds = new Set(cosmeticCatalog.map(item => item.id));
     const ownedIds = new Set((this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(pilotId) as Array<{ cosmetic_id: string }>)
@@ -968,7 +965,7 @@ export class PlayerProfileStore {
       ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`);
     const remove = this.database.prepare('DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category=?');
     const legacyIncludedPaint: Partial<Record<AircraftType, string>> = {
-      cargo: 'mammoth-sand', privateJet: 'nightowl-forest', fighter: defaultFirehawkAppearanceId,
+      cargo: 'mammoth-sand', fighter: defaultFirehawkAppearanceId,
     };
     for (const type of aircraftOrder) {
       const slot = `livery:${type}`;
@@ -980,7 +977,10 @@ export class PlayerProfileStore {
         if (included) { insertOwned.run(pilotId, included, now); ownedIds.add(included); }
       }
       if (aircraftAvailable && currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) continue;
-      const fallback = fallbackLiveryIds[type] ?? cosmeticCatalog.find(item => item.aircraftRestriction === type && ownedIds.has(item.id))?.id;
+      // Buying a Bluejay paint leaves the standard finish active until the pilot equips it.
+      const fallback = fallbackLiveryIds[type] ?? (type !== 'trainer' || current !== undefined
+        ? cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id
+        : undefined);
       if (aircraftAvailable && fallback && ownedIds.has(fallback)) equip.run(pilotId, slot, fallback);
       else remove.run(pilotId, slot);
     }
@@ -992,13 +992,6 @@ export class PlayerProfileStore {
       this.wallet.transaction((wallet) => {
         this.database.prepare('INSERT INTO player_profiles (pilot_id, pilot_name, credits, sky_tokens, economy_version) VALUES (?, ?, 0, 0, ?)')
           .run(pilotId, assignedPilotName(pilotName, pilotId), ECONOMY_VERSION);
-        // Seed only newly created profiles; never replace an existing selection.
-        for (const [aircraft, cosmeticId] of Object.entries(newPilotLiveryIds)) {
-          this.database.prepare('INSERT INTO pilot_cosmetics (pilot_id,cosmetic_id,acquired_at) VALUES (?,?,?)')
-            .run(pilotId, cosmeticId, Date.now());
-          this.database.prepare('INSERT INTO pilot_equipped_cosmetics (pilot_id,category,cosmetic_id) VALUES (?,?,?)')
-            .run(pilotId, `livery:${aircraft}`, cosmeticId);
-        }
         this.database.prepare("INSERT INTO pilot_tutorial_state (pilot_id, version, status, updated_at, required) VALUES (?, 'tutorial_v1', 'new', ?, 1)")
           .run(pilotId, Date.now());
 

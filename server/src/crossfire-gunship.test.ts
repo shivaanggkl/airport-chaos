@@ -23,9 +23,9 @@ test('Crossfire uses the 4:20 Dallas transport course and four specified escorts
   assert.equal(journeyDallas10.escortCount, 4);
   assert.deepEqual(journeyDallas10.escortAircraft, ['privateJet', 'cargo', 'privateJet', 'cargo']);
   assert.deepEqual(journeyDallas10.escortHealth, [175, 225, 175, 225]);
-  assert.deepEqual(journeyDallas10.escortLiveries, ['nightowl-forest', 'mammoth-sand', 'nightowl-royal-violet', 'mammoth-desert-sand']);
+  assert.deepEqual(journeyDallas10.escortLiveries, ['nightowl-sunset-red', 'mammoth-sand', 'nightowl-sapphire-gold', 'mammoth-desert-sand']);
   assert.deepEqual(journeyDallas12.escortAircraft, ['privateJet', 'fighter']);
-  assert.deepEqual(journeyDallas12.escortLiveries, ['nightowl-forest', 'firehawk-inferno']);
+  assert.deepEqual(journeyDallas12.escortLiveries, ['nightowl-sunset-red', 'firehawk-inferno']);
   for (let index = 0; index < 2; index++)
     assert.equal(cosmeticCatalog.find(item => item.id === journeyDallas10.escortLiveries[index])?.aircraftRestriction,
       journeyDallas10.escortAircraft[index]);

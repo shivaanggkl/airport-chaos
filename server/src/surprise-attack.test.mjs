@@ -183,7 +183,7 @@ test('M8 keeps its Journey identity, exact Love Field distance, livery, clock an
  assert.equal(mission.chapter, 'SKY HUNTERS');
  assert.equal(mission.startAirportId, 'love');
  assert.equal(mission.enemyAircraft, 'trainer');
- assert.equal(mission.enemyLivery, 'bluejay-aurora');
+ assert.equal(mission.enemyLivery, 'bluejay-emerald-storm');
  const runwayZ=love.z+Math.min(love.runwayLength*.32,love.runwayLength*.5-120);
  const separation=Math.hypot(mission.enemySpawn.x-love.x,mission.enemySpawn.z-runwayZ);
  assert(separation>=12_000&&separation<=20_000);

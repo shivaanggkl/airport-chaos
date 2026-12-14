@@ -31,7 +31,7 @@ function assigned(f,at=1000){const a=f.store.launch('pilot','trainer',at,mission
 test('displayed M17 preserves identity, DFW entry, two appearances, health and distinct 12–20km departure distances',()=>{
  assert.equal(journeyMissionSlot(mission.id),17);assert.equal(mission.startAirportId,'dfw');assert.equal(mission.name,'DOUBLE THREAT');assert.equal(mission.enemyHealth/projectileDamageForAircraft('trainer'),12);assert.equal(mission.gates.length,0);assert.equal(mission.enemyHealth,300);
  for(const aircraft of ['trainer','cargo','privateJet','fighter'])assert.equal(projectileDamageForAircraft(aircraft),25);
- const dfw=cityAirports.dallas.find(a=>a.id==='dfw');assert.deepEqual(mission.enemies.map(e=>[e.aircraft,e.livery]),[['privateJet','nightowl-sunset-red'],['trainer','bluejay-skybolt']]);
+ const dfw=cityAirports.dallas.find(a=>a.id==='dfw');assert.deepEqual(mission.enemies.map(e=>[e.aircraft,e.livery]),[['privateJet','nightowl-sunset-red'],['trainer','bluejay-royal-sky']]);
  const runwayZ=dfw.z+Math.min(dfw.runwayLength*.32,dfw.runwayLength*.5-120);
  for(const e of mission.enemies){assert.ok(Math.hypot(e.x-dfw.x,e.z-runwayZ)>=12000&&Math.hypot(e.x-dfw.x,e.z-runwayZ)<=20000);assert.ok(e.altitude>=1800&&e.altitude<=2700);}
 });

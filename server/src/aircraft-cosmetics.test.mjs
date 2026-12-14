@@ -3,25 +3,17 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { applyAircraftCosmetics, applyReinforcementEscortPaint } from '../../client/src/aircraft-cosmetics.js';
-import { bluejayEmeraldStormId, bluejayRoyalSkyId, cosmeticCatalog, defaultCosmeticIds, fallbackLiveryIds } from '../../shared/cosmetics.mjs';
+import { bluejayEmeraldStormId, bluejayRoyalSkyId, cosmeticCatalog, fallbackLiveryIds, nightowlSapphireGoldId } from '../../shared/cosmetics.mjs';
 import { journeyDallas08, journeyDallas09 } from '../../shared/journey-mission.mjs';
 
 const expected = [
-  ['bluejay-classic', 'LEGACY WHITE', 'trainer', 'credits', 750, 75, 0xf4f7fb, 0x3d7be0, 0x7fd8f6],
-  ['bluejay-skybolt', 'SKYWAVE BLUE', 'trainer', 'included', 0, 0, 0x5aa9f4, 0x77d8f2, 0xc8d2dc],
-  ['bluejay-aurora', 'AURORA ROSE', 'trainer', 'credits', 1_500, 125, 0x9b7bea, 0xf07cb4, 0x67d6c7],
   ['bluejay-royal-sky', 'ROYAL SKY', 'trainer', 'credits', 1_500, 125, 0xf1f3f5, 0x112d58, 0xffd028],
   [bluejayEmeraldStormId, 'EMERALD STORM', 'trainer', 'credits', 1_500, 125, 0x009b77, 0xe8c77b, 0x005b52],
   ['mammoth-sand', 'LEGACY GOLD', 'cargo', 'credits', 15_000, 600, 0xd8b76a, 0xc7ccd2, 0xa9783e],
   ['mammoth-arctic-rescue', 'ARCTIC RESCUE', 'cargo', 'credits', 15_000, 600, 0xd9e1e8, 0xf39a5a, 0x5b7fa3],
   ['mammoth-desert-sand', 'FOREST TITAN', 'cargo', 'credits', 15_000, 600, 0x8fae73, 0xc7b88c, 0x626b73],
-  ['nightowl-sky-blue', 'SKY BLUE', 'privateJet', 'credits', 15_000, 600, 0xe8f2fa, 0x215eac, 0x14365d],
   ['nightowl-sunset-red', 'SUNSET RED', 'privateJet', 'credits', 15_000, 600, 0xe8f2fa, 0xb92832, 0x5c2027],
-  ['nightowl-forest-green', 'FOREST GREEN', 'privateJet', 'credits', 15_000, 600, 0xe8f2fa, 0x24805c, 0x153e35],
-  ['nightowl-premium-gold', 'PREMIUM GOLD', 'privateJet', 'credits', 15_000, 600, 0xe8f2fa, 0xb5892f, 0x493a1a],
-  ['nightowl-forest', 'LEGACY GREEN', 'privateJet', 'credits', 31_000, 1_300, 0x4f9b71, 0x8fd8b5, 0xc6cfd5],
-  ['nightowl-midnight-executive', 'AZURE EXECUTIVE', 'privateJet', 'credits', 32_000, 1_350, 0x5b9fe3, 0x9edcf6, 0xc5cdd6],
-  ['nightowl-royal-violet', 'ROYAL VIOLET', 'privateJet', 'credits', 33_000, 1_450, 0x8f73d9, 0xa8b0ba, 0xd6b86a],
+  [nightowlSapphireGoldId, 'SAPPHIRE GOLD', 'privateJet', 'credits', 15_000, 600, 0x2458c6, 0xe8c36a, 0x173580],
   ['firehawk-inferno', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, 0x929da7, 0xd52030, 0x84919d],
   ['firehawk-midnight-black', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, 0x35404c, 0xf0c764, 0x87929c],
   ['firehawk-stealth-gray', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, 0x81878a, 0x7d8386, 0x969a99],
@@ -29,15 +21,14 @@ const expected = [
   ['firehawk-crimson-royale', 'FIREHAWK', 'fighter', 'tokens', 0, 2_400, 0x800d2d, 0xf5f0e6, 0xe9aa32],
 ];
 
-test('catalog contains four purchasable Nightowl airliner paints and retained legacy entitlements', () => {
+test('catalog contains the remaining purchasable aircraft paints', () => {
   assert.deepEqual(cosmeticCatalog.map(item => [
     item.id, item.displayName, item.aircraftRestriction, item.unlockType, item.creditPrice, item.skyTokenPrice,
     item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent,
   ]), expected);
-  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 4, cargo: 3, privateJet: 4, fighter: 3 });
-  assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['bluejay-classic', 'nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet', 'firehawk-inferno', 'firehawk-midnight-black']);
-  assert.deepEqual(defaultCosmeticIds, ['bluejay-skybolt']);
-  assert.deepEqual(fallbackLiveryIds, { trainer: 'bluejay-skybolt', cargo: undefined, privateJet: undefined, fighter: 'firehawk-stealth-gray' });
+  assert.deepEqual(Object.fromEntries(['trainer', 'cargo', 'privateJet', 'fighter'].map(type => [type, cosmeticCatalog.filter(item => item.aircraftRestriction === type && !item.retired).length])), { trainer: 2, cargo: 3, privateJet: 2, fighter: 3 });
+  assert.deepEqual(cosmeticCatalog.filter(item => item.retired).map(item => item.id), ['firehawk-inferno', 'firehawk-midnight-black']);
+  assert.deepEqual(fallbackLiveryIds, { trainer: undefined, cargo: undefined, privateJet: undefined, fighter: 'firehawk-stealth-gray' });
 });
 
 test('all palettes and premium finishes apply through the shared local, preview, and remote material path', () => {
@@ -68,7 +59,7 @@ test('Emerald Storm and Royal Sky keep independent shared maps when Bluejay chan
   const load = t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', path =>
     new Promise(resolve => { requests.set(path, resolve); }));
   const geometry = new THREE.BoxGeometry();
-  const base = new THREE.MeshStandardMaterial({ color: 0x5aa9f4 });
+  const base = new THREE.MeshStandardMaterial({ color: 0xbfc6cc });
   base.name = 'AC_LIVERY_BASE';
   const preview = new THREE.Mesh(geometry, base);
   const remote = new THREE.Mesh(geometry, base);
@@ -88,9 +79,9 @@ test('Emerald Storm and Royal Sky keep independent shared maps when Bluejay chan
   assert.equal(remote.material.map, emeraldMap);
   assert.equal(remote.material.metalness, .46);
   assert.equal(emeraldMap.colorSpace, THREE.SRGBColorSpace);
-  applyAircraftCosmetics(remote, 'trainer', { 'livery:trainer': 'bluejay-skybolt' });
+  applyAircraftCosmetics(remote, 'trainer', {});
   assert.equal(remote.material.map, null);
-  assert.equal(remote.material.color.getHex(), 0x5aa9f4);
+  assert.equal(remote.material.color.getHex(), 0xbfc6cc);
   assert.equal(remote.material.metalness, .16);
   assert.equal(preview.material.map, royalMap);
   assert.equal(base.map, null);
@@ -195,8 +186,8 @@ test('Nightowl airliner repaint changes its authored stripe materials without ti
   assert.equal(glass.material.color.getHex(), 0xffffff);
 });
 
-test('unpainted Mammoth and Nightowl render neutral internal finishes instead of locked catalog paints', () => {
-  for (const [aircraft, expectedBase] of [['cargo', 0x8d9da9], ['privateJet', 0xb7c6d1]]) {
+test('unpainted Bluejay, Mammoth and Nightowl render neutral internal finishes instead of locked catalog paints', () => {
+  for (const [aircraft, expectedBase] of [['trainer', 0xbfc6cc], ['cargo', 0x8d9da9], ['privateJet', 0xb7c6d1]]) {
     const material = new THREE.MeshStandardMaterial({ color: 0 });
     material.name = 'AC_LIVERY_BASE';
     const root = new THREE.Mesh(new THREE.BoxGeometry(), material);
@@ -205,9 +196,9 @@ test('unpainted Mammoth and Nightowl render neutral internal finishes instead of
   }
 });
 
-test('Rear Guard uses separate blue and purple Bluejay paints without changing remote scale', () => {
+test('Rear Guard uses distinct Bluejay paints without changing remote scale', () => {
   assert.deepEqual(journeyDallas08.escortAircraft, ['trainer', 'trainer']);
-  assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-skybolt', 'bluejay-aurora']);
+  assert.deepEqual(journeyDallas08.escortLiveries, [bluejayRoyalSkyId, bluejayEmeraldStormId]);
   journeyDallas08.escortAircraft.forEach((type, index) => {
     const root = new THREE.Group();
     const airframe = new THREE.Group();
@@ -225,7 +216,7 @@ test('Rear Guard uses separate blue and purple Bluejay paints without changing r
   });
 });
 
-test('Reinforcements uses four catalog paints per escort without recoloring the player', () => {
+test('Reinforcements uses its catalog paint per escort without recoloring the player', () => {
   journeyDallas09.escortAircraft.forEach((type, index) => {
     const root = new THREE.Group();
     const airframe = new THREE.Group();

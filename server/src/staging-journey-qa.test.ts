@@ -110,8 +110,8 @@ test('local QA grants every aircraft with a usable appearance without changing b
       assert.deepEqual(profile.unlockedAircraft, ['trainer', 'cargo', 'privateJet', 'fighter']);
       assert.equal(profile.tutorial.dallasUnlocked, true);
       assert.equal(profile.cosmetics.equipped['livery:cargo'], 'mammoth-sand');
-      assert.equal(profile.cosmetics.equipped['livery:privateJet'], 'nightowl-sky-blue');
-      for (const id of ['nightowl-sky-blue', 'nightowl-sunset-red', 'nightowl-forest-green', 'nightowl-premium-gold']) {
+      assert.equal(profile.cosmetics.equipped['livery:privateJet'], 'nightowl-sunset-red');
+      for (const id of ['nightowl-sunset-red', 'nightowl-sapphire-gold']) {
         assert.ok(profile.cosmetics.ownedIds.includes(id));
       }
       assert.equal(profile.cosmetics.equipped['livery:fighter'], 'firehawk-inferno');

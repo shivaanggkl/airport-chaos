@@ -19,7 +19,7 @@ test('Rear Guard uses the compact transport corridor and a true 4:20 escape', ()
   assert.equal(journeyDallas08.escortCount, 2);
   assert.equal(journeyDallas08.escortHealth, 300);
   assert.deepEqual(journeyDallas08.escortAircraft, ['trainer', 'trainer']);
-  assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-skybolt', 'bluejay-aurora']);
+  assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-royal-sky', 'bluejay-emerald-storm']);
   assert.deepEqual({ x: transportPose(0).x, z: transportPose(0).z }, transportCourse.start);
   const end = transportPose(journeyDallas08.timeLimitMs, 900, journeyDallas08.timeLimitMs,journeyDallas08.id);
   assert.ok(Math.abs(end.x - transportCourse.end.x) < 0.001);
@@ -50,7 +50,7 @@ test('escort bursts wait for takeoff, alternate, space shots, and never speed up
 
 test('Final Intercept escorts use the approved airframes, paint, health and shared firing cadence', () => {
   assert.deepEqual(journeyDallas12.escortAircraft, ['privateJet', 'fighter']);
-  assert.deepEqual(journeyDallas12.escortLiveries, ['nightowl-forest', 'firehawk-inferno']);
+  assert.deepEqual(journeyDallas12.escortLiveries, ['nightowl-sunset-red', 'firehawk-inferno']);
   assert.deepEqual(journeyDallas12.escortHealth, [175, 225]);
   const fire = createRearGuardFireState(journeyDallas12);
   rearGuardTakeoff(fire, 1_000);

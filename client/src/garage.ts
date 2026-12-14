@@ -13,7 +13,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { cosmeticCatalog, cosmeticUnlockPrice, defaultCosmeticIds, fallbackLiveryIds, isStandaloneFirehawkPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
+import { cosmeticCatalog, cosmeticUnlockPrice, fallbackLiveryIds, isStandaloneFirehawkPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
 import { confirmCatalogPurchase } from './purchase-confirmation';
 import { showFlightDialog } from './flight-dialog';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
@@ -654,7 +654,9 @@ export class AircraftGarage {
   }
 
   private previewAppearance() {
-    return this.selectedAppearance() ?? cosmeticCatalog.find(item => item.aircraftRestriction === this.selected && !item.retired);
+    const selected = this.selectedAppearance();
+    if (selected || this.isPermanentlyOwned(this.selected)) return selected;
+    return cosmeticCatalog.find(item => item.aircraftRestriction === this.selected && !item.retired);
   }
 
   private selectedAppearance() {
@@ -748,7 +750,7 @@ export class AircraftGarage {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'garage-cosmetic';
       const name = document.createElement('strong'); name.textContent = item.displayName;
       const swatches = document.createElement('span'); swatches.className = 'garage-cosmetic-swatches'; swatches.setAttribute('aria-hidden', 'true');
-      const bodyColor = item.id === 'bluejay-aurora' ? item.visualConfig.primary : item.visualConfig.base;
+      const bodyColor = item.visualConfig.base;
       const swatch = document.createElement('i'); swatch.style.backgroundColor = `#${bodyColor.toString(16).padStart(6, '0')}`; swatches.append(swatch);
       button.append(name, swatches);
       button.setAttribute('aria-pressed', String(selected));
@@ -847,14 +849,20 @@ export class AircraftGarage {
       ? profile.aircraftEntitlements?.includes(firehawkProduct.entitlement) === true
       : unlockedAircraft.includes(type);
     const ownedIds = new Set((profile.cosmetics?.ownedIds ?? []).filter(id => cosmeticCatalog.some(item => item.id === id)));
-    for (const id of defaultCosmeticIds) ownedIds.add(id);
     const equipped: Record<string, string> = {};
     for (const type of aircraftDisplayOrder) {
+      if (!permanentlyOwned(type)) continue;
       const slot = `livery:${type}`;
       const current = profile.cosmetics?.equipped?.[slot];
-      const valid = cosmeticCatalog.some(item => item.id === current && item.aircraftRestriction === type) && current !== undefined && ownedIds.has(current);
-      if (valid && (type === 'trainer' || permanentlyOwned(type))) equipped[slot] = current;
-      else if ((type === 'trainer' || permanentlyOwned(type)) && fallbackLiveryIds[type] && ownedIds.has(fallbackLiveryIds[type])) equipped[slot] = fallbackLiveryIds[type];
+      const valid = current !== undefined && ownedIds.has(current) && !isWithdrawnAppearance(current) &&
+        cosmeticCatalog.some(item => item.id === current && item.aircraftRestriction === type);
+      if (valid) equipped[slot] = current;
+      else {
+        const fallback = fallbackLiveryIds[type] ?? (type !== 'trainer' || current !== undefined
+          ? cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id
+          : undefined);
+        if (fallback && ownedIds.has(fallback)) equipped[slot] = fallback;
+      }
     }
     return {
       credits: Number.isFinite(profile.credits) ? Math.max(0, profile.credits) : 0,

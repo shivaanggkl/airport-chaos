@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { bluejayRoyalSkyId, cosmeticCatalog, firehawkCrimsonRoyaleId, firehawkNeonVenomId } from '../../shared/cosmetics.mjs';
+import { bluejayRoyalSkyId, cosmeticCatalog, firehawkCrimsonRoyaleId, firehawkNeonVenomId, nightowlSapphireGoldId } from '../../shared/cosmetics.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { applyBluejayPaintMaterial, isBluejayPaintMaterial } from './bluejay-paint-material';
 import { firehawkPaintReflection } from './firehawk-paint-lighting';
 import { applyCrimsonRoyaleMaterial, isCrimsonRoyaleMaterial } from './firehawk-crimson-royale';
+import { applySapphireGoldMaterial, isNightowlPaintMaterial } from './nightowl-sapphire-gold';
 
 const paintFinish = Object.freeze({
   AC_LIVERY_BASE: Object.freeze({ roughness: 0.24, metalness: 0.16 }),
@@ -76,6 +77,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
   const stealthGray = item?.id === 'firehawk-stealth-gray';
   const neonVenom = item?.id === firehawkNeonVenomId;
   const crimsonRoyale = item?.id === firehawkCrimsonRoyaleId;
+  const sapphireGoldPaint = item?.id === nightowlSapphireGoldId ? item.visualConfig : undefined;
   const base = type === 'trainer' ? definition.livery : unpaintedAppearance[type];
   const palette = {
     AC_LIVERY_BASE: item?.visualConfig.base ?? ('base' in base ? base.base : base.baseColor),
@@ -87,14 +89,15 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
     AC_MISSILE_NOSE: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x35404c : stealthGray ? 0xb2b7b7 : 0x303945,
     AC_PANEL_LINES: neonVenom ? item?.visualConfig.accent : midnightBlack ? 0x667280 : stealthGray ? 0x555d61 : 0x65717c,
     ...(type === 'fighter' ? { AC_DARK: 0x282e34, AC_FIREHAWK_RADOME: stealthGray ? 0x666c70 : 0x282e34 } : {}),
-    N2_PAINT_PRIMARY: item?.visualConfig.primary ?? 0x215eac,
-    N2_PAINT_ACCENT: item?.visualConfig.accent ?? 0x14365d,
+    N2_PAINT_PRIMARY: item?.visualConfig.primary ?? unpaintedAppearance.privateJet.primary,
+    N2_PAINT_ACCENT: item?.visualConfig.accent ?? unpaintedAppearance.privateJet.accent,
   };
   root.traverse(object => {
     if (!(object instanceof THREE.Mesh)) return;
     const source = Array.isArray(object.material) ? object.material : [object.material];
     if (!source.some(material => material.name in palette ||
       (type === 'trainer' && (royalSky || object.userData.cosmeticMaterialsCloned) && isBluejayPaintMaterial(material.name)) ||
+      (type === 'privateJet' && (sapphireGoldPaint || object.userData.cosmeticMaterialsCloned) && isNightowlPaintMaterial(material.name)) ||
       (type === 'fighter' && (neonVenom || stealthGray || crimsonRoyale || object.userData.cosmeticMaterialsCloned) &&
         material.name in firehawkVenomReflections))) return;
     const venomPaint = type === 'fighter' ? object.geometry.getAttribute('_venom_color') : undefined;
@@ -113,6 +116,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
       }
       if (type === 'fighter' && isCrimsonRoyaleMaterial(slot) &&
         applyCrimsonRoyaleMaterial(material, crimsonRoyale, object.geometry.hasAttribute('uv2'))) continue;
+      if (type === 'privateJet' && applySapphireGoldMaterial(material, object.geometry, sapphireGoldPaint)) continue;
       const finish = neonVenom && (slot === 'AC_LIVERY_BASE' || slot === 'AC_FIREHAWK_FIN' || slot === 'AC_LIVERY_ACCENT') ? firehawkVenomMetal
         : neonVenom && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkVenomMarking
         : midnightBlack && (slot === 'AC_LIVERY_PRIMARY' || slot === 'AC_FIREHAWK_MARK') ? firehawkGoldFinish

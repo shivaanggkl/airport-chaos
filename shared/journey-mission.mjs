@@ -1,3 +1,4 @@
+import { bluejayEmeraldStormId, bluejayRoyalSkyId, nightowlSapphireGoldId } from './cosmetics.mjs';
 import { COMBAT_RANGE } from './protocol.mjs';
 import { cityDisplayNames } from './city-display-names.mjs';
 import { dallasDisplayNames as airportName } from './dallas-display-names.mjs';
@@ -173,7 +174,7 @@ const baseJourneyDallas08 = Object.freeze({
   startAirportId: 'dfw', timeLimitMs: 260_000, bossHealth: transportTuning.health,
   escortHealth: 300, escortCount: 2, escortScale: remoteAircraftScale, escortFireDelayMs: 5_000,
   escortAircraft: Object.freeze(['trainer', 'trainer']),
-  escortLiveries: Object.freeze(['bluejay-skybolt', 'bluejay-aurora']),
+  escortLiveries: Object.freeze([bluejayRoyalSkyId, bluejayEmeraldStormId]),
   escortBurstIntervalMs: 6_000, escortShotSpacingMs: 250, escortShotDamage: 10,
   followMs: 15_000,
   minDistance: 80, maxDistance: 450, maxTailAngle: 40 * Math.PI / 180,
@@ -198,7 +199,7 @@ const baseJourneyDallas09 = Object.freeze({
   escortCount: 3, initialEscortCount: 3, escortScale: remoteAircraftScale,
   escortHealth: Object.freeze([75, 125, 175]),
   escortAircraft: Object.freeze(['trainer', 'cargo', 'privateJet']),
-  escortLiveries: Object.freeze(['bluejay-aurora', 'mammoth-sand', 'nightowl-forest']),
+  escortLiveries: Object.freeze([bluejayEmeraldStormId, 'mammoth-sand', 'nightowl-sunset-red']),
   reinforcementThreshold: 0.5, reinforcementWarningMs: 3_000, reinforcementFireDelayMs: 3_000,
   escortFireDelayMs: 5_000, escortBurstIntervalMs: 4_000,
   initialEscortBurstIntervalMs: 6_000, escortShotSpacingMs: 250, escortShotDamage: 10,
@@ -211,7 +212,7 @@ const baseJourneyDallas10 = Object.freeze({
   escortCount: 4, escortScale: remoteAircraftScale,
   escortHealth: Object.freeze([175, 225, 175, 225]),
   escortAircraft: Object.freeze(['privateJet', 'cargo', 'privateJet', 'cargo']),
-  escortLiveries: Object.freeze(['nightowl-forest', 'mammoth-sand', 'nightowl-royal-violet', 'mammoth-desert-sand']),
+  escortLiveries: Object.freeze(['nightowl-sunset-red', 'mammoth-sand', nightowlSapphireGoldId, 'mammoth-desert-sand']),
   escortFireDelayMs: 5_000, escortBurstIntervalMs: 6_000,
   escortShotSpacingMs: 250, escortShotDamage: 10,
   gunBurstIntervalMs: 3_000, gunWarningMs: 1_000,
@@ -235,7 +236,7 @@ const baseJourneyDallas12 = Object.freeze({
   escortCount: 2, escortScale: baseJourneyDallas10.escortScale,
   escortHealth: Object.freeze([175, 225]),
   escortAircraft: Object.freeze(['privateJet', 'fighter']),
-  escortLiveries: Object.freeze(['nightowl-forest', 'firehawk-inferno']),
+  escortLiveries: Object.freeze(['nightowl-sunset-red', 'firehawk-inferno']),
   escortFireDelayMs: baseJourneyDallas10.escortFireDelayMs,
   escortBurstIntervalMs: baseJourneyDallas10.escortBurstIntervalMs,
   escortShotSpacingMs: baseJourneyDallas10.escortShotSpacingMs,
@@ -263,7 +264,7 @@ const baseJourneyDallas13 = Object.freeze({
 const baseJourneyDallas14 = Object.freeze({
   id: 'journey-dallas-14', cityId: 'dallas', name: 'SURPRISE ATTACK',
   chapter: 'SKY HUNTERS', timeLimitMs: 60_000, firstClearCredits: 1_800,
-  startAirportId: 'love', enemyAircraft: 'trainer', enemyLivery: 'bluejay-aurora',
+  startAirportId: 'love', enemyAircraft: 'trainer', enemyLivery: bluejayEmeraldStormId,
   enemyHealth: 300, enemyAltitude: 800, aggressionDistance: 10_000,
   patrolRadius: 1_500, cruiseSpeed: 460, warningMs: 3_000, rearApproachMs: 18_000,
   // Trailing Love Field’s northbound departure, 16 km from the airport center.
@@ -290,7 +291,7 @@ const baseJourneyDallas16 = Object.freeze({
   firstClearCredits:2_100,startAirportId:'love',timeLimitMs: 60_000,enemyHealth:300,aggressionDistance:8_000 / DALLAS_WORLD_SCALE,
   enemies:Object.freeze([
     Object.freeze({aircraft:'privateJet',livery:'nightowl-sunset-red',x:-65_000 / DALLAS_WORLD_SCALE,z:-53_500 / DALLAS_WORLD_SCALE,altitude:750}),
-    Object.freeze({aircraft:'trainer',livery:'bluejay-skybolt',x:-57_000 / DALLAS_WORLD_SCALE,z:-51_000 / DALLAS_WORLD_SCALE,altitude:900}),
+    Object.freeze({aircraft:'trainer',livery:bluejayRoyalSkyId,x:-57_000 / DALLAS_WORLD_SCALE,z:-51_000 / DALLAS_WORLD_SCALE,altitude:900}),
   ]),
   gates:Object.freeze([]),
 });
@@ -304,7 +305,7 @@ const baseJourneyDallas17 = Object.freeze({
   enemies: Object.freeze([
     Object.freeze({ aircraft: 'cargo', livery: 'mammoth-desert-sand', name: 'ARMORED MAMMOTH', level: 'VERY_HARD', health: 300, x: -10_500 / DALLAS_WORLD_SCALE, z: 16_000 / DALLAS_WORLD_SCALE, altitude: 800 }),
     Object.freeze({ aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'VERY_HARD', health: 300, x: -9_300 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 850 }),
-    Object.freeze({ aircraft: 'trainer', livery: 'bluejay-skybolt', name: 'BLUEJAY', level: 'VERY_HARD', health: 200, x: -11_700 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 750 }),
+    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'VERY_HARD', health: 200, x: -11_700 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 750 }),
   ]),
 });
 
@@ -318,7 +319,7 @@ const baseJourneyDallas18 = Object.freeze({
     Object.freeze({ aircraft: 'fighter', livery: 'firehawk-stealth-gray', name: 'LEGENDARY FIREHAWK 1', level: 'LEGENDARY', health: 300, x: -47_500 / DALLAS_WORLD_SCALE, z: -48_000 / DALLAS_WORLD_SCALE, altitude: 900 }),
     Object.freeze({ aircraft: 'fighter', livery: 'firehawk-stealth-gray', name: 'LEGENDARY FIREHAWK 2', level: 'LEGENDARY', health: 300, x: -45_500 / DALLAS_WORLD_SCALE, z: -47_000 / DALLAS_WORLD_SCALE, altitude: 950 }),
     Object.freeze({ aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'VERY_HARD', health: 200, x: -49_500 / DALLAS_WORLD_SCALE, z: -46_600 / DALLAS_WORLD_SCALE, altitude: 850 }),
-    Object.freeze({ aircraft: 'trainer', livery: 'bluejay-skybolt', name: 'BLUEJAY', level: 'LEGENDARY', health: 200, x: -47_500 / DALLAS_WORLD_SCALE, z: -45_600 / DALLAS_WORLD_SCALE, altitude: 800 }),
+    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'LEGENDARY', health: 200, x: -47_500 / DALLAS_WORLD_SCALE, z: -45_600 / DALLAS_WORLD_SCALE, altitude: 800 }),
   ]),
   enemyDamage: 20, shotIntervalMs: 750, burstShots: 2, burstPauseMs: 2_000,
 });
@@ -515,7 +516,7 @@ export const journeyDallasTwinHunters01 = Object.freeze({
   timeLimitMs: 242_000, firstClearCredits: 1500, enemyHealth: 300, aggressionDistance: COMBAT_RANGE,
   airborneSpawn: Object.freeze({x: -27000, z: -40000, altitude: 1100, heading: Math.PI, speed: 650}),
   enemies: Object.freeze([
-    Object.freeze({aircraft: 'trainer', livery: 'bluejay-skybolt', name: 'BLUEJAY', level: 'MEDIUM', fireDelayMs: 6000, x: -28900, z: -35700, altitude: 100}),
+    Object.freeze({aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'MEDIUM', fireDelayMs: 6000, x: -28900, z: -35700, altitude: 100}),
     Object.freeze({aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'MEDIUM', fireDelayMs: 8000, x: -25100, z: -35700, altitude: 150}),
   ]),
 });

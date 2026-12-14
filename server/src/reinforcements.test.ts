@@ -45,7 +45,7 @@ test('Mission 9 preserves its reward and uses a 4:20 transport route with three 
   assert.equal(journeyDallas09.initialEscortCount, 3);
   assert.deepEqual(journeyDallas09.escortHealth, [75, 125, 175]);
   assert.deepEqual(journeyDallas09.escortAircraft, ['trainer', 'cargo', 'privateJet']);
-  assert.deepEqual(journeyDallas09.escortLiveries, ['bluejay-aurora', 'mammoth-sand', 'nightowl-forest']);
+  assert.deepEqual(journeyDallas09.escortLiveries, ['bluejay-emerald-storm', 'mammoth-sand', 'nightowl-sunset-red']);
   for (let i = 0; i < 3; i++) {
     const cosmetic = cosmeticCatalog.find(item => item.id === journeyDallas09.escortLiveries[i]);
     assert.equal(cosmetic?.aircraftRestriction, journeyDallas09.escortAircraft[i]);

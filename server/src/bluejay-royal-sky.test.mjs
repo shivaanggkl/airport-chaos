@@ -9,7 +9,7 @@ test('Royal Sky lazily shares its paint texture and switches without altering ot
   const load = t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', () =>
     new Promise(resolve => { finishLoading = resolve; }));
   const geometry = new THREE.BoxGeometry();
-  const base = new THREE.MeshStandardMaterial({ color: 0x5aa9f4 });
+  const base = new THREE.MeshStandardMaterial({ color: 0xbfc6cc });
   base.name = 'AC_LIVERY_BASE';
   const glaze = new THREE.MeshStandardMaterial({ color: 0x10283e, roughness: .26, metalness: .08 });
   glaze.name = 'AC_GLASS';
@@ -30,14 +30,13 @@ test('Royal Sky lazily shares its paint texture and switches without altering ot
   const remoteAircraft = bluejay();
   const switchedPreview = bluejay();
   const royal = { 'livery:trainer': bluejayRoyalSkyId };
-  const rose = { 'livery:trainer': 'bluejay-aurora' };
   for (const aircraft of [storePreview, remoteAircraft, switchedPreview]) applyAircraftCosmetics(aircraft, 'trainer', royal);
   assert.equal(load.mock.callCount(), 1);
   assert.equal(storePreview.children[0].material.color.getHex(), 0xf1f3f5, 'preview falls back to its palette while the texture loads');
   assert.equal(storePreview.children[1].material.color.getHex(), 0x151c2a);
   assert.equal(storePreview.children[2].material, hardware);
 
-  applyAircraftCosmetics(switchedPreview, 'trainer', rose);
+  applyAircraftCosmetics(switchedPreview, 'trainer', {});
   const map = new THREE.Texture();
   finishLoading(map);
   await new Promise(resolve => setImmediate(resolve));
@@ -47,14 +46,14 @@ test('Royal Sky lazily shares its paint texture and switches without altering ot
   assert.equal(map.flipY, false);
   assert.equal(map.colorSpace, THREE.SRGBColorSpace);
   assert.equal(switchedPreview.children[0].material.map, null, 'finishing a stale request cannot repaint the selected livery');
-  assert.equal(switchedPreview.children[0].material.color.getHex(), 0x9b7bea);
+  assert.equal(switchedPreview.children[0].material.color.getHex(), 0xbfc6cc);
   assert.equal(switchedPreview.children[1].material.color.getHex(), 0x10283e);
   assert.equal(switchedPreview.children[1].material.roughness, .26);
   assert.equal(base.map, null);
   assert.equal(glaze.color.getHex(), 0x10283e);
 
-  applyAircraftCosmetics(storePreview, 'trainer', { 'livery:trainer': 'bluejay-classic' });
+  applyAircraftCosmetics(storePreview, 'trainer', {});
   assert.equal(storePreview.children[0].material.map, null);
-  assert.equal(storePreview.children[0].material.color.getHex(), 0xf4f7fb);
+  assert.equal(storePreview.children[0].material.color.getHex(), 0xbfc6cc);
   assert.equal(remoteAircraft.children[0].material.map, map);
 });

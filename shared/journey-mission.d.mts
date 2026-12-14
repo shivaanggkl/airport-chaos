@@ -53,7 +53,7 @@ export const journeyDallas08: Readonly<{
   firstClearCredits: 950; startAirportId: 'dfw'; timeLimitMs: 260000; bossHealth: 2000;
   escortHealth: 300; escortCount: 2; escortScale: 16; escortFireDelayMs: 5000;
   escortAircraft: readonly ['trainer', 'trainer'];
-  escortLiveries: readonly ['bluejay-skybolt', 'bluejay-aurora'];
+  escortLiveries: readonly ['bluejay-royal-sky', 'bluejay-emerald-storm'];
   escortBurstIntervalMs: 6000; escortShotSpacingMs: 250; escortShotDamage: 10; followMs: 15000;
   minDistance: 80; maxDistance: 450; maxTailAngle: number;
   maxHeadingDifference: number; maxAltitudeDifference: 100;
@@ -66,7 +66,7 @@ export const journeyDallas09: Readonly<{
   escortCount: 3; initialEscortCount: 3; escortScale: 16;
   escortHealth: readonly [75, 125, 175];
   escortAircraft: readonly ['trainer', 'cargo', 'privateJet'];
-  escortLiveries: readonly ['bluejay-aurora', 'mammoth-sand', 'nightowl-forest'];
+  escortLiveries: readonly ['bluejay-emerald-storm', 'mammoth-sand', 'nightowl-sunset-red'];
   reinforcementThreshold: 0.5; reinforcementWarningMs: 3000; reinforcementFireDelayMs: 3000;
   escortFireDelayMs: 5000; escortBurstIntervalMs: 4000; initialEscortBurstIntervalMs: 6000;
   escortShotSpacingMs: 250; escortShotDamage: 10;
@@ -76,7 +76,7 @@ export const journeyDallas10: Readonly<{
   timeLimitMs: 260000; firstClearCredits: 1150; startAirportId: 'dfw'; bossHealth: 2000;
   escortCount: 4; escortScale: 16; escortHealth: readonly [175, 225, 175, 225];
   escortAircraft: readonly ['privateJet', 'cargo', 'privateJet', 'cargo'];
-  escortLiveries: readonly ['nightowl-forest', 'mammoth-sand', 'nightowl-royal-violet', 'mammoth-desert-sand'];
+  escortLiveries: readonly ['nightowl-sunset-red', 'mammoth-sand', 'nightowl-sapphire-gold', 'mammoth-desert-sand'];
   escortFireDelayMs: 5000; escortBurstIntervalMs: 6000;
   escortShotSpacingMs: 250; escortShotDamage: 10;
   gunBurstIntervalMs: 3000; gunWarningMs: 1000;
@@ -96,7 +96,7 @@ export const journeyDallas12: Readonly<{
   timeLimitMs: 260000; firstClearCredits: 1500; startAirportId: 'dfw';
   turretHealth: 250; coreHealth: 1750;
   escortCount: 2; escortScale: number; escortHealth: readonly [175, 225];
-  escortAircraft: readonly ['privateJet', 'fighter']; escortLiveries: readonly ['nightowl-forest', 'firehawk-inferno'];
+  escortAircraft: readonly ['privateJet', 'fighter']; escortLiveries: readonly ['nightowl-sunset-red', 'firehawk-inferno'];
   escortFireDelayMs: 5000; escortBurstIntervalMs: 6000; escortShotSpacingMs: 250; escortShotDamage: 10;
   gunBurstIntervalMs: 3000; gunWarningMs: 1000; gunShotSpacingMs: 250; gunShotDamage: 10;
 }>;
@@ -110,7 +110,7 @@ export const journeyDallas13: Readonly<{
 export const journeyDallas14: Readonly<{
   id: 'journey-dallas-14'; cityId: 'dallas'; name: 'SURPRISE ATTACK'; chapter: 'SKY HUNTERS';
   timeLimitMs: 180000; firstClearCredits: 1800; startAirportId: 'love';
-  enemyAircraft: 'trainer'; enemyLivery: 'bluejay-aurora'; enemyHealth: 300;
+  enemyAircraft: 'trainer'; enemyLivery: 'bluejay-emerald-storm'; enemyHealth: 300;
   enemyAltitude: 2400; aggressionDistance: 30000; patrolRadius: 4500; cruiseSpeed: 460;
   warningMs: 3000; rearApproachMs: 18000; enemySpawn: Readonly<{ x: number; z: number }>;
 }>;
