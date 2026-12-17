@@ -13,7 +13,8 @@ export function createSharpshooterTarget(stage:number, position:Point, heading:n
   if (![position.x,position.y,position.z,heading,elapsedMs].every(Number.isFinite) || stage<0 || stage>=definition.targetCount || !Number.isInteger(stage))
     throw new Error('Invalid sharpshooter stage');
   const placement=sharpshooterPlacements[stage];
-  const fixed=missionId===journeyDallasSharpshooter05.id?targetMasterPlacements[stage]
+  const fixed: { x: number; z: number; moving: boolean; altitude?: number } | undefined =
+    missionId===journeyDallasSharpshooter05.id?targetMasterPlacements[stage]
     :missionId===journeyDallasSharpshooter04.id?precisionFirePlacements[stage]
     :missionId===journeyDallasSharpshooter03.id?doubleTroublePlacements[stage]
     :missionId===journeyDallasSharpshooter02.id?movingTargetPlacements[stage]:undefined;
@@ -26,7 +27,30 @@ export function createSharpshooterTarget(stage:number, position:Point, heading:n
   const sweep=fixed?.moving?450+mission.targetRadius:370;
   for(const offset of [-sweep,0,sweep])for(const cross of [-220,0,220])
     floor=Math.max(floor,clearanceAt(x+Math.cos(angle)*offset-Math.sin(angle)*cross,z-Math.sin(angle)*offset-Math.cos(angle)*cross));
-  return {stage,x,y:Math.max(missionId===journeyDallasSharpshooter05.id?targetMasterPlacements[stage]!.altitude:missionId===journeyDallasSharpshooter04.id?precisionFirePlacements[stage]!.altitude:fixed?1000:position.y+placement!.altitude,floor+mission.targetRadius+150),z,heading:angle,activatedAt:elapsedMs,...(fixed?{motionAmplitude:fixed.moving?450:0,motionPeriodMs:10000}:{})};
+  const altitude = fixed ? fixed.altitude ?? 1000 : position.y + placement!.altitude;
+  return {stage,x,y:Math.max(altitude,floor+mission.targetRadius+150),z,heading:angle,activatedAt:elapsedMs,...(fixed?{motionAmplitude:fixed.moving?450:0,motionPeriodMs:10000}:{})};
+}
+
+/** Build the full set once, before the attempt saves its target anchors. */
+export function createSharpshooterTargets(missionId: string, position: Point, heading: number,
+  clearanceAt: (x: number, z: number) => number, legacyTarget?: SharpshooterTarget, random = Math.random): SharpshooterTarget[] {
+  const definition = journeySharpshooterMission(missionId);
+  if (!definition) throw new Error('Unknown target mission');
+  const targets = Array.from({ length: definition.targetCount }, (_, stage) =>
+    legacyTarget?.stage === stage ? legacyTarget : createSharpshooterTarget(stage, position, heading, 0, clearanceAt, missionId));
+  if (legacyTarget || (missionId !== journeyDallasSharpshooter03.id && missionId !== journeyDallasSharpshooter04.id &&
+      missionId !== journeyDallasSharpshooter05.id)) return targets;
+
+  // Draw stages without replacement, keeping the original order for radar and hit tracking.
+  // Each target clears its entire sweep and sits at least one diameter above the last.
+  const remaining = targets.slice();
+  let minimum = 0;
+  while (remaining.length) {
+    const [target] = remaining.splice(Math.floor(random() * remaining.length), 1);
+    target.y = Math.max(target.y, minimum) + Math.floor(random() * 100);
+    minimum = target.y + 2 * definition.targetRadius;
+  }
+  return targets;
 }
 
 /** Existing swept solver rejects misses; the face-plane contact then matches

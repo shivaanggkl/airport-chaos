@@ -4,8 +4,8 @@ import { defeatSurvivalHunter, insideSurvivalArea, survivalOutcome, survivalRepl
 import { aceInterceptDistance, insideAceInterceptAirspace, updateAceIntercept, type AceInterceptState } from './ace-intercept.js';
 import { dallasCoinTrail } from '../../shared/collectible-trail.mjs';
 import { coinTrailAltitude } from './coin-hunt.js';
-import { sharpshooterTargetPose } from '../../shared/sharpshooter-target.mjs';
-import { createSharpshooterTarget, sharpshooterHitFraction } from './sharpshooter-target.js';
+import { sharpshooterTargetPose, type SharpshooterTarget } from '../../shared/sharpshooter-target.mjs';
+import { createSharpshooterTargets, sharpshooterHitFraction } from './sharpshooter-target.js';
 import { territoryCaptureProgress, territoryCaptureFlightEligible, territoryCaptureCeilingAgl } from '../../shared/city-territories.mjs';
 import { journeyMissionOrder } from '../../shared/journey-mission.mjs';
 import { PlayerSockets } from './player-sockets.js';
@@ -3325,9 +3325,9 @@ function sendJourneyState(playerId: string, attempt: JourneyAttempt): void {
   const sharpPilot=players.get(playerId);
   if(journeySharpshooterMission(attempt.missionId)&&!attempt.sharpshooter?.targets&&sharpPilot&&
     (attempt.status==='APPROACH'||attempt.status==='RACING')) {
-    const legacyTarget=(attempt.sharpshooter as {target?:ReturnType<typeof createSharpshooterTarget>}|null)?.target;
+    const legacyTarget=(attempt.sharpshooter as {target?:SharpshooterTarget}|null)?.target;
     attempt=journeyStore.prepareSharpshooter(attempt.pilotId,attempt.attemptId,
-      Array.from({length:journeySharpshooterMission(attempt.missionId)!.targetCount},(_,stage)=>legacyTarget?.stage===stage?legacyTarget:createSharpshooterTarget(stage,sharpPilot.position,sharpPilot.rotation.y,0,sharpshooterClearanceAt,attempt.missionId))
+      createSharpshooterTargets(attempt.missionId,sharpPilot.position,sharpPilot.rotation.y,sharpshooterClearanceAt,legacyTarget)
         .filter(target=>target.stage>=(attempt.sharpshooter?.destroyed??0))) ?? attempt;
   }
   if (attempt.status === 'COMPLETED' || attempt.status === 'FAILED' || attempt.status === 'ABANDONED')

@@ -543,25 +543,25 @@ export const journeyDallasSharpshooter01 = Object.freeze({
 export const journeyDallasSharpshooter02 = Object.freeze({
   ...journeyDallasSharpshooter01,
   id: 'journey-dallas-sharpshooter-02', name: 'MOVING TARGETS',
-  objective: 'SHOOT down 6 TARGETS\n4 moving + 2 stationary', firstClearCredits: 950,
+  objective: 'SHOOT down 6 TARGETS', firstClearCredits: 950,
 });
 export const journeyDallasSharpshooter03 = Object.freeze({
   ...journeyDallasSharpshooter01,
   id: 'journey-dallas-sharpshooter-03', name: 'DOUBLE TROUBLE', difficulty: 'HARD',
-  objective: 'SHOOT down 8 TARGETS\n6 moving + 2 stationary',
+  objective: 'SHOOT down 8 TARGETS',
   targetCount: doubleTroublePlacements.length, timeLimitMs: 360_000, firstClearCredits: 1_100,
 });
 export const journeyDallasSharpshooter04 = Object.freeze({
   ...journeyDallasSharpshooter01,
   id: 'journey-dallas-sharpshooter-04', name: 'PRECISION FIRE', difficulty: 'HARD',
-  objective: 'SHOOT down 10 TARGETS\n8 moving + 2 stationary',
+  objective: 'SHOOT down 10 TARGETS',
   targetCount: precisionFirePlacements.length, timeLimitMs: 195_000, firstClearCredits: 1_250,
   airborneSpawn: Object.freeze({x:-60000,z:-6000,altitude:1000,heading:-0.55,speed:180}),
 });
 export const journeyDallasSharpshooter05 = Object.freeze({
   ...journeyDallasSharpshooter01,
   id: 'journey-dallas-sharpshooter-05', name: 'TARGET MASTER', difficulty: 'VERY HARD',
-  objective: 'SHOOT down 12 TARGETS\n12 moving targets',
+  objective: 'SHOOT down 12 TARGETS',
   targetCount: targetMasterPlacements.length, timeLimitMs: 540_000, firstClearCredits: 1_500,
 });
 export function journeySharpshooterMission(id) {

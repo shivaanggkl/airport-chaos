@@ -190,12 +190,6 @@ body:has(.app-shell-header.is-page:not([hidden])) .store-heading {
   background: rgb(5 20 43 / 72%); backdrop-filter: blur(7px);
 }
 .store-detail-overlay[hidden] { display: none; }
-.game-store .store-detail-preview {
-  background: #163862 url('/media/city-journey/hangar.jpg') center / cover no-repeat;
-  cursor: grab; touch-action: none;
-}
-.game-store .store-detail-preview:active { cursor: grabbing; }
-.game-store .store-detail-preview::before { display: none; }
 
 .store-skeleton { border: 1px solid #cbdce5; border-radius: 15px; background: linear-gradient(110deg, #e8f0f4, #fff, #e8f0f4); }
 .store-loading-status { position: absolute; margin: 10px; color: #0b2345; font: 800 12px/1.2 var(--font-display); letter-spacing: .09em; }
