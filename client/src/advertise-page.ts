@@ -1,7 +1,9 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './advertise-page.css';
-import {advertisingPackages, advertisingEmailWaitlistConsent, type AdvertisingPackageId} from '../../shared/advertising-packages.mjs';
-import {createContextPageTitle} from './context-page-shell';
+import { advertisingPackages, advertisingPackage, advertisingEmailWaitlistConsent, type AdvertisingPackage } from '../../shared/advertising-packages.mjs';
+import { legalPolicyHref } from './brand';
+import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
+import { createContextPageTitle } from './context-page-shell';
 import { getSponsorCatalog, sponsorshipApi, type PublicSponsor } from './sponsorship-catalog';
 import { recordSponsorMeasurement, setSponsorMeasurementCatalog } from './sponsorship-measurement';
 
@@ -24,63 +26,68 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
       <a class="adp-brand" href="/" aria-label="Airport Chaos home">AIRPORT CHAOS</a>
     </header>
     <main class="adp-main" data-advertise-view>
-      <section class="adp-hero adp-panel" aria-labelledby="adp-title">
-        <div class="adp-hero-copy"><h1 id="adp-title">ADVERTISE IN AIRPORT CHAOS</h1>
-          <p>Put your brand where players fly.</p>
-          <button class="adp-button context-action context-action--gold" type="button" data-to-form>JOIN WAITLIST</button>
-        </div><img class="adp-hero-image" src="/media/advertise/firehawk-airport.jpg" alt="Firehawk flying past an advertising banner at ${cityDisplayNames.dallas} International" width="1280" height="720" fetchpriority="high" />
+      <section class="adp-cards" aria-label="Advertising packages">
+        ${advertisingPackages.map(item => {
+          const hub = item.id === 'HUB_SPOTLIGHT';
+          return `<article class="adp-card adp-panel" aria-labelledby="adp-${item.id}">
+            <div class="adp-preview">
+              ${hub
+                ? '<img class="adp-hub-banner" src="/media/advertise/hub-current.jpg" alt="Sponsor banner below the Pilot Hub game cards" />'
+                : `<img src="/media/advertise/firehawk-rooftop.jpg" alt="Rooftop billboard in ${cityDisplayNames.dallas}" />`}
+              <span class="adp-package-status">COMING SOON</span>
+              <button class="adp-info" type="button" data-info="${item.id}" aria-label="${item.name} information" aria-haspopup="dialog"><span>i</span></button>
+            </div>
+            <div class="adp-summary">
+              <div>
+                <h2 id="adp-${item.id}">${item.name}</h2>
+                <p>${hub ? 'Exclusive Pilot Hub banner' : 'Multiple city placements'}</p>
+              </div>
+              <p class="adp-price"><strong>$${item.plannedUsd}</strong> ${item.durationDays} days</p>
+            </div>
+            <button class="adp-button context-action context-action--gold" type="button" data-package="${item.id}"
+              aria-label="Join the ${item.name} waitlist" aria-haspopup="dialog">JOIN WAITLIST</button>
+          </article>`;
+        }).join('')}
       </section>
-      <section id="opportunities" class="adp-section" aria-labelledby="adp-opportunities-title">
-        <h2 id="adp-opportunities-title">ADVERTISING PACKAGES</h2>
-        <p class="adp-availability">Planned introductory prices, subject to change before launch. Packages cannot be purchased or reserved yet.</p>
-        <div class="adp-cards">
-          ${advertisingPackages.map((item, index) => `<article class="adp-card adp-panel">
-            <img src="/media/advertise/${index === 0 ? 'hub-current' : 'firehawk-highway'}.jpg" alt="${index === 0 ? 'The real Airport Chaos Pilot Hub' : `Firehawk approaching a highway billboard in ${cityDisplayNames.dallas}`}" loading="lazy" width="1280" height="720" />
-            <div><span class="adp-package-status">COMING SOON</span><h3>${item.name.toUpperCase()}</h3>
-              <p class="adp-package-price"><strong>$${item.plannedUsd}</strong> / ${item.durationDays} days <small>Planned introductory price</small></p>
-              <p>${index === 0 ? 'Show your brand in the Airport Chaos Pilot Hub.' : `Get your brand seen across selected advertising locations in ${cityDisplayNames.dallas}.`}</p>
-              <p class="adp-package-coverage"><strong>Planned coverage:</strong> ${index === 0 ? 'One exclusive sponsorship banner in the Pilot Hub.' : `Selected advertising placements throughout ${cityDisplayNames.dallas}, subject to final package definition and approval.`}</p>
-              <button class="adp-button context-action context-action--gold" type="button" data-package="${item.id}" aria-label="Join the ${item.name} waitlist">JOIN WAITLIST</button>
-            </div></article>`).join('')}
-        </div>
-        <div class="adp-network adp-panel" aria-labelledby="adp-network-title"><h3 id="adp-network-title">WHERE YOUR BRAND COULD APPEAR</h3>
-          <div class="adp-network-content">
-            <figure><img src="/media/advertise/firehawk-rooftop.jpg" alt="Firehawk beside a rooftop billboard in downtown ${cityDisplayNames.dallas}" loading="lazy" width="1600" height="900" /><figcaption>Real game view · Downtown rooftop billboard</figcaption></figure>
-            <figure><img src="/media/advertise/firehawk-blimp.jpg" alt="Firehawk beside an advertising blimp and sky banners in ${cityDisplayNames.dallas}" loading="lazy" width="1600" height="900" /><figcaption>Real game view · Advertising blimp and sky banners</figcaption></figure>
-            <ul class="adp-formats"><li><strong>Airport signs</strong><span>Airport-area signage.</span></li><li><strong>Highway billboards</strong><span>Signs along city roads.</span></li><li><strong>Rooftop billboards</strong><span>Signs above buildings.</span></li><li><strong>Building advertisements</strong><span>Advertising on building surfaces.</span></li><li><strong>Floating sky banners</strong><span>Airborne advertising displays.</span></li><li><strong>Advertising blimps</strong><span>Advertising on city blimps.</span></li></ul>
-          </div><p class="adp-network-note">Potential future opportunities only. Final coverage requires location-specific QA and approval. No ${cityDisplayNames.dallas} placements have commercial authorization.</p>
-        </div>
-      </section>
-      <section class="adp-section" aria-labelledby="adp-how-title"><h2 id="adp-how-title">HOW IT WORKS</h2>
-        <ol class="adp-steps">
-          <li class="adp-panel"><h3>CHOOSE</h3><p>Select an advertising package.</p></li>
-          <li class="adp-panel"><h3>JOIN</h3><p>Join the free waitlist.</p></li>
-          <li class="adp-panel"><h3>GET NOTIFIED</h3><p>We’ll email you when advertising opens.</p></li>
-          <li class="adp-panel"><h3>ADVERTISE</h3><p>Purchase a package when available, subject to approval.</p></li>
-        </ol>
-      </section>
-      <section id="request-sponsorship" class="adp-section adp-inquiry adp-panel" aria-labelledby="adp-inquiry-title">
-        <h2 id="adp-inquiry-title" tabindex="-1">JOIN ADVERTISING WAITLIST</h2>
-        <p data-package-context>Leave your email. We’ll notify you when advertising packages are available.</p>
-        <form data-form novalidate><input type="hidden" name="packageId" value="" />
-          <label class="adp-email-label">Email <span class="adp-required" aria-hidden="true">*</span><input name="workEmail" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com" /></label>
-          <p class="adp-privacy-note">${advertisingEmailWaitlistConsent} <a href="/privacy">Privacy Notice</a></p>
-          <p class="adp-form-status" role="status" aria-live="polite" data-status>Checking waitlist availability…</p>
-          <button class="adp-button context-action context-action--gold adp-submit" type="submit" disabled data-submit>JOIN WAITLIST</button><button class="adp-retry" type="button" data-retry hidden>TRY AGAIN</button>
-        </form>
-        <div class="adp-fallback"><a class="adp-button context-action context-action--gold" href="mailto:${email}?subject=Airport%20Chaos%20Sponsorship">EMAIL US</a><button type="button" data-copy>COPY EMAIL</button></div>
-        <aside class="adp-sponsors-teaser" aria-labelledby="adp-sponsors-title" data-approved-sponsors hidden><h3 id="adp-sponsors-title">SPONSORS</h3><div data-approved-list></div><button class="adp-button context-action context-action--gold" type="button" data-sponsors>VIEW OUR SPONSORS</button></aside>
-      </section>
-      <footer class="adp-footer"><nav aria-label="Business page links"><a href="/privacy">Privacy Notice</a><a href="/terms">Terms</a><a href="mailto:${email}?subject=Airport%20Chaos%20Sponsorship">Contact Us</a></nav><small>© Airport Chaos · Vaden Software</small></footer>
+      <footer class="adp-footer">
+        <small>Introductory prices may change.</small>
+        <nav aria-label="Advertising links">
+          <button type="button" data-sponsors hidden>Sponsors</button>
+          <a href="mailto:${email}?subject=Airport%20Chaos%20Sponsorship">Contact Us</a>
+          <a href="${legalPolicyHref('/privacy')}" target="_blank" rel="noopener noreferrer">Privacy</a>
+          <a href="${legalPolicyHref('/terms')}" target="_blank" rel="noopener noreferrer">Terms</a>
+        </nav>
+      </footer>
     </main>
+    <dialog class="adp-dialog adp-panel" aria-labelledby="adp-dialog-title">
+      <header><button type="button" class="adp-close" data-close aria-label="Close">×</button></header>
+      <section class="adp-content" data-package-details hidden>
+        <p data-pricing></p>
+        <p data-coverage></p>
+        <p>Join the free waitlist to hear when advertising opens. Joining does not reserve a spot.</p>
+        <button class="adp-button context-action context-action--gold" type="button" data-to-form>JOIN WAITLIST</button>
+      </section>
+      <form class="adp-content" data-form novalidate hidden>
+        <input type="hidden" name="packageId" value="" />
+        <p data-package-context></p>
+        <label class="adp-email-label">Email<input name="workEmail" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com" /></label>
+        <p class="adp-privacy-note">${advertisingEmailWaitlistConsent} <a href="${legalPolicyHref('/privacy')}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p>
+        <p class="adp-form-status" role="status" aria-live="polite" data-status></p>
+        <button class="adp-button context-action context-action--gold" type="submit" disabled data-submit>JOIN WAITLIST</button>
+        <div class="adp-fallback" data-fallback hidden>
+          <a href="mailto:${email}?subject=Airport%20Chaos%20Sponsorship">Email us</a>
+          <button type="button" data-copy>Copy email</button>
+          <span role="status" data-copy-status></span>
+        </div>
+      </form>
+    </dialog>
     <main class="adp-directory" data-sponsors-view hidden><section class="adp-directory-panel"><span class="adp-eyebrow">AIRPORT CHAOS PARTNERS</span><h1>OUR SPONSORS</h1><div data-sponsor-list><p>Sponsors will appear here soon.</p></div><button class="adp-button context-action context-action--gold" type="button" data-become>JOIN WAITLIST</button></section></main>
     <main class="adp-directory" data-details-view hidden><section class="adp-directory-panel adp-sponsor-details"><span class="adp-eyebrow">SPONSORED</span><img data-detail-logo alt="" hidden /><h1 data-detail-name>Checking sponsor…</h1><p data-detail-description></p><a class="adp-button context-action context-action--blue" data-detail-website hidden target="_blank" rel="noopener noreferrer">VISIT WEBSITE</a><button class="adp-button context-action context-action--blue" type="button" data-report-toggle hidden>REPORT SPONSOR AD</button><form data-report-form hidden><label>Reason<select name="reason" required><option value="INAPPROPRIATE">Inappropriate content</option><option value="MISLEADING">Misleading advertisement</option><option value="OFFENSIVE">Offensive content</option><option value="SUSPICIOUS_WEBSITE">Broken or suspicious website</option><option value="OTHER">Other concern</option></select></label><label>Optional details<textarea name="description" maxlength="300" rows="3"></textarea></label><button class="adp-button context-action context-action--gold" type="submit">SEND REPORT</button><p data-report-status role="status" aria-live="polite"></p></form><button class="adp-button context-action context-action--blue" type="button" data-detail-back>CLOSE DETAILS</button></section></main>`;
 
   root.dataset.header = options.embeddedHeader ? 'shared' : 'public';
   const pageTitle = createContextPageTitle('ADVERTISE', 2);
   root.querySelector('[data-page-title]')!.append(pageTitle);
-  const approvedSponsors = root.querySelector<HTMLElement>('[data-approved-sponsors]')!;
-  const approvedList = root.querySelector<HTMLElement>('[data-approved-list]')!;
+  const sponsorsButton = root.querySelector<HTMLButtonElement>('[data-sponsors]')!;
   const advertiseView = root.querySelector<HTMLElement>('[data-advertise-view]')!;
   const sponsorsView = root.querySelector<HTMLElement>('[data-sponsors-view]')!;
   const detailsView = root.querySelector<HTMLElement>('[data-details-view]')!;
@@ -95,7 +102,20 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
   const form = root.querySelector<HTMLFormElement>('[data-form]')!;
   const status = root.querySelector<HTMLElement>('[data-status]')!;
   const submit = root.querySelector<HTMLButtonElement>('[data-submit]')!;
-  const retry = root.querySelector<HTMLButtonElement>('[data-retry]')!;
+  const dialog = root.querySelector<HTMLDialogElement>('.adp-dialog')!;
+  const dialogTitle = createContextPageTitle('', 2);
+  dialogTitle.id = 'adp-dialog-title';
+  dialog.querySelector('header')!.prepend(dialogTitle);
+  const closeButton = dialog.querySelector<HTMLButtonElement>('[data-close]')!;
+  const details = dialog.querySelector<HTMLElement>('[data-package-details]')!;
+  const coverage = details.querySelector<HTMLElement>('[data-coverage]')!;
+  const pricing = details.querySelector<HTMLElement>('[data-pricing]')!;
+  const fallback = form.querySelector<HTMLElement>('[data-fallback]')!;
+  const copyStatus = fallback.querySelector<HTMLElement>('[data-copy-status]')!;
+  const unregisterBack = registerUiBackLayer({
+    id: 'advertise-dialog', priority: uiBackPriority.blockingModal,
+    isActive: () => dialog.open, close: () => dialog.close(),
+  });
   const packageSelect = form.elements.namedItem('packageId') as HTMLInputElement;
   const packageContext = root.querySelector<HTMLElement>('[data-package-context]')!;
   let route = options.route;
@@ -105,33 +125,55 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
   let routeGeneration = 0;
   let validityTimer: ReturnType<typeof setTimeout> | undefined;
   let activeSponsorId = options.sponsorId;
-  let available = false;
-  let sending = false;
-  const setStatus = (message: string, state = 'ready') => { status.textContent = message; status.dataset.state = state; retry.hidden = state !== 'error' || !available; };
-  const toForm = (selected?: AdvertisingPackageId) => {
-    if (route !== 'advertise') { options.onNavigate('advertise'); route = 'advertise'; setRoute('advertise'); }
-    if (selected) {
-      packageSelect.value = selected;
-      packageContext.textContent = `Leave your email. We’ll notify you when ${advertisingPackages.find(item=>item.id===selected)!.name} is available.`;
+  let available: boolean | undefined;
+  let selectedPackage: AdvertisingPackage | undefined;
+  let signupVersion = 0;
+  const setStatus = (message: string, state = 'ready') => {
+    status.textContent = message;
+    status.dataset.state = state;
+    submit.disabled = !available || state === 'submitting';
+    if (state === 'success') submit.textContent = 'DONE';
+    else if (state === 'submitting') submit.textContent = 'SENDING…';
+    else submit.textContent = state === 'error' && available ? 'TRY AGAIN' : 'JOIN WAITLIST';
+    fallback.hidden = state !== 'error' && state !== 'rate-limited';
+  };
+  const showAvailability = () => {
+    if (available === undefined) setStatus('Checking waitlist availability…');
+    else if (available) setStatus('');
+    else setStatus('Online waitlist signup is currently unavailable. Please email us.', 'error');
+  };
+  const showPackage = (item?: AdvertisingPackage, view: 'info' | 'join' = 'join') => {
+    if (route !== 'advertise') options.onNavigate('advertise');
+    signupVersion++;
+    selectedPackage = item;
+    details.hidden = view !== 'info';
+    form.hidden = view !== 'join';
+    if (view === 'info' && item) {
+      dialogTitle.textContent = item.name;
+      coverage.textContent = item.id === 'HUB_SPOTLIGHT'
+        ? 'Show your brand on one exclusive banner below the game cards in the Pilot Hub.'
+        : `Your ad could appear on airport signs, billboards, buildings, sky banners and blimps in ${cityDisplayNames.dallas}. Locations are subject to approval.`;
+      pricing.textContent = `$${item.plannedUsd} for ${item.durationDays} days · Planned introductory price`;
+    } else {
+      dialogTitle.textContent = 'Join waitlist';
+      form.reset();
+      packageSelect.value = item?.id ?? '';
+      packageContext.textContent = item ? `We’ll email you when ${item.name} opens.` : 'We’ll email you when advertising opens.';
+      copyStatus.textContent = '';
+      showAvailability();
     }
-    root.querySelector('#request-sponsorship')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-    root.querySelector<HTMLElement>('#adp-inquiry-title')?.focus({ preventScroll: true });
+    if (!dialog.open) dialog.showModal();
+    else closeButton.focus({ preventScroll: true });
+    dialog.scrollTop = 0;
   };
   const showApprovedSponsors = async (generation: number) => {
-    approvedSponsors.hidden = true;
-    approvedList.replaceChildren();
+    sponsorsButton.hidden = true;
     const catalog = await getSponsorCatalog(true);
     if (generation !== routeGeneration || route !== 'advertise') return;
     setSponsorMeasurementCatalog(catalog);
     if (!catalog.sponsors.length) return;
-    for (const sponsor of catalog.sponsors) {
-      const button = document.createElement('button');
-      button.type = 'button'; button.textContent = sponsor.name;
-      button.addEventListener('click', () => { pendingDetailIntent = 'DIRECTORY'; options.onNavigate('details', sponsor.advertiserId); });
-      approvedList.append(button);
-    }
-    approvedSponsors.hidden = false;
-    validityTimer = setTimeout(() => { approvedSponsors.hidden = true; approvedList.replaceChildren(); }, catalog.maxAgeMs);
+    sponsorsButton.hidden = false;
+    validityTimer = setTimeout(() => { sponsorsButton.hidden = true; }, catalog.maxAgeMs);
   };
   const showDirectory = async (generation: number) => {
     const catalog = await getSponsorCatalog(true);
@@ -184,6 +226,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     } }, catalog.maxAgeMs);
   };
   const setRoute = (next: BusinessRoute, sponsorId?: string) => {
+    dialog.close();
     route = next;
     activeSponsorId = sponsorId;
     if (validityTimer) clearTimeout(validityTimer);
@@ -200,10 +243,15 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     if (next === 'sponsors') void showDirectory(generation);
     if (next === 'details') void showDetails(sponsorId, generation);
   };
-  root.querySelectorAll<HTMLElement>('[data-to-form]').forEach(button => button.addEventListener('click', () => toForm()));
-  root.querySelectorAll<HTMLButtonElement>('[data-package]').forEach(button => button.addEventListener('click', () => toForm(button.dataset.package as AdvertisingPackageId)));
-  root.querySelector<HTMLElement>('[data-sponsors]')!.addEventListener('click', () => options.onNavigate('sponsors'));
-  root.querySelector<HTMLElement>('[data-become]')!.addEventListener('click', () => toForm());
+  closeButton.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  root.querySelectorAll<HTMLButtonElement>('[data-info], [data-package]').forEach(button => {
+    const item = advertisingPackage(button.dataset.info ?? button.dataset.package);
+    button.addEventListener('click', () => showPackage(item, button.hasAttribute('data-info') ? 'info' : 'join'));
+  });
+  details.querySelector('[data-to-form]')!.addEventListener('click', () => showPackage(selectedPackage));
+  sponsorsButton.addEventListener('click', () => options.onNavigate('sponsors'));
+  root.querySelector<HTMLElement>('[data-become]')!.addEventListener('click', () => showPackage());
   root.querySelector<HTMLElement>('[data-detail-back]')!.addEventListener('click', () => options.onClose());
   reportToggle.addEventListener('click', () => { reportForm.hidden = false; reportForm.querySelector<HTMLSelectElement>('select')?.focus(); });
   detailWebsite.addEventListener('click', () => {
@@ -234,51 +282,67 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     void showApprovedSponsors(++routeGeneration);
   };
   document.addEventListener('visibilitychange', onForeground);
-  retry.addEventListener('click', () => form.requestSubmit());
   root.querySelector<HTMLAnchorElement>('.adp-brand')!.addEventListener('click', event => {
     if (!root.classList.contains('advertise-overlay')) return;
     event.preventDefault(); options.onClose();
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button => button.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(email); setStatus('Email copied to clipboard.'); }
+  fallback.querySelector('[data-copy]')!.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(email); copyStatus.textContent = 'Email copied.'; }
     catch {
-      const fallback = document.createElement('textarea');
-      fallback.value = email; fallback.style.position = 'fixed'; fallback.style.opacity = '0';
-      document.body.append(fallback); fallback.select();
-      const copied = document.execCommand('copy'); fallback.remove();
-      setStatus(copied ? 'Email copied to clipboard.' : `Please email ${email}.`, copied ? 'ready' : 'error');
+      const field = document.createElement('textarea');
+      field.value = email; field.style.position = 'fixed'; field.style.opacity = '0';
+      dialog.append(field); field.select();
+      const copied = document.execCommand('copy'); field.remove();
+      copyStatus.textContent = copied ? 'Email copied.' : email;
     }
-  }));
+  });
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (sending || !available) return;
-    const fields = new FormData(form);
+    if (status.dataset.state === 'success') { dialog.close(); return; }
+    if (submit.disabled || !available) return;
     if (!form.checkValidity()) {
-      setStatus('Please enter a valid email address.', 'error');
+      setStatus('Please enter a valid email address.', 'invalid');
       form.reportValidity(); return;
     }
-    sending = true; submit.disabled = true; submit.textContent = 'SENDING…'; setStatus('Joining the waitlist…', 'submitting');
-    const body = JSON.stringify({workEmail:fields.get('workEmail'), packageId:packageSelect.value||null, requestKind:'WAITLIST', emailOnly:true, emailConsent:true});
+    const fields = new FormData(form);
+    setStatus('Joining the waitlist…', 'submitting');
+    const body = JSON.stringify({ workEmail: fields.get('workEmail'), packageId: packageSelect.value || null, requestKind: 'WAITLIST', emailOnly: true, emailConsent: true });
+    // A reply for a dismissed package must never replace another package's form.
+    const version = signupVersion;
     try {
-      const response = await fetch(api('/api/sponsorship/waitlist'), { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(12_000) });
+      const response = await fetch(api('/api/sponsorship/waitlist'), {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body,
+        signal: AbortSignal.timeout(12_000),
+      });
+      const result = response.status === 201 ? await response.json() as { requestId?: string; status?: string } : null;
+      if (!dialog.open || version !== signupVersion) return;
       if (response.status === 201) {
-        const result = await response.json() as { requestId?: string; status?: string };
-        if (result.status !== 'RECEIVED' || !result.requestId) throw new Error('Unconfirmed inquiry response');
-        setStatus('You’re on the waitlist. We’ll contact you when advertising opens.', 'success'); form.reset();
-        packageContext.textContent = 'Leave your email. We’ll notify you when advertising packages are available.';
-      }
-      else if (response.status === 429) setStatus('Too many requests right now. Please try later or email us.', 'rate-limited');
-      else if (response.status === 503) { available = false; setStatus('Online waitlist signup is currently unavailable. Please email us.', 'error'); }
-      else setStatus('Your waitlist request was not received. Please check the form and try again.', 'error');
-    } catch { setStatus('Your waitlist request was not received. Please try again or email us.', 'error'); }
-    finally { sending = false; submit.disabled = !available; submit.textContent = 'JOIN WAITLIST'; }
+        if (result?.status !== 'RECEIVED' || !result.requestId) throw new Error('Unconfirmed inquiry response');
+        setStatus('You’re on the waitlist. We’ll contact you when advertising opens.', 'success');
+        form.reset();
+      } else if (response.status === 429) setStatus('Too many requests right now. Please try later or email us.', 'rate-limited');
+      else if (response.status === 503) { available = false; showAvailability(); }
+      else setStatus('Your signup was not received. Please try again or email us.', 'error');
+    } catch {
+      if (dialog.open && version === signupVersion) setStatus('We couldn’t confirm your signup. Please try again or email us.', 'error');
+    }
   });
 
-  void fetch(api('/api/sponsorship/waitlist'), { credentials: 'include' })
-    .then(async response => response.ok ? (await response.json() as { available?: boolean }).available === true : false)
-    .then(enabled => { available = enabled; submit.disabled = !enabled; setStatus(enabled ? 'Enter your email to join the free waitlist.' : 'Online waitlist signup is currently unavailable. Please email us.', enabled ? 'ready' : 'error'); })
-    .catch(() => setStatus('Online waitlist signup is currently unavailable. Please email us.', 'error'));
+  void fetch(api('/api/sponsorship/waitlist'), { credentials: 'include', signal: AbortSignal.timeout(10_000) })
+    .then(async response => response.ok && (await response.json() as { available?: boolean }).available === true)
+    .catch(() => false)
+    .then(enabled => { available = enabled; showAvailability(); });
   setRoute(route, options.sponsorId);
-  return { setRoute, destroy: () => { if (validityTimer) clearTimeout(validityTimer); document.removeEventListener('visibilitychange', onForeground); routeGeneration += 1; document.title = originalTitle; root.replaceChildren(); delete root.dataset.header; root.classList.remove('advertise-app'); } };
+  return { setRoute, destroy: () => {
+    dialog.close();
+    unregisterBack();
+    if (validityTimer) clearTimeout(validityTimer);
+    document.removeEventListener('visibilitychange', onForeground);
+    routeGeneration += 1;
+    document.title = originalTitle;
+    root.replaceChildren();
+    delete root.dataset.header;
+    root.classList.remove('advertise-app');
+  } };
 }

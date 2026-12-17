@@ -46,11 +46,14 @@ test(`live ${mission.name} sends every mapped target and starts its clock only a
   const welcome=await wait(packet=>packet.type==='welcome');assert.ok(welcome.airborneSpawn);
   const approach=await wait(packet=>packet.type==='journeyAttempt'&&packet.attempt.status==='APPROACH'&&packet.attempt.sharpshooter?.targets?.length===mission.targetCount);
   assert.equal(approach.attempt.deadlineAt,null);
+  const heights = approach.attempt.sharpshooter.targets.map((t: {y: number}) => t.y);
+  if (mission !== journeyDallasSharpshooter02) assert.equal(new Set(heights).size, mission.targetCount);
   for(const [index,t]of approach.attempt.sharpshooter.targets.entries()){assert.equal(t.x,placements[index]!.x);assert.equal(t.z,placements[index]!.z);assert.equal(t.motionAmplitude,placements[index]!.moving?450:0);}
   socket.send(JSON.stringify({type:'fire',clientShotId:'intro-shot'}));await sleep(100);assert.equal(store.get(identity.pilotId,attempt.attemptId)!.sharpshooter!.destroyed,0);
   socket.send(JSON.stringify({type:'state',position:welcome.airborneSpawn.position,rotation:{x:0,y:welcome.airborneSpawn.heading,z:0},aircraftType:'trainer',stateSequence:1,velocity:{x:0,y:0,z:0}}));
   socket.send(JSON.stringify({type:'journeyCountdownComplete',attemptId:attempt.attemptId}));
   const racing=await wait(packet=>packet.type==='journeyAttempt'&&packet.attempt.status==='RACING');
+  assert.deepEqual(racing.attempt.sharpshooter.targets, approach.attempt.sharpshooter.targets);
   assert.equal(racing.attempt.deadlineAt-racing.attempt.startedAt,mission.timeLimitMs);assert.equal(racing.attempt.sharpshooter.targets.length,mission.targetCount);
   const response=await fetch(`http://127.0.0.1:${port}/api/journey/dallas`,{headers:{Cookie:`airport_chaos_session=${identity.cookie}`}});
   assert.equal(response.status,200);const progress=await response.json() as any;assert.equal(progress[mission===journeyDallasSharpshooter02?'missionSharpshooter02':mission===journeyDallasSharpshooter03?'missionSharpshooter03':mission===journeyDallasSharpshooter04?'missionSharpshooter04':'missionSharpshooter05'].eligible,true);

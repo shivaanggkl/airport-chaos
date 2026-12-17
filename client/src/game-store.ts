@@ -93,7 +93,7 @@ export class GameStore {
     element.innerHTML = `<div class="store-frame"><header class="store-heading context-page-heading"></header><div class="store-category-rail"><nav class="store-tabs" aria-label="Store categories"></nav></div><div class="store-content"><div class="store-rail"><div class="store-grid" tabindex="0" role="region" aria-label="Products, scroll horizontally" aria-live="polite"></div><button class="store-rail-arrow store-rail-prev" type="button" aria-label="Previous products" hidden></button><button class="store-rail-arrow store-rail-next" type="button" aria-label="Next products" hidden></button><div class="store-rail-progress" role="progressbar" aria-label="Product scroll position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="store-rail-thumb"></span></div></div></div><p class="store-notice" role="status" aria-live="polite"></p></div><div class="store-detail-overlay" hidden></div>`;
     this.frame = element.querySelector('.store-frame')!;
     this.detailOverlay = element.querySelector('.store-detail-overlay')!;
-    const detailPanel = createAircraftDetailPanel(() => this.closeDetail(), () => this.closeDetail());
+    const detailPanel = createAircraftDetailPanel(() => this.closeDetail());
     detailPanel.setAttribute('role', 'dialog');
     detailPanel.setAttribute('aria-modal', 'true');
     detailPanel.setAttribute('aria-labelledby', 'store-detail-title');
@@ -334,10 +334,9 @@ export class GameStore {
   private openDetail(item: StoreItem, trigger: HTMLElement): void {
     if (!this.previews) return;
     this.detailTrigger = trigger;
-    renderAircraftDetailPanel(this.detailOverlay.querySelector<HTMLElement>('.store-detail-panel')!, item.aircraftType);
-    if (firehawkQaPaintById(item.id)) {
-      this.detailOverlay.querySelector<HTMLElement>('.store-detail-title')!.textContent = `${item.subtitle} · ${item.name}`;
-    }
+    const panel = this.detailOverlay.querySelector<HTMLElement>('.store-detail-panel')!;
+    panel.classList.remove('has-rotated');
+    renderAircraftDetailPanel(panel, item.aircraftType);
     this.detailOverlay.hidden = false;
     this.frame.inert = true;
     this.previews.showDetail(this.element.querySelector<HTMLElement>('.store-detail-preview')!, item);

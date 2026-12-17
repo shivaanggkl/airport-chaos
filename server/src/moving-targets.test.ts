@@ -8,14 +8,14 @@ import {journeyDallasSharpshooter01,journeyDallasSharpshooter02,journeyDallasSha
 import {movingTargetPlacements,doubleTroublePlacements,precisionFirePlacements,targetMasterPlacements,sharpshooterTargetPose} from '../../shared/sharpshooter-target.mjs';
 import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import {missionFocusForAttempt} from '../../shared/mission-focus.mjs';
-import {createSharpshooterTarget,sharpshooterHitFraction} from './sharpshooter-target.js';
+import {createSharpshooterTarget,createSharpshooterTargets,sharpshooterHitFraction} from './sharpshooter-target.js';
 import {PlayerProfileStore} from './player-profiles.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
 for(const mission of [journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05]){
 const spawn={x:mission.airborneSpawn.x,y:mission.airborneSpawn.altitude,z:mission.airborneSpawn.z};
 const placements=mission===journeyDallasSharpshooter02?movingTargetPlacements:mission===journeyDallasSharpshooter03?doubleTroublePlacements:mission===journeyDallasSharpshooter04?precisionFirePlacements:targetMasterPlacements;
 const expected=mission===journeyDallasSharpshooter02?{number:2,count:6,moving:4,time:180000,reward:950}:mission===journeyDallasSharpshooter03?{number:3,count:8,moving:6,time:360000,reward:1100}:mission===journeyDallasSharpshooter04?{number:4,count:10,moving:8,time:195000,reward:1250}:{number:5,count:12,moving:12,time:540000,reward:1500};
-const targets=()=>placements.map((_,stage)=>createSharpshooterTarget(stage,spawn,.7,0,()=>50,mission.id));
+const targets=()=>createSharpshooterTargets(mission.id,spawn,.7,()=>50);
 
 test(`${mission.name} has its mapped anchors and correct moving/stationary split`,()=>{
  assert.equal(journeyCategorySlot(mission.id)?.categoryId,'shooting-targets');
@@ -33,15 +33,31 @@ test(`${mission.name} has its mapped anchors and correct moving/stationary split
  }
  if(mission===journeyDallasSharpshooter04){
   assert.deepEqual(placements.flatMap((p,i)=>!p.moving?[i+1]:[]),[3,8]);
-  assert.equal(new Set(list.map(t=>t.y)).size,10);
-  for(const [i,t]of list.entries())assert.equal(t.y,precisionFirePlacements[i]!.altitude);
  }
  if(mission===journeyDallasSharpshooter05){
   assert.ok(placements.every(p=>p.moving));
-  assert.equal(new Set(list.map(t=>t.y)).size,12);
-  for(const [i,t]of list.entries())assert.equal(t.y,targetMasterPlacements[i]!.altitude);
  }
  assert.ok(missionFocusForAttempt({missionId:mission.id,status:'RACING'}));
+});
+
+test(`${mission.name} assigns safe heights once per attempt`,()=>{
+ const layout=(draw:number)=>createSharpshooterTargets(mission.id,spawn,.7,()=>1500,undefined,()=>draw);
+ const first=layout(0),second=layout(.999);
+ const original=placements.map((_,stage)=>createSharpshooterTarget(stage,spawn,.7,0,()=>1500,mission.id));
+ if(mission===journeyDallasSharpshooter02){
+  assert.deepEqual(first,original);
+  assert.deepEqual(second,original);
+  return;
+ }
+ assert.notDeepEqual(first.map(t=>t.y),second.map(t=>t.y));
+ for(const list of [first,second]){
+  for(const [stage,t] of list.entries()){
+   assert.ok(t.y>=original[stage]!.y);
+   assert.deepEqual({...t,y:original[stage]!.y},original[stage]);
+  }
+  const heights=list.map(t=>t.y).sort((a,b)=>a-b);
+  for(let i=1;i<heights.length;i++)assert.ok(heights[i]!-heights[i-1]!>=2*mission.targetRadius);
+ }
 });
 
 test(`${mission.name} clears scenery and uses the same physical face-hit validation`,()=>{
@@ -68,7 +84,7 @@ test(`${mission.name} unlocks after its predecessor, preserves state and grants 
   const a=start();assert.equal(a.deadlineAt,now+1000+expected.time);
   store.pause('pilot',a.attemptId,now+2000);
   assert.equal(store.hitSharpshooter('pilot',a.attemptId,0,now+2100),undefined);
-  store=new JourneyAttemptStore(path);assert.deepEqual(store.get('pilot',a.attemptId)!.sharpshooter!.targets,targets());
+  store=new JourneyAttemptStore(path);assert.deepEqual(store.get('pilot',a.attemptId)!.sharpshooter!.targets,a.sharpshooter!.targets);
   assert.equal(store.resume('pilot',a.attemptId,now+3000)!.attempt.deadlineAt,a.deadlineAt!+1000);
   for(const stage of [3,0,5,1,4,2,7,6,9,8,11,10].filter(stage=>stage<expected.count)){assert.ok(store.hitSharpshooter('pilot',a.attemptId,stage,now+4000+stage));assert.equal(store.hitSharpshooter('pilot',a.attemptId,stage,now+5000+stage),undefined);}
   assert.equal(store.get('pilot',a.attemptId)!.firstClearCredits,expected.reward);

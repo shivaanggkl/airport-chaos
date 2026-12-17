@@ -182,12 +182,12 @@ export class HomeHangar {
       modes.append(card);
     };
     addMode('Single Player', '/media/hub/missions-card.webp', handlers.missions, { infoTitle: 'Missions' });
-    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore, { infoTitle: 'Free Fly' });
     for (const mode of homeMultiplayerModes.filter((mode): boolean => mode.playable)) addMode(
       `${mode.title}${mode.playable ? ', 1 versus 1' : ', coming soon'}`,
       mode.id === 'sky' ? skyDuelCard : `/media/multiplayer/${mode.artwork}-card.${mode.id === 'assault' ? 'jpg' : 'png'}`,
       () => handlers.multiplayer(mode.id), { multiplayer: mode.id !== 'assault', locked: !mode.playable },
     );
+    addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore, { infoTitle: 'Free Fly' });
     const previous=element.querySelector<HTMLButtonElement>('[data-home-mode-previous]')!;
     const next=element.querySelector<HTMLButtonElement>('[data-home-mode-next]')!;
     this.refreshModes=()=>{

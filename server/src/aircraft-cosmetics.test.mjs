@@ -259,8 +259,8 @@ test('Garage is aircraft-filtered and multiplayer reuses the same equipped cosme
   assert.match(garage, /premium\.hidden = !profileReady \|\| this\.selected !== 'fighter' \|\| owned/);
   assert.match(garage, /buy\.hidden = owned/);
   assert.match(garage, /trialSummary\.hidden = !profileReady \|\| owned/);
-  assert.match(garage, /usableFrame = equippedFirehawk \? 0\.78/);
-  assert.match(garage, /exactHangarFrame && this\.selected === 'fighter' && !equippedFirehawk \? 0\.9/);
+  assert.match(garage, /this\.frameEquippedAircraft\(this\.detailView\)/);
+  assert.match(garage, /exactHangarFrame && this\.selected === 'fighter' \? 0\.9/);
   assert.match(client, /player\.equippedCosmetics[^\n]*applyEquippedLivery/);
   assert.match(server, /equippedCosmetics: player\.profile\?\.cosmetics\?\.equipped \?\? \{\}/);
   assert.match(server, /type: 'cosmeticChanged'[\s\S]*equipped: result\.profile\.cosmetics\.equipped/);
