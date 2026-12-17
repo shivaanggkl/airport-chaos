@@ -4,13 +4,14 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {journeyDallasSharpshooter01,journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05} from '../../shared/journey-mission.mjs';
+import {journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05} from '../../shared/journey-mission.mjs';
 import {movingTargetPlacements,doubleTroublePlacements,precisionFirePlacements,targetMasterPlacements,sharpshooterTargetPose} from '../../shared/sharpshooter-target.mjs';
 import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import {missionFocusForAttempt} from '../../shared/mission-focus.mjs';
 import {createSharpshooterTarget,createSharpshooterTargets,sharpshooterHitFraction} from './sharpshooter-target.js';
 import {PlayerProfileStore} from './player-profiles.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 for(const mission of [journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05]){
 const spawn={x:mission.airborneSpawn.x,y:mission.airborneSpawn.altitude,z:mission.airborneSpawn.z};
 const placements=mission===journeyDallasSharpshooter02?movingTargetPlacements:mission===journeyDallasSharpshooter03?doubleTroublePlacements:mission===journeyDallasSharpshooter04?precisionFirePlacements:targetMasterPlacements;
@@ -77,8 +78,7 @@ test(`${mission.name} unlocks after its predecessor, preserves state and grants 
  const db=new DatabaseSync(path);let store=new JourneyAttemptStore(path);const now=Date.now();
  try{
   assert.equal(store.canAccessMission('pilot',mission.id),false);
-  for(const id of mission===journeyDallasSharpshooter02?[journeyDallasSharpshooter01.id]:[journeyDallasSharpshooter01.id,journeyDallasSharpshooter02.id,...(mission!==journeyDallasSharpshooter03?[journeyDallasSharpshooter03.id]:[]),...(mission===journeyDallasSharpshooter05?[journeyDallasSharpshooter04.id]:[])])
-   db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run('pilot',id,id,now,1000);
+  seedJourneyPrerequisites(db,'pilot',mission.id,now);
   assert.equal(store.canAccessMission('pilot',mission.id),true);
   const start=()=>{const a=store.launch('pilot','trainer',now,mission.id);store.approach('pilot',a.attemptId,now+1);store.prepareSharpshooter('pilot',a.attemptId,targets());assert.equal(store.get('pilot',a.attemptId)!.deadlineAt,null);return store.startSharpshooter('pilot',a.attemptId,now+1000)!;};
   const a=start();assert.equal(a.deadlineAt,now+1000+expected.time);

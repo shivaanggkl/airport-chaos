@@ -15,7 +15,9 @@ test('City Journey uses live cards and the existing city registry', () => {
   assert.match(html, /id="city-help"[\s\S]*id="city-help-dialog"/);
   assert.match(css, /\.city-selector\s*\{[^}]*background: var\(--menu-background\)/);
   assert.match(bootstrap, /\.\.\.cities\.map\(\(city, index\) =>/);
-  assert.match(bootstrap, /missionJourneyStages\.filter\(stage => stage\.implementation === 'playable'\)\.length/);
+  assert.match(bootstrap, /numberedMissionCount = journeyCategorySlots\.filter\(slot => slot\.missionNumber !== null\)\.length/);
+  assert.ok(bootstrap.includes('${numberedMissionCount} MISSIONS'));
+  assert.ok(bootstrap.includes('${numberedMissionCount} missions and ${bonusRoundCount} bonus rounds'));
   assert.match(bootstrap, /detail: 'COMING SOON', status: 'CITY LOCKED', cta: 'LOCKED', disabled: true/);
   assert.match(bootstrap, /view\.cta\.disabled = unlocking \|\| state\.disabled === true/);
 });

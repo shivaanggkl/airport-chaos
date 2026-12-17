@@ -3,13 +3,16 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { journeyDisplayGroups, journeySpecialPursuits } from '../../shared/journey-categories.mjs';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
+import { journeyDallas19 } from '../../shared/journey-mission.mjs';
+import { categoryMissionAccess, journeyDisplayGroups, journeySpecialPursuits } from '../../shared/journey-categories.mjs';
 import { missionJourneyStages, missionJourneyStatuses, journeyCompletionSummary } from '../../client/src/mission-journey-model.js';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 
 // Minimal DOM adapter: execute the real component and its handlers without browser automation.
 class Element {
-  children = []; attributes = new Map(); listeners = new Map(); dataset = {}; style = {setProperty() {}};
+  children = []; attributes = new Map(); listeners = new Map(); dataset = {};
+  style = {setProperty(name, value) { this[name] = value; }};
   hidden = false; disabled = false; scrollLeft = 0; clientWidth = 850; text = '';
   constructor(tag = 'div') { this.tag = tag; }
   get className() { return this.attributes.get('class') ?? ''; }
@@ -62,10 +65,10 @@ const source = readFileSync(new URL('../../client/src/mission-journey.ts', impor
 const tree = ts.createSourceFile('mission-journey.ts', source, ts.ScriptTarget.Latest, true);
 const runtime = tree.statements.filter(node => !ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)).map(node => node.getText(tree).replace(/^export /, '')).join('\n');
 const code = ts.transpileModule(runtime, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-function fixture() {
+function fixture(timers = {setTimeout, clearTimeout}) {
   const document = {createElement:tag => new Element(tag), createElementNS:(_, tag) => new Element(tag)};
   const root = new Element(); let launches = 0; let panelOpens = 0;
-  const context = vm.createContext({document, ResizeObserver:class { observe() {} }, window:{setTimeout,clearTimeout}, matchMedia:() => ({matches:true}),
+  const context = vm.createContext({document, ResizeObserver:class { observe() {} }, window:timers, cityDisplayNames, journeyDallas19, audioManager:{playUiClick() {}}, matchMedia:() => ({matches:true}),
     bonusRibbonMarkup: '<span class="bonus-badge">BONUS</span>', journeyDisplayGroups, journeySpecialPursuits, missionJourneyStages, missionJourneyStatuses, journeyCompletionSummary, missionJourneyDetails,
     observeMissionCopyFit() {}, hapticsManager:{emit() {}}, createLockIcon:() => new Element('svg')});
   vm.runInContext(`${code}\nglobalThis.Component = MissionJourney;`, context);
@@ -101,8 +104,13 @@ test('actual category rendering, node selection and launch guards use live stabl
   const bosses = groups.find(group => group.dataset.category === 'dr-boss');
   assert.equal(bosses.querySelector('.mission-journey-category-route'), null);
   const bossButtons = bosses.querySelectorAll('.mission-journey-node');
-  assert.deepEqual(bossButtons.map(button => button.querySelector('.mission-journey-number').textContent), ['1', '2']);
-  assert.equal(bossButtons[0].style.top, bossButtons[1].style.top);
+  assert.deepEqual(bossButtons.map(button => button.querySelector('.mission-journey-number').textContent), ['26', '27']);
+  const path = groups.filter(group => !group.hidden).flatMap(group => group.querySelectorAll('.mission-journey-node'));
+  assert.equal(path.length, 32);
+  assert.equal(new Set(path.map(node => node.dataset.missionId)).size, path.length);
+  path.forEach((node, index) => assert.equal(Number(node.style['--journey-position']), index / (path.length - 1)));
+  const numbers = path.filter(node => !node.classList.contains('is-bonus')).map(node => node.querySelector('.mission-journey-number').textContent);
+  assert.deepEqual(numbers, Array.from({length: 27}, (_, index) => String(index + 1)));
 
   for (const stage of missionJourneyStages.filter(stage => stage.implementation === 'playable')) {
     f.journey.setProgress({[stage.id]:{eligible:true}});
@@ -110,7 +118,7 @@ test('actual category rendering, node selection and launch guards use live stabl
     const card = missionJourneyDetails.find(card => card.id === stage.missionId);
     assert.equal(f.root.querySelector('[data-mission-bonus]').hidden, stage.kind !== 'bonus');
     assert.equal(f.journey.selectedMissionId, stage.id);
-    assert.equal(f.root.querySelector('[data-mission-index]').textContent, stage.kind === 'bonus' ? 'BONUS ROUND' : `MISSION ${String(stage.categoryNumber).padStart(2, '0')}`);
+    assert.equal(f.root.querySelector('[data-mission-index]').textContent, stage.kind === 'bonus' ? 'BONUS ROUND' : `MISSION ${String(stage.missionNumber).padStart(2, '0')}`);
     assert.equal(f.root.querySelector('[data-mission-title]').textContent, card.title);
     assert.equal(f.root.querySelector('[data-mission-time-value]').textContent, card.timeLimit);
     assert.equal(f.root.querySelector('[data-mission-reward-amount]').textContent, card.rewardCredits.toLocaleString());
@@ -123,6 +131,46 @@ test('actual category rendering, node selection and launch guards use live stabl
   f.play.emit('click'); assert.equal(f.launches, 1);
   f.journey.setCityLocked(true); f.button('journey-dallas-01').emit('click');
   assert.equal(f.play.disabled, true);
+});
+
+test('the visible path requires the first bonus before mission 6 and resumes at the first gap', () => {
+  let advance;
+  const f = fixture({setTimeout(fn) { advance = fn; return 1; }, clearTimeout() {}});
+  f.journey.setSignInRequired(true);
+  f.journey.show();
+  assert.equal(f.play.textContent, 'SIGN IN TO PLAY ▶');
+  const firstTarget = f.button('journey-dallas-sharpshooter-01');
+  firstTarget.emit('click');
+  assert.equal(f.play.disabled, true);
+  assert.equal(f.play.textContent, 'LOCKED');
+  f.journey.setSignInRequired(false);
+  const completed = new Set(missionJourneyStages.slice(0, 5).map(stage => stage.id));
+  const refresh = () => f.journey.setProgress(Object.fromEntries(missionJourneyStages.map(stage => [
+    stage.id, {completed: completed.has(stage.id), eligible: categoryMissionAccess(stage.id, completed)},
+  ])));
+  refresh();
+  f.journey.celebrateCompletion(5);
+  advance();
+  assert.equal(f.journey.selectedMissionId, 'journey-dallas-coin-hunt-01');
+  assert.equal(f.root.querySelector('[data-mission-index]').textContent, 'BONUS ROUND');
+  assert.ok(firstTarget.classList.contains('is-locked'));
+  completed.add(f.journey.selectedMissionId);
+  refresh();
+  f.journey.celebrateCompletion(6);
+  advance();
+  assert.equal(f.journey.selectedMissionId, firstTarget.dataset.missionId);
+  assert.equal(firstTarget.querySelector('.mission-journey-number').textContent, '6');
+  assert.match(firstTarget.getAttribute('aria-label'), /mission 6, current/);
+  assert.equal(f.root.querySelector('[data-mission-index]').textContent, 'MISSION 06');
+  assert.equal(f.play.disabled, false);
+  completed.add('journey-dallas-14');
+  refresh();
+  f.button('journey-dallas-14').emit('click');
+  assert.equal(f.play.textContent, 'REPLAY MISSION ▶');
+  f.journey.hide();
+  f.journey.show();
+  assert.equal(f.journey.selectedMissionId, firstTarget.dataset.missionId);
+  assert.ok(f.button('journey-dallas-twin-hunters-01').classList.contains('is-locked'));
 });
 
 test('extra pursuits reuse the detail box; Back restores selection and scroll; keyboard and wheel work', () => {
@@ -154,16 +202,16 @@ test('extra pursuits reuse the detail box; Back restores selection and scroll; k
   viewport.emit('scroll'); assert.equal(scroll.value, '500');
   const before = viewport.scrollLeft; viewport.emit('wheel', {deltaY:100,deltaX:0,deltaMode:0}); assert.equal(viewport.scrollLeft, before + 100);
   assert.equal(f.root.querySelector('[data-journey-progress]'), null);
-  assert.equal(f.journey.headerContent.textContent, 'DALLAS·MISSION');
+  assert.equal(f.journey.headerContent.textContent, 'SKY PLAINS·MISSION');
 });
 
 test('the shared header keeps the Dallas mission title when progress changes', () => {
   const f = fixture();
   const header = new Element('header'); header.append(f.journey.headerContent);
   assert.equal(header.querySelector('[data-journey-progress]'), null);
-  assert.equal(f.journey.headerContent.textContent, 'DALLAS·MISSION');
+  assert.equal(f.journey.headerContent.textContent, 'SKY PLAINS·MISSION');
   f.journey.setProgress({'journey-dallas-01':{completed:true}, 'journey-dallas-coin-hunt-01':{completed:true}});
-  assert.equal(f.journey.headerContent.textContent, 'DALLAS·MISSION');
+  assert.equal(f.journey.headerContent.textContent, 'SKY PLAINS·MISSION');
   assert.equal(header.querySelector('[data-journey-progress]'), null);
 });
 
@@ -185,17 +233,34 @@ test('all five bonus entries share gameplay while retaining individual completio
   const ast = ts.createSourceFile('bootstrap.ts',source,ts.ScriptTarget.Latest,true);
   const launch = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'playJourneyMission').getText(ast);
   const compiled = ts.transpileModule(launch,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  f.journey.show();
   for (const stage of bonuses) {
     const requests=[];
+    const prompts=[];
+    f.journey.setProgress({[stage.id]:{eligible:true}});
+    f.button(stage.id).emit('click');
     const context=vm.createContext({journeyLaunchPending:false,dallasUnlocked:()=>true,missionJourneyStages,
-      missionJourney:{selectedMissionId:stage.id},pendingAircraftSelection:undefined,journeyAttemptMission:'mission-01',
+      missionJourney:f.journey,missionJourneyElement:f.root,pendingAircraftSelection:undefined,journeyAttemptMission:'mission-01',
+      hubInfoDialog:{openBonusReplay(trigger,confirm){assert.equal(trigger,f.play);prompts.push(confirm);}},
       apiUrl:path=>path,apiFetch:async (path,options)=>{requests.push([path,JSON.parse(options.body)]);return {ok:true,json:async()=>({attempt:{attemptId:'same-bonus'}})};},
       cities:[{id:'dallas',status:'available'}],citySelector:{hidden:false},enterCity:async()=>{},
       journeyMissionSlot:id=>{assert.equal(id,'journey-dallas-coin-hunt-01');return {};},missionTimePreset:()=> 'Day',
     });
     vm.runInContext(compiled,context);await context.playJourneyMission();
+    assert.equal(prompts.length,0,'a first play needs no warning');
     assert.deepEqual(requests,[['/api/journey/dallas/mission-coin-hunt-01/launch',{bonusSlotId:stage.id}]]);
     assert.equal(context.journeyAttemptMission,'mission-coin-hunt-01');
+    requests.length=0;
+    f.journey.setProgress({[stage.id]:{eligible:true,completed:true,coinsCollected:0}});
+    await context.playJourneyMission();
+    assert.equal(prompts.length,1,'warn even after a zero-credit first play');
+    assert.equal(requests.length,0,'dismissing the warning cannot start a round');
+    await context.playJourneyMission();
+    assert.equal(prompts.length,2);
+    prompts[1]();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(prompts.length,2,'confirmation does not prompt again');
+    assert.deepEqual(requests,[['/api/journey/dallas/mission-coin-hunt-01/launch',{bonusSlotId:stage.id}]]);
   }
 });
 

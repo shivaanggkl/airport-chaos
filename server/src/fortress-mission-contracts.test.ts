@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
+import { journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 
 // Missions 11/12 replaced Gravity Drop/Sky Pendulum. Exercise their current
 // authoritative encounter contract instead of restoring retired gate routes.
@@ -72,8 +73,7 @@ for (const mission of [journeyDallas11, journeyDallas12]) {
     try {
       const normal = new JourneyAttemptStore(f.path);
       assert.throws(() => normal.launch('pilot', 'trainer', 1000, mission.id), /locked/);
-      f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
-        .run('pilot', mission === journeyDallas11 ? journeyDallas10.id : journeyDallas11.id, 'prior', 500, 0);
+      seedJourneyPrerequisites(f.db, 'pilot', mission.id, 500);
       assert.equal(normal.launch('pilot', 'trainer', 1000, mission.id).status, 'READY');
     } finally { f.close(); }
   });

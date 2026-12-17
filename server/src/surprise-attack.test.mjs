@@ -20,6 +20,7 @@ import { cityAirports } from '../../shared/city-airports.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { projectileDamageForAircraft } from '../../shared/protocol.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import { boundJourneyHunterPoint } from './journey-hunter-airspace.js';
 
 const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
@@ -36,7 +37,7 @@ function fixture() {
   const db = new DatabaseSync(path);
   db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY, credits INTEGER NOT NULL, sky_tokens INTEGER NOT NULL); INSERT INTO player_profiles VALUES('pilot',0,0),('old',0,0)");
   const store = new JourneyAttemptStore(path);
-  db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot', journeyDallas13.id, 'm7', 1);
+  seedJourneyPrerequisites(db, 'pilot', mission.id);
   return { directory, path, db, store };
 }
 

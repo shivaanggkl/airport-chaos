@@ -219,6 +219,28 @@ test('each chapter bonus has independent durable completion, collected coins and
  }finally{f.close();}
 });
 
+test('a bonus beyond an older save’s first gap cannot strand the pilot or lose collected credits', () => {
+ const f=fixture();
+ try {
+  const slot='journey-dallas-coin-hunt-02';
+  const ready=f.store.launch('pilot','trainer',f.now,mission.id,slot);
+  const current=new JourneyAttemptStore(f.path);
+  assert.equal(current.canAccessMission('pilot',slot),false);
+  current.launch('pilot','trainer',f.now+1);
+  assert.equal(current.get('pilot',ready.attemptId)?.status,'ABANDONED');
+  assert.equal(current.progress('pilot',slot).completed,false);
+
+  const active=f.start(slot);
+  f.store.collectCoins('pilot',active.attemptId,p(0),p(2),f.now+16000);
+  const collected=f.store.get('pilot',active.attemptId)!.coinHunt!.collected;
+  assert.ok(collected>0);
+  assert.equal(current.launch('pilot','trainer',f.now+17000).missionId,'journey-dallas-01');
+  assert.equal(current.get('pilot',active.attemptId)?.firstClearCredits,collected);
+  assert.equal(current.progress('pilot',slot).completed,true);
+  assert.equal(current.canAccessMission('pilot','journey-dallas-14'),false);
+ } finally { f.close(); }
+});
+
 test('legacy shared bonus completion stays with chapter one without cloning rewards or completions',()=>{
  const f=fixture();try{
   const a=f.start();f.store.abandon('pilot',a.attemptId);

@@ -1,4 +1,4 @@
-import { categoryMissionAccess, journeyPlayableMainIds, journeyCategorySlot } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { captureCompetitionOwned, type CaptureCompetition } from './capture-competition.js';
 import { insideSurvivalArea, shiftSurvival, type SurvivalState } from './most-wanted-survival.js';
 import type { AceInterceptState } from './ace-intercept.js';
@@ -145,11 +145,7 @@ export class JourneyAttemptStore {
   private transaction<T>(pilotId: string, operation: (wallet: WalletTransaction) => T): T {
     this.activeSnapshots.delete(pilotId);
     this.transactionActive = true;
-    try { return this.wallet.transaction(wallet => {
-      const result = operation(wallet);
-      if (result && typeof result === 'object' && 'status' in result && result.status === 'COMPLETED') this.preserveJourneyBossAccess(pilotId);
-      return result;
-    }); }
+    try { return this.wallet.transaction(operation); }
     finally {
       this.transactionActive = false;
       // Both commit and rollback require a fresh durable snapshot on the next read.
@@ -536,18 +532,15 @@ export class JourneyAttemptStore {
     return new Set((this.database.prepare('SELECT mission_id FROM journey_completions WHERE pilot_id=?').all(pilotId) as { mission_id: string }[]).map(row => row.mission_id));
   }
 
-  private preserveJourneyBossAccess(pilotId: string, completed = this.completedMissionIds(pilotId)): void {
-    if (journeyPlayableMainIds.every(id => completed.has(id))) this.database.prepare(
-      'INSERT OR IGNORE INTO journey_access_grants(pilot_id,mission_id) VALUES(?,?)').run(pilotId, journeyDallas23.id);
-  }
-
   canAccessMission(pilotId: string, missionId: string): boolean {
-    if (!journeyMissionOrder.includes(missionId) && journeyCategorySlot(missionId)?.kind !== 'bonus') return false;
-    if (this.qaMissionAccess(pilotId) || this.database.prepare('SELECT 1 FROM journey_access_grants WHERE pilot_id=? AND mission_id=?').get(pilotId, missionId)) return true;
-    const completed = this.completedMissionIds(pilotId);
-    const eligible = categoryMissionAccess(missionId, completed);
-    if (eligible && missionId === journeyDallas23.id) this.preserveJourneyBossAccess(pilotId, completed);
-    return eligible;
+    const slot = journeyCategorySlot(missionId);
+    if (slot?.implementation !== 'playable') return false;
+    if (this.qaMissionAccess(pilotId)) return true;
+    // Legacy chapter grants cannot skip steps on the main path. Optional
+    // pursuits remain separate and retain their previously granted access.
+    if (slot.kind === 'special' && this.database.prepare(
+      'SELECT 1 FROM journey_access_grants WHERE pilot_id=? AND mission_id=?').get(pilotId, missionId)) return true;
+    return categoryMissionAccess(missionId, this.completedMissionIds(pilotId));
   }
 
   chapterOneComplete(pilotId: string): boolean {
@@ -618,8 +611,15 @@ export class JourneyAttemptStore {
     const progressId=bonusSlotId??missionId;
     if (!this.canAccessMission(pilotId, progressId)) throw new Error('Journey mission is locked');
     const bonus=this.database.prepare(`SELECT * FROM journey_attempts WHERE pilot_id=? AND mission_id=? AND status IN ('READY','APPROACH','RACING')`).get(pilotId,journeyDallasCoinHunt01.id) as AttemptRow|undefined;
-    if(bonus){if(missionId===journeyDallasCoinHunt01.id&&(bonus.bonus_slot_id??bonus.mission_id)===progressId)return attempt(bonus);throw new Error('Finish your bonus round first');}
-    return this.transaction(pilotId, () => {
+    if (bonus) {
+      const activeSlot = bonus.bonus_slot_id ?? bonus.mission_id;
+      if (activeSlot === progressId) return attempt(bonus);
+      if (this.canAccessMission(pilotId, activeSlot)) throw new Error('Finish your bonus round first');
+    }
+    return this.transaction(pilotId, wallet => {
+      // An older save may have an active bonus beyond a gap in the new path.
+      // Cash out a started round, but replace an unstarted one without a clear.
+      if (bonus?.status === 'RACING') this.finishCoinHunt(pilotId, bonus.attempt_id, now, wallet);
       this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', finished_at = ?, failure_reason = 'REPLACED' WHERE pilot_id = ? AND status IN ('READY','APPROACH','RACING')")
         .run(now, pilotId);
       const attemptId = randomUUID();

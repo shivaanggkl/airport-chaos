@@ -9,19 +9,19 @@ import {missionJourneyDetails} from '../../client/src/mission-journey-content.ts
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
 const source=readFileSync('client/src/main.ts','utf8'), ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
 const chapter=journeyCategorySlots.filter(slot=>slot.categoryId==='territory-missions');
-const definitions=[missions.journeyDallasCapture01,missions.journeyDallasTerritoryDefense01,missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01];
+const definitions=[missions.journeyDallasCapture01,missions.journeyDallasTerritoryDefense01,missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01,missions.journeyDallasTerritoryDomination01];
 const compile=(text:string)=>ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 const fn=(name:string)=>ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name)!.getText(ast);
-test('all implemented Ch5 territory missions start on DFW runway and use category numbers in gameplay and pause',()=>{
+test('all implemented Ch5 territory missions start on DFW runway and use numbers 21–25 in gameplay and pause',()=>{
  const ctx=vm.createContext({...missions,journeyCategorySlots,journeyCategorySlot,missionJourneyDetails});
  vm.runInContext(compile(fn('journeyMissionHeading')),ctx);
  for(const [i,mission] of definitions.entries()){
   assert.equal(mission.runwayStart,true);assert.equal(mission.startAirportId,'dfw');
   assert.equal(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,()=>100),undefined);
   const detail=missionJourneyDetails.find(d=>d.id===mission.id)!;
-  assert.equal(ctx.journeyMissionHeading(mission.id),`M${i+1}: ${detail.title}`);
+  assert.equal(ctx.journeyMissionHeading(mission.id),`M${i+21}: ${detail.title}`);
  }
- assert.equal(chapter[4]!.implementation,'placeholder','the unfinished M5 must remain unavailable');
+ assert.equal(chapter[4]!.missionNumber,25);
  assert.equal(chapter[5]!.kind,'bonus');assert.equal(ctx.journeyMissionHeading(chapter[5]!.missionId),'BONUS ROUND');
  const hud=source.slice(source.indexOf('  if (journeyHudHeading) journeyHudHeading.textContent ='),source.indexOf('  const missionDefinition =',source.indexOf('  if (journeyHudHeading) journeyHudHeading.textContent =')));
  assert.match(hud,/journeyMissionHeading\(journeyAttempt.missionId\)/);assert.doesNotMatch(hud,/M16|M21|M5:/);
@@ -36,13 +36,13 @@ test('all implemented Ch5 territory missions start on DFW runway and use categor
   assert.equal(actual.name,ctx.journeyMissionHeading(mission.id));assert.equal(actual.objective,detail.description.split('\n').map(line=>`• ${line}`).join('\n'));
  }
 });
-test('cleared and failed result cards share Ch5 category numbers and Journey detail names',()=>{
- const start=source.indexOf('  const resultSlot = journeyCategorySlot(attempt.missionId);');
+test('cleared and failed result cards share Ch5 journey numbers and Journey detail names',()=>{
+ const start=source.indexOf('  const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);');
  assert.ok(start>=0);const end=source.indexOf("  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')",start);
  for(const slot of chapter.filter(s=>s.implementation==='playable')){
-  const nodes=new Map<string,any>();const ctx=vm.createContext({attempt:{missionId:slot.missionId},journeyCategorySlot,missionJourneyDetails,journeyCatalog:missions.journeyCatalog,journeyResultElement:{querySelector:(key:string)=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);}}});
+  const nodes=new Map<string,any>();const ctx=vm.createContext({attempt:{missionId:slot.missionId,bonusSlotId:slot.kind==='bonus'?slot.id:undefined},journeyCategorySlot,missionJourneyDetails,journeyCatalog:missions.journeyCatalog,journeyResultElement:{querySelector:(key:string)=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);}}});
   vm.runInContext(compile(source.slice(start,end)),ctx);
-  assert.equal(nodes.get('[data-journey-result-heading]').textContent,slot.kind==='bonus'?'M6':`M${slot.categoryNumber}`);
+  assert.equal(nodes.get('[data-journey-result-heading]').textContent,slot.kind==='bonus'?'BONUS':`M${slot.missionNumber}`);
   if(slot.kind==='main')assert.equal(nodes.get('[data-journey-result-name]').textContent,missionJourneyDetails.find(d=>d.id===slot.missionId)!.title);
  }
 });

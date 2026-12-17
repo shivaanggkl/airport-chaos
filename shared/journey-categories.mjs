@@ -17,12 +17,15 @@ export const journeyDisplayGroups = Object.freeze([
   ...journeyCategories, ...extras,
 ].map(group => Object.freeze(group)));
 function slots(groups) {
+  let missionNumber = 0;
   return groups.flatMap(group => group.missionIds.map((id, index) => {
     // Bonus slots reuse one gameplay definition but keep their own progression identity.
     const missionId = id === 'journey-dallas-coin-hunt-02' || id === 'journey-dallas-coin-hunt-03' || id === 'journey-dallas-coin-hunt-04' || id === 'journey-dallas-coin-hunt-05' ? 'journey-dallas-coin-hunt-01' : id;
+    const bonus = missionId === 'journey-dallas-coin-hunt-01';
     return Object.freeze({
       id, missionId, categoryId: group.id, categoryNumber: index + 1,
-      kind: missionId === 'journey-dallas-coin-hunt-01' ? 'bonus' : group.id === 'dr-boss' ? 'boss' : group.id === 'special-pursuits' ? 'special' : 'main',
+      missionNumber: bonus ? null : ++missionNumber,
+      kind: bonus ? 'bonus' : group.id === 'dr-boss' ? 'boss' : group.id === 'special-pursuits' ? 'special' : 'main',
       title: legacy.get(missionId)?.title ?? 'COMING SOON',
       implementation: legacy.get(missionId)?.implementation === 'playable' ? 'playable' : 'placeholder',
     });
@@ -38,20 +41,11 @@ export function categoryMissionAccess(missionId, completed) {
   const slot = slotById.get(missionId);
   if (!slot || slot.implementation !== 'playable')
     return false;
-  if (slot.missionId !== slot.id && slot.kind !== 'bonus') return categoryMissionAccess(slot.missionId, completed);
   if (completed.has(missionId))
     return true;
-  if (slot.kind === 'main') {
-    const group = journeyCategories.find(group => group.id === slot.categoryId);
-    return slot.categoryNumber === 1 || completed.has(group.missionIds[slot.categoryNumber - 2]);
-  }
-  if (slot.kind === 'bonus') {
-    const group = journeyCategories.find(group => group.id === slot.categoryId);
-    return Boolean(group && group.missionIds.slice(0, slot.categoryNumber - 1).every(id => completed.has(id)));
-  }
   if (slot.kind === 'special')
     return completed.has(slot.categoryNumber === 1 ? 'journey-dallas-twin-hunters-01' : id(15));
-  if (slot.kind === 'boss')
-    return slot.categoryNumber === 1 ? journeyPlayableMainIds.every(id => completed.has(id)) : completed.has(id(23));
-  return false;
+  // Older profiles can have clears in later chapters. Replays stay available,
+  // but only the first missing step (including each distinct bonus) can unlock.
+  return journeyCategorySlots.find(step => step.implementation === 'playable' && !completed.has(step.id)) === slot;
 }

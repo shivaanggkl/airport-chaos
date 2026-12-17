@@ -3,33 +3,35 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { missionJourneyStages, missionJourneyStatuses, journeyMainCompleted, journeyCompletionSummary } from '../../client/src/mission-journey-model.js';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
-import { journeyCategories } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategories } from '../../shared/journey-categories.mjs';
 import * as missions from '../../shared/journey-mission.mjs';
 
 const view = readFileSync(new URL('../../client/src/mission-journey.ts', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../../client/src/mission-journey.css', import.meta.url), 'utf8');
 const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
 
-test('five disconnected groups have their category mission counts, a gentle rise, and no obsolete chapter UI', () => {
+test('one continuous path numbers missions globally and leaves each bonus unnumbered', () => {
   assert.equal(missionJourneyStages.length, 34);
-  for (const group of journeyCategories) {
-    assert.deepEqual(missionJourneyStages.filter(stage => stage.categoryId === group.id).map(stage => stage.categoryNumber), [1,2,3,4,5,6]);
+  for (const [index, group] of journeyCategories.entries()) {
+    const stages = missionJourneyStages.filter(stage => stage.categoryId === group.id);
+    assert.deepEqual(stages.map(stage => stage.missionNumber), [1,2,3,4,5].map(n => n + index * 5).concat(null));
+    assert.equal(stages.at(-1).kind, 'bonus');
   }
-  assert.match(view, /row.append\(route\)/);
-  assert.match(view, /48 - index \* 15/);
+  assert.deepEqual(missionJourneyStages.filter(stage => stage.kind === 'boss').map(stage => stage.missionNumber), [26, 27]);
   assert.doesNotMatch(view, /journey-chapter|journey-map|journey-segment/);
-  assert.match(styles, /gap: 32px/);
-  assert.match(styles, /flex: 0 0 var\(--journey-group-width\)/);
-  assert.match(styles, /\.mission-journey-category-route polyline[^\n]+stroke-width: 2px/);
+  assert.match(styles, /\.mission-journey-category-nodes \{[^\n]+grid-auto-columns: var\(--journey-step\)/);
+  assert.match(styles, /\.mission-journey-track::before \{[^}]*height: var\(--journey-rise\)/);
+  assert.doesNotMatch(styles, /\.mission-journey-category-nodes::before/);
 });
 
 test('server eligibility drives nodes, while placeholders stay locked even with QA progress', () => {
   const none = Array(34).fill(false);
   assert.ok(missionJourneyStatuses(none, none, false).statuses.every(status => status === 'locked'));
-  const heads = missionJourneyStages.map(stage => stage.kind === 'main' && stage.categoryNumber === 1);
-  const state = missionJourneyStatuses(none, heads, false);
+  const eligible = missionJourneyStages.map(stage => categoryMissionAccess(stage.id, new Set()));
+  const state = missionJourneyStatuses(none, eligible, false);
   assert.equal(state.currentMission, 1);
-  assert.equal(state.statuses.filter(status => status === 'current' || status === 'available').length, 5);
+  assert.equal(state.statuses.filter(status => status === 'current' || status === 'available').length, 1);
+  assert.deepEqual(missionJourneyStatuses(none, none, true), state);
   const all = missionJourneyStatuses(Array(34).fill(true), Array(34).fill(true), false);
   assert.equal(all.currentMission, 0);
   missionJourneyStages.forEach((stage, index) => assert.equal(all.statuses[index], stage.implementation === 'playable' ? 'completed' : 'locked'));

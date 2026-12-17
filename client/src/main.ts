@@ -37,7 +37,7 @@ import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 import { CombatMissionIntroPath } from './mission-combat-intro';
 import { HunterMotionBuffer } from '../../shared/hunter-motion.mjs';
 import { journeyMissionSlot, journeyCatalog, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
-import { journeyCategorySlots, journeyCategorySlot } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { IntercityVisuals, disposeCityScene, prepareCityGpu, cityPreparationStep } from './intercity-visuals';
 import { portalForCity, portalModeAllowed, sweptPortalCrossing, portalRules, type PortalGate, type PortalPose } from '../../shared/intercity-portals.mjs';
@@ -1437,17 +1437,10 @@ function journeyTransportLabel(missionId?: string): string {
   return missionId === journeyDallas07.id || missionId === journeyDallas08.id || missionId === journeyDallas09.id || missionId === journeyDallas10.id ? 'GIANT' : 'TRANSPORT';
 }
 function journeyMissionHeading(id: string): string {
-  if (journeyCategorySlots.some(slot => slot.id === id && slot.kind === 'bonus')) return 'BONUS ROUND';
-  const ringSlot = journeyCategorySlots.find(slot => slot.id === id && slot.categoryId === 'golden-rings');
-  if (ringSlot) return `M${ringSlot.categoryNumber}: ${ringSlot.kind === 'bonus' ? 'COLLECT COINS' : '10 RINGS'}`;
-  const battleSlot = journeyCategorySlots.find(slot => slot.id === id && (slot.categoryId === 'plane-battles' || slot.categoryId === 'giant-battles'));
-  if (battleSlot) return `M${battleSlot.categoryNumber}: ${missionJourneyDetails.find(mission => mission.id === battleSlot.missionId)!.title}`;
-  const territorySlot = journeyCategorySlot(id);
-  if (territorySlot?.categoryId === 'territory-missions') return `M${territorySlot.categoryNumber}: ${missionJourneyDetails.find(mission => mission.id === territorySlot.missionId)!.title}`;
-  const targetMission=journeySharpshooterMission(id);
-  if(targetMission)return `M${journeyCategorySlot(id)?.categoryNumber ?? 1}: ${targetMission===journeyDallasSharpshooter01?'TARGETS':targetMission.name}`;
-  const slot = journeyCatalog.find(slot => slot.id === id);
-  return id === journeyDallas19.id ? 'M30: MONSTER - Dr. BOSS' : id === journeyDallas23.id ? 'M29: MONSTER - Dr. BOSS' : id === journeyDallas12.id ? 'M28: BATTLE - 1 GIANT (2 wings, 1 engine), 2 PLANES' : id === journeyDallasMostWantedSurvival01.id ? 'M26: SURVIVAL' : id === journeyDallas18.id ? 'M25: BATTLE - 4 PLANES' : id === journeyDallas11.id ? 'M24: BATTLE - 1 GIANT (2 WINGS, 1 ENGINE)' : id === journeyDallas17.id ? 'M23: BATTLE - 3 PLANES' : id === journeyDallas10.id ? 'M22: BATTLE - 1 GIANT, 4 PLANES' : journeyCompetitiveCaptureMission(id) ? `M21: TERRITORY - ${journeyCompetitiveCaptureMission(id)!.territoryIds.length} TERRITORIES` : id === journeyDallasAceIntercept01.id ? 'M20: BATTLE - 1 PLANE' : id === journeyDallas09.id ? 'M18: BATTLE - 1 GIANT, 3 PLANES' : id === journeyDallas16.id ? 'M17: BATTLE - 2 PLANES' : id === journeyDallasTerritoryDefense01.id ? 'M16: TERRITORY' : id === journeyDallasTwinHunters01.id ? 'M15: BATTLE - 2 PLANES' : id === journeyDallas08.id ? 'M13: BATTLE - 1 GIANT, 2 PLANES' : id === journeyDallasCoinHunt01.id ? 'M12: COLLECT COINS' : id === journeyDallas15.id ? 'M11: BATTLE - 1 PLANE' : id === journeyDallas07.id ? 'M9: BATTLE - 1 GIANT' : id === journeyDallasSharpshooter01.id ? 'M8: TARGETS' : id === journeyDallasAirportHop01.id ? 'M7: AIRPORT HOP' : id === journeyDallasCapture01.id ? 'M5: TERRITORY' : id === journeyDallas14.id ? 'M6: BATTLE - 1 PLANE' : id === journeyDallas13.id ? 'M3: BATTLE - 1 PLANE' : slot ? `M${slot.number}: ${slot.title}` : 'MISSION';
+  const slot = journeyCategorySlot(id);
+  if (slot?.kind === 'bonus') return 'BONUS ROUND';
+  const title = missionJourneyDetails.find(mission => mission.id === id)?.title ?? slot?.title ?? 'MISSION';
+  return slot?.missionNumber != null ? `M${slot.missionNumber}: ${title}` : title;
 }
 const journeyHudObjective = skyChallengeElement.querySelector<HTMLElement>('[data-journey-objective]');
 const journeyHudProgress = skyChallengeElement.querySelector<HTMLElement>('[data-journey-progress]');
@@ -3388,9 +3381,7 @@ function updateJourneyHud(): void {
   if (journeyHudBonusBadge) journeyHudBonusBadge.hidden = !bonusRound;
   if (journeyHudBonusTitle) journeyHudBonusTitle.hidden = !bonusRound;
   if (bonusRound && journeyHudBonusTitle) journeyHudBonusTitle.textContent = missionJourneyDetails.find(mission => mission.id === journeyAttempt?.missionId)?.title ?? 'COLLECT COINS';
-  const missionNumber = journeyMissionSlot(journeyAttempt.missionId);
-  if (journeyHudHeading) journeyHudHeading.textContent = missionNumber
-    ? journeyMissionHeading(journeyAttempt.missionId) : 'MISSION';
+  if (journeyHudHeading) journeyHudHeading.textContent = journeyMissionHeading(journeyAttempt.missionId);
   const missionDefinition = journeyMissionDefinitions.find(mission => mission.id === journeyAttempt?.missionId);
   const initialLimit = missionDefinition && 'timeLimitMs' in missionDefinition ? missionDefinition.timeLimitMs : null;
   const hasCountdown = initialLimit != null || huntMission;
@@ -3833,8 +3824,9 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   journeyResultElement.classList.toggle('is-failure', !success);
   journeyResultCard.classList.add('game-card-frame');
   journeyResultElement.querySelector<HTMLElement>('.journey-result-status-mark')!.textContent = success ? '✓' : '';
-  const resultSlot = journeyCategorySlot(attempt.bonusSlotId??attempt.missionId);
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent = resultSlot?.kind === 'bonus' && resultSlot.categoryId !== 'golden-rings' ? 'BONUS' : resultSlot ? `M${resultSlot.categoryNumber}` : 'MISSION';
+  const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent =
+    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
   const territoryDetail = resultSlot?.categoryId === 'territory-missions' ? missionJourneyDetails.find(mission => mission.id === resultSlot.missionId) : undefined;
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = territoryDetail?.title ?? journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!.textContent = success ? attempt.missionId===journeyDallasCoinHunt01.id ? 'BONUS ROUND COMPLETE' : 'MISSION CLEARED' : 'MISSION FAILED';
@@ -13493,11 +13485,11 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
   if (message.type === 'journeyAttempt') {
     if (!journeyMode || message.attempt.attemptId !== journeyAttemptId) return;
     if (message.attempt.missionId === journeyDallas13.id && message.attempt.firstContactSupported !== true) {
-      blockProtocolConnection('Mission 7 needs a server update. Return to Journey.');
+      blockProtocolConnection('First Contact needs a server update. Return to Journey.');
       return;
     }
     if (message.attempt.missionId === journeyDallas14.id && message.attempt.surpriseAttackSupported !== true) {
-      blockProtocolConnection('Mission 8 needs a server update. Return to Journey.');
+      blockProtocolConnection('This mission needs a server update. Return to Journey.');
       return;
     }
     const previousAttempt = journeyAttempt;

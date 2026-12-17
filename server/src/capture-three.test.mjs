@@ -13,6 +13,7 @@ import {journeyDallasCaptureThree01 as mission,journeyCaptureTerritoryId,journey
 import {territoriesForCity,territoryContains,territoryCaptureFlightEligible} from '../../shared/city-territories.mjs';
 import {missionFocusForAttempt} from '../../shared/mission-focus.mjs';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {PlayerProfileStore} from './player-profiles.js';
 import {RewardedAdStore} from './rewarded-ads.js';
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
@@ -51,6 +52,7 @@ test('territory M3 uses its catalog slot, authoritative geometry, prescribed spa
  assert.equal(context.spawnAirport,'dfw');
  assert.equal(journeyCaptureTerritoryId(mission.id,3),undefined);assert.equal(missionFocusForAttempt({missionId:mission.id,status:'RACING'}).showAmbientAIAircraft,false);
  const f=fixture(false);try{
+  seedJourneyPrerequisites(f.db,'pilot',catalog.journeyDallasTerritoryDefense01.id);
   assert.equal(f.store.canAccessMission('pilot',mission.id),false);
   f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot',catalog.journeyDallasTerritoryDefense01.id,'m2',1);
   assert.equal(f.store.canAccessMission('pilot',mission.id),true);
