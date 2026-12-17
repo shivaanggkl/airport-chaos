@@ -7730,3 +7730,10 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
     height: min(56.25vw, 100dvh);
   }
 }
+
+.pilot-menu-card.is-settings .pilot-settings-switches.pilot-push-switches {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px 20px; margin-top: 12px;
+}
+.pilot-menu-card.is-settings .pilot-push-switches .pilot-settings-choice { align-self: end; }
+.pilot-menu-card.is-settings .pilot-push-switches button:disabled { opacity: .55; }

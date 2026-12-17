@@ -22,3 +22,7 @@ server/collision-data/*.tmp
 
 # Reference recordings; only selected compressed clips ship.
 /deletelater/
+
+# Native Firebase project configuration
+google-services.json
+GoogleService-Info.plist

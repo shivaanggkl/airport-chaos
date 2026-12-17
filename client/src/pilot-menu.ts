@@ -21,8 +21,8 @@ import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
 import { apiUrl } from './transport';
 export type PilotMenuAction = { label: string; run: () => void; disabled?: boolean; title?: string; intent?: 'primary' | 'danger' };
-export type PilotMenuSection = 'MISSION' | 'PROFILE' | 'ACCOUNT' | 'MISSIONS' | 'REWARDS' | 'MAP' | 'PLAYERS' | 'TERRITORIES' | 'PROGRESS' | 'GARAGE' | 'CONTROLS' | 'AUDIO' | 'HELP' | 'WORLD / CITIES' | 'LEGAL / SUPPORT' | 'DATA LICENSES';
-const hubSettingsSections: readonly PilotMenuSection[] = ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'];
+export type PilotMenuSection = 'MISSION' | 'PROFILE' | 'ACCOUNT' | 'MISSIONS' | 'REWARDS' | 'MAP' | 'PLAYERS' | 'TERRITORIES' | 'PROGRESS' | 'GARAGE' | 'CONTROLS' | 'AUDIO' | 'NOTIFICATIONS' | 'HELP' | 'WORLD / CITIES' | 'LEGAL / SUPPORT' | 'DATA LICENSES';
+const hubSettingsSections: readonly PilotMenuSection[] = ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT', 'NOTIFICATIONS'];
 export type PilotMenuOptions = {
   sections?: readonly PilotMenuSection[];
   title?: string;
@@ -96,6 +96,12 @@ export type PilotProfileSummary = {
 };
 
 export type PilotMenuData = {
+  notificationSection?: 'daily' | 'weekly' | 'leaderboard' | 'referral';
+  notifications?: {
+    notice: string;
+    openSettings?: () => void;
+    rows: {label:string; on:boolean; disabled:boolean; change:(value:boolean)=>void}[];
+  };
   flightMission?: { bonus?: boolean; name: string; objective: string; progress: string; time: string; gatesCleared: number; gateCount: number; pauseRemaining?: string };
   resumeFlight?: () => void;
   restartFlight?: () => void;
@@ -506,6 +512,7 @@ export class PilotMenu {
 
   private snapshot(data: PilotMenuData): string {
     switch (this.activeSection) {
+      case 'NOTIFICATIONS': return JSON.stringify([this.activeSection, data.notifications]);
       case 'MISSION': return JSON.stringify([this.activeSection, data.flightMission]);
       case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.xp, data.profileSummary, data.account.notice]);
       case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.email, data.account.providers, data.account.notice]);
@@ -730,7 +737,7 @@ export class PilotMenu {
     content.classList.toggle('pilot-menu-content-authentication', authenticationScreen);
     this.element.querySelector('.pilot-menu-card')?.classList.toggle('is-authentication', authenticationScreen);
     this.element.querySelector('.pilot-menu-card')?.classList.toggle('is-pilot-profile', this.options.appShell === true && this.activeSection === 'PROFILE' && !authenticationScreen);
-    card?.classList.toggle('is-hub-standalone', hubRewards);
+    card?.classList.toggle('is-hub-standalone', hubRewards || (this.options.appShell === true && this.activeSection === 'PROGRESS'));
     for (const button of this.navigation?.querySelectorAll<HTMLButtonElement>('button') ?? []) {
       const sectionName = button.dataset.section;
       button.hidden = sectionName === 'TERRITORIES' && !data.territories.enabled;
@@ -1238,6 +1245,20 @@ export class PilotMenu {
         else if (awaitingPrevious) watch.append(textElement('p', 'A previous video attempt is pending. It will become available again after the server clears or expires it.', 'pilot-watch-status'));
         rewardsLayout.append(watch);
       }
+      const invite = data.rewards.invite;
+      if (invite && data.notificationSection === 'referral') {
+        const referral = section('REFERRALS');
+        referral.classList.add('pilot-invite');
+        referral.append(textElement('h3', 'INVITE A FRIEND'),
+          textElement('p', invite.code), textElement('p', data.progression.referral.rewardedCount.toLocaleString() + ' rewarded referrals · ' + invite.earnedCredits.toLocaleString() + ' Credits'));
+        const feedback = textElement('p', '');
+        const actions = document.createElement('div');
+        actions.className = 'pilot-invite-actions';
+        for (const [label, run] of [['SHARE', invite.share], ['COPY LINK', invite.copy]] as const)
+          actions.append(actionButton({ label, run: () => { void run().then(result => { feedback.textContent = result.message; }); } }));
+        referral.append(actions, feedback);
+        rewardsLayout.replaceChildren(referral);
+      }
       content.append(rewardsLayout);
       if (Number.isFinite(watchRemaining) && watchRemaining > 0) {
         this.rewardsTimer = window.setTimeout(() => {
@@ -1338,6 +1359,12 @@ export class PilotMenu {
     aircraft.append(aircraftList, actionButton({ label: 'OPEN AIRCRAFTS', run: data.garage.open, disabled: !data.garage.available, title: data.garage.reason }));
     if (!data.garage.available) aircraft.append(textElement('small', 'Land and stop at an airport to open Aircrafts.', 'pilot-progress-detail'));
     cards.append(aircraft);
+    const target = data.notificationSection === 'daily' ? dailyPlan : data.notificationSection === 'weekly'
+      ? cards.querySelector('.pilot-progress-season-weekly') : data.notificationSection === 'leaderboard' ? weekly : undefined;
+    if (target) {
+      if (target === weekly) leaderboardDetails.open = true;
+      cards.replaceChildren(target);
+    }
     progress.append(cards); content.append(progress);
     }
 
@@ -1457,6 +1484,25 @@ export class PilotMenu {
     const graphics = section('GRAPHICS');
     graphics.append(selectRow('GRAPHICS QUALITY',data.preferences.graphicsQuality,['auto','high','balanced','low'],value=>data.preferences.setGraphicsQuality(value as 'auto'|'high'|'balanced'|'low')),textElement('small','Graphics changes apply next time the city loads.','pilot-menu-muted'));
     content.append(controls,navigation,graphics);
+    }
+
+    if (this.activeSection === 'NOTIFICATIONS') {
+      const panel = section('NOTIFICATIONS');
+      const settings = data.notifications;
+      if (!settings) panel.append(textElement('p', 'Connecting to notification settings…'));
+      if (settings?.notice) panel.append(textElement('p', settings.notice));
+      if (settings?.openSettings) panel.append(actionButton({ label:'OPEN SETTINGS', run:settings.openSettings }));
+      const switches = document.createElement('div');
+      switches.className = 'pilot-settings-switches pilot-push-switches';
+      for (const row of settings?.rows ?? []) {
+        const choice = settingsChoice(row.label, row.on ? 'on' : 'off', [
+          {label:'ON', value:'on'}, {label:'OFF', value:'off'},
+        ], value => row.change(value === 'on'));
+        for (const button of choice.querySelectorAll('button')) button.disabled = row.disabled;
+        switches.append(choice);
+      }
+      panel.append(switches);
+      content.append(panel);
     }
 
     if (this.activeSection === 'AUDIO') {

@@ -4,7 +4,9 @@ const config: CapacitorConfig = {
   appId: 'com.vadensoftware.airportchaos',
   appName: 'Airport Chaos',
   webDir: 'client/dist',
+  loggingBehavior: 'none',
   ios: {
+    handleApplicationNotifications: false,
     limitsNavigationsToAppBoundDomains: true,
   },
   plugins: {

@@ -105,6 +105,15 @@ export class HubInfoDialog {
     this.open(trigger);
   }
 
+  openNotifications(enable: () => void, dismiss: () => void): void {
+    this.heading.textContent = 'Stay Ready for Takeoff!';
+    this.lead.textContent = '';
+    this.description.textContent = 'Get notified when your free Credits are ready, new events begin and exciting updates arrive.';
+    this.showAction(document.body, 'ENABLE NOTIFICATIONS', enable);
+    this.actionClose.textContent = 'NOT NOW';
+    this.onDismiss = dismiss;
+  }
+
   openFriends(trigger: HTMLElement): void {
     this.primary.hidden = true;
     this.heading.textContent = 'Friends';

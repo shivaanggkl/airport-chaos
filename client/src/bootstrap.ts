@@ -309,6 +309,7 @@ type GarageIdentity = {
   totalDistance: number; successfulLandings: number; discoveries: Record<string, string[]>;
 };
 type RemoteGarageProfile = GarageProfile & {
+  season?: PilotMenuData['progression']['season'];
   profileSummary?: PilotProfileSummary;
   pilotId?: string; pilotName?: string; score?: number; skyTokens?: number;
   totalDistance?: number; successfulLandings?: number;
@@ -386,6 +387,9 @@ let hubFlyIntent = false;
 let hubFlyMode: CityJourneyMode = 'missions';
 let hubFlyGateActive = false;
 const hubInfoDialog = new HubInfoDialog();
+let nativePush: import('./native-push').NativePush | undefined;
+let notificationSection: PilotMenuData['notificationSection'];
+let notificationBoards: PilotMenuData['leaderboards'] = [];
 let advertiseOverlay: HTMLElement | undefined;
 let advertiseController: { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } | undefined;
 let advertiseReturnFocus: HTMLElement | undefined;
@@ -626,6 +630,7 @@ function applyAuthoritativeHomeProfile(profile: RemoteGarageProfile): void {
   garageIdentity.pilotId = profile.pilotId ?? garageIdentity.pilotId;
   garageIdentity.displayName = profile.pilotName ?? garageIdentity.displayName;
   cacheAuthoritativeProfile(profile);
+  nativePush?.account(profile.pilotId);
   refreshAppHeaderIdentity();
   if (entryState === 'HANGAR') showPendingRankHelmetUnlock(profile.pilotId, profile.pilotProgress?.level);
 }
@@ -1099,10 +1104,11 @@ function notifySharedMenuPreferences(): void {
 const hubPilotMenu = new PilotMenu(pilotMenuOverlay, (section) => {
   entryState = 'PILOT_MENU';
   showAppHeader(section === 'REWARDS' ? 'REWARDS' : section === 'PROFILE' ? 'PROFILE' : undefined);
+  if (section === 'NOTIFICATIONS') nativePush?.sync();
   if (section === 'REWARDS') recordProductIntent('rewards_viewed');
   if (section !== 'REWARDS') rewardedAdPollGeneration += 1;
 }, {
-  sections: ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'],
+  sections: nativeAuthPlatform ? ['CONTROLS', 'AUDIO', 'NOTIFICATIONS', 'HELP', 'ACCOUNT'] : ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'],
   title: 'PILOT MENU',
   appShell: true,
   closeLabel: () => hubPilotMenuReturnState === 'CITY_SELECTION' ? 'BACK TO CITY SELECTION' : hubPilotMenuReturnState === 'MISSION_JOURNEY' ? 'BACK TO MISSIONS' : hubPilotMenuReturnState === 'STORE' ? 'BACK TO STORE' : 'BACK TO PILOT HUB',
@@ -1144,7 +1150,7 @@ function hubPilotMenuData(): PilotMenuData {
   const profile = authoritativeHomeProfile;
   const { city, activeCity, active } = hubMissionContext();
   const missionState = profile?.missions?.[city.id];
-  const objectiveCycle = profile?.objectives?.[city.id];
+  const objectiveCycle = profile?.objectives?.[notificationSection === 'daily' ? 'dallas' : city.id];
   const mastery = profile?.mastery?.[city.id] ?? { xp: 0, level: 1, unlockedRewards: [] };
   const masteryStep = Math.max(0, Math.min(25, mastery.level) - 1);
   const levelStartXp = masteryStep * 100 + masteryStep * masteryStep * 25;
@@ -1192,6 +1198,8 @@ function hubPilotMenuData(): PilotMenuData {
   const referral = profile?.referral;
   const accountResult = (path: 'logout' | 'pilot-name', payload: Record<string, string> = {}) => hubAccountRequest(path, payload);
   return {
+    notificationSection,
+    notifications: nativePush?.settings(),
     profileSummary: profile?.profileSummary,
     nativeWebPromotion: nativePurchaseProvider !== undefined,
     account: {
@@ -1222,6 +1230,7 @@ function hubPilotMenuData(): PilotMenuData {
       pilotProgress,
       dailyStreak,
       personalRecords: profile?.personalRecords ?? {},
+      season: profile?.season,
       weeklyReward: profile?.weeklyReward,
       referral: referral ?? { code: '', status: 'none', joinedCount: 0, qualifiedCount: 0, rewardedCount: 0, earnedCredits: 0, inviterRewardsInWindow: 0, inviterRewardsRemaining: 10 },
       aircraft: aircraftDisplayOrder.map(type => ({
@@ -1265,7 +1274,7 @@ function hubPilotMenuData(): PilotMenuData {
       legend: territoryDefinitions.map(territory => ({ name: territory.displayName, color: territory.fixedColor, colorName: territory.colorName })), neutralColor: '#eaf8ff' },
     objectives: { daily: objectives(objectiveCycle?.daily), weekly: objectives(objectiveCycle?.weekly), dailyId: objectiveCycle?.dailyId, weeklyId: objectiveCycle?.weeklyId },
     mastery: { city: city.displayName, level: mastery.level, xp: mastery.xp, levelStartXp, nextXp, rewards: mastery.unlockedRewards },
-    leaderboards: [], activities: [], stunts: [],
+    leaderboards: notificationBoards, activities: [], stunts: [],
     map: { mount: () => undefined, unmount: () => undefined },
     garage: {
       available: true,
@@ -1547,8 +1556,9 @@ async function claimDailyReward(source: DOMRect): Promise<{ ok: boolean; message
     if (!result.profile || !Number.isFinite(result.credits)) return { ok: false, message: 'Unable to claim reward. Please try again.' };
     const previousCredits = garageProfile.credits;
     applyAuthoritativeHomeProfile(result.profile);
-    if (result.credits && result.profile.credits - previousCredits === result.credits)
-      appHeader.animateCreditsEarned(source, previousCredits, result.profile.credits);
+    const animationMs = result.credits && result.profile.credits - previousCredits === result.credits
+      ? appHeader.animateCreditsEarned(source, previousCredits, result.profile.credits) : 0;
+    nativePush?.collected(animationMs);
     await refreshRewardedAdStatus();
     hubRewardNotice = `+${result.credits!.toLocaleString()} CREDITS`;
     const rewardKey = `daily:${result.profile.dailyReward?.lastClaimedAt ?? result.serverNow ?? hubServerNow}`;
@@ -2072,6 +2082,8 @@ async function openStartGarage(returnState: 'HANGAR' | 'CITY_SELECTION' | 'MISSI
 
 let hubViewRecorded = false;
 function showHome(): Promise<void> {
+  notificationSection = undefined;
+  notificationBoards = [];
   if (!hubViewRecorded || entryState !== 'HANGAR') { recordProductIntent('hub_viewed'); hubViewRecorded = true; }
   if (window.history.state?.airportChaosStoreView || window.history.state?.airportChaosEntryView) window.history.replaceState(null, '', window.location.href);
   audioManager.setMenuMusicDesired(true);
@@ -2090,6 +2102,8 @@ function showHome(): Promise<void> {
   showAppHeader(undefined);
   showPendingRankHelmetUnlock(authoritativeHomeProfile?.pilotId, authoritativeHomeProfile?.pilotProgress?.level);
   playMenuEntrance(homeHangarElement);
+  if (nativePush && document.querySelector('.rank-helmet-unlock')) window.setTimeout(()=>nativePush?.menu(),4300);
+  else nativePush?.menu();
   appHeader.aircraftPreviewHost.title = homeHangarData().aircraftName;
   return garage.showcase(appHeader.aircraftPreviewHost, garageProfile);
 }
@@ -2768,4 +2782,49 @@ async function start(): Promise<void> {
     }
   } catch { /* the Pilot Hub remains usable if session storage is unavailable */ }
 }
-void start();
+async function initializePush(): Promise<void> {
+  const { NativePush } = await import('./native-push');
+  let promptedFor: string | undefined;
+  nativePush = new NativePush({
+    cities: cities.filter(city => city.status === 'available').map(city => city.id),
+    signIn: () => {
+      const pilot = authoritativeHomeProfile?.pilotId;
+      if (hubAccount.state !== 'account' && pilot && promptedFor !== pilot) {
+        promptedFor = pilot;
+        void openHubPilotMenu('PROFILE',false,true);
+      }
+    },
+    safe: () => entryState === 'HANGAR' && homeHangar.isVisible() && !document.hidden && !advertiseOverlay &&
+      !skyTokenStore.isOpen() && !hubPilotMenu.isOpen() && !garage.isOpen() && !gameStore.isOpen() &&
+      !hasPendingHubFly() && !checkingSkyDuelCredits && !hubFlyGateActive && hubRewardedAdPhase === 'idle' &&
+      !document.querySelector('dialog[open], .app-shell-credit-flight, .rank-helmet-unlock'),
+    reconnect: refreshHubPilotData,
+    refresh: () => {
+      if (hubPilotMenu.isSectionOpen('NOTIFICATIONS')) hubPilotMenu.refresh(hubPilotMenuData(), true);
+    },
+    prompt: (enable,dismiss) => hubInfoDialog.openNotifications(enable,dismiss),
+    navigate: async (destination,boards) => {
+      switch (destination) {
+        case 'home': return;
+        case 'rewards': return openHubRewards();
+        case 'referral':
+          if (hubAccount.state === 'account' && authoritativeHomeProfile?.referral) notificationSection = 'referral';
+          return openHubRewards();
+        case 'daily': case 'weekly': case 'leaderboard':
+          notificationSection = destination;
+          notificationBoards = boards;
+          return openHubPilotMenu('PROGRESS',true,true);
+        case 'cities': return showSelector('',{mode:'free-fly'});
+        case 'aircraft': return openStartGarage('HANGAR');
+        case 'missions': return dallasUnlocked() ? showMissionJourney() : showSelector('',{mode:'missions'});
+        case 'cosmetics': gameStore.restoreContext('EFFECTS'); return openGameStore();
+      }
+    },
+  },apiFetch);
+  nativePush.account(authoritativeHomeProfile?.pilotId);
+  if (!authoritativeHomeProfile?.pilotId) nativePush.menu();
+}
+
+void start().then(() => {
+  if (nativeAuthPlatform) void initializePush().catch(() => { /* Optional native capability. */ });
+});
