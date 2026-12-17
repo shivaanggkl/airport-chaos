@@ -4,23 +4,36 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { getCity } from '../../client/src/cities.js';
+import { competitiveModes } from '../../shared/competitive-modes.mjs';
 const source = readFileSync('client/src/bootstrap.ts', 'utf8');
 const ast = ts.createSourceFile('bootstrap.ts', source, ts.ScriptTarget.Latest, true);
 const choose = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'chooseCity')!;
 const code = ts.transpileModule(choose.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
-test('Sky Duel bypasses city selection and always resolves Dallas', () => {
+test('Sky Duel checks Credits before bypassing city selection and opening Dallas', async () => {
   const selector = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'showSelector')!;
-  const selectorCode = ts.transpileModule(selector.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const entry = source.slice(source.indexOf('function selectJourneyMode('), selector.end);
+  const selectorCode = ts.transpileModule(entry, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const dallas = { id: 'dallas', status: 'available' };
-  const chosen: unknown[] = [];
-  runInNewContext(`${selectorCode}; showSelector('', {mode:'multiplayer'});`, {
-    cityJourneyMode: 'missions', selectedHomeMultiplayerMode: 'sky',
-    abandonPendingJourneyLaunch() {}, sessionStorage: { setItem() {} }, CITY_JOURNEY_MODE_KEY: 'mode',
-    getCity(id: string) { assert.equal(id, 'dallas'); return dallas; },
-    chooseCity(city: unknown) { chosen.push(city); },
-  });
-  assert.deepEqual(chosen, [dallas]);
+  for (const credits of [undefined, 25, 499, 500, 501]) {
+    const events: unknown[] = [];
+    runInNewContext(`${selectorCode}; showSelector('', {mode:'multiplayer'});`, {
+      entryState: 'HANGAR', cityJourneyMode: 'missions', selectedHomeMultiplayerMode: 'sky',
+      document: { activeElement: null, body: {} }, HTMLElement: class {}, competitiveModes,
+      homeHangar: { isSkyDuelSelected: () => true },
+      async loadGarageProfile() {
+        if (credits === undefined) throw new Error('Offline');
+        return { credits };
+      },
+      hubInfoDialog: { openSkyDuelCredits(_trigger: unknown, fee: number, balance?: number) { events.push([fee, balance]); } },
+      abandonPendingJourneyLaunch() {}, CITY_JOURNEY_MODE_KEY: 'mode',
+      sessionStorage: { setItem(_key: string, mode: string) { events.push(mode); } },
+      getCity(id: string) { assert.equal(id, 'dallas'); return dallas; },
+      chooseCity(city: unknown) { events.push(city); },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, credits === undefined || credits < 500 ? [[500, credits]] : ['multiplayer', dallas]);
+  }
 });
 
 test('Sky Duel continues from city selection even when its existing launch guard is set', () => {

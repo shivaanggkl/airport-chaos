@@ -250,6 +250,10 @@ export class HomeHangar {
 
   isVisible(): boolean { return !this.element.hidden; }
 
+  isSkyDuelSelected(): boolean {
+    return this.isVisible() && this.duelCard?.classList.contains('is-selected') === true;
+  }
+
   show(data: HomeHangarData): void {
     this.data = data;
     this.renderIdentity();

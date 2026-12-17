@@ -1,4 +1,5 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
+import { competitiveModes } from '../../shared/competitive-modes.mjs';
 import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import { journeyDallas19, journeyMissionOrder, journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { createMenuCarouselCard, createMenuCarouselArtwork, setMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
@@ -2098,14 +2099,39 @@ function closeCityHelp(restoreFocus = false): void {
   if (restoreFocus) cityHelp.focus();
 }
 
-function showSelector(message = '', options: { preferDallas?: boolean; mode?: CityJourneyMode } = {}): void {
-  if (options.mode) cityJourneyMode = options.mode;
+function selectJourneyMode(mode: CityJourneyMode): void {
+  cityJourneyMode = mode;
   abandonPendingJourneyLaunch();
   try { sessionStorage.setItem(CITY_JOURNEY_MODE_KEY, cityJourneyMode); } catch { /* in-memory mode remains available */ }
-  if (cityJourneyMode === 'multiplayer' && selectedHomeMultiplayerMode === 'sky') {
-    chooseCity(getCity('dallas')!);
+}
+
+let checkingSkyDuelCredits = false;
+async function requestSkyDuel(): Promise<void> {
+  if (checkingSkyDuelCredits) return;
+  const origin = entryState;
+  const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+  checkingSkyDuelCredits = true;
+  const profile = await loadGarageProfile().catch(() => undefined);
+  checkingSkyDuelCredits = false;
+  if (entryState !== origin || selectedHomeMultiplayerMode !== 'sky' ||
+      (origin === 'HANGAR' && !homeHangar.isSkyDuelSelected())) return;
+
+  const { entryCredits } = competitiveModes.skyDuel;
+  if (!profile || profile.credits < entryCredits) {
+    hubInfoDialog.openSkyDuelCredits(trigger, entryCredits, profile?.credits);
     return;
   }
+  selectJourneyMode('multiplayer');
+  chooseCity(getCity('dallas')!);
+}
+
+function showSelector(message = '', options: { preferDallas?: boolean; mode?: CityJourneyMode } = {}): void {
+  const mode = options.mode ?? cityJourneyMode;
+  if (mode === 'multiplayer' && selectedHomeMultiplayerMode === 'sky') {
+    void requestSkyDuel();
+    return;
+  }
+  selectJourneyMode(mode);
   cityJourneyLaunching = false;
   cityJourneyTransitionUntil = 0;
   closeCityHelp();

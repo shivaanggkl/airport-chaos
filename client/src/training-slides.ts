@@ -79,7 +79,7 @@ export class TrainingSlides {
   private saveRetries = 0;
   private stageVersion = 0;
   private readonly layoutTraining=()=>{
-    this.positionLandingPanel();
+    this.positionLessonPanel();
     const step=this.active?trainingSlideIds[this.index]:undefined;
     if(step&&!this.suspended&&!this.playerActionStarted)this.positionHand(scenes[step].control,scenes[step].motion);
   };
@@ -244,9 +244,11 @@ export class TrainingSlides {
     this.hand.hidden = true;
     this.skip.hidden = true;
     this.root.hidden = true;
-    this.options.gameRoot.classList.remove('training-screenplay-active');
+    this.options.gameRoot.classList.remove('training-screenplay-active', 'training-readout-top');
     window.removeEventListener('resize',this.layoutTraining);
     this.options.gameRoot.style.removeProperty('--training-landing-width');
+    this.options.gameRoot.style.removeProperty('--training-left');
+    this.options.gameRoot.style.removeProperty('--training-width');
     document.body.dataset.trainingSlideControl = '';
     document.body.dataset.trainingSlideStep = '';
     this.options.onStageEnd(trainingSlideIds[this.index]!);
@@ -290,7 +292,7 @@ export class TrainingSlides {
     document.body.dataset.trainingSlideStep = step;
     this.positionHand(scene.control, scene.motion);
     this.options.onStage(step);
-    this.positionLandingPanel();
+    this.positionLessonPanel();
     this.makeReady(step);
   }
 
@@ -302,8 +304,35 @@ export class TrainingSlides {
     this.options.onReady(step);
   }
 
-  private positionLandingPanel():void {
-    if(!this.active||this.currentStep()!=='landing')return;
+  private positionLessonPanel(): void {
+    if (!this.active) return;
+    const { gameRoot } = this.options;
+    if (this.currentStep() !== 'landing') {
+      // Use the actual scaled positions, including saved layouts, only on step changes and resize.
+      const controls = Array.from(gameRoot.querySelectorAll<HTMLElement>('#touch-controls [data-touch-control]'),
+        control => control.getBoundingClientRect())
+        .filter(rect => rect.width && rect.bottom > innerHeight - 120)
+        .sort((a, b) => a.left - b.left);
+      const gap = 16;
+      const skip = this.skip.getBoundingClientRect();
+      const edge = Math.max(0, skip.left - gap);
+      let start = edge, left = edge, right = edge;
+      for (const rect of controls) {
+        if (rect.left - start > right - left) { left = start; right = rect.left; }
+        start = Math.max(start, rect.right);
+      }
+      if (innerWidth - edge - start > right - left) { left = start; right = innerWidth - edge; }
+      // On narrow phones the fire button can move into the middle of the bottom row.
+      const useTop = right - left - 2 * gap < 210;
+      gameRoot.classList.toggle('training-readout-top', useTop);
+      if (useTop) { left = skip.right; right = innerWidth - edge; }
+      const width = Math.min(340, right - left - 2 * gap);
+      const center = Math.max(left + gap + width / 2, Math.min(innerWidth / 2, right - gap - width / 2));
+      gameRoot.style.setProperty('--training-left', `${center}px`);
+      gameRoot.style.setProperty('--training-width', `${width}px`);
+      return;
+    }
+    gameRoot.classList.remove('training-readout-top');
     const lever=document.querySelector<HTMLElement>('[data-touch-control="throttle"]')?.getBoundingClientRect();
     const layer=this.options.gameRoot.querySelector<HTMLElement>('#mission-status-layer');
     if(!layer)return;
