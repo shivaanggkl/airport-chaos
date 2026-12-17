@@ -4426,22 +4426,95 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-ut
 
 .giant-incoming-focus .sky-challenge.journey-hud { background: var(--gameplay-info-card-fill); border-color: rgb(100 223 255 / 22%); border-left-color: rgb(var(--ui-bright-gold-rgb) / 35%); box-shadow: none; text-shadow: 0 1px 3px rgb(0 12 28 / 90%); }
 
-.hub-info-dialog { position: fixed; z-index: 1500; inset: 0; width: min(500px, calc(100% - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: auto; color: var(--menu-card-ink); background: transparent; border: 0; }
-.hub-info-dialog::backdrop { background: rgb(1 10 28 / 78%); }
-.hub-info-panel { padding: clamp(18px, 3vw, 30px); background: var(--menu-panel-surface); border: 3px solid var(--menu-card-accent); border-radius: var(--menu-panel-radius); box-shadow: var(--menu-panel-shadow); }
-.hub-info-panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.hub-info-panel h2 { margin: 0; color: var(--menu-card-ink); font: 900 clamp(20px, 3vw, 27px)/1.1 var(--font-display); }
-.hub-info-close { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; color: var(--menu-card-ink); background: #edf6fa; border: 1px solid var(--menu-panel-divider); border-radius: 50%; font: 32px/1 var(--font-body); cursor: pointer; }
-.hub-info-panel > strong { display: block; margin-top: 14px; font: 800 19px/1.25 var(--font-display); }
-.hub-info-panel > strong:empty { display: none; }
-.hub-info-panel > p { font: 500 15px/1.5 var(--font-body); }
-.hub-info-balance { color: #087ca2; font-weight: 800 !important; }
-.hub-info-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.hub-info-actions > * { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 9px 16px; color: var(--menu-gold-ink); background: var(--menu-gold-fill); border: 2px solid var(--menu-gold-border); box-shadow: var(--menu-gold-shadow); border-radius: 9px; font: 800 13px var(--font-display); text-decoration: none; cursor: pointer; }
-.hub-info-actions > :is(.hub-info-copy, .hub-info-action-close) { color: #082a54; background: linear-gradient(#fff, #e8f4fa); border-color: #08c4df; box-shadow: 0 2px 5px rgb(7 35 71 / 22%); }
+.hub-info-dialog {
+  --hub-info-padding: clamp(14px, 5dvh, 24px);
+  position: fixed;
+  inset: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
+  width: min(500px, calc(100vw - var(--safe-area-left) - var(--safe-area-right) - 24px));
+  max-height: calc(100dvh - var(--safe-area-top) - var(--safe-area-bottom) - 24px);
+  margin: auto;
+  padding: 0 0 var(--hub-info-padding);
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+  color: var(--menu-card-ink);
+  background: var(--menu-panel-surface);
+  border: 3px solid var(--menu-card-accent);
+  border-radius: var(--menu-panel-radius);
+  box-shadow: var(--menu-panel-shadow);
+}
+.hub-info-dialog::backdrop { background: rgb(3 19 44 / 68%); }
+.hub-info-dialog header {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 62px;
+  padding: 10px 58px;
+  background: linear-gradient(180deg, #174d88, #082a54);
+  border-bottom: 2px solid var(--menu-card-accent);
+}
+.hub-info-dialog .context-winged-title {
+  min-width: 0;
+  gap: 9px;
+  font-size: clamp(18px, 2.8vw, 25px);
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: normal;
+  text-wrap: balance;
+}
+.hub-info-dialog .context-winged-title::before,
+.hub-info-dialog .context-winged-title::after { flex-basis: 1.2em; width: 1.2em; height: .72em; }
+.hub-info-close {
+  position: absolute; right: 9px; top: calc(50% - 22px);
+  display: grid; place-items: center;
+  width: 44px; height: 44px; padding: 0;
+  color: #fff; background: var(--ui-back-button-fill);
+  border: 2px solid var(--ui-navigation-button-border); border-radius: 10px;
+  box-shadow: var(--ui-navigation-button-shadow);
+  font: 900 29px/1 var(--font-body); cursor: pointer;
+}
+#hub-info-message {
+  display: grid; justify-items: center; gap: 6px;
+  padding: var(--hub-info-padding);
+  font: 650 clamp(16px, 2vw, 18px)/1.4 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+#hub-info-message strong { font-size: 1.25em; font-weight: 900; line-height: 1.2; }
+#hub-info-message strong:empty { display: none; }
+#hub-info-message img { width: 1.5em; height: 1.5em; object-fit: contain; vertical-align: middle; margin: 0 .32em .12em 0; }
+#hub-info-message p { margin: 0; }
+#hub-info-message strong:not(:empty) + p { color: var(--menu-panel-muted); }
+.hub-info-balance { font-weight: 850; }
+.hub-info-actions {
+  display: flex; justify-content: center; gap: 12px;
+  padding-inline: var(--hub-info-padding);
+}
+.hub-info-actions .context-action {
+  --context-action-size: clamp(15px, 1.9vw, 18px);
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 1 1 0; max-width: 236px; padding: 8px;
+  line-height: 1.15; text-decoration: none; text-wrap: balance;
+}
 .hub-info-actions > [hidden] { display: none; }
-.hub-info-status { min-height: 18px; color: var(--menu-panel-muted); font-size: 12px !important; }
-.hub-info-panel :focus-visible { outline: 3px solid #087ca2; outline-offset: 2px; }
+.hub-info-actions > :not([hidden]) ~ .context-action {
+  --context-action-color: #fff;
+  --context-action-background: var(--ui-back-button-fill);
+  --context-action-border: var(--ui-navigation-button-border);
+  --context-action-shadow: var(--ui-navigation-button-shadow);
+}
+.hub-info-status {
+  margin: 12px var(--hub-info-padding) 0; color: var(--menu-panel-muted);
+  font: 600 13px/1.35 var(--font-body); overflow-wrap: anywhere;
+}
+.hub-info-status:empty { margin: 0; }
+.hub-info-dialog :focus-visible { outline: 2px solid var(--menu-card-ink); outline-offset: 2px; }
+.hub-info-dialog .hub-info-close:focus-visible { outline-color: #fff; }
+@media (max-width: 470px) {
+  .hub-info-dialog .context-winged-title { gap: 5px; }
+  .hub-info-actions { flex-direction: column; gap: 8px; }
+  .hub-info-actions .context-action { flex: none; max-width: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .home-hangar-mode { transition: none; }
   .home-hangar-mode:is(:hover, :focus-visible, :active) { transform: none; }

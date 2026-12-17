@@ -78,7 +78,7 @@ test('canceling completed training leaves Dallas available to launch', () => {
   let promptCount=0, dallasLaunches=0;
   const context={cityJourneyLaunching:false,pendingDallasUnlock:false,cityJourneyMode:'missions',cityJourneyClickBlockedUntil:0,
     cityJourneyIndex:0,cityJourneyEntries:[{id:'milwaukee'},{id:'dallas'}],authoritativeHomeProfile:{tutorial:{completedAt:1}},
-    performance:{now:()=>1000},HTMLElement:class {},document:{activeElement:null,body:{}},hapticsManager:{emit:()=>{}},
+    performance:{now:()=>1000},HTMLElement:class {},document:{activeElement:null,body:{}},hapticsManager:{emit:()=>{}},audioManager:{playUiClick:()=>{}},
     cityJourneyState:(entry:{id:string})=>({city:entry,training:entry.id==='milwaukee'}),
     hubInfoDialog:{openTrainingReplay:()=>{promptCount++;}},chooseCity:()=>{dallasLaunches++;}};
   runInNewContext(code+"\nactivateCityJourneyCard(0);",context);
