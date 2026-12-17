@@ -4444,14 +4444,17 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-ut
   box-shadow: var(--menu-panel-shadow);
 }
 .hub-info-dialog::backdrop { background: rgb(3 19 44 / 68%); }
+.hub-info-dialog header,
+.home-mode-back .context-winged-title {
+  background: linear-gradient(180deg, #174d88, #082a54);
+  border-bottom: 2px solid var(--menu-card-accent);
+}
 .hub-info-dialog header {
   position: relative;
   display: grid;
   place-items: center;
   min-height: 62px;
   padding: 10px 58px;
-  background: linear-gradient(180deg, #174d88, #082a54);
-  border-bottom: 2px solid var(--menu-card-accent);
 }
 .hub-info-dialog .context-winged-title {
   min-width: 0;
@@ -4463,7 +4466,9 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-ut
   text-wrap: balance;
 }
 .hub-info-dialog .context-winged-title::before,
-.hub-info-dialog .context-winged-title::after { flex-basis: 1.2em; width: 1.2em; height: .72em; }
+.hub-info-dialog .context-winged-title::after,
+.home-mode-back .context-winged-title::before,
+.home-mode-back .context-winged-title::after { flex-basis: 1.2em; width: 1.2em; height: .72em; }
 .hub-info-close {
   position: absolute; right: 9px; top: calc(50% - 22px);
   display: grid; place-items: center;
@@ -7283,19 +7288,28 @@ html.custom-control-layout #game-root #radar-panel {
 }
 .home-hangar-mode .menu-card-visual { transform: perspective(900px) rotateY(0deg); }
 .home-mode-back {
-  position: absolute; inset: 0; border-radius: 8% / 10%; background: #fff;
-  display: grid; grid-template-rows: max(18%, 40px) 1fr; padding: 0 5% 4%;
+  position: absolute; inset: 0; overflow: hidden; border-radius: 8% / 10%;
+  display: grid; grid-template-rows: max(18%, 44px) 1fr;
+  border: 2px solid var(--menu-card-accent); background: var(--menu-panel-surface);
   color: var(--menu-card-ink); text-align: left;
-  font: 600 clamp(11px, min(var(--menu-carousel-card-width) * .044, var(--menu-carousel-card-height) * .067), 17px)/1.2 var(--font-body);
+  font: 600 clamp(11px, min(var(--menu-carousel-card-width) * .043, var(--menu-carousel-card-height) * .067), 17px)/1.1 var(--font-body);
   transform: perspective(900px) rotateY(180deg);
 }
-.home-mode-back h2 {
-  margin: 0; align-self: center; text-align: center; text-transform: uppercase;
-  font: 900 1.4em/1 var(--font-display);
+.home-mode-back .context-winged-title {
+  gap: .35em; font-size: 1.45em; text-transform: uppercase;
 }
+.home-mode-back .home-mode-info { color: #fff; }
 .home-mode-back ul {
-  display: flex; flex-direction: column; justify-content: space-around;
-  margin: 0; padding: 0 0 0 1.15em;
+  display: grid; grid-auto-rows: 1fr; list-style: none;
+  margin: 0; padding: .15em 4.5% .45em;
+}
+.home-mode-back li {
+  display: flex; align-items: center; gap: .55em;
+}
+.home-mode-back li + li { border-top: 1px solid var(--menu-panel-divider); }
+.home-mode-back li::before {
+  content: ''; flex: 0 0 1em; height: .95em; background: #175995;
+  clip-path: polygon(0 23%, 21% 41%, 40% 41%, 22% 0, 37% 0, 68% 41%, 92% 41%, 100% 50%, 92% 59%, 68% 59%, 37% 100%, 22% 100%, 40% 59%, 21% 59%, 0 77%, 6% 50%);
 }
 .home-hangar-mode.is-flipped .menu-card-visual { transform: perspective(900px) rotateY(-180deg); }
 .home-hangar-mode.is-flipped .home-mode-back { transform: perspective(900px) rotateY(0deg); }
@@ -7730,3 +7744,10 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
     height: min(56.25vw, 100dvh);
   }
 }
+
+.pilot-menu-card.is-settings .pilot-settings-switches.pilot-push-switches {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px 20px; margin-top: 12px;
+}
+.pilot-menu-card.is-settings .pilot-push-switches .pilot-settings-choice { align-self: end; }
+.pilot-menu-card.is-settings .pilot-push-switches button:disabled { opacity: .55; }

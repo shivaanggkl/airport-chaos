@@ -37,6 +37,7 @@ export function parseClientIntent(value: unknown): { event: ClientIntentEvent; c
 
 /** New server milestones. Legacy event names remain readable for historical reports. */
 export const serverMilestoneEvents = [
+  'native_push',
   'account_created', 'flight_started', 'flight_activated', 'flight_landed', 'flight_crashed', 'flight_ended', 'combat_kill', 'aircraft_equipped',
   'daily_reward_available', 'daily_reward_claimed', 'rewarded_ad_verified', 'rewarded_ad_reward_granted',
   'firehawk_viewed', 'firehawk_trial_started', 'firehawk_trial_completed',

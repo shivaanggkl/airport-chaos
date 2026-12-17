@@ -1,6 +1,7 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import {SkyDuelPresenceBadge} from './sky-duel-presence';
 import { audioManager } from './audio-manager';
+import { createContextPageTitle } from './context-page-shell';
 import { createMenuCarouselCard, createMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
 import { sponsorshipApi, type PublicSponsor } from './sponsorship-catalog';
 import { createLockIcon } from './lock-icon';
@@ -130,9 +131,9 @@ export class HomeHangar {
         back.className = 'home-mode-back';
         back.id = `home-mode-description-${index}`;
         back.inert = true;
-        const heading = document.createElement('h2');
-        heading.textContent = infoTitle;
+        const heading = createContextPageTitle(infoTitle, 2);
         const list = document.createElement('ul');
+        list.setAttribute('role', 'list');
         for (const line of modeInfo[infoTitle]) {
           const item = document.createElement('li');
           item.textContent = line;

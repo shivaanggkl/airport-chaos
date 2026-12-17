@@ -139,7 +139,7 @@ test('Pilot Hub routes to canonical Garage and profile screens without duplicate
   assert.match(bootstrap, /profile: \(\) => \{ hapticsManager\.emit\('selection'\); void openHubPilotMenu\('PROFILE', true, !missionJourneyReturnPending\); \}/);
   assert.doesNotMatch(bootstrap, /settings: \(\) => \{ void openHubPilotMenu\('SETTINGS'\); \}/);
   assert.match(bootstrap, /const hubPilotMenu = new PilotMenu\(pilotMenuOverlay/);
-  assert.match(bootstrap, /sections: \['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'\]/);
+  assert.match(bootstrap, /sections: nativeAuthPlatform \? \['CONTROLS', 'AUDIO', 'NOTIFICATIONS', 'HELP', 'ACCOUNT'\] : \['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'\]/);
   assert.match(bootstrap, /const hubSection = section === 'MISSIONS' \? 'PROFILE' : section/);
   assert.match(bootstrap, /closeLabel: \(\) => hubPilotMenuReturnState === 'CITY_SELECTION' \? 'BACK TO CITY SELECTION' : hubPilotMenuReturnState === 'MISSION_JOURNEY' \? 'BACK TO MISSIONS' : hubPilotMenuReturnState === 'STORE' \? 'BACK TO STORE' : 'BACK TO PILOT HUB'/);
   assert.match(bootstrap, /onClose: \(\) => \{[\s\S]*hubPilotMenuReturnState === 'CITY_SELECTION'[\s\S]*showSelector\(\)[\s\S]*void showHome\(\)/);

@@ -83,6 +83,7 @@ import { repairsForCity } from '../../shared/city-repairs.mjs';
 import { creditReceipt } from '../../shared/credit-receipts.mjs';
 import { projectileImpactFraction } from '../../shared/projectile-collision.mjs';
 import { AIM_ENVELOPE, AIM_SWITCH_MARGIN, COMBAT_RANGE, fireIntervalMs, projectileDamageForAircraft, aimTargetScore, aimGoal, biasAim, stepAim, interpolateAim, insideDynamicLock, localFiringDirection, ballisticShotSpeed, PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { startPush } from './push-runtime.js';
 import { AnalyticsStore, analyticsHost, validAdminPassword, type AnalyticsContext, type AnalyticsEventName } from './analytics.js';
 import { parseClientIntent } from './analytics-catalog.js';
 import { FirehawkPayments } from './firehawk-payments.js';
@@ -1233,6 +1234,7 @@ const fireBlockedDebugAt = new Map<string, number>();
 
 const port = Number(process.env.PORT ?? 8091);
 const configuredWebOrigin = process.env.AIRPORT_CHAOS_WEB_ORIGIN?.trim() || productionWebOrigin;
+const push = startPush(profileDatabasePath,analyticsStore,configuredWebOrigin);
 const clientDist = resolve(fileURLToPath(new URL('../../client/dist/', import.meta.url)));
 const contentTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -2173,6 +2175,24 @@ const httpServer = createServer(async (request, response) => {
         { source: String(dailyReward.lastClaimedAt ?? 0), metadata: { day: dailyReward.nextDay } });
     }
     response.writeHead(204, { 'Cache-Control': 'no-store' }); response.end(); return;
+  }
+  if (requestUrl.pathname === '/api/native-push') {
+    if (request.method !== 'POST' || !nativeAuthPlatform(request) || !sameOriginJsonRequest(request,configuredWebOrigin)) {
+      jsonResponse(response,403,{error:'Request could not be verified.'}); return;
+    }
+    const session = pilotSessions.resolveSession(request.headers.cookie);
+    if (!session) { jsonResponse(response,401,{error:'Session required.'}); return; }
+    const limit = limitedBy('native-push',session.pilotId,{limit:60,windowMs:60_000});
+    if (limit.limited) { rateLimited(response,limit.retryAfterMs); return; }
+    const data = await readJson(request);
+    try {
+      if (!push) { jsonResponse(response,503,{error:'Notifications unavailable.'}); return; }
+      const result = data && push.store.request(session,data);
+      if (!result) { jsonResponse(response,400,{error:'Invalid notification request.'}); return; }
+      const boards = result.destination === 'leaderboard' ? weeklyLeaderboardSnapshot('dallas',session.pilotId) : undefined;
+      jsonResponse(response,200,{...result,ready:push.ready,boards});
+    } catch { jsonResponse(response,503,{error:'Notifications unavailable.'}); }
+    return;
   }
   if (requestUrl.pathname === '/api/daily-reward') {
     if (request.method !== 'GET' && request.method !== 'POST') { response.writeHead(405, { Allow: 'GET, POST' }); response.end(); return; }
@@ -9530,6 +9550,8 @@ server.on('connection', (socket, request) => {
       (profileStore.trainingSlideIndex(profile.pilotId) ?? 0) <= trainingSlideIds.indexOf('fire'))
     createTrainingTarget(playerId, players.get(playerId)!);
   if(!airAssaultMode)broadcastToCity(cityId, { type: 'cosmeticChanged', playerId, equipped: profile.cosmetics.equipped });
+  const pushSocket = randomUUID();
+  push?.flight(pushSocket,identity.pilotId,true);
   if (weeklyRewardNew && weeklyReward) {
     sendSocketMessage(socket, { type: 'weeklyRewardClaimed', reward: weeklyReward });
     analyticsStore.recordEvent(analyticsContext, 'weekly_reward_awarded', { amount: weeklyReward.credits, metadata: { rank: weeklyReward.rank, category: weeklyReward.category } });
@@ -9765,6 +9787,7 @@ server.on('connection', (socket, request) => {
           recordAnalytics(playerId, 'crash', { source: 'terrain_or_landing' }, now);
         }
         if (message.event === 'fighter_modal_viewed' || message.event === 'fighter_purchase_clicked' || message.event === 'photo_mode_opened' || message.event === 'secret_discovered' || message.event === 'flight_recap_shown' || message.event === 'fly_again_clicked' || message.event === 'daily_flight_plan_viewed' || message.event === 'input_mode_detected' || message.event === 'touch_controls_enabled' || message.event === 'graphics_quality_changed' || message.event === 'mobile_layout_used' || message.event === 'photo_mode_touch_opened' || message.event === 'tutorial_retried' || message.event === 'tutorial_crashed') {
+          if (message.event === 'daily_flight_plan_viewed') push?.viewed(player.pilotId);
           const boundedMode = typeof message.mode === 'string' && ['touch', 'auto', 'on', 'off', 'high', 'balanced', 'low', 'narrow', 'wide','tutorial_v1','joystick','throttle','takeoff','turnLeft','turnRight','climb','descend','targetLock','fire','landing'].includes(message.mode) ? message.mode : undefined;
           recordAnalytics(playerId, message.event, { metadata: { cityId: player.cityId, ...(boundedMode ? { mode: boundedMode } : {}) } }, now);
         }
@@ -10590,6 +10613,7 @@ server.on('connection', (socket, request) => {
   });
 
   socket.on('close', (code,reason) => {
+    push?.flight(pushSocket,identity.pilotId,false);
     if(code===1000&&['Exit flight','Change city'].includes(reason.toString())){
       const id=playerSockets.get(socket),player=id?players.get(id):undefined;
       if(id&&player?.freeFlyMode){portalStore.clear(player.pilotId,player.sessionTokenHash!);portalFlights.delete(id);}
