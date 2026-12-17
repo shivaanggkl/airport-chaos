@@ -10,8 +10,7 @@ import { confirmCatalogPurchase } from './purchase-confirmation';
 import { StoreAircraftPreviews } from './store-aircraft-previews';
 import { firehawkQaPaintById, selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
-import { aircraftDefinitions } from './aircraft';
-import { aircraftFlightEnvelope, MPH_PER_METER_PER_SECOND } from '../../shared/aircraft-flight-envelope.mjs';
+import { aircraftDefinitions, aircraftSpeedCapsMph } from './aircraft';
 import { FIRE_RATE_PER_SECOND } from '../../shared/protocol.mjs';
 import { maxHealthForAircraft } from '../../shared/aircraft-health.mjs';
 import type { PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
@@ -46,7 +45,7 @@ function artwork(item: StoreItem): HTMLElement {
   art.setAttribute('aria-label', `View ${item.name} aircraft details`);
   const role = document.createElement('span'); role.className = 'store-art-role';
   const type = item.aircraftType;
-  const speed = Math.round(aircraftFlightEnvelope[type].maxSpeed * MPH_PER_METER_PER_SECOND).toLocaleString('en-US');
+  const speed = aircraftSpeedCapsMph(aircraftDefinitions[type]).normal.toLocaleString('en-US');
   for (const [title, value] of [
     ['MAX SPEED', `${speed} MPH`],
     ['FIRE RATE', `${FIRE_RATE_PER_SECOND[type]} shots/sec`],

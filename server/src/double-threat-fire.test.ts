@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { enemyAiLevels } from '../../shared/enemy-ai.mjs';
-import { fireIntervalMs } from '../../shared/protocol.mjs';
+import { botFireIntervalMs, fireIntervalMs } from '../../shared/protocol.mjs';
 import { journeyDallas16, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallasTwinHunters01 } from '../../shared/journey-mission.mjs';
 import { doubleThreatFireProfile } from './journey-crossfire.js';
 import { opponentAim } from './opponent.js';
@@ -24,15 +24,15 @@ test('projectile cooldown permits M17 rate for both enemies without changing M15
   const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
   const fn = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'fireBlockReason')!;
   const code = ts.transpileModule(fn.getText(ast), {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText;
-  const ctx = vm.createContext({doubleThreatFireProfile, journeyDallas16, journeyDallas08, journeyDallas09, journeyDallas10, fireIntervalMs, runwayCombatProtected: () => false});
+  const ctx = vm.createContext({doubleThreatFireProfile, journeyDallas16, journeyDallas08, journeyDallas09, journeyDallas10, botFireIntervalMs, runwayCombatProtected: () => false});
   vm.runInContext(code, ctx);
   for (const enemy of journeyDallas16.enemies) {
-    const player = {entityType: 'player', lifeState: 'alive', lastFireAt: 1000, aircraftType: enemy.aircraft, bot: {journeyCrossfireMissionId: journeyDallas16.id}};
+    const player = {entityType: 'player', isBot: true, lifeState: 'alive', lastFireAt: 1000, aircraftType: enemy.aircraft, bot: {journeyCrossfireMissionId: journeyDallas16.id}};
     assert.equal(ctx.fireBlockReason(player, 1099), 'cooldown');
     assert.equal(ctx.fireBlockReason(player, 1100), undefined);
     player.bot.journeyCrossfireMissionId = journeyDallasTwinHunters01.id;
     assert.equal(ctx.fireBlockReason(player, 1100), 'cooldown');
-    assert.equal(ctx.fireBlockReason({...player, bot: undefined}, 1100), 'cooldown');
+    assert.equal(ctx.fireBlockReason({...player, isBot: false, bot: undefined, nextPlayerFireAt: 1000 + fireIntervalMs(enemy.aircraft)}, 1100), 'cooldown');
   }
   assert.ok(source.includes('opponentAim(firingProfile,solution.aimX,solution.aimY)'));
   assert.ok(source.includes('player.lastFireAt + firingProfile.shotIntervalMs'));

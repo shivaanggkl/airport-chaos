@@ -40,12 +40,12 @@ test('Milwaukee missions are explicitly practice-only and award nothing', () => 
 });
 
 test('tutorial combat no longer suppresses Fire on either side of the protocol', () => {
-  assert.doesNotMatch(clientMain, /function fireWeaponOnce\(\): boolean \{\s*if \(guidedTutorialActive\) return false;/);
+  assert.doesNotMatch(clientMain, /function fireWeaponOnce\([^)]*\): boolean \{\s*if \(guidedTutorialActive\) return false;/);
   assert.doesNotMatch(clientMain, /function updateCombatTarget\(delta = 0\): void \{\s*if \(guidedTutorialActive\)/);
   assert.doesNotMatch(serverMain, /if \(message\.type === 'fire'\) \{\s*if \(player\.tutorialMode\) return;/);
   assert.match(clientMain, /if\(active\)\{heldActions\.add\(action\);runStarted=true;noteTutorialActionInput\(action\);if\(action==='fire'\)pendingFirePress=true;\}/);
   assert.match(clientMain, /fireCooldown = Math\.max\(0, fireCooldown - delta\)/);
-  assert.match(clientMain, /if \(!sendFireIntent\(\)\)[\s\S]*fireCooldown = fireIntervalMs\(aircraftType\) \/ 1_000/);
+  assert.match(clientMain, /if \(!sendFireIntent\(\)\)[\s\S]*guidedTutorialActive \? botFireIntervalMs\(aircraftType\)[\s\S]*fireCooldown = nextFireDelayMs/);
 });
 
 test('tutorial entry is city-scoped and practice progression is server-authoritative', () => {
@@ -55,8 +55,8 @@ test('tutorial entry is city-scoped and practice progression is server-authorita
   assert.doesNotMatch(clientMain, /airport-chaos-start-tutorial/);
   assert.match(clientMain, /profile\.tutorial\.status !== 'new'[\s\S]*profile\.totalDistance > 500[\s\S]*dallasPracticeSuggestionElement\.hidden = false/);
   assert.match(clientMain, /practiceSuggestion: true/);
-  assert.match(serverMain, /const tutorialMode = Boolean\(connectionParams\.get\('launchMode'\) !== 'free-fly' && !skyDuelMode && cityCapabilities\(cityId\)\?\.tutorialEnabled && profile\.tutorial\.status === 'started'\)/);
-  assert.match(serverMain, /return Boolean\(player && !player\.tutorialMode && !player\.skyDuelMode && cityCapabilities\(player\.cityId\)\?\.progressionEnabled\)/);
+  assert.match(serverMain, /const tutorialMode = Boolean\(!portalModeAllowed\(connectionParams\.get\('launchMode'\)\?\?''\) && !skyDuelMode && !airAssaultMode && !soloExploreMode && cityCapabilities\(cityId\)\?\.tutorialEnabled && profile\.tutorial\.status === 'started'\)/);
+  assert.match(serverMain, /return Boolean\(player && !player\.journeySurvivalAttemptId && !player\.tutorialMode && !player\.skyDuelMode && !player\.airAssaultId && !player\.soloExploreMode && !player\.portalTransit && cityCapabilities\(player\.cityId\)\?\.progressionEnabled\)/);
   assert.match(serverMain, /tutorialCombatPairAllowed/);
   assert.match(serverMain, /!target\.isBot && !target\.tutorialMode && !playerJourneyRunwayPrep\.has\(id\) &&[\s\S]*\(!missionFocusedPlayers\.has\(id\) \|\| allowedFocusedBot\(botId, id\)\) && target\.cityId === bot\.cityId/);
   assert.match(serverMain, /!player\.isBot && !player\.tutorialMode/);

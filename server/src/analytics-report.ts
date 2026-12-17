@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { aircraftEconomy, firehawkProduct } from '../../shared/aircraft-economy.mjs';
+import { defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 
 const dayMs = 86_400_000;
 const gameplayReasons = new Set([
@@ -151,15 +152,28 @@ export function businessReport(database: DatabaseSync, now = Date.now(), since =
   const firehawkTrialPilots = database.prepare(`SELECT COUNT(DISTINCT pilot_id) pilots FROM analytics_events
     WHERE event_name IN ('firehawk_trial_started','fighter_trial_started') AND created_at>=?${envClause}`)
     .get(...args(since)) as { pilots: number };
-  const firehawkConversions = database.prepare(`SELECT COUNT(DISTINCT t.pilot_id) pilots FROM analytics_events t
-    WHERE t.event_name IN ('firehawk_trial_started','fighter_trial_started') AND t.created_at>=?${environment ? ' AND t.environment=?' : ''}
-      AND EXISTS (SELECT 1 FROM analytics_events p WHERE p.pilot_id=t.pilot_id AND p.created_at>=t.created_at
-        AND p.event_name IN ('firehawk_purchase_succeeded','fighter_purchase_completed')${environment ? ' AND p.environment=?' : ''})`)
-    .get(...args(since), ...(environment ? [environment] : [])) as { pilots: number };
-  const flightsAfterPurchase = database.prepare(`SELECT COUNT(*) flights FROM analytics_events f WHERE f.event_name='flight_started'
-    AND f.aircraft_type='fighter' AND f.created_at>=?${envClause} AND EXISTS (
-      SELECT 1 FROM analytics_events p WHERE p.pilot_id=f.pilot_id AND p.created_at<=f.created_at
-        AND p.event_name IN ('firehawk_purchase_succeeded','fighter_purchase_completed'))`).get(...args(since)) as { flights: number };
+  // Older token purchases emitted only the unlock event. Collapse those and payment
+  // events before filtering by date so a second signal cannot create a new sale.
+  const firehawk = database.prepare(`WITH acquisitions AS (
+      SELECT pilot_id,environment,MIN(created_at) acquired_at FROM analytics_events e
+      WHERE (event_name IN ('firehawk_purchase_succeeded','fighter_purchase_completed')
+        OR (event_name='aircraft_unlocked' AND aircraft_type='fighter' AND source='sky_tokens')
+        OR (event_name='cosmetic_unlocked' AND source=? AND json_extract(metadata,'$.currency')='sky_tokens'
+          AND EXISTS (SELECT 1 FROM aircraft_entitlement_sources s WHERE s.pilot_id=e.pilot_id
+            AND s.entitlement=? AND s.source='sky_tokens' AND s.granted_at<=e.created_at)))${envClause}
+      GROUP BY pilot_id,environment
+    ) SELECT
+      (SELECT COUNT(*) FROM acquisitions WHERE acquired_at>=?) purchases,
+      (SELECT COUNT(DISTINCT a.pilot_id) FROM acquisitions a JOIN analytics_events t
+        ON t.pilot_id=a.pilot_id AND t.environment=a.environment
+        WHERE t.event_name IN ('firehawk_trial_started','fighter_trial_started')
+          AND t.created_at>=? AND t.created_at<=a.acquired_at) conversions,
+      (SELECT COUNT(*) FROM acquisitions a JOIN analytics_events f
+        ON f.pilot_id=a.pilot_id AND f.environment=a.environment
+        WHERE f.event_name='flight_started' AND f.aircraft_type='fighter'
+          AND f.created_at>=? AND f.created_at>=a.acquired_at) flights`)
+    .get(defaultFirehawkAppearanceId, firehawkProduct.entitlement, ...(environment ? [environment] : []), since, since, since) as
+    { purchases: number; conversions: number; flights: number };
   const negativeBalances = (database.prepare('SELECT COUNT(*) count FROM player_profiles WHERE credits<0 OR sky_tokens<0').get() as { count: number }).count;
   const walletMismatches = (database.prepare(`SELECT COUNT(*) count FROM player_profiles p WHERE
     (SELECT w.balance_after FROM wallet_transactions w WHERE w.pilot_id=p.pilot_id AND w.currency='CREDITS'
@@ -212,9 +226,9 @@ export function businessReport(database: DatabaseSync, now = Date.now(), since =
     firehawkTrialPilots: firehawkTrialPilots.pilots,
     firehawkTrialCompletions: pairCount('firehawk_trial_completed','fighter_trial_completed'),
     firehawkPurchaseStarts: pairCount('firehawk_purchase_started','fighter_checkout_created'),
-    firehawkPurchases: pairCount('firehawk_purchase_succeeded','fighter_purchase_completed'),
+    firehawkPurchases: firehawk.purchases,
     firehawkRestoreSuccesses: pairCount('firehawk_restore_succeeded','purchase_recovery_succeeded'),
-    firehawkTrialPurchaseConversions: firehawkConversions.pilots, flightsAfterFirehawkPurchase: flightsAfterPurchase.flights,
+    firehawkTrialPurchaseConversions: firehawk.conversions, flightsAfterFirehawkPurchase: firehawk.flights,
     diagnostics: { negativeBalances, walletMismatches, duplicateReferralPayouts, firehawkEntitlementWithoutSource,
       adGrantsWithoutVerification: eventCount('rewarded_ad_reward_granted') > adVerified },
   };

@@ -123,6 +123,8 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     'duel-second@example.com', 'a long second password', now);
   assert.equal(signedFirst.ok, true);
   assert.equal(signedSecond.ok, true);
+  profiles.grantAircraftEntitlements(second.pilotId, ['fighter']);
+  assert.equal(profiles.equipAircraft(second.pilotId, 'fighter')?.selectedAircraft, 'fighter');
   const db = new DatabaseSync(path);
   db.prepare('UPDATE player_profiles SET credits = 5000 WHERE pilot_id IN (?,?,?,?,?,?)')
     .run(first.pilotId, second.pilotId, third.pilotId, fourth.pilotId, fifth.pilotId, sixth.pilotId);
@@ -167,7 +169,14 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     assert.equal((await guestPost(third.cookie, 'mission-01/abandon', { attemptId: guestAttemptId })).status, 200);
     a = new PilotClient(port, signedFirst.cookie!, first.pilotId);
     b = new PilotClient(port, signedSecond.cookie!, second.pilotId, false);
-    await Promise.all([a.waitFor('welcome'), b.waitFor('welcome')]);
+    const [bluejay, firehawk] = await Promise.all([a.waitFor('welcome'), b.waitFor('welcome')]);
+    assert.equal(bluejay.activeAircraftType, 'trainer');
+    assert.equal(firehawk.activeAircraftType, 'fighter');
+    for (const pilot of [bluejay, firehawk]) {
+      assert.equal(pilot.competitiveFlight, true);
+      assert.equal(pilot.health, 100);
+      assert.equal(pilot.maxHealth, 100);
+    }
     a.send('skyDuelQueue'); b.send('skyDuelQueue');
     const [loadingA, loadingB] = await Promise.all([a.waitFor('skyDuelLoading'), b.waitFor('skyDuelLoading')]);
     assert.equal(loadingA.playerAId, loadingB.playerAId);

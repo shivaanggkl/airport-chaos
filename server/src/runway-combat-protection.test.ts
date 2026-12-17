@@ -9,20 +9,41 @@ const client = readFileSync(new URL('../../client/src/main.ts', import.meta.url)
 
 test('aircraft fire rates use the same cadence on client and server', () => {
   for (const [aircraftType, shotsPerSecond] of [
-    ['trainer', 3.0],
+    ['trainer', 3.6],
     ['cargo', 4.2],
-    ['privateJet', 4.8],
+    ['privateJet', 5],
     ['fighter', 6.6],
   ] as const) {
     assert.equal(FIRE_RATE_PER_SECOND[aircraftType], shotsPerSecond);
     assert.equal(fireIntervalMs(aircraftType), 1_000 / shotsPerSecond);
   }
-  assert.match(client, /fireCooldown = fireIntervalMs\(aircraftType\) \/ 1_000/);
+  assert.match(client, /fireIntervalMs\(gameplayAircraftType\(\)\)/);
+  assert.match(server, /fireIntervalMs\(gameplayAircraftType\(player\)\)/);
 });
 
-test('Sky Duel uses the equipped aircraft flight envelope and resets controls at spawn', () => {
-  assert.match(client, /currentAircraft = aircraftDefinitions\[aircraftType\]/);
-  assert.match(server, /const envelope = aircraftFlightEnvelope\[player\.aircraftType\]/);
+test('competitive flight preserves each model with equal movement, health, cadence and spawn controls', () => {
+  const modes = { skyDuelMode: false, tutorialMode: false, journeyMode: false, airAssaultMode: false, soloExploreMode: false };
+  for (const key of ['tutorialMode', 'journeyMode', 'airAssaultMode', 'soloExploreMode']) {
+    assert.equal(usesCompetitiveAircraft({ ...modes, [key]: true }), false);
+  }
+  const { ctx } = runtime();
+  for (const skyDuelMode of [true, false]) {
+    const competitiveFlight = usesCompetitiveAircraft({ ...modes, skyDuelMode });
+    assert.equal(competitiveFlight, true);
+    for (const aircraftType of ['trainer', 'privateJet', 'fighter', 'cargo'] as const) {
+      const pilot = { aircraftType, competitiveFlight };
+      assert.equal(ctx.gameplayAircraftType(pilot), 'privateJet');
+      assert.equal(ctx.gameplayFlightEnvelope(pilot), playerFlightEnvelope.privateJet);
+      assert.equal(maxHealthForAircraft(aircraftType, pilot), 100);
+      assert.equal(fireIntervalMs(ctx.gameplayAircraftType(pilot)), 200);
+      assert.equal(pilot.aircraftType, aircraftType);
+      assert.equal(ctx.gameplayFlightEnvelope({ aircraftType }), playerFlightEnvelope[aircraftType]);
+      assert.equal(ctx.gameplayFlightEnvelope({ ...pilot, isBot: true }), aircraftFlightEnvelope[aircraftType]);
+    }
+  }
+  assert.equal(ctx.gameplayFlightEnvelope({ aircraftType: 'trainer', tutorialMode: true }), aircraftFlightEnvelope.trainer);
+  assert.match(client, /aircraftDefinitions\[gameplayAircraftType\(\)\]/);
+  assert.match(server, /const envelope = gameplayFlightEnvelope\(player\)/);
   assert.match(client, /skyDuelUi\?\.handle\(message\);\s*resetCrashPresentation\(\);\s*resetFlightLaunchInput\(\);\s*pitchControlStrength = 0;\s*yawControlStrength = 0;/);
   assert.match(server, /const skyDuelHealth = 100;/);
 });
@@ -62,16 +83,17 @@ test('temporary spawn protection remains independent of runway state', () => {
 
 import vm from 'node:vm';
 import ts from 'typescript';
-import {competitiveModes} from '../../shared/competitive-modes.mjs';
+import { competitiveModes, competitiveAircraftType, usesCompetitiveAircraft } from '../../shared/competitive-modes.mjs';
+import { aircraftFlightEnvelope, playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import {duelScoreWinner} from './sky-duel-rules.js';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas16 } from '../../shared/journey-mission.mjs';
 const tree=ts.createSourceFile('index.ts',server,ts.ScriptTarget.Latest,true);
 function runtime() {
- const names=['runwayCombatProtected','runwayOrTaxiSpawnArea','applyCombatHit','fireBlockReason','canFire'];
+ const names=['gameplayAircraftType','gameplayFlightEnvelope','runwayCombatProtected','runwayOrTaxiSpawnArea','applyCombatHit','fireBlockReason','canFire'];
  const code=tree.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text??'')).map(n=>n.getText(tree)).join('\n');
  const packets:unknown[]=[];let scores=0;
- const ctx=vm.createContext({competitiveModes,duelScoreWinner,Date:{now:()=>10000},cityAirports,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas16,dallasAirportElevations:new Map(cityAirports.dallas.map(a=>[a.id,100])),
+ const ctx=vm.createContext({competitiveModes,competitiveAircraftType,aircraftFlightEnvelope,playerFlightEnvelope,duelScoreWinner,Date:{now:()=>10000},cityAirports,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas16,dallasAirportElevations:new Map(cityAirports.dallas.map(a=>[a.id,100])),
   landingFlightState:new Map(),players:new Map(),playerJourneyRunwayPrep:new Set(),
   focusedBotInteractionExcluded:()=>false,tutorialCombatPairAllowed:()=>true,sameCombatContext:()=>true,
   skyDuelSessions:new Map([['match',{id:'match',phase:'active',startedAt:0,scoreA:0,scoreB:0}]]),skyDuelHealth:100,sendSkyDuel:(_s:unknown,p:unknown)=>packets.push(p),

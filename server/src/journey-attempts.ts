@@ -2,6 +2,7 @@ import { categoryMissionAccess, journeyCategorySlot } from '../../shared/journey
 import { captureCompetitionOwned, type CaptureCompetition } from './capture-competition.js';
 import { insideSurvivalArea, shiftSurvival, type SurvivalState } from './most-wanted-survival.js';
 import type { AceInterceptState } from './ace-intercept.js';
+import type { BoostReserve } from './boost-validation.js';
 import { dallasCoinTrail, emptyCoinMask, coinTrailVersion, collectTrail, type CoinHuntState } from '../../shared/collectible-trail.mjs';
 import type { SharpshooterTarget } from '../../shared/sharpshooter-target.mjs';
 import { territoriesForCity } from '../../shared/city-territories.mjs';
@@ -33,9 +34,9 @@ export type JourneyAttempt = {
   finishTimeMs: number | null; firstClearCredits: number; failureReason: string | null;
   mostWanted?: SurvivalState;
   captureStage: number;
-  captureFlight?: {position:{x:number;y:number;z:number};rotation:{x:number;y:number;z:number};velocity:{x:number;y:number;z:number};health:number;updatedAt:number;competition?:CaptureCompetition};
+  captureFlight?: {position:{x:number;y:number;z:number};rotation:{x:number;y:number;z:number};velocity:{x:number;y:number;z:number};health:number;updatedAt:number;boostReserve?:BoostReserve;competition?:CaptureCompetition};
   aceIntercept?: AceInterceptState;
-  coinHunt: CoinHuntState | null;
+  coinHunt: (CoinHuntState & {boostReserve?:BoostReserve}) | null;
   sharpshooter: { destroyed:number; targets:SharpshooterTarget[] } | null;
   airportHopStage: number;
   holdMs: number; holdUpdatedAt: number | null;
@@ -482,13 +483,22 @@ export class JourneyAttemptStore {
     return [...bonuses,...rows.map(attempt)];
   }
 
-  resume(pilotId: string, attemptId: string, now = Date.now()): { attempt: JourneyAttempt; pausedMs: number } | undefined {
+  resume(pilotId: string, attemptId: string, now = Date.now(), trialGrace = false): { attempt: JourneyAttempt; pausedMs: number } | undefined {
     const current = this.get(pilotId, attemptId);
     if (!current || current.pausedAt === null || !['READY', 'APPROACH', 'RACING'].includes(current.status)) return undefined;
     const pausedMs = Math.max(0, now - current.pausedAt);
     if (pausedMs >= JOURNEY_PAUSE_LIMIT_MS) {
       this.fail(pilotId, attemptId, 'PAUSE_EXPIRED', now);
       return undefined;
+    }
+    // An expired Firehawk trial may finish this timed attempt only on its
+    // original clock. Never shift the stored deadline or grant extra time.
+    if (trialGrace) {
+      if (current.status !== 'RACING' || current.deadlineAt === null || now >= current.deadlineAt) return undefined;
+      const changed = this.database.prepare(`UPDATE journey_attempts SET paused_at = NULL
+        WHERE pilot_id = ? AND attempt_id = ? AND paused_at = ? AND status = 'RACING' AND deadline_at > ?`)
+        .run(pilotId, attemptId, current.pausedAt, now).changes;
+      return changed ? { attempt: this.get(pilotId, attemptId)!, pausedMs: 0 } : undefined;
     }
     this.database.prepare(`UPDATE journey_attempts SET paused_at = NULL,
       created_at = created_at + ?, started_at = started_at + ?, deadline_at = deadline_at + ?,
@@ -605,7 +615,7 @@ export class JourneyAttemptStore {
     return row.best ?? undefined;
   }
 
-  launch(pilotId: string, aircraftType: string, now = Date.now(), missionId: string = journeyDallas01.id, bonusSlotId?: string): JourneyAttempt {
+  launch(pilotId: string, aircraftType: string, now = Date.now(), missionId: string = journeyDallas01.id, bonusSlotId?: string, trialBoundary = false): JourneyAttempt {
     if (missionId !== journeyDallasMostWantedSurvival01.id && !journeyCompetitiveCaptureMission(missionId) && missionId !== journeyDallasAceIntercept01.id && missionId !== journeyDallasTerritoryDefense01.id && missionId !== journeyDallasTwinHunters01.id && missionId !== journeyDallasCoinHunt01.id && !journeySharpshooterMission(missionId) && missionId !== journeyDallasAirportHop01.id && missionId !== journeyDallasCapture01.id && missionId !== journeyDallas01.id && missionId !== journeyDallas02.id && missionId !== journeyDallas03.id && missionId !== journeyDallas04.id && missionId !== journeyDallas05.id && missionId !== journeyDallas06.id && missionId !== journeyDallas07.id && missionId !== journeyDallas08.id && missionId !== journeyDallas09.id && missionId !== journeyDallas10.id && missionId !== journeyDallas11.id && missionId !== journeyDallas12.id && missionId !== journeyDallas13.id && missionId !== journeyDallas14.id && missionId !== journeyDallas15.id && missionId !== journeyDallas16.id && missionId !== journeyDallas17.id && missionId !== journeyDallas18.id && (missionId!==journeyDallas19.id&&missionId!==journeyDallas25.id) && missionId !== journeyDallas20.id && missionId !== journeyDallas21.id && missionId !== journeyDallas22.id && missionId !== journeyDallas23.id && missionId !== journeyDallas24.id) throw new Error('Unknown Journey mission');
     if (bonusSlotId && (missionId !== journeyDallasCoinHunt01.id || journeyCategorySlot(bonusSlotId)?.kind !== 'bonus')) throw new Error('Invalid bonus round');
     const progressId=bonusSlotId??missionId;
@@ -613,8 +623,13 @@ export class JourneyAttemptStore {
     const bonus=this.database.prepare(`SELECT * FROM journey_attempts WHERE pilot_id=? AND mission_id=? AND status IN ('READY','APPROACH','RACING')`).get(pilotId,journeyDallasCoinHunt01.id) as AttemptRow|undefined;
     if (bonus) {
       const activeSlot = bonus.bonus_slot_id ?? bonus.mission_id;
-      if (activeSlot === progressId) return attempt(bonus);
-      if (this.canAccessMission(pilotId, activeSlot)) throw new Error('Finish your bonus round first');
+      // A newly reserved or expired trial may change the aircraft before
+      // GO. Replace that unstarted attempt without cashing out the round.
+      const replaceTrial = trialBoundary && bonus.status !== 'RACING' && bonus.aircraft_type !== aircraftType &&
+        (bonus.aircraft_type === 'fighter' || aircraftType === 'fighter');
+      if (activeSlot === progressId) {
+        if (!replaceTrial) return attempt(bonus);
+      } else if (this.canAccessMission(pilotId, activeSlot)) throw new Error('Finish your bonus round first');
     }
     return this.transaction(pilotId, wallet => {
       // An older save may have an active bonus beyond a gap in the new path.
@@ -702,8 +717,17 @@ export class JourneyAttemptStore {
     return changed?this.get(pilotId,attemptId):undefined;
   }
 
+  /** A disconnect between pickups must not roll back the pilot's spent charge. */
+  saveCoinHuntBoost(pilotId: string, attemptId: string, reserve: BoostReserve): void {
+    const updated = this.database.prepare(`UPDATE journey_attempts
+      SET coin_hunt_state=json_set(coin_hunt_state,'$.boostReserve',json(?))
+      WHERE pilot_id=? AND attempt_id=? AND mission_id=? AND status='RACING' AND coin_hunt_state IS NOT NULL`)
+      .run(JSON.stringify(reserve), pilotId, attemptId, journeyDallasCoinHunt01.id);
+    if (updated.changes) this.activeSnapshots.delete(pilotId);
+  }
+
   /** Only the accepted movement handler supplies this segment; clients cannot claim pickups. */
-  collectCoins(pilotId:string,attemptId:string,start:{x:number;y:number;z:number},end:{x:number;y:number;z:number},now=Date.now()):JourneyAttempt|undefined {
+  collectCoins(pilotId:string,attemptId:string,start:{x:number;y:number;z:number},end:{x:number;y:number;z:number},now=Date.now(),boostReserve?:BoostReserve):JourneyAttempt|undefined {
     if(![start.x,start.y,start.z,end.x,end.y,end.z].every(Number.isFinite))return undefined;
     const candidate=this.activeSnapshot(pilotId,attemptId),mission=journeyDallasCoinHunt01;
     if(candidate?.missionId!==mission.id||candidate.status!=='RACING'||candidate.pausedAt!==null||candidate.deadlineAt===null||now>=candidate.deadlineAt||!candidate.coinHunt||candidate.coinHunt.version!==coinTrailVersion)return undefined;
@@ -713,7 +737,7 @@ export class JourneyAttemptStore {
       const a=this.get(pilotId,attemptId);
       if(a?.status!=='RACING'||a.pausedAt!==null||a.deadlineAt===null||now>=a.deadlineAt||!a.coinHunt||a.coinHunt.mask!==candidate.coinHunt!.mask)return undefined;
       if(!pickup.count)return undefined;
-      const state={...a.coinHunt,mask:pickup.mask,collected:a.coinHunt.collected+pickup.count,lastIndex:Math.max(a.coinHunt.lastIndex??0,pickup.lastIndex)};
+      const state={...a.coinHunt,boostReserve,mask:pickup.mask,collected:a.coinHunt.collected+pickup.count,lastIndex:Math.max(a.coinHunt.lastIndex??0,pickup.lastIndex)};
       this.database.prepare('UPDATE journey_attempts SET coin_hunt_state=? WHERE pilot_id=? AND attempt_id=?').run(JSON.stringify(state),pilotId,attemptId);
       if(state.collected===mission.coinCount)return this.finishCoinHunt(pilotId,attemptId,now,wallet);
       return this.get(pilotId,attemptId);

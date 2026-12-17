@@ -18,6 +18,10 @@ export function createAircraftDetailPanel(onClose?: () => void, onOpenStore?: ()
         <span class="store-detail-rotate-hint">${icon('M20 10a8 8 0 1 0-2 8M20 4v6h-6')}Drag to rotate</span>
       </div>
       <div class="store-detail-preview"></div>
+      <div class="aircraft-mode-note">
+        <strong hidden>Firehawk’s normal top speed beats Nightowl’s full boost.</strong>
+        All planes have equal stats in Sky Duel and multiplayer Free Fly.
+      </div>
     </div>
     <div class="store-detail-specs"><div class="store-detail-stats"></div></div>`;
   const heading = panel.querySelector('.store-detail-heading')!;
@@ -47,6 +51,7 @@ export function createAircraftDetailPanel(onClose?: () => void, onOpenStore?: ()
 
 export function renderAircraftDetailPanel(panel: HTMLElement, type: AircraftType): void {
   panel.querySelector<HTMLElement>('.store-detail-title')!.textContent = aircraftDefinitions[type].callsign;
+  panel.querySelector<HTMLElement>('.aircraft-mode-note strong')!.hidden = type !== 'fighter';
   const speed = aircraftSpeedCapsMph(aircraftDefinitions[type]);
   const stats = [
     ['MAX SPEED', speed.normal.toLocaleString('en-US'), 'MPH', 'M3 18a10 10 0 1 1 18 0H3ZM12 14l5-6M6 13h1M12 7v1'],

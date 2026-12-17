@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { aircraftDefinitions } from '../../client/src/aircraft.ts';
 import { keyboardActionBindings } from '../../client/src/flight-input.ts';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.ts';
+import { journeyMissionOrder } from '../../shared/journey-mission.mjs';
 import { airbornePitchTarget, normalizedPitchCommand, stepCoordinatedBank, COORDINATED_BANK_CAP, COORDINATED_BANK_STRONG_TARGET } from '../../shared/flight-control-rules.mjs';
 
 const source = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
@@ -20,7 +21,8 @@ const script = new vm.Script(ts.transpileModule(`function frame(){${throttle}${i
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText);
 
-assert.equal(missionJourneyDetails.length, 30);
+// The detail list also includes preview cards. Verify coverage by playable ID.
+for (const id of journeyMissionOrder) assert.ok(missionJourneyDetails.some(detail => detail.id === id), id);
 test('W/S retain their selected throttle after release on the runway and airborne across all missions and aircraft',()=>{
  const code=ts.transpileModule(`function frame(){${throttle}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  for(const mission of [...missionJourneyDetails,{id:'free-fly'},{id:'sky-duel'},{id:'air-assault'}])for(const aircraft of Object.values(aircraftDefinitions))for(const onGround of [false,true]){

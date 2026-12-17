@@ -1,9 +1,10 @@
 import { journeyDallasAceIntercept01 as mission } from '../../shared/journey-mission.mjs';
 import { keepDallasEscortInside } from './journey-hunter-airspace.js';
 import { pursuitProgress, type PursuitProgress } from './hot-pursuit.js';
+import type { BoostReserve } from './boost-validation.js';
 
 export type AceInterceptState = {
-  pilot?: {position:{x:number;y:number;z:number}; heading:number; speed:number; health:number};
+  pilot?: {position:{x:number;y:number;z:number}; heading:number; speed:number; health:number;boostReserve?:BoostReserve};
   displayRemaining?: number;
   phase: 'DOGFIGHT' | 'ESCAPE'; health: number; route: PursuitProgress;
   position: {x:number;y:number;z:number}; rotation: {x:number;y:number;z:number};

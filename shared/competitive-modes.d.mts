@@ -1,3 +1,8 @@
+export declare const competitiveAircraftType: 'privateJet';
+export declare function usesCompetitiveAircraft(modes: {
+  skyDuelMode: boolean; soloExploreMode: boolean; airAssaultMode: boolean; tutorialMode: boolean; journeyMode: boolean;
+}): boolean;
+
 export declare const competitiveModes: Readonly<{
   skyDuel: Readonly<{
     id: 'skyDuel'; cityId: 'dallas'; playerCount: 2; teamCount: 2;

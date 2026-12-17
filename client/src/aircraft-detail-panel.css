@@ -7,9 +7,14 @@
   container-type: inline-size;
 }
 .store-detail-hangar {
-  display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0;
   background: #163862 url('/media/city-journey/hangar.jpg') center / cover no-repeat;
 }
+.aircraft-mode-note {
+  padding: 4px 8px 6px; text-align: center; color: white; background: rgb(6 25 52 / 85%);
+  font: 600 clamp(10px, min(2.2cqw, 2.4dvh), 15px)/1.25 var(--font-body);
+}
+.aircraft-mode-note strong:not([hidden]) { display: block; }
 .store-detail-heading {
   position: relative; display: grid; place-items: center; min-height: clamp(54px, 11dvh, 80px);
   background: linear-gradient(#061934e6, #06193400);
@@ -59,7 +64,7 @@
 }
 .store-detail-stats svg { width: 1.3em; height: 1.3em; }
 .store-detail-stats strong {
-  font-size: clamp(16px, 3.3cqw, 32px); line-height: 1.05;
+  font-size: clamp(16px, 3.3cqw, 32px); line-height: 1.3;
   font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .store-detail-stats small { font-size: max(10px, .57em); color: var(--menu-panel-muted); font-weight: 700; }

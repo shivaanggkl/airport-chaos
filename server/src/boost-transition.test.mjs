@@ -8,7 +8,7 @@ import {aircraftDefinitions} from '../../client/src/aircraft.ts';
 import * as controls from '../../shared/flight-control-rules.mjs';
 
 const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
-const power=main.slice(main.indexOf('  const boostThrust =',main.indexOf('function updateFlight(')),main.indexOf('  velocity.addScaledVector(forward, thrust * delta);',main.indexOf('function updateFlight(')));
+const power=main.slice(main.indexOf('  const boostForceBlend =',main.indexOf('function updateFlight(')),main.indexOf('  velocity.addScaledVector(forward, thrust * delta);',main.indexOf('function updateFlight(')));
 const code=ts.transpileModule(`function forces(){${power}return {acceleration:thrust-drag,target:cruiseTarget};}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 
 test('Boost blend is bounded, reversible, and independent of frame rate',()=>{
@@ -30,7 +30,7 @@ test('Boost blend is bounded, reversible, and independent of frame rate',()=>{
 
 for(const [type,e] of Object.entries(aircraftDefinitions))test(`${type}: actual flight forces ease Boost on/off and preserve speed targets`,()=>{
  const ctx=vm.createContext({...controls,THREE,currentAircraft:e,throttle:.85,takeoffThrustBlend:1,delta:1/60,
-  airspeed:e.maxSpeed,forwardSpeed:e.maxSpeed,angleOfAttack:0,speedBrakeStrength:0,landingAssistActive:false,speedBonus:0,mobileThrottleTarget:undefined,
+  airspeed:e.maxSpeed,forwardSpeed:e.maxSpeed,angleOfAttack:0,speedBrakeStrength:0,landingSpeedTarget:undefined,landingAssistActive:false,speedBonus:0,mobileThrottleTarget:undefined,
   boostActive:false,boostVisualStrength:0,smoothstep01:x=>x*x*(3-2*x)});
  vm.runInContext(code,ctx);
  const forces=()=>vm.runInContext('forces()',ctx);

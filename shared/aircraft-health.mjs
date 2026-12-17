@@ -1,12 +1,15 @@
-// Shared combat hull values. Both client UI and server authority consume this
-// small table so aircraft durability never diverges by platform.
+// The store and ordinary pilots use these values. NPC upgrades are independent.
 export const aircraftMaxHealth = Object.freeze({
   trainer: 100,
-  privateJet: 100,
+  privateJet: 150,
   cargo: 200,
   fighter: 200,
 });
 
-export function maxHealthForAircraft(aircraftType) {
-  return aircraftMaxHealth[aircraftType] ?? aircraftMaxHealth.trainer;
+const npcMaxHealth = Object.freeze({ trainer: 100, privateJet: 100, cargo: 200, fighter: 200 });
+
+export function maxHealthForAircraft(aircraftType, context) {
+  if (context?.competitiveFlight) return 100;
+  const hulls = context?.isBot ? npcMaxHealth : aircraftMaxHealth;
+  return hulls[aircraftType] ?? hulls.trainer;
 }

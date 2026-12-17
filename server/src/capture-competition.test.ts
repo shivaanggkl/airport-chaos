@@ -160,7 +160,7 @@ test('real bot factory preserves each assigned aircraft, EASY/HARD profile, heal
  for(let slot=0;slot<6;slot++){
   const aircraft=(['trainer','fighter','privateJet','cargo'] as const)[slot%4]!;
   const enemy:CaptureOpponent={id:`bot:journey:attempt:capture:${slot}`,aircraft,level:slot<3?'EASY':'HARD',
-   position:{x:2000+slot*100,y:2000,z:-5000},rotation:{x:0,y:1,z:0},velocity:{x:100,y:0,z:100},health:maxHealthForAircraft(aircraft),goal:slot%3};
+   position:{x:2000+slot*100,y:2000,z:-5000},rotation:{x:0,y:1,z:0},velocity:{x:100,y:0,z:100},health:maxHealthForAircraft(aircraft, { isBot: true }),goal:slot%3};
   const id=context.createBot('dallas',undefined,{attemptId:'attempt',targetPlayerId:'pilot',target:{},captureOpponent:enemy,captureSlot:slot});
   const live=players.get(id);
   assert.equal(id,enemy.id);assert.equal(live.aircraftType,aircraft);assert.equal(live.health,enemy.health);

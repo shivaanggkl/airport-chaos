@@ -165,7 +165,7 @@ import { aircraftHitRadii } from '../../shared/remote-aircraft-visual-rules.mjs'
 test('production gun solution, muzzle, dispersed launch and swept collision genuinely hit a moving Bluejay; banking evades',t=>{
  const projectiles=new Map<string,any>();let ordinal=0;
  const normalize=(v:{x:number;y:number;z:number})=>{const n=Math.hypot(v.x,v.y,v.z);return{x:v.x/n,y:v.y/n,z:v.z/n};};
- const ctx=production(['botFireSolution','createProjectile','muzzleTransform','rotateLocalYxz','forwardDirection','hunterForward'],{
+ const ctx=production(['gameplayAircraftType','botFireSolution','createProjectile','muzzleTransform','rotateLocalYxz','forwardDirection','hunterForward'],{
   smoothHunter:()=>true,hunterBallisticSolution,aircraftFlightEnvelope,normalize,
   dot:(a:any,b:any)=>a.x*b.x+a.y*b.y+a.z*b.z,hunterFireRange:COMBAT_RANGE,hunterFireCone:.2,defenderDownwardFireAngle:.3,
   aircraftPresentationMuzzleSockets,canFire:()=>true,projectileBudget:{reserve:()=>true},playerJourneyAttempts:new Map(),

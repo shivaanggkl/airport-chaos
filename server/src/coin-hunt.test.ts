@@ -26,6 +26,17 @@ function fixture(){
   store.prepareCoinHunt('pilot',a.attemptId,1100);return store.startCoinHunt('pilot',a.attemptId,now+15000)!;};
  return {path,store,db,now,start,close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
+test('a reconnect between pickups resumes the final accepted boost balance for this pilot only',()=>{
+ const f=fixture();
+ try {
+  const attempt=f.start();
+  const reserve={charge:12,excess:0.25,debt:0};
+  f.store.saveCoinHuntBoost('pilot',attempt.attemptId,reserve);
+  f.store.saveCoinHuntBoost('other',attempt.attemptId,{...reserve,charge:100});
+  assert.deepEqual(f.store.activeSnapshot('pilot',attempt.attemptId)?.coinHunt?.boostReserve,reserve);
+  assert.equal(f.store.get('pilot',attempt.attemptId)?.coinHunt?.collected,0);
+ } finally {f.close();}
+});
 test('Golden River: exact anchors, equal arc spacing, single three-bend trail, safe corridor and spawn',()=>{
  assert.equal(journeyCatalog.filter(slot=>slot.id===mission.id).length,1);assert.equal(trail.length,1000);
  const anchors=[[0,12000,-35000],[1/6,23000,-22500],[.5,1000,2500],[5/6,23000,27500],[1,12000,40000]];

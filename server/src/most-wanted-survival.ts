@@ -1,9 +1,10 @@
 import { journeyDallasMostWantedSurvival01 as mission } from '../../shared/journey-mission.mjs';
+import type { BoostReserve } from './boost-validation.js';
 
 type V={x:number;y:number;z:number};
 export type SurvivalHunter={id:string|null;generation:number;health:number;nextSpawnAt:number|null;fireAt:number;position:V;rotation:V;velocity:V;speed:number};
 export type SurvivalState={goAt:number|null;outsideSince:number|null;updatedAt:number;incomingUntil:number;
-  lastShooter:string|null;shooterUntil:number;pilot:{position:V;rotation:V;velocity:V;health:number;acceptedAt:number};hunters:[SurvivalHunter,SurvivalHunter]};
+  lastShooter:string|null;shooterUntil:number;pilot:{position:V;rotation:V;velocity:V;health:number;acceptedAt:number;boostReserve?:BoostReserve};hunters:[SurvivalHunter,SurvivalHunter]};
 export function insideSurvivalArea(point:{x:number;z:number},inset=0):boolean {
   const b=mission.bounds;
   return Number.isFinite(point.x)&&Number.isFinite(point.z)&&point.x>=b.minX+inset&&point.x<=b.maxX-inset&&point.z>=b.minZ+inset&&point.z<=b.maxZ-inset;
