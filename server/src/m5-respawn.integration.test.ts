@@ -10,10 +10,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {PlayerProfileStore} from './player-profiles.js';
 import {PilotSessionStore} from './session-auth.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {newCaptureCompetition,type CaptureOpponent} from './capture-competition.js';
 import {cityAirports} from '../../shared/city-airports.mjs';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
-import {journeyDallasTerritoryDomination01 as mission,journeyMissionOrder} from '../../shared/journey-mission.mjs';
+import {journeyDallasTerritoryDomination01 as mission} from '../../shared/journey-mission.mjs';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 async function freePort(){return new Promise<number>(resolve=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const port=(s.address() as {port:number}).port;s.close(()=>resolve(port));});});}
 
@@ -22,8 +23,9 @@ test('live Ch5 M5: nine defeated opponents respect the full respawn buffer then 
  const sessions=new PilotSessionStore(path),identity=sessions.issue(undefined,false),profiles=new PlayerProfileStore(path);
  profiles.getOrCreate(identity.pilotId,'Pilot');
  const db=new DatabaseSync(path);db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?,'tutorial_v1','completed',?,?,0)").run(identity.pilotId,Date.now(),Date.now());
- const store=new JourneyAttemptStore(path,true),attempt=store.launch(identity.pilotId,'trainer',Date.now(),mission.id);
- for(const id of journeyMissionOrder)if(id!==mission.id)db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,id,id,Date.now(),1000);
+ const store=new JourneyAttemptStore(path);
+ seedJourneyPrerequisites(db,identity.pilotId,mission.id,Date.now());
+ const attempt=store.launch(identity.pilotId,'trainer',Date.now(),mission.id);
  store.approach(identity.pilotId,attempt.attemptId);store.startTerritoryCapture(identity.pilotId,attempt.attemptId);
  let position={x:-40500,y:2500,z:-28050},sequence=0;
  const opponents=Array.from({length:9},(_,slot):CaptureOpponent=>({id:`bot:journey:${attempt.attemptId}:capture:${slot}`,aircraft:mission.owners[slot]?.aircraft??'fighter',level:'HARD',

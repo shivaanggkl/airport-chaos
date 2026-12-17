@@ -9,6 +9,7 @@ import { transportCourse, transportPose, transportRouteLength, transportRouteFor
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { missionFocusForAttempt } from '../../shared/mission-focus.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import { createRearGuardFireState, finalInterceptEscortsCleared, rearGuardShooter, rearGuardShotResolved, rearGuardTakeoff } from './rear-guard-fire.js';
 
 test('Rear Guard uses the compact transport corridor and a true 4:20 escape', () => {
@@ -105,8 +106,7 @@ test('Mission 8 unlock, two assigned escorts, transport defeat, timeout and firs
     const store = new JourneyAttemptStore(path);
     assert.throws(() => store.launch('pilot', 'trainer', 1_000, journeyDallas08.id), /locked/);
     const fixture = new DatabaseSync(path);
-    for (const id of ['pilot', 'capped']) fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
-      .run(id, journeyDallas07.id, 'mission-07-clear', 500, 60_000);
+    for (const id of ['pilot', 'capped']) seedJourneyPrerequisites(fixture, id, journeyDallas08.id, 500);
     fixture.close();
     const first = store.launch('pilot', 'trainer', 1_000, journeyDallas08.id);
     assert.equal(first.monsterHealth, 2_000);

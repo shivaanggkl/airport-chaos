@@ -8,7 +8,7 @@ import { cityAirports } from '../../shared/city-airports.mjs';
 import { createContext, runInContext } from 'node:vm';
 import * as THREE from 'three';
 import ts from 'typescript';
-import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
+import { playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { observedChampionshipLanding } from './championship-landing.js';
 
 const source = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
@@ -19,7 +19,7 @@ const code = ts.transpileModule(`function flareStep() {${flare}}`, {compilerOpti
 // Worst case: the aircraft has lost all lift at VERY SLOW. Exercise the actual
 // client flare with gravity, then require the server's unchanged landing checks.
 test('all aircraft can arrest a VERY SLOW runway stall before touchdown at 30/60/120 FPS', () => {
-  for (const envelope of Object.values(aircraftFlightEnvelope)) for (const fps of [30,60,120]) {
+  for (const envelope of Object.values(playerFlightEnvelope)) for (const fps of [30,60,120]) {
     const velocity = new THREE.Vector3(0,-30,-envelope.stallSpeed*.81);
     const context = createContext({THREE,Math,throttle:0,delta:1/fps,currentAircraft:envelope,
       landingSpeedTarget:controls.landingApproachSpeedTarget(0,envelope),landingAssistActive:true,currentSpeed:30,approachHeight:159,velocity});
@@ -41,8 +41,8 @@ test('all aircraft can arrest a VERY SLOW runway stall before touchdown at 30/60
 test('flare stays off away from a runway and retains the existing flare above SLOW',()=>{
   for(const [throttle,active,height,shouldSoften] of [[0,false,10,false],[.45,true,100,false],[.45,true,10,true],[0,true,100,true]] as const){
     const velocity=new THREE.Vector3(0,-30,-30);
-    const context=createContext({THREE,Math,throttle,landingSpeedTarget:active?controls.landingApproachSpeedTarget(throttle,aircraftFlightEnvelope.trainer):undefined,landingAssistActive:active,approachHeight:height,
-      delta:1/60,currentSpeed:30,currentAircraft:aircraftFlightEnvelope.trainer,velocity});
+    const context=createContext({THREE,Math,throttle,landingSpeedTarget:active?controls.landingApproachSpeedTarget(throttle,playerFlightEnvelope.trainer):undefined,landingAssistActive:active,approachHeight:height,
+      delta:1/60,currentSpeed:30,currentAircraft:playerFlightEnvelope.trainer,velocity});
     runInContext(code,context);runInContext('flareStep()',context);
     assert.equal(velocity.y>-30,shouldSoften);
   }
@@ -86,7 +86,7 @@ test('actual flight update lands VERY SLOW through SLOW approaches, including jo
 
 test('low runway approach targets cover the visible VERY SLOW label without changing cruise modes',()=>{
   const labelThrottle=(1-.90)/.82;
-  for(const envelope of Object.values(aircraftFlightEnvelope)){
+  for(const envelope of Object.values(playerFlightEnvelope)){
     for(const throttle of [0,.08,labelThrottle,.18,.25,.30,controls.cruiseThrottleStops[1]]){
       const target=controls.landingApproachSpeedTarget(throttle,envelope)!;
       assert.ok(target>envelope.stallSpeed&&target<=envelope.safeLandingSpeed);
@@ -111,7 +111,7 @@ test('runway crash assessment still rejects overspeed, hard impacts, extreme ban
 
 
 test('SLOW and every lever position below it request landing-safe speeds for every aircraft',()=>{
-  for(const envelope of Object.values(aircraftFlightEnvelope)){
+  for(const envelope of Object.values(playerFlightEnvelope)){
     let previous=0;
     for(let step=0;step<=100;step++){
       const throttle=controls.cruiseThrottleStops[1]*step/100;

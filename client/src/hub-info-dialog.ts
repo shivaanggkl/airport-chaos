@@ -149,6 +149,14 @@ export class HubInfoDialog {
     this.actionClose.textContent = 'CANCEL';
   }
 
+  openBonusReplay(trigger: HTMLElement, replay: () => void): void {
+    this.heading.textContent = 'Replay Bonus Round?';
+    this.lead.textContent = '';
+    this.description.textContent = 'You’ve already completed this bonus round. You won’t earn any Credits by replaying it.';
+    this.showAction(trigger, 'REPLAY', replay);
+    this.actionClose.textContent = 'CANCEL';
+  }
+
   openDallasLocked(trigger: HTMLElement, explore: () => void, goBack: () => void): void {
     this.heading.textContent = 'MISSIONS LOCKED';
     this.lead.textContent = '';

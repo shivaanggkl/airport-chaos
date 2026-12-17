@@ -8,24 +8,24 @@ import {PilotProfileSummaryStore} from './pilot-profile-summary.js';
 const temporary=()=>{const dir=mkdtempSync(join(tmpdir(),'journey-order-'));return {dir,path:join(dir,'profiles.sqlite')};};
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { journeyCatalog, journeyMissionOrder, journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
+import { journeyDallas23, journeyDallas19, journeyCatalog, journeyMissionOrder, journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
 import { missionJourneyStages, missionJourneyStatuses } from '../../client/src/mission-journey-model.js';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 
-test('category display numbers do not change legacy mission identities or gameplay slots', () => {
-  assert.equal(journeyCatalog.length, 30);
-  assert.equal(journeyMissionOrder.length, 28);
+test('continuous display numbers do not change legacy mission identities or gameplay slots', () => {
+  assert.equal(journeyCatalog.length, 32);
+  assert.equal(journeyMissionOrder.length, 30);
   for (const slot of journeyCatalog) assert.equal(journeyMissionSlot(slot.id), slot.number);
   assert.equal(journeyMissionSlot('journey-dallas-23'), 29);
   assert.equal(journeyMissionSlot('journey-dallas-19'), 30);
   assert.deepEqual(journeyMissionOrder.filter(isMonsterJourneyMission), ['journey-dallas-23','journey-dallas-19']);
-  assert.deepEqual(missionJourneyStages.filter(stage => stage.implementation === 'playable').map(stage => stage.id).sort(), [...journeyMissionOrder].sort());
+  assert.deepEqual([...new Set(missionJourneyStages.filter(stage => stage.implementation === 'playable').map(stage => stage.missionId))].sort(), [...journeyMissionOrder].sort());
   for (const id of journeyMissionOrder) assert.ok(missionJourneyDetails.some(card => card.id === id));
   assert.ok(missionJourneyDetails.some(card => card.id.includes('survival')), 'disabled Survival definition is retained');
   assert.ok(!missionJourneyStages.some(stage => stage.id.includes('survival')), 'disabled Survival is not displayed');
 });
 
-test('rollout preserves earned legacy access once, keeps history and wallets intact, and retires paused attempts',()=>{
+test('rollout prevents legacy grants from skipping steps, keeps history and wallets intact, and retires paused attempts',()=>{
  const {dir,path}=temporary();const profiles=new PlayerProfileStore(path);profiles.getOrCreate('historical','Pilot');
  new JourneyAttemptStore(path);const db=new DatabaseSync(path);
  try{
@@ -38,7 +38,7 @@ test('rollout preserves earned legacy access once, keeps history and wallets int
     VALUES('retired-active','historical','journey-dallas-22','dallas','trainer','RACING',?,?,2)`).run(now-1000,now-100);
   const before=profiles.getOrCreate('historical','Pilot').credits;
   const store=new JourneyAttemptStore(path);
-  assert.equal(store.canAccessMission('historical','journey-dallas-03'),true,'old successor remains accessible after clearing its historical predecessor');
+  assert.equal(store.canAccessMission('historical','journey-dallas-03'),false,'a legacy grant cannot bypass an earlier gap');
   assert.equal(store.progress('historical','journey-dallas-13').firstAttemptId,'original-13');
   assert.equal(store.progress('historical','journey-dallas-25').bestTimeMs,4321);
   assert.equal(store.get('historical','retired-active').status,'ABANDONED');
@@ -51,27 +51,27 @@ test('rollout preserves earned legacy access once, keeps history and wallets int
   db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('new','journey-dallas-13','later',now,1000,1);
   const reopened=new JourneyAttemptStore(path);
   assert.equal(reopened.canAccessMission('new','journey-dallas-03'),false,'restart must not grandfather new-order clears');
-  assert.equal(reopened.canAccessMission('historical','journey-dallas-03'),true);
-  assert.equal(new PilotProfileSummaryStore(path).summary('historical').singlePlayer.missionsTotal,28);
+  assert.equal(reopened.canAccessMission('historical','journey-dallas-03'),false);
+  assert.equal(new PilotProfileSummaryStore(path).summary('historical').singlePlayer.missionsTotal,journeyMissionOrder.length);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('remaining monster encounters retain their definitions at M29/M30 and all completed slots skip placeholders',()=>{
+test('remaining monster encounters display as missions 26 and 27 and all completed slots skip placeholders',()=>{
  const {dir,path}=temporary();const profiles=new PlayerProfileStore(path);profiles.getOrCreate('qa','Pilot');const store=new JourneyAttemptStore(path,true);
  try{
-  assert.equal(journeyMissionSlot('journey-dallas-23'),29);assert.equal(journeyMissionSlot('journey-dallas-19'),30);
-  assert.equal(store.launch('qa','trainer',1000,'journey-dallas-23').monsterHealth,2000);
-  assert.equal(store.launch('qa','trainer',2000,'journey-dallas-19').monsterHealth,3000);
+  assert.deepEqual(missionJourneyStages.filter(stage => stage.kind === 'boss').map(stage => stage.missionNumber), [26, 27]);
+  assert.equal(store.launch('qa','trainer',1000,'journey-dallas-23').monsterHealth,journeyDallas23.bossHealth);
+  assert.equal(store.launch('qa','trainer',2000,'journey-dallas-19').monsterHealth,journeyDallas19.bossHealth);
   const db=new DatabaseSync(path),now=Date.now();
   for(const id of journeyMissionOrder) db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('qa',id,`clear-${id}`,now-1000,1000,1);
   db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('qa','journey-dallas-25','retired',now-2000,1000,1);
   const summary=new PilotProfileSummaryStore(path).summary('qa',now);
-  assert.equal(summary.singlePlayer.missionsCompleted,28);
+  assert.equal(summary.singlePlayer.missionsCompleted,journeyMissionOrder.length);
   assert.equal(summary.singlePlayer.chaptersCompleted,4);
   assert.equal(summary.singlePlayer.citiesCompleted,1);
   assert.equal(store.chapterOneComplete('qa'),true);
   db.close();
-  const state=missionJourneyStatuses(Array(42).fill(true),Array(42).fill(true),false);
+  const state=missionJourneyStatuses(Array(missionJourneyStages.length).fill(true),Array(missionJourneyStages.length).fill(true),false);
   assert.equal(state.currentMission,0);
   missionJourneyStages.forEach((slot,index)=>assert.equal(state.statuses[index],slot.implementation==='playable'?'completed':'locked'));
  }finally{rmSync(dir,{recursive:true,force:true});}

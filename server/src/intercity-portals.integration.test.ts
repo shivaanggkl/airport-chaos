@@ -43,6 +43,7 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
     for (const [i, mode] of ['solo-free-fly', 'free-fly'].entries()) {
         const id = identities[i], pose = { position: { x: gate.x, y: gate.y, z: gate.z + 120 }, rotation: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: -300 } };
         const state = transitions.approve(id.pilotId, id.tokenHash, mode, 'milwaukee', 'dallas', 'milwaukee-dallas', pose, 75, Date.now() - 15000)!;
+        state.boostReserve = { charge: 38, excess: 0, debt: 0 };
         state.phase = 'ARRIVED';
         state.updatedAt = Date.now() - 15000;
         transitions.save(state);
@@ -70,6 +71,8 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
             const welcome = await c.wait('welcome');
             assert.equal(welcome.cityId, 'dallas');
             assert.equal(welcome.health, 75);
+            assert.equal(welcome.competitiveFlight, mode === 'free-fly');
+            assert.equal(welcome.boostCharge, 38);
             assert.ok(welcome.resumeFlight);
             c.send({ type: 'portalReady', transitionId: 'forged' });
             c.send({ type: 'portalEnter' });
@@ -89,16 +92,16 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
             c.send({ type: 'portalReady', transitionId: approved.id });
             const committed = await c.wait('portalTransition', p => p.phase === 'COMMITTED');
             assert.equal(committed.cityId, 'milwaukee');
-            assert.equal(committed.reward, 250);
+            assert.equal(committed.reward, 0);
             assert.equal(committed.health, 75);
             assert.ok(committed.pose.position.y > 60);
-            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before + 250);
+            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before);
             c.send({ type: 'portalArrived', transitionId: approved.id });
             await c.wait('portalTransition', p => p.phase === 'ARRIVED');
             c.send({ type: 'portalReady', transitionId: approved.id });
             c.send({ type: 'portalArrived', transitionId: approved.id });
             await sleep(100);
-            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before + 250);
+            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before);
             if (i === 0)
                 assert.deepEqual(committed.players, []);
             else
@@ -112,6 +115,8 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
             assert.ok(restored.resumeFlight);
             assert.equal(restored.tutorialMode, false);
             assert.equal(restored.health, 75);
+            assert.equal(restored.competitiveFlight, mode === 'free-fly');
+            assert.ok(restored.boostCharge >= 38 && restored.boostCharge < 100);
             assert.ok(restored.portalNavigation.claimed === false);
             // Reverse direction uses accepted movement and the same socket. A gradual turn obeys rotation validation.
             let z = restored.resumeFlight.position.z;
@@ -132,10 +137,10 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
             resumed.send({type:'portalTransit',transitionId:reverse.id});resumed.send({ type: 'portalReady', transitionId: reverse.id });
             const back = await resumed.wait('portalTransition', p => p.phase === 'COMMITTED');
             assert.equal(back.cityId, 'dallas');
-            assert.equal(back.reward, 250);
+            assert.equal(back.reward, 0);
             resumed.send({ type: 'portalArrived', transitionId: reverse.id });
             await resumed.wait('portalTransition', p => p.phase === 'ARRIVED');
-            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before + 500);
+            assert.equal(profiles.getOrCreate(identities[i].pilotId, 'Pilot').credits, before);
             resumed.socket.close(1000, 'Exit flight');
             await sleep(150);
             const fresh = new Client(port, identities[i].cookie, mode, 'dallas', true);

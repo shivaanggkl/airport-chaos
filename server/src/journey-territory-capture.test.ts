@@ -1,3 +1,4 @@
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyCompetitiveCaptureMission} from '../../shared/journey-mission.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -281,6 +282,11 @@ test('Territory M1 upgrade preserves historical clears and unlocks M2 for new pi
  f.db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('pilot',mission.id,'old-territory-clear',f.now,60000,1);
  const reopened=new JourneyAttemptStore(f.path);
  assert.equal(reopened.get('pilot',old.attemptId)!.failureReason,'MISSION_UPDATED');
+ assert.equal(reopened.canAccessMission('pilot',mission.id),true);
+ assert.equal(reopened.canAccessMission('pilot',journeyDallasTerritoryDefense01.id),false);
+ assert.equal(reopened.canAccessMission('other',mission.id),false);
+ seedJourneyPrerequisites(f.db,'pilot',mission.id);
+ seedJourneyPrerequisites(f.db,'other',mission.id);
  assert.equal(reopened.canAccessMission('pilot',journeyDallasTerritoryDefense01.id),true);
  assert.equal(reopened.canAccessMission('other',mission.id),true);
  assert.equal(reopened.canAccessMission('other',journeyDallasTerritoryDefense01.id),false);

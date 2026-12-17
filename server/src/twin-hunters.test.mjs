@@ -19,6 +19,7 @@ import {enemyAiLevels} from '../../shared/enemy-ai.mjs';
 import {projectileDamageForAircraft} from '../../shared/protocol.mjs';
 import {CrossfireFireCoordinator} from './journey-crossfire.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {hunterObservedPosition} from './hunter-flight.js';
 import {createOpponent} from './opponent.js';
 import {aircraftFlightEnvelope} from '../../shared/aircraft-flight-envelope.mjs';
@@ -125,21 +126,21 @@ test('M15 verified ad continuation retains defeated hunter and cannot redeem twi
 });
 
 
-test('M15 insertion preserves earned M17 access and new progression unlocks M16',()=>{
+test('historical grants cannot skip to Double Threat and clearing Twin Hunters unlocks it',()=>{
  const f=fixture();try{
   const complete=f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)');
   complete.run('pilot','journey-dallas-05','old-clear',1);
   f.db.prepare('DELETE FROM journey_catalog_versions WHERE version=?').run(mission.id.replace('journey-',''));
   const store=new JourneyAttemptStore(f.path);
-  assert.equal(store.canAccessMission('pilot',legacyMission.id),true,'earned Double Threat access survives insertion');
+  assert.equal(store.canAccessMission('pilot',legacyMission.id),false);
   f.db.prepare('INSERT INTO player_profiles VALUES(?,?,?)').run('new-pilot',0,0);
-  complete.run('new-pilot','journey-dallas-05','new-clear',2);
+  seedJourneyPrerequisites(f.db,'new-pilot',mission.id,2);
   assert.equal(store.canAccessMission('new-pilot',mission.id),true);
   assert.equal(store.canAccessMission('new-pilot',legacyMission.id),false);
   const a=store.launch('new-pilot','trainer',1000,mission.id);store.approach('new-pilot',a.attemptId);
   store.assignCrossfireHunter('new-pilot',a.attemptId,'one',1);store.assignCrossfireHunter('new-pilot',a.attemptId,'two',2);
   store.startDoubleThreat('new-pilot',a.attemptId,2000);store.completeHunter('new-pilot',a.attemptId,'one',3000);store.completeHunter('new-pilot',a.attemptId,'two',4000);
-  assert.equal(store.canAccessMission('new-pilot',journeyDallasTerritoryDefense01.id),true);assert.equal(store.canAccessMission('new-pilot',legacyMission.id),false);
+  assert.equal(store.canAccessMission('new-pilot',journeyDallasTerritoryDefense01.id),false);assert.equal(store.canAccessMission('new-pilot',legacyMission.id),true);
  }finally{f.db.close();rmSync(f.dir,{recursive:true,force:true});}
 });
 

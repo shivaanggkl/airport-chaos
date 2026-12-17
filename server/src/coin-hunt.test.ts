@@ -26,6 +26,17 @@ function fixture(){
   store.prepareCoinHunt('pilot',a.attemptId,1100);return store.startCoinHunt('pilot',a.attemptId,now+15000)!;};
  return {path,store,db,now,start,close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
+test('a reconnect between pickups resumes the final accepted boost balance for this pilot only',()=>{
+ const f=fixture();
+ try {
+  const attempt=f.start();
+  const reserve={charge:12,excess:0.25,debt:0};
+  f.store.saveCoinHuntBoost('pilot',attempt.attemptId,reserve);
+  f.store.saveCoinHuntBoost('other',attempt.attemptId,{...reserve,charge:100});
+  assert.deepEqual(f.store.activeSnapshot('pilot',attempt.attemptId)?.coinHunt?.boostReserve,reserve);
+  assert.equal(f.store.get('pilot',attempt.attemptId)?.coinHunt?.collected,0);
+ } finally {f.close();}
+});
 test('Golden River: exact anchors, equal arc spacing, single three-bend trail, safe corridor and spawn',()=>{
  assert.equal(journeyCatalog.filter(slot=>slot.id===mission.id).length,1);assert.equal(trail.length,1000);
  const anchors=[[0,12000,-35000],[1/6,23000,-22500],[.5,1000,2500],[5/6,23000,27500],[1,12000,40000]];
@@ -217,6 +228,28 @@ test('each chapter bonus has independent durable completion, collected coins and
   assert.equal(f.db.prepare("SELECT sum(amount) AS n FROM wallet_transactions WHERE reason='MISSION_REWARD'").get()!.n,paid);
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM wallet_transactions WHERE reason='MISSION_REWARD'").get()!.n,5);
  }finally{f.close();}
+});
+
+test('a bonus beyond an older save’s first gap cannot strand the pilot or lose collected credits', () => {
+ const f=fixture();
+ try {
+  const slot='journey-dallas-coin-hunt-02';
+  const ready=f.store.launch('pilot','trainer',f.now,mission.id,slot);
+  const current=new JourneyAttemptStore(f.path);
+  assert.equal(current.canAccessMission('pilot',slot),false);
+  current.launch('pilot','trainer',f.now+1);
+  assert.equal(current.get('pilot',ready.attemptId)?.status,'ABANDONED');
+  assert.equal(current.progress('pilot',slot).completed,false);
+
+  const active=f.start(slot);
+  f.store.collectCoins('pilot',active.attemptId,p(0),p(2),f.now+16000);
+  const collected=f.store.get('pilot',active.attemptId)!.coinHunt!.collected;
+  assert.ok(collected>0);
+  assert.equal(current.launch('pilot','trainer',f.now+17000).missionId,'journey-dallas-01');
+  assert.equal(current.get('pilot',active.attemptId)?.firstClearCredits,collected);
+  assert.equal(current.progress('pilot',slot).completed,true);
+  assert.equal(current.canAccessMission('pilot','journey-dallas-14'),false);
+ } finally { f.close(); }
 });
 
 test('legacy shared bonus completion stays with chapter one without cloning rewards or completions',()=>{

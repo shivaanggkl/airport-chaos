@@ -372,12 +372,12 @@ for(const finalOrdinal of [0,1])for(const overlapping of [false,true])test(`M10 
  assert.deepEqual(candidates[finalOrdinal].impactPosition.toArray(),[12345,2456,-34567]);
 });
 
-test('every Journey result uses its category number rather than the old overall mission order',async()=>{
+test('every Journey result follows the numbered path and labels bonus rounds separately',async()=>{
  const styles=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
  const headingRule=styles.match(/\.journey-result\.is-terminal:not\(\.is-training\):not\(\.is-flight-result\)[^{]*\{([^}]+)\}/);
  assert(headingRule);assert.match(headingRule[1],/display:\s*block/);
  const {journeyCategorySlot,journeyCategorySlots,journeyPursuitSlots}=await import('../../shared/journey-categories.mjs');
- const start=source.indexOf('  const resultSlot = journeyCategorySlot(attempt.missionId);');
+ const start=source.indexOf('  const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);');
  assert.ok(start>=0);
  const end=source.indexOf(';',source.indexOf("[data-journey-result-heading]",start))+1;
  const statement=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
@@ -387,16 +387,19 @@ test('every Journey result uses its category number rather than the old overall 
   ['journey-dallas-sharpshooter-01','journey-dallas-sharpshooter-02','journey-dallas-sharpshooter-03','journey-dallas-sharpshooter-04','journey-dallas-sharpshooter-05'],
   [id(14),'journey-dallas-twin-hunters-01',id(16),id(17),id(18)],
   [7,8,10,11,12].map(id),
-  ['journey-dallas-capture-01','journey-dallas-territory-defense-01','journey-dallas-capture-three-01','journey-dallas-territory-hold-01'],
-  [id(23),id(19)],[id(15),'journey-dallas-ace-intercept-01'],
+  ['journey-dallas-capture-01','journey-dallas-territory-defense-01','journey-dallas-capture-three-01','journey-dallas-territory-hold-01','journey-dallas-territory-domination-01'],
+  [id(23),id(19)],
  ];
- const expected=new Map(groups.flatMap(group=>group.map((mission,index)=>[mission,`M${index+1}`])));
- expected.set('journey-dallas-coin-hunt-01','M6');expected.set('journey-dallas-coin-hunt-02','BONUS');expected.set('journey-dallas-coin-hunt-03','BONUS');expected.set('journey-dallas-coin-hunt-04','BONUS');expected.set('journey-dallas-coin-hunt-05','BONUS');
+ const expected=new Map(groups.flat().map((mission,index)=>[mission,`M${index+1}`]));
+ expected.set(id(15),'M1');expected.set('journey-dallas-ace-intercept-01','M2');
+ expected.set('journey-dallas-coin-hunt-01','BONUS');expected.set('journey-dallas-coin-hunt-02','BONUS');expected.set('journey-dallas-coin-hunt-03','BONUS');expected.set('journey-dallas-coin-hunt-04','BONUS');expected.set('journey-dallas-coin-hunt-05','BONUS');
  const playable=[...journeyCategorySlots,...journeyPursuitSlots].filter(slot=>slot.implementation==='playable');
  assert.deepEqual([...expected.keys()].sort(),playable.map(slot=>slot.id).sort());
  for(const [missionId,label] of expected){
   const heading={textContent:''};
-  const ctx=vm.createContext({attempt:{missionId},journeyCategorySlot,journeyResultElement:{querySelector:()=>heading}});
+  const slot=journeyCategorySlot(missionId);
+  const attempt={missionId:slot.missionId,bonusSlotId:slot.kind==='bonus'?slot.id:undefined};
+  const ctx=vm.createContext({attempt,journeyCategorySlot,journeyResultElement:{querySelector:()=>heading}});
   vm.runInContext(`{${statement}}`,ctx);
   assert.equal(heading.textContent,label,missionId);
  }

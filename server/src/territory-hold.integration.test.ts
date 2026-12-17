@@ -10,6 +10,7 @@ import WebSocket from 'ws';
 import {PlayerProfileStore} from './player-profiles.ts';
 import {PilotSessionStore} from './session-auth.ts';
 import {JourneyAttemptStore} from './journey-attempts.ts';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {journeyDallasTerritoryDefense01,journeyDallasCaptureThree01,journeyDallasTerritoryHold01} from '../../shared/journey-mission.mjs';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
@@ -20,7 +21,7 @@ test('live Territory M2 through M4 launch airborne rivals with neutral objective
  new JourneyAttemptStore(path);
  const db=new DatabaseSync(path),now=Date.now();
  db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?,'tutorial_v1','completed',?,?,0)").run(identity.pilotId,now,now);
- for(const id of ['journey-dallas-01','journey-dallas-capture-01','journey-dallas-territory-defense-01','journey-dallas-capture-three-01'])db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,id,id,now,1000);
+ seedJourneyPrerequisites(db,identity.pilotId,journeyDallasTerritoryHold01.id,now);
  db.close();
  const port=await new Promise<number>(resolve=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as any).port;s.close(()=>resolve(p));});});
  const server=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});

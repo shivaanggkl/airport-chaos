@@ -1197,7 +1197,7 @@ export class PlayerProfileStore {
     return this.toProfile(this.getRow(pilotId)!);
   }
 
-  purchaseCosmetic(pilotId: string, cosmeticId: string, currency: unknown = 'CREDITS', now = Date.now()): { ok: boolean; purchased?: boolean; reason?: string; profile?: PlayerProfile } {
+  purchaseCosmetic(pilotId: string, cosmeticId: string, currency: unknown = 'CREDITS', now = Date.now()): { ok: boolean; purchased?: boolean; firehawkTokensSpent?: number; reason?: string; profile?: PlayerProfile } {
     return this.wallet.transaction((wallet) => {
       const row = this.getRow(pilotId); const item = cosmeticCatalog.find(entry => entry.id === cosmeticId);
       if (!row || !item || !aircraftDisplayOrder.includes(item.aircraftRestriction as AircraftType) || isWithdrawnAppearance(item.id)) return { ok: false, reason: 'COSMETIC UNAVAILABLE' };
@@ -1243,7 +1243,9 @@ export class PlayerProfileStore {
           ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
           .run(pilotId, `livery:${item.aircraftRestriction}`, cosmeticId);
       }
-      return { ok: true, purchased: true, profile: this.toProfile(this.getRow(pilotId)!) };
+      // Only a committed bundle that grants permanent ownership is an aircraft sale.
+      return { ok: true, purchased: true, profile: this.toProfile(this.getRow(pilotId)!),
+        ...(!ownsAircraft && item.aircraftRestriction === 'fighter' && currency === 'SKY_TOKENS' ? { firehawkTokensSpent: price } : {}) };
     });
   }
 
@@ -1555,9 +1557,10 @@ export class PlayerProfileStore {
   activateFighterTrial(pilotId: string, now = Date.now()): PlayerProfile | undefined {
     const row = this.getRow(pilotId); if (!row) return undefined;
     const trial = parseFighterTrial(row.fighter_trial);
-    if (trial.status !== 'pending') return this.toProfile(row);
+    if (trial.status !== 'pending' || parseEntitlements(row.aircraft_entitlements).includes(firehawkProduct.entitlement)) return this.toProfile(row);
     const active: FighterTrialState = { status: 'active', startedAt: now, expiresAt: now + REDSPEAR_TRIAL_DURATION_MS };
-    this.database.prepare('UPDATE player_profiles SET fighter_trial = ?, selected_aircraft = ? WHERE pilot_id = ?').run(JSON.stringify(active), 'fighter', pilotId);
+    this.database.prepare('UPDATE player_profiles SET fighter_trial = ?, selected_aircraft = ? WHERE pilot_id = ? AND fighter_trial = ?')
+      .run(JSON.stringify(active), 'fighter', pilotId, row.fighter_trial);
     return this.toProfile(this.getRow(pilotId)!);
   }
 
@@ -2054,8 +2057,15 @@ export class PlayerProfileStore {
   private toProfile(row: ProfileRow): PlayerProfile {
     const credits = boundedInteger(row.credits, 1_000_000);
     const aircraftEntitlements = parseEntitlements(row.aircraft_entitlements);
-    const fighterTrial = parseFighterTrial(row.fighter_trial);
+    let fighterTrial = parseFighterTrial(row.fighter_trial);
     const permanentlyUnlocked = parseOwnedAircraft(row.owned_aircraft, aircraftEntitlements);
+    // A verified purchase or grant supersedes temporary access immediately.
+    // Leave the selection and the live flight untouched.
+    if (permanentlyUnlocked.includes('fighter') && (fighterTrial.status === 'pending' || fighterTrial.status === 'active')) {
+      fighterTrial = { ...fighterTrial, status: 'consumed' };
+      this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ? AND fighter_trial = ?')
+        .run(JSON.stringify(fighterTrial), row.pilot_id, row.fighter_trial);
+    }
     const unlockedAircraft = usableAircraftForRow(row);
     const selectedAircraft = selectedOwnedAircraft(row.selected_aircraft, unlockedAircraft);
     const encodedOwnedAircraft = JSON.stringify(permanentlyUnlocked);

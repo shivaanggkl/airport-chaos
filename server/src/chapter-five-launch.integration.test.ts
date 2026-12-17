@@ -10,8 +10,8 @@ import WebSocket from 'ws';
 import {PilotSessionStore} from './session-auth.js';
 import {PlayerProfileStore} from './player-profiles.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {journeyCategorySlots} from '../../shared/journey-categories.mjs';
-import {journeyMissionOrder} from '../../shared/journey-mission.mjs';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
 import {cityAirports} from '../../shared/city-airports.mjs';
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -20,9 +20,9 @@ test('Ch5 regular missions start at DFW and all five chapter bonuses use the sam
  const sessions=new PilotSessionStore(path),profiles=new PlayerProfileStore(path);new JourneyAttemptStore(path);
  const slots=[...journeyCategorySlots.filter(s=>s.categoryId==='territory-missions'&&s.kind==='main'&&s.implementation==='playable'),...journeyCategorySlots.filter(s=>s.kind==='bonus')];
  const db=new DatabaseSync(path),now=Date.now();
- const identities=slots.map(()=>{const identity=sessions.issue(undefined,false);profiles.getOrCreate(identity.pilotId,'Pilot');
+ const identities=slots.map(slot=>{const identity=sessions.issue(undefined,false);profiles.getOrCreate(identity.pilotId,'Pilot');
   db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?,'tutorial_v1','completed',?,?,0)").run(identity.pilotId,now,now);
-  for(const id of journeyMissionOrder)db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,id,id,now,1000);
+  seedJourneyPrerequisites(db,identity.pilotId,slot.id,now);
   return identity;});db.close();
  const port=await new Promise<number>(resolve=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as any).port;s.close(()=>resolve(p));});});
  const server=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});
@@ -35,8 +35,9 @@ test('Ch5 regular missions start at DFW and all five chapter bonuses use the sam
   for(const body of [{journeySlotId:'journey-dallas-coin-hunt-05'},{journeySlotId:'placeholder-dallas-territory-missions-5'},{journeySlotId:8},{unexpected:true}])assert.equal((await launch(0,body)).status,400);
   let bonusSpawn:unknown;
   for(const [i,slot]of slots.entries()){
-   const response=await launch(i,{});assert.equal(response.status,201,await response.clone().text());const attempt=(await response.json() as any).attempt;
+   const response=await launch(i,slot.kind==='bonus'?{bonusSlotId:slot.id}:{});assert.equal(response.status,201,await response.clone().text());const attempt=(await response.json() as any).attempt;
    assert.equal(attempt.missionId,slot.missionId);
+   if(slot.kind==='bonus')assert.equal(attempt.bonusSlotId,slot.id);
    const packets:any[]=[];const ws=new WebSocket(`ws://127.0.0.1:${port}/?city=dallas&launchMode=missions&journeyAttempt=${attempt.attemptId}&protocol=${PROTOCOL_VERSION}`,{origin:base,headers:headers(i)});sockets.push(ws);ws.on('message',b=>packets.push(JSON.parse(String(b))));
    for(let n=0;n<300&&!packets.some(p=>p.type==='welcome');n++)await sleep(20);
    const welcome=packets.find(p=>p.type==='welcome');assert.ok(welcome,logs+JSON.stringify(packets.slice(-1)));

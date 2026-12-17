@@ -62,6 +62,7 @@ export function turnFlightVelocity(velocity,headingChange){
 }
 
 export const cruiseThrottleStops=Object.freeze([0,.30/.82,.50/.82,.70/.82]);
+const cruiseSpeedRatio=.45;
 const throttleStops=[0,.08,...cruiseThrottleStops.slice(1),1];
 export function cruiseThrottleSelection(value){
   const request=clamp(value,0,1);
@@ -78,7 +79,7 @@ export function throttleSpeedTarget(throttle,envelope){
     envelope.stallSpeed*.81,
     Math.max(envelope.stallSpeed*1.05,envelope.safeLandingSpeed*.75),
     envelope.safeLandingSpeed*.95,
-    envelope.maxSpeed*.45,
+    envelope.maxSpeed*cruiseSpeedRatio,
     Math.max(envelope.safeLandingSpeed*1.75,envelope.maxSpeed*.90),
     envelope.maxSpeed,
   ];
@@ -118,9 +119,15 @@ export function throttleDecelerationResponse(throttle,envelope){
   return(.08+(1-request)*.22)*brakeResponse/massResponse;
 }
 
-export function throttleTargetDeceleration(airspeed,throttle,envelope){
-  const excess=Math.max(0,airspeed-throttleSpeedTarget(throttle,envelope));
-  return excess*throttleDecelerationResponse(throttle,envelope);
+export function throttleTargetDeceleration(airspeed,throttle,envelope,landingAssistActive=false){
+  const target=throttleSpeedTarget(throttle,envelope);
+  const regular=Math.max(0,airspeed-target)*throttleDecelerationResponse(throttle,envelope);
+  if(!envelope.cruiseResponse||landingAssistActive||throttle<=.08||throttle>=1)return regular;
+  // Slow toward Cruise immediately on a lever reduction. Below Cruise the
+  // original low-speed controller takes over for approach and landing.
+  const excess=Math.max(0,airspeed-Math.max(target,envelope.maxSpeed*cruiseSpeedRatio));
+  const strength=Math.min(1,(1-throttle)/(1-cruiseThrottleStops[2]));
+  return Math.max(regular,excess*envelope.cruiseResponse*strength);
 }
 
 export function airborneAirbrakeDeceleration(forwardSpeed,strength,envelope){

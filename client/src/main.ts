@@ -37,7 +37,7 @@ import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 import { CombatMissionIntroPath } from './mission-combat-intro';
 import { HunterMotionBuffer } from '../../shared/hunter-motion.mjs';
 import { journeyMissionSlot, journeyCatalog, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
-import { journeyCategorySlots, journeyCategorySlot } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { IntercityVisuals, disposeCityScene, prepareCityGpu, cityPreparationStep } from './intercity-visuals';
 import { portalForCity, portalModeAllowed, sweptPortalCrossing, portalRules, type PortalGate, type PortalPose } from '../../shared/intercity-portals.mjs';
@@ -63,7 +63,7 @@ import './style.css';
 import { AdPlacementManager, attachAircraftLivery, createRingSponsor, eventSponsorFor, getAircraftLivery, resolveAdPlacement, sponsorCreative } from './ad-placement';
 import { getSponsorCatalog } from './sponsorship-catalog';
 import { flushSponsorMeasurements, setSponsorMeasurementCatalog } from './sponsorship-measurement';
-import { aircraftDefinitions, aircraftDisplayName, aircraftEffectAnchors, aircraftGroundContacts, aircraftPresentationDimensions, type AircraftDefinition, type AircraftType } from './aircraft';
+import { aircraftDefinitions, trainingAircraftDefinition, aircraftDisplayName, aircraftEffectAnchors, aircraftGroundContacts, aircraftPresentationDimensions, type AircraftDefinition, type AircraftType } from './aircraft';
 import { aircraftPresentationMuzzleSockets, aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
 import { aircraftMuzzleSockets } from '../../shared/aircraft-muzzles.mjs';
 import { AircraftGarage } from './garage';
@@ -99,7 +99,7 @@ import { WorldMap, type WorldMapLayer, type MapPlayer, type MapObjective } from 
 import {worldMapMissionContext} from './world-map-mission';
 import { NavigationBeaconSystem, type NavigationDestination } from './navigation-beacons';
 import { combatAimBlend, combatShotAimSample } from '../../shared/combat-aim.mjs';
-import { LOCK_ANGLE, AIM_ENVELOPE, AIM_SWITCH_MARGIN, COMBAT_RANGE, BASE_PROJECTILE_SPEED, fireIntervalMs, aimTargetScore, stepAim, interpolateAim, insideDynamicLock, localFiringDirection, ballisticShotSpeed, PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { LOCK_ANGLE, AIM_ENVELOPE, AIM_SWITCH_MARGIN, COMBAT_RANGE, BASE_PROJECTILE_SPEED, botFireIntervalMs, fireIntervalMs, nextFireDelayMs, aimTargetScore, stepAim, interpolateAim, insideDynamicLock, localFiringDirection, ballisticShotSpeed, PROTOCOL_VERSION } from '../../shared/protocol.mjs';
 import { beginFirehawkCheckout, restoreFirehawkPurchase } from './firehawk-checkout';
 import { TERRITORY_WALL_HEIGHT_METERS, territoriesForCity, territoryContains, type CityTerritory } from '../../shared/city-territories.mjs';
 import { missionForCity, missionsForCity, type CityMission } from '../../shared/city-missions.mjs';
@@ -110,7 +110,7 @@ import { formatRewardFeedback } from '../../shared/reward-feedback.mjs';
 import { reconcileCreditSnapshot, type CreditReceipt } from '../../shared/credit-receipts.mjs';
 import { FLIGHT_UNITS_PER_METER, KNOTS_PER_METER_PER_SECOND, MPH_PER_METER_PER_SECOND } from '../../shared/aircraft-flight-envelope.mjs';
 import { aircraftGroundOffset } from '../../shared/city-airports.mjs';
-import { competitiveModes } from '../../shared/competitive-modes.mjs';
+import { competitiveAircraftType, competitiveModes, usesCompetitiveAircraft } from '../../shared/competitive-modes.mjs';
 import { runwayPowerScale, runwayRotationSpeed, landingApproachSpeedTarget, airborneAirbrakeDeceleration, airborneLiftFactor, airbornePitchTarget, COORDINATED_BANK_CAP, COORDINATED_BANK_STRONG_TARGET, desktopTurnIntent, hasRunwayLiftoffLift, normalizedPitchCommand, smoothMobileSteering, stepBoostBlend, stepCoordinatedBank, throttleSpeedTarget, throttleDecelerationResponse, controlledEngineThrust, throttleTargetDeceleration, turnFlightVelocity } from '../../shared/flight-control-rules.mjs';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { repairsForCity } from '../../shared/city-repairs.mjs';
@@ -1269,7 +1269,17 @@ function disposeAirplaneMaterials(plane: THREE.Group): void {
 const launchAircraft = (launchMode === 'free-fly' || soloExploreMode) && !trainingRequested ? flightLaunchAircraft(persistedPlayer.pilotId) : null;
 let waitingForAuthoritativeAircraft = (launchMode === 'free-fly' || soloExploreMode) && !trainingRequested && !flightTestMode && !launchAircraft;
 let aircraftType: AircraftType = flightTestMode ? persistedPlayer.selectedAircraft : launchAircraft?.type ?? 'trainer';
-let currentAircraft = aircraftDefinitions[aircraftType];
+let competitiveFlight = !flightTestMode && usesCompetitiveAircraft({
+  skyDuelMode, soloExploreMode, airAssaultMode, tutorialMode: trainingRequested, journeyMode,
+});
+let trainingFlight = trainingRequested;
+function gameplayAircraftType(): AircraftType {
+  return competitiveFlight ? competitiveAircraftType : aircraftType;
+}
+function flightDefinition(): AircraftDefinition {
+  return trainingFlight ? trainingAircraftDefinition : aircraftDefinitions[gameplayAircraftType()];
+}
+let currentAircraft = flightDefinition();
 let airplane = createAirplane(aircraftType);
 function paintPlayerAircraft(equipped: Record<string, string>): void {
   applyEquippedLivery(airplane, aircraftType, flightPaintPreview && aircraftType === flightPaintPreview.aircraftType
@@ -1323,7 +1333,7 @@ let bestScore = persistedPlayer.bestScore;
 let multiplier = 1;
 let checkpointsPassed = 0;
 let crashed = false;
-let maxHealth = skyDuelMode ? 100 : maxHealthForAircraft(aircraftType);
+let maxHealth = maxHealthForAircraft(aircraftType, { competitiveFlight });
 let health = maxHealth;
 let remainingTime = 12;
 let speedBonus = 0;
@@ -1437,17 +1447,10 @@ function journeyTransportLabel(missionId?: string): string {
   return missionId === journeyDallas07.id || missionId === journeyDallas08.id || missionId === journeyDallas09.id || missionId === journeyDallas10.id ? 'GIANT' : 'TRANSPORT';
 }
 function journeyMissionHeading(id: string): string {
-  if (journeyCategorySlots.some(slot => slot.id === id && slot.kind === 'bonus')) return 'BONUS ROUND';
-  const ringSlot = journeyCategorySlots.find(slot => slot.id === id && slot.categoryId === 'golden-rings');
-  if (ringSlot) return `M${ringSlot.categoryNumber}: ${ringSlot.kind === 'bonus' ? 'COLLECT COINS' : '10 RINGS'}`;
-  const battleSlot = journeyCategorySlots.find(slot => slot.id === id && (slot.categoryId === 'plane-battles' || slot.categoryId === 'giant-battles'));
-  if (battleSlot) return `M${battleSlot.categoryNumber}: ${missionJourneyDetails.find(mission => mission.id === battleSlot.missionId)!.title}`;
-  const territorySlot = journeyCategorySlot(id);
-  if (territorySlot?.categoryId === 'territory-missions') return `M${territorySlot.categoryNumber}: ${missionJourneyDetails.find(mission => mission.id === territorySlot.missionId)!.title}`;
-  const targetMission=journeySharpshooterMission(id);
-  if(targetMission)return `M${journeyCategorySlot(id)?.categoryNumber ?? 1}: ${targetMission===journeyDallasSharpshooter01?'TARGETS':targetMission.name}`;
-  const slot = journeyCatalog.find(slot => slot.id === id);
-  return id === journeyDallas19.id ? 'M30: MONSTER - Dr. BOSS' : id === journeyDallas23.id ? 'M29: MONSTER - Dr. BOSS' : id === journeyDallas12.id ? 'M28: BATTLE - 1 GIANT (2 wings, 1 engine), 2 PLANES' : id === journeyDallasMostWantedSurvival01.id ? 'M26: SURVIVAL' : id === journeyDallas18.id ? 'M25: BATTLE - 4 PLANES' : id === journeyDallas11.id ? 'M24: BATTLE - 1 GIANT (2 WINGS, 1 ENGINE)' : id === journeyDallas17.id ? 'M23: BATTLE - 3 PLANES' : id === journeyDallas10.id ? 'M22: BATTLE - 1 GIANT, 4 PLANES' : journeyCompetitiveCaptureMission(id) ? `M21: TERRITORY - ${journeyCompetitiveCaptureMission(id)!.territoryIds.length} TERRITORIES` : id === journeyDallasAceIntercept01.id ? 'M20: BATTLE - 1 PLANE' : id === journeyDallas09.id ? 'M18: BATTLE - 1 GIANT, 3 PLANES' : id === journeyDallas16.id ? 'M17: BATTLE - 2 PLANES' : id === journeyDallasTerritoryDefense01.id ? 'M16: TERRITORY' : id === journeyDallasTwinHunters01.id ? 'M15: BATTLE - 2 PLANES' : id === journeyDallas08.id ? 'M13: BATTLE - 1 GIANT, 2 PLANES' : id === journeyDallasCoinHunt01.id ? 'M12: COLLECT COINS' : id === journeyDallas15.id ? 'M11: BATTLE - 1 PLANE' : id === journeyDallas07.id ? 'M9: BATTLE - 1 GIANT' : id === journeyDallasSharpshooter01.id ? 'M8: TARGETS' : id === journeyDallasAirportHop01.id ? 'M7: AIRPORT HOP' : id === journeyDallasCapture01.id ? 'M5: TERRITORY' : id === journeyDallas14.id ? 'M6: BATTLE - 1 PLANE' : id === journeyDallas13.id ? 'M3: BATTLE - 1 PLANE' : slot ? `M${slot.number}: ${slot.title}` : 'MISSION';
+  const slot = journeyCategorySlot(id);
+  if (slot?.kind === 'bonus') return 'BONUS ROUND';
+  const title = missionJourneyDetails.find(mission => mission.id === id)?.title ?? slot?.title ?? 'MISSION';
+  return slot?.missionNumber != null ? `M${slot.missionNumber}: ${title}` : title;
 }
 const journeyHudObjective = skyChallengeElement.querySelector<HTMLElement>('[data-journey-objective]');
 const journeyHudProgress = skyChallengeElement.querySelector<HTMLElement>('[data-journey-progress]');
@@ -2506,7 +2509,7 @@ function updateNavigationHud(): void {
 function updateContextualHints(): void {
   if (flightTutorial.isOpen() || missionFocus) return;
   contextualHints.update();
-  if (!crashed && health < maxHealthForAircraft(aircraftType) * 0.65) contextualHints.trigger('repair');
+  if (!crashed && health < maxHealth * 0.65) contextualHints.trigger('repair');
   if (!journeyMode && runStarted && onGround && !crashed) contextualHints.trigger('runwayControls');
   if (!runStarted || onGround || crashed) return;
   const altitude = altitudeAboveTerrain();
@@ -3388,9 +3391,7 @@ function updateJourneyHud(): void {
   if (journeyHudBonusBadge) journeyHudBonusBadge.hidden = !bonusRound;
   if (journeyHudBonusTitle) journeyHudBonusTitle.hidden = !bonusRound;
   if (bonusRound && journeyHudBonusTitle) journeyHudBonusTitle.textContent = missionJourneyDetails.find(mission => mission.id === journeyAttempt?.missionId)?.title ?? 'COLLECT COINS';
-  const missionNumber = journeyMissionSlot(journeyAttempt.missionId);
-  if (journeyHudHeading) journeyHudHeading.textContent = missionNumber
-    ? journeyMissionHeading(journeyAttempt.missionId) : 'MISSION';
+  if (journeyHudHeading) journeyHudHeading.textContent = journeyMissionHeading(journeyAttempt.missionId);
   const missionDefinition = journeyMissionDefinitions.find(mission => mission.id === journeyAttempt?.missionId);
   const initialLimit = missionDefinition && 'timeLimitMs' in missionDefinition ? missionDefinition.timeLimitMs : null;
   const hasCountdown = initialLimit != null || huntMission;
@@ -3833,8 +3834,9 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   journeyResultElement.classList.toggle('is-failure', !success);
   journeyResultCard.classList.add('game-card-frame');
   journeyResultElement.querySelector<HTMLElement>('.journey-result-status-mark')!.textContent = success ? '✓' : '';
-  const resultSlot = journeyCategorySlot(attempt.bonusSlotId??attempt.missionId);
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent = resultSlot?.kind === 'bonus' && resultSlot.categoryId !== 'golden-rings' ? 'BONUS' : resultSlot ? `M${resultSlot.categoryNumber}` : 'MISSION';
+  const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent =
+    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
   const territoryDetail = resultSlot?.categoryId === 'territory-missions' ? missionJourneyDetails.find(mission => mission.id === resultSlot.missionId) : undefined;
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = territoryDetail?.title ?? journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!.textContent = success ? attempt.missionId===journeyDallasCoinHunt01.id ? 'BONUS ROUND COMPLETE' : 'MISSION CLEARED' : 'MISSION FAILED';
@@ -3994,9 +3996,10 @@ async function continueJourneyWithAd(): Promise<void> {
         response = await post('journey-continue', payload);
       }
       if (response.ok) {
-        const result = await response.json() as { health: number; maxHealth: number; resumeFlight: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector } };
+        const result = await response.json() as { health: number; maxHealth: number; resumeFlight: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector; boostCharge?: number } };
         if (journeyAttempt?.attemptId !== failed.attemptId) return;
         const flight = result.resumeFlight;
+        if (typeof flight.boostCharge === 'number') boostMeter = THREE.MathUtils.clamp(flight.boostCharge, 0, 100);
         resetCrashPresentation(); cinematicDirector.resetFlight();
         crashed = false; runStarted = true; onGround = journeyAttempt.missionId === journeyDallasAirportHop01.id; localLifeState = 'alive'; airplane.visible = true;
         airplane.position.set(flight.position.x, flight.position.y, flight.position.z);
@@ -4667,7 +4670,7 @@ function updateHealthDisplay(damaged = false): void {
   // fallback for the active aircraft.
   const safeMaximum = Number.isFinite(maxHealth) && maxHealth > 0
     ? Math.round(maxHealth)
-    : maxHealthForAircraft(aircraftType);
+    : maxHealthForAircraft(aircraftType, { competitiveFlight });
   const safeCurrent = Number.isFinite(health)
     ? THREE.MathUtils.clamp(Math.round(health), 0, safeMaximum)
     : safeMaximum;
@@ -4686,7 +4689,7 @@ function updateHealthDisplay(damaged = false): void {
 }
 
 function applyLocalHull(current: unknown, reportedMaximum: unknown, type: AircraftType = aircraftType): void {
-  const configuredMaximum = maxHealthForAircraft(type);
+  const configuredMaximum = maxHealthForAircraft(type, { competitiveFlight });
   maxHealth = typeof reportedMaximum === 'number' && Number.isFinite(reportedMaximum) && reportedMaximum > 0
     ? Math.round(reportedMaximum)
     : configuredMaximum;
@@ -4949,8 +4952,8 @@ function applyServerSelectedAircraft(nextType: AircraftType, resetFlight = true,
   scene.remove(airplane);
   disposeAirplaneMaterials(airplane);
   aircraftType = nextType;
-  currentAircraft = aircraftDefinitions[aircraftType];
-  maxHealth = skyDuelMode ? 100 : maxHealthForAircraft(aircraftType);
+  currentAircraft = flightDefinition();
+  maxHealth = maxHealthForAircraft(aircraftType, { competitiveFlight });
   health = Math.min(health, maxHealth);
   airplane = createAirplane(aircraftType);
   paintPlayerAircraft(serverProfile.cosmetics.equipped);
@@ -5263,6 +5266,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){clearHeldA
 
 let throttle = 0;
 let boostMeter = 100;
+let boostInputMs = 0;
 let boostActive = false;
 // The reserve switches physics on/off immediately, while this short visual
 // envelope gives the boost response a deliberate, readable surge and fade.
@@ -6333,6 +6337,7 @@ type ServerMessage =
       airborneSpawn?: { position: NetworkVector; heading: number; speed: number };
       portalNavigation?: PortalNavigation;
       portalDallasTimePreset?:CityTimeOfDay;
+      boostCharge?: number;
       resumeFlight?: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector; onGround: boolean };
       trainingSlideIndex?: number;
       trainingPausedAt?: number;
@@ -6343,6 +6348,7 @@ type ServerMessage =
       health: number;
       maxHealth: number;
       tutorialMode: boolean;
+      competitiveFlight: boolean;
       tutorialSteps: Record<TutorialLessonStep,TutorialStepStatus>;
       activeAircraftType: AircraftType;
       lifeState?: PlayerLifeState;
@@ -9298,12 +9304,12 @@ function updateFlashEffects(effects: FlashEffect[], pool: FlashEffect[], delta: 
 }
 
 function getCurrentMuzzlePosition(origin: THREE.Vector3): void {
-  const anchor = airplane.userData.muzzleAnchor as THREE.Object3D | undefined;
+  const anchor = competitiveFlight ? undefined : airplane.userData.muzzleAnchor as THREE.Object3D | undefined;
   if (anchor) {
     anchor.getWorldPosition(origin);
     return;
   }
-  const socket = aircraftPresentationMuzzleSockets[aircraftType];
+  const socket = aircraftPresentationMuzzleSockets[gameplayAircraftType()];
   airplane.updateWorldMatrix(true, false);
   origin.copy(socket.position).applyMatrix4(airplane.matrixWorld);
 }
@@ -9990,7 +9996,10 @@ function updateRemotePlayer(player: NetworkPlayer): void {
     plane.quaternion.copy(targetQuaternion);
     identityTag.position.copy(targetPosition).add(new THREE.Vector3(0, 5.2, 0));
     hullTag.position.copy(targetPosition).add(new THREE.Vector3(0, 6.8, 0));
-    paintRemoteHullTag(hullTag, player.health ?? maxHealthForAircraft(player.aircraftType), player.maxHealth ?? maxHealthForAircraft(player.aircraftType));
+    const remoteMaxHealth = player.maxHealth ?? maxHealthForAircraft(player.aircraftType, {
+      isBot: player.isBot, competitiveFlight: competitiveFlight && (!player.isBot || skyDuelMode),
+    });
+    paintRemoteHullTag(hullTag, player.health ?? remoteMaxHealth, remoteMaxHealth);
     playerProxy.position.copy(targetPosition);
     scene.add(plane, identityTag, hullTag, playerProxy);
     remote = {
@@ -10021,8 +10030,8 @@ function updateRemotePlayer(player: NetworkPlayer): void {
       duelSpawnProtectedUntil,
       heatLevel: 0,
       boostActive: Boolean(player.boostActive),
-      health: player.health ?? maxHealthForAircraft(player.aircraftType),
-      maxHealth: player.maxHealth ?? maxHealthForAircraft(player.aircraftType),
+      health: player.health ?? remoteMaxHealth,
+      maxHealth: remoteMaxHealth,
       lastHitAt: 0,
     };
     plane.visible = lifeState === 'alive';
@@ -10815,7 +10824,8 @@ function updatePlayerInteractions(): void {
     const distanceSquared = airplane.position.distanceToSquared(remote.plane.position);
     const sweptDistanceSquared = interactionSegmentDistanceSquared(remote.plane.position, interactionSweepStart, airplane.position);
     const distance = Math.sqrt(distanceSquared);
-    if (Math.min(distanceSquared, sweptDistanceSquared) <= remoteAircraftCollisionRadius(remote.aircraftType, distance) ** 2) {
+    const collisionType = competitiveFlight && !remote.isBot ? competitiveAircraftType : remote.aircraftType;
+    if (Math.min(distanceSquared, sweptDistanceSquared) <= remoteAircraftCollisionRadius(collisionType, distance) ** 2) {
       // Ordered state + collision intent lets the server validate one shared
       // pair and authoritatively destroy each pilot exactly once.
       const now = performance.now();
@@ -10827,7 +10837,7 @@ function updatePlayerInteractions(): void {
       return;
     }
 
-    if (Math.min(distanceSquared, sweptDistanceSquared) <= remoteAircraftNearMissRadius(remote.aircraftType, distance) ** 2) {
+    if (Math.min(distanceSquared, sweptDistanceSquared) <= remoteAircraftNearMissRadius(collisionType, distance) ** 2) {
       if (!remote.nearMissActive) {
         remote.nearMissActive = true;
         awardNearMiss();
@@ -11007,7 +11017,7 @@ function updateFlight(delta: number): void {
   // stays entirely inside the existing client flight state/transform stream.
   const boostRequested = !onGround && !crashed && heldActions.has('boost') && !throttleDown && !landingAssistActive;
   boostActive = boostRequested && boostMeter > 0.05;
-  // Power, speed target and visual feedback share the same smooth spool.
+  // Keep the existing spool for visual feedback. Airborne forces ease it below.
   // Keep explicit braking, landing assist and ground safety immediate.
   boostVisualStrength = !boostActive && (throttleDown || landingAssistActive || onGround)
     ? 0 : stepBoostBlend(boostVisualStrength, boostActive, delta);
@@ -11217,7 +11227,9 @@ function updateFlight(delta: number): void {
     1,
   );
   const liftFactor = airborneLiftFactor(forwardSpeed, angleOfAttack, throttle, stallFactor, currentAircraft);
-  const boostThrust = currentAircraft.acceleration * ((currentAircraft.boostThrust ?? 1.35) - 1) * boostVisualStrength;
+  // Use one eased blend for all boost forces. Training and Mammoth retain the original spool.
+  const boostForceBlend = currentAircraft.boostResponse === undefined ? boostVisualStrength : smoothstep01(boostVisualStrength);
+  const boostThrust = currentAircraft.acceleration * ((currentAircraft.boostThrust ?? 1.35) - 1) * boostForceBlend;
   // Keep runway thrust at wheel release, then build airborne power gradually.
   // Heavy aircraft spool up more slowly; an already-airborne spawn stays at 1.
   const takeoffPowerSeconds = Math.max(8, 10 * Math.sqrt(currentAircraft.inertia));
@@ -11237,9 +11249,11 @@ function updateFlight(delta: number): void {
   const approachDrag = landingAssistActive ? baseDrag * 0.75 : 0;
   const normalDrag = (baseDrag + inducedDrag + approachDrag) / currentAircraft.inertia + airbrakeDrag;
   const cruiseTarget = THREE.MathUtils.lerp(landingSpeedTarget ?? throttleSpeedTarget(throttle, currentAircraft),
-    currentAircraft.maxSpeed * (currentAircraft.boostMaxSpeed ?? 1.35), boostVisualStrength);
+    currentAircraft.maxSpeed * (currentAircraft.boostMaxSpeed ?? 1.35), boostForceBlend);
+  const leverResponse = throttleDecelerationResponse(throttle, currentAircraft);
+  const normalResponse = landingAssistActive ? leverResponse : Math.max(leverResponse, currentAircraft.normalResponse ?? 0);
   const thrust = controlledEngineThrust(forwardSpeed, cruiseTarget, availableThrust, normalDrag,
-    throttleDecelerationResponse(throttle, currentAircraft));
+    THREE.MathUtils.lerp(normalResponse, currentAircraft.boostResponse ?? normalResponse, boostForceBlend));
   const normalSpeedLimit = currentAircraft.maxSpeed + speedBonus;
   const overspeed = Math.max(0, airspeed - normalSpeedLimit);
   // Boost winds down smoothly at release; earned speed remains momentum.
@@ -11247,18 +11261,18 @@ function updateFlight(delta: number): void {
   // surplus, then bleeds excess speed over the aircraft's coasting time.
   // Airbrake/approach drag remains additive and intentionally slows it faster.
   const coastDrag = overspeed > 0
-    ? (Math.max(0, thrust - normalDrag) + overspeed / currentAircraft.overspeedDecaySeconds) * (1 - boostVisualStrength)
+    ? (Math.max(0, thrust - normalDrag) + overspeed / currentAircraft.overspeedDecaySeconds) * (1 - boostForceBlend)
     : 0;
   const speedRequestThrottle = mobileThrottleTarget ?? throttle;
   const requestedDeceleration = (landingSpeedTarget !== undefined
-    ? Math.max(0, forwardSpeed - landingSpeedTarget) * throttleDecelerationResponse(throttle, currentAircraft)
-    : throttleTargetDeceleration(forwardSpeed, speedRequestThrottle, currentAircraft)) * (1 - boostVisualStrength);
+    ? Math.max(0, forwardSpeed - landingSpeedTarget) * leverResponse
+    : throttleTargetDeceleration(forwardSpeed, speedRequestThrottle, currentAircraft, landingAssistActive)) * (1 - boostForceBlend);
   // The lever requests a continuous performance target. Above that target,
   // first cancel residual engine surplus and then shed the excess speed at an
   // aircraft-specific rate. Large lever reductions therefore bite at once,
   // while small corrections remain smooth and heavy aircraft retain inertia.
   const throttleTargetDrag = requestedDeceleration > 0
-    ? Math.max(0, thrust - normalDrag) * (1 - boostVisualStrength) + requestedDeceleration
+    ? Math.max(0, thrust - normalDrag) * (1 - boostForceBlend) + requestedDeceleration
     : 0;
   const drag = normalDrag + Math.max(coastDrag, throttleTargetDrag);
 
@@ -11703,14 +11717,18 @@ function updateCamera(delta: number): void {
 }
 
 function updateWeapons(delta: number): void {
+  const previous = fireCooldown;
   fireCooldown = Math.max(0, fireCooldown - delta);
+  // The exact frame at a 200 ms boundary can leave a floating-point residue.
+  if (fireCooldown < 1e-9) fireCooldown = 0;
   const wantsFire = pendingFirePress || heldActions.has('fire');
+  const continuous = previous > 0 && !pendingFirePress;
   pendingFirePress = false;
   if (crashed || !wantsFire || fireCooldown > 0) return;
-  if (fireWeaponOnce()) trainingSlides.beginAction('fire');
+  if (fireWeaponOnce(continuous ? (delta - previous) * 1_000 : 0)) trainingSlides.beginAction('fire');
 }
 
-function fireWeaponOnce(): boolean {
+function fireWeaponOnce(latenessMs = 0): boolean {
   const blocked = localFireBlockReason();
   if (blocked) {
     reportFireBlocked(blocked);
@@ -11722,7 +11740,8 @@ function fireWeaponOnce(): boolean {
   }
   // Never consume the local cadence for an intent that was not emitted. This
   // prevents a transient lifecycle/socket gate from looking like a stuck gun.
-  fireCooldown = fireIntervalMs(aircraftType) / 1_000;
+  const interval = guidedTutorialActive ? botFireIntervalMs(aircraftType) : fireIntervalMs(gameplayAircraftType());
+  fireCooldown = nextFireDelayMs(interval, latenessMs, 40) / 1_000;
   return true;
 }
 
@@ -12141,8 +12160,11 @@ function animate(): void {
     // Keep high-speed travel between the existing terrain/obstacle checks no
     // larger than 8m, including a thrust allowance. No extra render/network ticks.
     const travelSpeed = velocity.length() + currentAircraft.acceleration * (currentAircraft.boostThrust ?? 1) / currentAircraft.inertia * delta;
-    const flightSteps = Math.min(32, Math.max(1, Math.ceil(travelSpeed * delta / 8)));
+    // A 50 ms frame at Firehawk's boosted limit needs 39 such checks.
+    const flightSteps = Math.min(39, Math.max(1, Math.ceil(travelSpeed * delta / 8)));
     for (let step = 0; step < flightSteps && !crashed; step += 1) updateFlight(delta / flightSteps);
+    // Cumulative for this connection so a skipped packet cannot lose a tap.
+    if (!onGround && !crashed && heldActions.has('boost') && !heldActions.has('throttleDown') && !landingAssistActive) boostInputMs += delta * 1000;
     if (!portalInTransit && !guidedTutorialActive && !crashed && challengeModeEnabled) {
       checkCheckpoint();
       updateRunTimer(delta);
@@ -12247,7 +12269,7 @@ function animate(): void {
   updateMissionCombatIntroIdentityTags();
   transportView?.updateProjectileShots(delta, camera, window.innerHeight);
   updateProjectiles(delta);
-  updateWeapons(delta);
+  updateWeapons(realDelta);
   updateLocalProjectiles();
   syncAceObjective();
   syncLegendaryObjective();
@@ -13250,11 +13272,14 @@ function sendLocalState(introHandshake = false): void {
     JSON.stringify({
       type: 'state',
       stateSequence: ++clientStateSequence,
+      trialControlsReady: soloExploreMode && serverProfile.fighterTrial.status === 'pending' &&
+        !introHandshake && !launchCinematicBlocksInput() ? true : undefined,
       position: { x: airplane.position.x, y: airplane.position.y, z: airplane.position.z },
       rotation: { x: airplane.rotation.x, y: airplane.rotation.y, z: airplane.rotation.z },
       aircraftType,
       cityId,
       boostActive,
+      ...(boostInputMs > 0 ? { boostInputMs: Math.round(boostInputMs) } : {}),
     }),
   );
   const pending=tutorialLandingIntentPending;
@@ -13493,11 +13518,11 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
   if (message.type === 'journeyAttempt') {
     if (!journeyMode || message.attempt.attemptId !== journeyAttemptId) return;
     if (message.attempt.missionId === journeyDallas13.id && message.attempt.firstContactSupported !== true) {
-      blockProtocolConnection('Mission 7 needs a server update. Return to Journey.');
+      blockProtocolConnection('First Contact needs a server update. Return to Journey.');
       return;
     }
     if (message.attempt.missionId === journeyDallas14.id && message.attempt.surpriseAttackSupported !== true) {
-      blockProtocolConnection('Mission 8 needs a server update. Return to Journey.');
+      blockProtocolConnection('This mission needs a server update. Return to Journey.');
       return;
     }
     const previousAttempt = journeyAttempt;
@@ -13963,10 +13988,13 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     portalNavigationState=message.portalNavigation;refreshPortalGate();
     if(soloExploreMode&&message.soloExploreSupported!==true){blockProtocolConnection('Free Fly requires the matching server update.');return;}
     if(airAssaultMode&&message.airAssaultSupported!==true){blockProtocolConnection('Air Assault requires the matching server update.');return;}
-    if (message.protocolVersion !== PROTOCOL_VERSION) {
+    if (message.protocolVersion !== PROTOCOL_VERSION || typeof message.competitiveFlight !== 'boolean') {
       blockProtocolConnection('Version mismatch — reload page and restart server');
       return;
     }
+    competitiveFlight = message.competitiveFlight;
+    trainingFlight = message.tutorialMode;
+    currentAircraft = flightDefinition();
     if (!isNetworkProfile(message.profile) || !Number.isSafeInteger(message.selectionRevision) || message.selectionRevision < 0) {
       blockProtocolConnection('Server profile is incompatible — restart server and reload');
       return;
@@ -14046,7 +14074,8 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     updateMissionHud();
     // The airborne attempt is already server-authorized. Equip its selected
     // aircraft without the ordinary runway reset/respawn message.
-    if (journeyMode && message.airborneSpawn) applyServerSelectedAircraft(message.activeAircraftType, false, false);
+    if (journeyMode && message.airborneSpawn || message.activeAircraftType === 'fighter' && message.profile.legacyImportPending)
+      applyServerSelectedAircraft(message.activeAircraftType, false, false);
     profileHydrated = true;
     if (message.profile.legacyImportPending && !legacyImportSent) {
       legacyImportSent = true;
@@ -14147,6 +14176,8 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     applyCityEvent(message.event);
     if (shouldBeginFlightLaunch && !message.airborneSpawn && !runwayJourneyIntroAwaiting) beginFlightLaunchCinematic();
     else if (!airborneIntroAwaiting && !runwayJourneyIntroAwaiting) { cancelPendingFlightLaunch(); offerDallasPracticeSuggestion(serverProfile); }
+    if (typeof message.boostCharge === 'number') boostMeter = THREE.MathUtils.clamp(message.boostCharge, 0, 100);
+    boostInputMs = 0;
     sendLocalState(airborneIntroAwaiting || runwayJourneyIntroAwaiting || Boolean(missionOneIntroPath || missionTwoIntroPath || missionThreeIntroPath || missionFourIntroPath || missionFiveIntroPath || missionSixIntroPath || missionCoinHuntIntro || missionSharpshooterIntro || missionAirportHopIntro || missionCaptureIntroPath || missionCombatIntroPath));
     sendPlayerUpdate();
   } else if (!protocolReady || !profileHydrated) {

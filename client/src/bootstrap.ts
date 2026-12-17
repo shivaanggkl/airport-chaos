@@ -1,6 +1,6 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { competitiveModes } from '../../shared/competitive-modes.mjs';
-import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
+import { journeyCategorySlot, journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import { journeyDallas19, journeyMissionOrder, journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { createMenuCarouselCard, createMenuCarouselArtwork, setMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
 import { missionTimePreset } from './mission-time-presets';
@@ -209,12 +209,19 @@ async function refreshJourneyProgress(): Promise<JourneyProgressResponse | undef
   }
 }
 
-async function playJourneyMission(): Promise<void> {
+async function playJourneyMission(confirmedBonusId?: string): Promise<void> {
   if (journeyLaunchPending) return;
   if (!dallasUnlocked()) return;
   cityJourneyMode = 'missions';
   const stage = missionJourneyStages.find(stage => stage.id === missionJourney.selectedMissionId);
   if (stage?.implementation !== 'playable') return;
+  if (missionJourney.isBonusReplay && confirmedBonusId !== stage.id) {
+    const trigger = missionJourneyElement.querySelector<HTMLButtonElement>('[data-mission-play]')!;
+    hubInfoDialog.openBonusReplay(trigger, () => {
+      if (missionJourney.isOpen && missionJourney.selectedMissionId === stage.id) void playJourneyMission(stage.id);
+    });
+    return;
+  }
   const mission = stage.missionId.replace('journey-dallas-', 'mission-') as typeof journeyAttemptMission;
   journeyLaunchPending = true;
   try {
@@ -227,7 +234,7 @@ async function playJourneyMission(): Promise<void> {
     if (mission === 'mission-14') {
       const readiness = await apiFetch(apiUrl('/api/journey/dallas'), { cache: 'no-store' });
       const progress = readiness.ok ? await readiness.json() as { mission14?: { definitionVersion?: number } } : undefined;
-      if (progress?.mission14?.definitionVersion !== 1) throw new Error('Mission 8 needs a server update. Please try again later.');
+      if (progress?.mission14?.definitionVersion !== 1) throw new Error('This mission needs a server update. Please try again later.');
     }
     const response = await apiFetch(apiUrl(`/api/journey/dallas/${mission}/launch`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(stage.kind==='bonus'?{bonusSlotId:stage.id}:{}),
@@ -703,6 +710,8 @@ let cityJourneyMode: CityJourneyMode = (() => {
   try { const stored = sessionStorage.getItem(CITY_JOURNEY_MODE_KEY); return stored === 'free-fly' || stored === 'multiplayer' || stored === 'solo-free-fly' ? stored : 'missions'; }
   catch { return 'missions'; }
 })();
+const numberedMissionCount = journeyCategorySlots.filter(slot => slot.missionNumber !== null).length;
+const bonusRoundCount = journeyCategorySlots.filter(slot => slot.kind === 'bonus').length;
 const cityJourneyEntries: readonly CityJourneyEntry[] = Object.freeze([
   ...cities.map((city, index) => ({ id: city.id, title: city.displayName.toUpperCase(), subtitle: city.id === 'milwaukee' ? 'TRAINING CITY' : `CITY ${String(index).padStart(2, '0')}`, artImage: city.id === 'milwaukee' ? milwaukeeJourneyImage : `/media/city-journey/${city.id}.jpg`, artPosition: city.id === 'milwaukee' ? 'center 46%' : 'center', cityId: city.id })),
   { id: 'california', title: cityDisplayNames.california.toUpperCase(), subtitle: 'COMING SOON', artImage: '/media/cities/california-coming-soon.svg', artPosition: 'center' },
@@ -753,7 +762,7 @@ function cityJourneyState(entry: CityJourneyEntry): { detail: string; status: st
   }
   const unlocked = cityJourneyMode !== 'missions' || entry.id !== 'dallas' || dallasUnlocked();
   const detail = cityJourneyMode === 'missions'
-    ? `${missionJourneyStages.filter(stage => stage.kind !== 'special').length} MISSIONS`
+    ? `${numberedMissionCount} MISSIONS`
     : cityJourneyMode === 'multiplayer' ? homeMultiplayerModes.find(mode=>mode.id===selectedHomeMultiplayerMode)!.title : capabilities?.competitiveEnabled ? 'MULTIPLAYER FREE FLY' : 'PRACTICE FREE FLY';
   return { city, detail, status: unlocked ? 'AVAILABLE' : `COMPLETE ${cityDisplayNames.milwaukee.toUpperCase()} TRAINING FIRST`, cta: unlocked ? cityJourneyMode === 'missions' ? 'VIEW MISSIONS' : 'CONTINUE' : 'LOCKED', locked: !unlocked, disabled: !unlocked && cityJourneyMode !== 'missions' };
 }
@@ -805,7 +814,7 @@ function createCityJourneyCards(): void {
       artwork.querySelector('.home-mode-flag')!.classList.toggle('is-unavailable', comingSoon);
       statusTag.classList.toggle('is-unavailable', comingSoon);
       statusTag.textContent = comingSoon ? 'COMING SOON'
-        : entry.id === 'milwaukee' ? 'PRACTICE' : `${missionJourneyStages.filter(stage => stage.kind !== 'special').length} MISSIONS`;
+        : entry.id === 'milwaukee' ? 'PRACTICE' : `${numberedMissionCount} MISSIONS`;
       artwork.querySelector('.menu-card-artwork')!.append(statusTag);
       card.append(artwork);
     }
@@ -880,7 +889,7 @@ function renderCityJourney(): void {
     view.card.tabIndex = fullCardDisplay && offset === 0 && !state.disabled ? 0 : -1;
     const cityName = cityDisplayNames[entry.id];
     if (dallasFullCard) view.card.setAttribute('aria-label', cityJourneyMode === 'missions'
-      ? `${cityName}, Single Player, ${missionJourneyStages.filter(stage => stage.kind !== 'special').length} missions`
+      ? `${cityName}, Single Player, ${numberedMissionCount} missions and ${bonusRoundCount} bonus rounds`
       : `${cityName}, ${cityJourneyMode === 'solo-free-fly' || selectedHomeMultiplayerMode === 'assault' ? 'Single Player' : 'Multiplayer'}`);
     else if (entry.id === 'milwaukee') view.card.setAttribute('aria-label', `${cityName}, Training City`);
     else view.card.setAttribute('aria-label', `${cityName}, ${cityJourneyMode === 'missions' ? 'Single Player' : 'Multiplayer'}, Coming Soon`);
@@ -1712,7 +1721,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
     const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ startFighterTrial: true }) });
     const result = await response.json() as GarageProfile & { error?: string };
     if (!response.ok) { garage.showActionResult(result.error ?? 'TEST FLIGHT UNAVAILABLE'); return; }
-    garageProfile = normalizeGarageProfile(result); garage.updateProfile(garageProfile); refreshAppHeaderIdentity(); garage.showActionResult('TEST FLIGHT READY — ENTER A CITY TO BEGIN');
+    garageProfile = normalizeGarageProfile(result); garage.updateProfile(garageProfile); refreshAppHeaderIdentity(); garage.showActionResult('TEST FLIGHT READY — START A MISSION, SOLO FREE FLY OR AIR ASSAULT');
   } catch { garage.showActionResult('SERVER UNAVAILABLE — TEST FLIGHT NOT STARTED'); }
 }, async () => {
   if (hubAccount.state !== 'account') { promptPurchaseSignIn(); return; }
@@ -1996,7 +2005,7 @@ async function startStoreFirehawkTrial(): Promise<{ ok: boolean; message: string
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) return { ok: false, message: result.error ?? 'TEST FLIGHT UNAVAILABLE' };
     applyAuthoritativeHomeProfile(result); garage.updateProfile(garageProfile); gameStore.update(garageProfile, true);
-    return { ok: true, message: 'FIREHAWK TEST FLIGHT READY · ENTER A CITY TO BEGIN' };
+    return { ok: true, message: 'FIREHAWK READY · START A MISSION, SOLO FREE FLY OR AIR ASSAULT' };
   } catch { return { ok: false, message: 'SERVER UNAVAILABLE — TEST FLIGHT NOT STARTED' }; }
 }
 

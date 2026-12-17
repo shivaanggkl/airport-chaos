@@ -1,19 +1,35 @@
 // This number is intentionally shared by the browser and the Node server.
 // Increment it whenever a websocket payload changes incompatibly.
-// M19 runway-start handoff requires matching clients; old clients freeze until its former airborne clock starts.
-export const PROTOCOL_VERSION = 36;
+// Both peers must agree on the flight profile, firing cadence and trial handoff.
+export const PROTOCOL_VERSION = 37;
 // One authoritative range drives client acquisition, server assisted-hit
 // validation, unlocked projectile travel, and Hunter firing eligibility.
 export const COMBAT_RANGE = 9000;
 export const BASE_PROJECTILE_SPEED = 520;
-export const FIRE_RATE_PER_SECOND = Object.freeze({
+// Enemy and tutorial timing stays independent of player balance changes.
+export const BOT_FIRE_RATE_PER_SECOND = Object.freeze({
   trainer: 3.0,
   cargo: 4.2,
   privateJet: 4.8,
   fighter: 6.6,
 });
+export function botFireIntervalMs(aircraftType) {
+  return 1_000 / (BOT_FIRE_RATE_PER_SECOND[aircraftType] ?? BOT_FIRE_RATE_PER_SECOND.trainer);
+}
+export const FIRE_RATE_PER_SECOND = Object.freeze({
+  trainer: 3.6,
+  cargo: 4.2,
+  privateJet: 5,
+  fighter: 6.6,
+});
 export function fireIntervalMs(aircraftType) {
   return 1_000 / (FIRE_RATE_PER_SECOND[aircraftType] ?? FIRE_RATE_PER_SECOND.trainer);
+}
+// Advance from the last deadline when a frame or packet arrives late.
+// A full missed interval starts a fresh sequence. Negative lateness repays
+// the server's one-millisecond rounding tolerance on the following shot.
+export function nextFireDelayMs(intervalMs, latenessMs, maxCarryMs) {
+  return intervalMs - (latenessMs >= intervalMs ? 0 : Math.min(latenessMs, maxCarryMs));
 }
 export const PROJECTILE_DAMAGE_BY_AIRCRAFT = Object.freeze({
   trainer: 25,

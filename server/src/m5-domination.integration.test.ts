@@ -11,7 +11,8 @@ import WebSocket from 'ws';
 import {PilotSessionStore} from './session-auth.js';
 import {PlayerProfileStore} from './player-profiles.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
-import {journeyDallasTerritoryDomination01 as mission,journeyDallasTerritoryHold01} from '../../shared/journey-mission.mjs';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
+import {journeyDallasTerritoryDomination01 as mission} from '../../shared/journey-mission.mjs';
 import {cityAirports} from '../../shared/city-airports.mjs';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -21,7 +22,7 @@ test('live M5 API, DFW launch, nine private radar targets, neutral territories a
  const initialCredits=profiles.getOrCreate(identity.pilotId,'Pilot').credits;profiles.getOrCreate(spectatorIdentity.pilotId,'Spectator');
  const store=new JourneyAttemptStore(path),db=new DatabaseSync(path),now=Date.now();
  for(const pilot of [identity,spectatorIdentity])db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?,'tutorial_v1','completed',?,?,0)").run(pilot.pilotId,now,now);
- db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,journeyDallasTerritoryHold01.id,'m4-clear',now,1000);
+ seedJourneyPrerequisites(db,identity.pilotId,mission.id,now);
  const port=await new Promise<number>(resolve=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as any).port;s.close(()=>resolve(p));});});
  const base=`http://127.0.0.1:${port}`,headers={Cookie:`airport_chaos_session=${identity.cookie}`,Origin:base,'Content-Type':'application/json'};
  const server=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});

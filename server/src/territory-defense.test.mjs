@@ -6,14 +6,16 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import * as catalog from '../../shared/journey-mission.mjs';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {newCaptureCompetition} from './capture-competition.ts';
 const mission=catalog.journeyDallasTerritoryDefense01;
 function fixture(){const dir=mkdtempSync(join(tmpdir(),'territory-defense-')),path=join(dir,'p.sqlite'),db=new DatabaseSync(path);db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0)");const store=new JourneyAttemptStore(path,true);return{dir,path,db,store,close(){db.close();rmSync(dir,{recursive:true,force:true});}};}
 
-test('saved access survives and clearing Territory M2 unlocks Territory M3',()=>{
+test('historical clears survive without skipping missions and Territory M2 unlocks Territory M3',()=>{
  const f=fixture();try{const completion=f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)');completion.run('pilot',catalog.journeyDallasTwinHunters01.id,'old-m15',1);f.db.prepare('DELETE FROM journey_catalog_versions WHERE version=?').run('dallas-territory-defense-01');
- const store=new JourneyAttemptStore(f.path);assert.equal(store.canAccessMission('pilot',catalog.journeyDallas16.id),true);
- f.db.prepare('INSERT INTO player_profiles VALUES(?,?,?)').run('new',0,0);completion.run('new',catalog.journeyDallasCapture01.id,'new-m1',2);assert.equal(store.canAccessMission('new',mission.id),true);assert.equal(store.canAccessMission('new',catalog.journeyDallasCaptureThree01.id),false);
+ const store=new JourneyAttemptStore(f.path);assert.equal(store.canAccessMission('pilot',catalog.journeyDallas16.id),false);
+ f.db.prepare('INSERT INTO player_profiles VALUES(?,?,?)').run('new',0,0);
+ seedJourneyPrerequisites(f.db,'new',mission.id,2);assert.equal(store.canAccessMission('new',mission.id),true);assert.equal(store.canAccessMission('new',catalog.journeyDallasCaptureThree01.id),false);
  const a=store.launch('new','trainer',1000,mission.id);
  store.approach('new',a.attemptId);
  store.startTerritoryCapture('new',a.attemptId,2000);

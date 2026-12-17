@@ -385,7 +385,7 @@ test('Classic Air Assault locked shots validate the circle, apply one weapon hit
   const sent:Array<{recipient:string;message:{type:string;targetId:string}}> = [];
   const owner={airAssaultId:'encounter',airAssaultOwnerId:'self',aircraftType:'trainer',cityId:'dallas',lastFireAt:0};
   const context={
-    owner, aim:{x:0,y:0}, Date:{now:()=>clock.now},
+    owner, aim:{x:0,y:0}, Date:{now:()=>clock.now}, gameplayAircraftType:()=>owner.aircraftType,
     currentLockedTarget:()=>({position:{x:0,y:600,z:-800}}),
     assistedTracerSpeed:()=>820,
     canFire:()=>clock.now-owner.lastFireAt>=1000/3,
@@ -698,7 +698,7 @@ test('the aim circle and muzzle ray agree through level flight, bank recovery, c
   const shots: { aimSample: { from: number; to: number; blend: number } }[] = [];
   const overlay = {style: {setProperty() {}}, classList: {toggle() {}}};
   const runtime = {
-    THREE, camera, airplane, muzzleQuaternion, COMBAT_RANGE, LOCK_ANGLE: 0.06,
+    THREE, camera, airplane, muzzleQuaternion, COMBAT_RANGE, LOCK_ANGLE: 0.06, competitiveFlight: false,
     localFiringDirection, combatShotAimSample, combatLockState: 'SEARCHING', neutralAim: { x: 0, y: 0 },
     window: {innerWidth: 1600, innerHeight: 900},
     ...Object.fromEntries([7, 8, 9, 10, 11, 12].map(id => ['journeyDallas' + String(id).padStart(2, '0'), {id}])),

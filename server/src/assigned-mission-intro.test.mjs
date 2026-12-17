@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import vm from 'node:vm';
 import * as THREE from 'three';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.ts';
 import {MissionCaptureIntroPath} from '../../client/src/mission-capture-intro.ts';
 import {journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01} from '../../shared/journey-mission.mjs';
@@ -55,7 +56,9 @@ test('live M15 packet order starts the client intro, keeps both staged actors fr
  const {PlayerProfileStore}=await import('./player-profiles.js'),{PilotSessionStore}=await import('./session-auth.js'),{JourneyAttemptStore}=await import('./journey-attempts.js'),{PROTOCOL_VERSION}=await import('../../shared/protocol.mjs');
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),dir=mkdtempSync(join(tmpdir(),'m15-intro-live-')),path=join(dir,'p.sqlite'),sessions=new PilotSessionStore(path),identity=sessions.issue(undefined,false),profiles=new PlayerProfileStore(path);profiles.getOrCreate(identity.pilotId,'Pilot');
  const db=new DatabaseSync(path);db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?,'tutorial_v1','completed',?,?,0)").run(identity.pilotId,Date.now(),Date.now());
- const store=new JourneyAttemptStore(path,true);db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run(identity.pilotId,'journey-dallas-05','m14-clear',Date.now());const attempt=store.launch(identity.pilotId,'trainer',Date.now(),journeyDallasTwinHunters01.id);
+ const store=new JourneyAttemptStore(path);
+ seedJourneyPrerequisites(db,identity.pilotId,journeyDallasTwinHunters01.id);
+ const attempt=store.launch(identity.pilotId,'trainer',Date.now(),journeyDallasTwinHunters01.id);
  const port=await new Promise(resolve=>{const listener=createServer();listener.listen(0,'127.0.0.1',()=>{const port=listener.address().port;listener.close(()=>resolve(port));});});
  const server=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});let logs='',socket;server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);const packets=[],f=introFixture();
  const wait=async predicate=>{for(let i=0;i<400;i++){const match=packets.find(predicate);if(match)return match;if(server.exitCode!==null)throw Error(logs);await sleep(25);}throw Error(`Missing mission packet: ${logs}`);};
@@ -65,9 +68,9 @@ test('live M15 packet order starts the client intro, keeps both staged actors fr
   socket.on('message',b=>{const p=JSON.parse(String(b));packets.push(p);if(p.type==='journeyAttempt')f.context.journeyAttempt=p.attempt;
    if((p.type==='playerState'||p.type==='state')&&p.isBot&&!f.context.remotePlayers.has(p.playerId)){const plane=f.actor();plane.position.set(p.position.x,p.position.y,p.position.z);f.context.remotePlayers.set(p.playerId,{plane});}
    if(p.type==='journeyAttempt'||p.type==='playerState'||p.type==='state')f.context.prepareAssignedMissionIntro();});
-  const welcome=await wait(p=>p.type==='welcome');socket.send(JSON.stringify({type:'state',position:welcome.airborneSpawn.position,rotation:{x:0,y:Math.PI,z:0},aircraftType:'trainer',stateSequence:1}));
+  const welcome=await wait(p=>p.type==='welcome');socket.send(JSON.stringify({type:'state',position:welcome.runwaySpawn.position,rotation:{x:0,y:welcome.runwaySpawn.heading,z:0},aircraftType:'trainer',stateSequence:1}));
   const assigned=await wait(p=>p.type==='journeyAttempt'&&p.attempt.targetId&&p.attempt.secondaryTargetId);await sleep(1200);assert.equal(f.starts(),1,'real packet ordering must leave Preparing Mission and start the intro');
-  for(const id of [assigned.attempt.targetId,assigned.attempt.secondaryTargetId]){const states=packets.filter(p=>(p.type==='state'||p.type==='playerState')&&p.playerId===id);assert.ok(states.length>=3);for(const state of states){assert.deepEqual(state.velocity,{x:0,y:0,z:0});assert.deepEqual(state.position,states[0].position);assert.equal(state.health,200);}}
+  for(const id of [assigned.attempt.targetId,assigned.attempt.secondaryTargetId]){const states=packets.filter(p=>(p.type==='state'||p.type==='playerState')&&p.playerId===id);assert.ok(states.length>=3);for(const state of states){assert.deepEqual(state.velocity,{x:0,y:0,z:0});assert.deepEqual(state.position,states[0].position);assert.equal(state.health,journeyDallasTwinHunters01.enemyHealth);}}
   assert.equal(store.get(identity.pilotId,attempt.attemptId).deadlineAt,null);assert.equal(packets.some(p=>p.type==='damage'),false);
   socket.send(JSON.stringify({type:'journeyCountdownComplete',attemptId:attempt.attemptId}));const go=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='RACING');assert.equal(go.attempt.deadlineAt-go.attempt.startedAt,journeyDallasTwinHunters01.timeLimitMs);await sleep(500);
   for(const id of [assigned.attempt.targetId,assigned.attempt.secondaryTargetId]){const states=packets.filter(p=>(p.type==='state'||p.type==='playerState')&&p.playerId===id);assert.notDeepEqual(states.at(-1).position,states[0].position);}
@@ -77,7 +80,7 @@ test('live M15 packet order starts the client intro, keeps both staged actors fr
 test('the real client sends its initial spawn handshake while the mission countdown is pending',()=>{
  const stateFunction=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='sendLocalState');assert.ok(stateFunction);
  const sent=[],context=vm.createContext({visualQaInspectionActive:false,freeFlyRespawnPending:false,journeyPaused:false,trainingPaused:false,localPlayerId:'pilot',connectionReady:()=>true,missionStartCountdownPending:true,missionStartCountdownStartedAt:null,
-  airborneIntroAwaiting:true,runwayJourneyIntroAwaiting:false,flushProfileRewards(){},socket:{send:value=>sent.push(JSON.parse(value))},clientStateSequence:0,airplane:{position:{x:-27000,y:1100,z:-40000},rotation:{x:0,y:Math.PI,z:0}},aircraftType:'trainer',cityId:'dallas',boostActive:false,tutorialLandingIntentPending:undefined,championshipLandingIntentPending:undefined,performance:{now:()=>1000}});
+  airborneIntroAwaiting:true,runwayJourneyIntroAwaiting:false,flushProfileRewards(){},socket:{send:value=>sent.push(JSON.parse(value))},clientStateSequence:0,airplane:{position:{x:-27000,y:1100,z:-40000},rotation:{x:0,y:Math.PI,z:0}},aircraftType:'trainer',cityId:'dallas',boostActive:false,boostInputMs:0,soloExploreMode:false,tutorialLandingIntentPending:undefined,championshipLandingIntentPending:undefined,performance:{now:()=>1000}});
  vm.runInContext(ts.transpileModule(stateFunction.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  context.sendLocalState();assert.equal(sent.length,0,'ordinary gameplay packets remain blocked');
  context.sendLocalState(true);assert.equal(sent.length,1,'spawn handshake must reach the server so it can stage the real intro actors');assert.equal(sent[0].type,'state');assert.equal(sent[0].position.x,-27000);

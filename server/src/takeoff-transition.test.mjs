@@ -7,16 +7,107 @@ import * as THREE from 'three';
 import * as controls from '../../shared/flight-control-rules.mjs';
 import {mobileIdleBrakeRequested} from '../../shared/mobile-input-rules.mjs';
 import {aircraftDefinitions} from '../../client/src/aircraft.js';
+import {MPH_PER_METER_PER_SECOND as mph} from '../../shared/aircraft-flight-envelope.mjs';
 import {validateClientTransform} from './transform-validation.js';
+import {boostJitterAllowance, validateBoost} from './boost-validation.js';
 const source=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true),fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='updateFlight');
 const code=ts.transpileModule(fn.getText(ast).replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 export function flight(type,mobile=false){
  const airplane=new THREE.Group(),currentAircraft=aircraftDefinitions[type],heldActions=new Set(mobile?[]:['throttleUp']);airplane.position.set(0,527,3900);
  const no=()=>{},fail=()=>assert.fail(`${type}: unexpected takeoff crash/landing`);
- const ctx=vm.createContext({...controls,THREE,mobileIdleBrakeRequested,airplane,currentAircraft,aircraftType:type,velocity:new THREE.Vector3(),forward:new THREE.Vector3(),liftDirection:new THREE.Vector3(),sideSlip:new THREE.Vector3(),heldActions,throttle:0,currentSpeed:0,verticalSpeed:0,heading:0,pitch:0,roll:0,onGround:true,crashed:false,portalInTransit:false,guidedTutorialActive:false,activeWeatherZone:undefined,cityEvent:undefined,combatLockState:'NONE',speedBrakeStrength:0,boostActive:false,boostMeter:100,boostVisualStrength:0,smoothedTouchSteering:{x:0,y:0},yawControlStrength:0,bankControlStrength:0,pitchControlStrength:0,takeoffThrustBlend:1,takeoffRollMeters:0,resetRegionsOnNextTakeoff:false,cameraShakeTime:0,landedFeedbackTime:0,speedBonus:0,flightState:'TAXI',landingStatus:{},performance:{now:()=>0},groundPlaneY:()=>527,getLandingAssistAirport:()=>null,getAirportAtPosition:()=>({id:'dfw',heading:0}),updateLocalWeather:no,updateAirborneProgress:no,hitsWorldObstacle:()=>false,beginCrashPresentation:fail,endRun:fail,evaluateLanding:fail,setFlightState:no,beginFlightRecap:no,handleContractTakeoff:no,contextualHints:{trigger:no},mobileInput:{getThrottleTarget:()=>mobile?1:undefined,getSteeringInput:()=>({x:0,y:mobile&&ctx.currentSpeed>=currentAircraft.takeoffSpeed*.8?-1:0}),getPitchInverted:()=>false},moveToward:(x,y,d)=>x<y?Math.min(y,x+d):Math.max(y,x-d),smoothstep01:x=>x*x*(3-2*x)});
+ const ctx=vm.createContext({...controls,THREE,mobileIdleBrakeRequested,audioManager:{playRegisteredEvent:no},airplane,currentAircraft,aircraftType:type,velocity:new THREE.Vector3(),forward:new THREE.Vector3(),liftDirection:new THREE.Vector3(),sideSlip:new THREE.Vector3(),heldActions,throttle:0,currentSpeed:0,verticalSpeed:0,heading:0,pitch:0,roll:0,onGround:true,crashed:false,portalInTransit:false,guidedTutorialActive:false,activeWeatherZone:undefined,cityEvent:undefined,combatLockState:'NONE',speedBrakeStrength:0,boostActive:false,boostMeter:100,boostInputMs:0,boostVisualStrength:0,smoothedTouchSteering:{x:0,y:0},yawControlStrength:0,bankControlStrength:0,pitchControlStrength:0,takeoffThrustBlend:1,takeoffRollMeters:0,resetRegionsOnNextTakeoff:false,cameraShakeTime:0,landedFeedbackTime:0,speedBonus:0,flightState:'TAXI',landingStatus:{},performance:{now:()=>0},groundPlaneY:()=>527,getLandingAssistAirport:()=>null,getAirportAtPosition:()=>({id:'dfw',heading:0}),updateLocalWeather:no,updateAirborneProgress:no,hitsWorldObstacle:()=>false,beginCrashPresentation:fail,endRun:fail,evaluateLanding:fail,setFlightState:no,beginFlightRecap:no,handleContractTakeoff:no,contextualHints:{trigger:no},mobileInput:{getThrottleTarget:()=>mobile?1:undefined,getSteeringInput:()=>({x:0,y:mobile&&ctx.currentSpeed>=currentAircraft.takeoffSpeed*.8?-1:0}),getPitchInverted:()=>false},moveToward:(x,y,d)=>x<y?Math.min(y,x+d):Math.max(y,x-d),smoothstep01:x=>x*x*(3-2*x)});
  vm.runInContext(code,ctx);return ctx;
 }
+
+test('the server accepts real boost holds, taps and coasting through jitter and skipped packets', () => {
+ const start = source.indexOf('    const travelSpeed = velocity.length()');
+ const end = source.indexOf('    if (!portalInTransit && !guidedTutorialActive', start);
+ const step = new vm.Script(`function frame(delta) { ${source.slice(start, end)} }`);
+ for (const type of ['trainer','privateJet','fighter']) {
+  const c = flight(type, true), e = c.currentAircraft;
+  c.onGround = false;
+  c.airplane.position.set(0, 4000, 0);
+  c.currentSpeed = e.maxSpeed;
+  c.velocity.z = -c.currentSpeed;
+  c.throttle = 1;
+  c.mobileInput.getSteeringInput = () => ({ x: 0, y: 0 });
+  step.runInContext(c);
+  let reserve, lastAt = 0, lastInput = 0;
+  const last = c.airplane.position.clone(), jitter = [15,-15,0,10,-5,5,-10];
+  for (let i = 0; i < 150; i++) {
+   for (let frame = 0; frame < 3; frame++) {
+    if (i < 47 || (i >= 80 && i < 120 && frame === 0) || i >= 130) c.heldActions.add('boost');
+    else c.heldActions.delete('boost');
+    c.frame(1 / 30);
+   }
+   const at = (i + 1) * 100 + jitter[i % jitter.length], dt = at - lastAt;
+   const position = c.airplane.position;
+   // Skip one packet intentionally. The next accepted sample must cover
+   // all elapsed flight and all taps since then.
+   if (i === 98) continue;
+   assert.ok(validateClientTransform(last, position, dt, e, boostJitterAllowance(e, dt)).accepted,
+     type + ' transform skipped at packet ' + i);
+   const input = Math.round(c.boostInputMs);
+   reserve = validateBoost(reserve, e, dt, position.distanceTo(last), c.boostActive, input - lastInput);
+   assert.ok(reserve, type + ' legal movement rejected at packet ' + i);
+   assert.ok(Math.abs(c.boostMeter - reserve.charge) < 2, type + ' charge drift at packet ' + i);
+   lastAt = at;
+   lastInput = input;
+   last.copy(position);
+  }
+  assert.ok(lastAt > 14_700, type + ' movement stalled');
+ }
+});
+
+test('the actual airborne update delivers distinct FAST, boost and Cruise transitions', () => {
+ const start = source.indexOf('    const travelSpeed = velocity.length()');
+ const end = source.indexOf('    if (!portalInTransit && !guidedTutorialActive', start);
+ const step = new vm.Script(`function frame(delta) { ${source.slice(start, end)} return flightSteps; }`);
+ const cruise = controls.cruiseThrottleStops[2];
+ for (const [type, fast5, burst2, brakeTime] of [
+  ['trainer', 3291, 3718, 4.06], ['privateJet', 4350, 4599, 3.32], ['fighter', 7203, 8422, 2.72],
+ ]) {
+  const launch = (gear, speed = 650) => {
+   const c = flight(type, true);
+   c.onGround = false;
+   c.airplane.position.set(0, 4000, 0);
+   c.currentSpeed = speed;
+   c.velocity.z = -speed;
+   c.throttle = speed === 650 ? cruise : 1;
+   c.mobileInput.getThrottleTarget = () => gear;
+   c.mobileInput.getSteeringInput = () => ({ x: 0, y: 0 });
+   step.runInContext(c);
+   return c;
+  };
+  const fast = launch(1), burst = launch(cruise), brake = launch(cruise, aircraftDefinitions[type].maxSpeed);
+  burst.heldActions.add('boost');
+  for (let i = 0; i < 5 * 60; i++) {
+   fast.frame(1 / 60);
+   if (i < 2 * 60) burst.frame(1 / 60);
+  }
+  assert.ok(Math.abs(fast.currentSpeed * mph - fast5) < 2, type + ' five seconds at FAST');
+  assert.ok(Math.abs(burst.currentSpeed * mph - burst2) < 2, type + ' two seconds of boost');
+  const threshold = 1.1 * controls.throttleSpeedTarget(cruise, brake.currentAircraft);
+  let frames = 0;
+  while (brake.currentSpeed > threshold && frames < 5 * 60) { brake.frame(1 / 60); frames++; }
+  assert.ok(Math.abs(frames / 60 - brakeTime) < 0.04, type + ' FAST to Cruise');
+  if (type !== 'fighter') continue;
+  for (const [fps, steps] of [[20,39],[30,26],[60,13]]) {
+   const e = aircraftDefinitions.fighter;
+   const peak = launch(1, e.maxSpeed * e.boostMaxSpeed);
+   peak.heldActions.add('boost');
+   peak.boostVisualStrength = 1;
+   const previous = peak.airplane.position.clone();
+   peak.hitsWorldObstacle = () => {
+    assert.ok(peak.airplane.position.distanceTo(previous) <= 8);
+    previous.copy(peak.airplane.position);
+    return false;
+   };
+   assert.equal(peak.frame(1 / fps), steps);
+  }
+ }
+});
 
 test('all four aircraft accelerate, rotate and lift off without an injected velocity jump at 30/60/120 FPS',t=>{
  for(const type of Object.keys(aircraftDefinitions))for(const fps of [30,60,120])for(const mobile of [false,true]){

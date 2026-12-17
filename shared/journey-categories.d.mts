@@ -10,6 +10,7 @@ export type JourneyCategorySlot = Readonly<{
   missionId: string;
   categoryId: string;
   categoryNumber: number;
+  missionNumber: number | null;
   kind: 'main' | 'bonus' | 'boss' | 'special';
   title: string;
   implementation: 'playable' | 'placeholder';

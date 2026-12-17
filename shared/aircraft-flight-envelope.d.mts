@@ -9,7 +9,9 @@ export type AircraftFlightEnvelope = Readonly<{
   rollInputResponse: number; yawRate: number; groundSteering: number; inertia: number;
   bankTurn: number; alignmentRate: number;
   boostThrust: number; boostMaxSpeed: number; boostDrain: number; boostRegen: number; overspeedDecaySeconds: number;
+  normalResponse?: number; boostResponse?: number; cruiseResponse?: number;
   airbrakeDrag: number; airbrakeResponse: number;
   safeLandingSpeed: number; safeDescentRate: number; landingTilt: number;
 }>;
 export const aircraftFlightEnvelope: Readonly<Record<AircraftType, AircraftFlightEnvelope>>;
+export const playerFlightEnvelope: Readonly<Record<AircraftType, AircraftFlightEnvelope>>;

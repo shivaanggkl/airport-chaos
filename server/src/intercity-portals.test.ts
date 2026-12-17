@@ -46,7 +46,8 @@ test('durable portal lifecycle preserves travel and historical claims without ne
         profiles.getOrCreate('pilot', 'Pilot');
         const before = profiles.getOrCreate('pilot', 'Pilot').credits;
         let now = 100000;
-        const make = () => transitions.approve('pilot', 'session', 'solo-free-fly', 'dallas', 'milwaukee', 'dallas-milwaukee', pose, 75, now, 100)!;
+        const reserve = { charge: 19.5, excess: 0.4, debt: 7, spool: 0.55, pending: 0 };
+        const make = () => transitions.approve('pilot', 'session', 'solo-free-fly', 'dallas', 'milwaukee', 'dallas-milwaukee', pose, 75, now, 100, 'day', reserve)!;
         let f = make();
         assert.ok(f);
         assert.equal(make(), undefined);
@@ -63,6 +64,7 @@ test('durable portal lifecycle preserves travel and historical claims without ne
         assert.equal(profiles.commitPortalArrival('pilot', f.routeId, f.id, json, now + 7001), 0);
         assert.equal(profiles.getOrCreate('pilot', 'Pilot').credits, before);
         f = transitions.get('pilot')!;
+        assert.deepEqual(f.boostReserve, reserve);
         f.phase = 'ARRIVED';
         transitions.save(f);
         now += 10000;

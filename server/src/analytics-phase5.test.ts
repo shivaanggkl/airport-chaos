@@ -9,6 +9,7 @@ import { parseClientIntent } from './analytics-catalog.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PilotSessionStore } from './session-auth.js';
 import { PlayerWallet } from './player-wallet.js';
+import { defaultFirehawkAppearanceId } from '../../shared/cosmetics.mjs';
 
 test('intent ingestion accepts only bounded non-sensitive dimensions', () => {
   const sessionId = '11840a72-0b7d-4a53-a67a-94a6e8887730';
@@ -49,6 +50,58 @@ test('existing analytics tables gain platform and journey dimensions without los
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('Firehawk counts the first token or legacy acquisition once and only matches flights and trials in that environment', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'airport-firehawk-analytics-'));
+  const path = join(directory, 'profiles.sqlite');
+  try {
+    const profiles = new PlayerProfileStore(path);
+    new PilotSessionStore(path);
+    const analytics = new AnalyticsStore(path);
+    const database = new DatabaseSync(path);
+    const wallet = new PlayerWallet(database);
+    const now = Date.now();
+    const pilot = { pilotId: 'pilot-tokens', aircraftType: 'fighter', environment: 'production' as const, host: 'fly.vadensoftware.com' };
+    const bundle = { ...pilot, pilotId: 'pilot-bundle' };
+    const historical = { ...pilot, pilotId: 'pilot-historical' };
+    const nonbuyer = { ...pilot, pilotId: 'pilot-trial' };
+    const token = { source: 'sky_tokens' };
+    const paint = { source: defaultFirehawkAppearanceId, metadata: { currency: 'sky_tokens' } };
+    for (const context of [pilot, bundle, historical, nonbuyer]) {
+      analytics.recordEvent(context, 'firehawk_trial_started', {}, now - 500);
+      analytics.recordEvent(context, 'flight_started', {}, now - 400);
+    }
+    analytics.recordEvent(nonbuyer, 'sky_token_purchase_succeeded', { amount: 2400 }, now);
+    analytics.recordEvent(nonbuyer, 'aircraft_unlocked', { source: 'tester_code' }, now);
+    analytics.recordEvent({ ...nonbuyer, aircraftType: 'privateJet' }, 'aircraft_unlocked', token, now);
+    analytics.recordEvent(nonbuyer, 'cosmetic_unlocked', paint, now);
+    analytics.recordEvent({ ...nonbuyer, environment: 'development' }, 'fighter_purchase_completed', {}, now);
+    analytics.recordEvent(nonbuyer, 'flight_started', {}, now + 100);
+
+    profiles.getOrCreate(bundle.pilotId, 'Pilot');
+    wallet.credit({ pilotId: bundle.pilotId, currency: 'SKY_TOKENS', amount: 2400, reason: 'ADMIN_ADJUSTMENT' });
+    profiles.requestFighterTrial(bundle.pilotId);
+    const grant = profiles.purchaseCosmetic(bundle.pilotId, defaultFirehawkAppearanceId, 'SKY_TOKENS', now);
+    assert.equal(grant.firehawkTokensSpent, 2400);
+    assert.equal(profiles.purchaseCosmetic(bundle.pilotId, defaultFirehawkAppearanceId, 'SKY_TOKENS').firehawkTokensSpent, undefined);
+    analytics.recordEvent(bundle, 'cosmetic_unlocked', paint, now);
+    analytics.recordEvent(historical, 'aircraft_unlocked', token, now);
+    analytics.recordEvent(pilot, 'aircraft_unlocked', token, now);
+    analytics.recordEvent(pilot, 'firehawk_purchase_succeeded', token, now + 1);
+    analytics.recordEvent(pilot, 'fighter_purchase_completed', { source: 'stripe' }, now + 2);
+    for (const context of [pilot, bundle, historical]) analytics.recordEvent(context, 'flight_started', {}, now + 100);
+    analytics.recordEvent(pilot, 'flight_started', {}, now + 200);
+
+    const report = analytics.businessReport(now + 300, now - 1000, 'production');
+    assert.equal(report.firehawkPurchases, 3);
+    assert.equal(report.firehawkTrialPurchaseConversions, 3);
+    assert.equal(report.flightsAfterFirehawkPurchase, 4);
+    const later = analytics.businessReport(now + 300, now + 1, 'production');
+    assert.equal(later.firehawkPurchases, 0);
+    assert.equal(later.flightsAfterFirehawkPurchase, 4);
+    database.close();
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('activation deduplicates, historical Firehawk aliases normalize, and wallet report uses committed Credits', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-analytics-phase5-'));
   const path = join(directory, 'profiles.sqlite');
@@ -62,7 +115,7 @@ test('activation deduplicates, historical Firehawk aliases normalize, and wallet
     database.prepare('INSERT INTO account_profile_links(account_id,pilot_id,linked_at) VALUES(?,?,?)').run('account-analytics-0001', 'pilot-analytics-0001', now);
     const wallet = new PlayerWallet(database);
     assert.equal(wallet.credit({ pilotId: 'pilot-analytics-0001', currency: 'CREDITS', amount: 300,
-      reason: 'FLIGHT_REWARD', createdAt: now - 1_000 }).ok, true);
+      reason: 'MISSION_REWARD', createdAt: now - 1_000 }).ok, true);
     assert.equal(wallet.credit({ pilotId: 'pilot-analytics-0001', currency: 'CREDITS', amount: 100,
       reason: 'DAILY_REWARD', createdAt: now - 900 }).ok, true);
     assert.equal(wallet.debit({ pilotId: 'pilot-analytics-0001', currency: 'CREDITS', amount: 50,
