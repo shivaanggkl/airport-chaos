@@ -1,3 +1,4 @@
+import { addColumn, withSavepoint } from './database-schema.js';
 import { approvedCreditReason } from '../../shared/reward-economy.mjs';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -175,7 +176,7 @@ export class PlayerWallet {
   }
 
   private initializeSchema(): void {
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN sky_tokens INTEGER NOT NULL DEFAULT 0 CHECK(sky_tokens >= 0)'); } catch { /* already migrated */ }
+    addColumn(this.database, 'player_profiles', 'sky_tokens INTEGER NOT NULL DEFAULT 0 CHECK(sky_tokens >= 0)');
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS wallet_transactions (
         transaction_id TEXT PRIMARY KEY,
@@ -233,6 +234,7 @@ export class PlayerWallet {
   }
 
   transaction<T>(operation: (wallet: WalletTransaction) => T): T {
+    if (this.database.isTransaction) return withSavepoint(this.database, () => operation(new WalletTransaction(this.database)));
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const result = operation(new WalletTransaction(this.database));

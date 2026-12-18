@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { initializeDatabase } from './database-migration.js';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
@@ -45,12 +49,16 @@ test('no QA privileges on production, previews, mixed hosts or incomplete config
   }
 });
 
-test('production requires explicit storage and a valid origin, stakes require the exact switch', () => {
+test('production requires explicit storage and a valid origin, stakes require the exact switch', t => {
   for (const path of [undefined, '', ':memory:', 'profiles.sqlite', '/tmp/../data.sqlite']) {
     assert.throws(() => serverConfiguration({ ...production, AIRPORT_CHAOS_PROFILE_DB: path }), /AIRPORT_CHAOS_PROFILE_DB/);
   }
   assert.throws(() => serverConfiguration({ ...staging, AIRPORT_CHAOS_PROFILE_DB: '/var/data/player-profiles.sqlite' }), /persistent Render disk/);
-  const env = { ...production, ...flags };
+  const dir = mkdtempSync(join(tmpdir(), 'airport-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...production, ...flags, AIRPORT_CHAOS_PROFILE_DB: join(dir, 'profiles.sqlite') };
+  assert.throws(() => serverConfiguration(env), /Missing or empty/);
+  initializeDatabase(serverConfiguration(env, 'initialize').database);
   assert.throws(() => serverConfiguration({ ...env, AIRPORT_CHAOS_WEB_ORIGIN: STAGING_BACKEND_ORIGIN }), /AIRPORT_CHAOS_WEB_ORIGIN/);
   assert.equal(serverConfiguration(env).skyDuelStakes, false);
   assert.equal(serverConfiguration({ ...env, AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED: 'true' }).skyDuelStakes, false);

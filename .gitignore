@@ -34,3 +34,7 @@ server/collision-data/*.tmp
 # Native Firebase project configuration
 google-services.json
 GoogleService-Info.plist
+
+# Private database operations
+*.backups/
+*.sqlite.*

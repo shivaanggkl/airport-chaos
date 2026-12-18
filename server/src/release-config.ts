@@ -57,7 +57,7 @@ function persistentRenderDatabase(path: string): boolean {
   } catch { return false; }
 }
 
-export function serverConfiguration(env: NodeJS.ProcessEnv = process.env) {
+export function serverConfiguration(env: NodeJS.ProcessEnv = process.env, operation: 'open' | 'initialize' = 'open') {
   const environment = releaseEnvironment(env);
   const database = env.AIRPORT_CHAOS_PROFILE_DB;
   if (hosted(env) || env.NODE_ENV === 'production' || (env.AIRPORT_CHAOS_WEB_ORIGIN && !localOrigin(env.AIRPORT_CHAOS_WEB_ORIGIN))) {
@@ -70,6 +70,9 @@ export function serverConfiguration(env: NodeJS.ProcessEnv = process.env) {
       if (database !== expected || !persistentRenderDatabase(database))
         throw new Error('[config] Verify AIRPORT_CHAOS_PROFILE_DB and the persistent Render disk mounted at /var/data.');
     }
+    const file = lstatSync(database, { throwIfNoEntry: false });
+    if (operation !== 'initialize' && (!file?.isFile() || !file.size))
+      throw new Error('[config] Missing or empty AIRPORT_CHAOS_PROFILE_DB. Verify the disk or restore before starting.');
   }
   return {
     environment,

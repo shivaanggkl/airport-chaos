@@ -16,15 +16,18 @@ test('realtime replacement is session-scoped while one account can use multiple 
   assert.equal(shouldReplaceRealtimeConnection({ pilotId: incoming.pilotId }, incoming), false);
 });
 
-test('legacy pilot identity can be bound once and cookie—not query ID—is authority', () => {
+test('legacy pilot IDs never grant access, even on the first claim without a session', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-session-')), 'profiles.sqlite');
   const profiles = new PlayerProfileStore(databasePath);
   const sessions = new PilotSessionStore(databasePath);
   const legacy = profiles.getOrCreate('legacy-pilot-000001', 'Legacy');
   const first = sessions.issue(legacy.pilotId, profiles.hasProfile(legacy.pilotId), 1_000);
-  assert.equal(first.pilotId, legacy.pilotId);
+  assert.notEqual(first.pilotId, legacy.pilotId);
+  assert.equal(first.migrated, false);
+  assert.throws(() => profiles.createFreshGuest(legacy.pilotId), /already in use/);
+  assert.deepEqual(profiles.getOrCreate(legacy.pilotId, 'Changed'), legacy);
   assert.equal(sessions.resolveSession('airport_chaos_session=%E0%A4%A', 2_000), undefined);
-  assert.equal(sessions.resolve(`airport_chaos_session=${first.cookie}`, 2_000), legacy.pilotId);
+  assert.equal(sessions.resolve(`airport_chaos_session=${first.cookie}`, 2_000), first.pilotId);
   const attacker = sessions.issue(legacy.pilotId, profiles.hasProfile(legacy.pilotId), 3_000);
   assert.notEqual(attacker.pilotId, legacy.pilotId);
   profiles.getOrCreate(attacker.pilotId, 'Fresh');

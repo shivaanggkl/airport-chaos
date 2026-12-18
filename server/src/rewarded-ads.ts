@@ -125,9 +125,9 @@ export class RewardedAdStore {
   private readonly database: DatabaseSync;
   private readonly wallet: PlayerWallet;
 
-  constructor(filePath: string, readonly configuration = rewardedAdConfiguration()) {
+  constructor(filePath: string, readonly configuration = rewardedAdConfiguration(), migrationDb?: DatabaseSync) {
     mkdirSync(dirname(filePath), { recursive: true });
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.wallet = new PlayerWallet(this.database);
     this.database.exec(`

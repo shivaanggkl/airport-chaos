@@ -222,7 +222,9 @@ test('Pilot Hub presents live Missions and Free Fly cards with integrated naviga
   assert.match(shell, /this\.rewards\.addEventListener\('click', handlers\.rewards\)/);
   assert.match(shell, /this\.avatar\.addEventListener\('click', handlers\.profile\)/);
   assert.match(css, /\.home-hangar-contextual[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(css, /\.home-hangar-missions \{ --mode-accent: #ffd66a/);
+  assert.match(css, /@import '\.\/ui-colors\.css'/);
+  assert.match(read('client/src/ui-colors.css'), /--ui-bright-gold: #ffdc43;/);
+  assert.match(css, /\.home-hangar-missions \{ --mode-accent: var\(--ui-bright-gold\);/);
   assert.match(css, /\.home-hangar-free-fly \{ --mode-accent: #49eaff/);
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 520px\)/);
   assert.match(css, /var\(--safe-area-left\)/);

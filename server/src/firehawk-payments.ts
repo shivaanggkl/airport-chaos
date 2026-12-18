@@ -1,3 +1,4 @@
+import { addColumn } from './database-schema.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import Stripe from 'stripe';
@@ -57,7 +58,7 @@ export class FirehawkPayments {
   private readonly ledgerEnabled: boolean;
   private readonly database: DatabaseSync;
 
-  constructor(databasePath: string, mode?: StripeMode, env: NodeJS.ProcessEnv = process.env) {
+  constructor(databasePath: string, mode?: StripeMode, env: NodeJS.ProcessEnv = process.env, migrationDb?: DatabaseSync) {
     const expected = configuredStripeMode(env);
     this.mode = mode ?? expected ?? 'test';
     this.ledgerEnabled = expected === this.mode;
@@ -68,7 +69,7 @@ export class FirehawkPayments {
     // Direct Firehawk sales are retired. Only sandbox QA can create a legacy checkout.
     this.enabled = Boolean(this.mode === 'test' && config && this.priceId);
     if (config) this.stripe = new Stripe(config.key);
-    this.database = new DatabaseSync(databasePath);
+    this.database = migrationDb ?? new DatabaseSync(databasePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_purchases (
         stripe_event_id TEXT NOT NULL UNIQUE,
@@ -87,18 +88,18 @@ export class FirehawkPayments {
       );
       CREATE INDEX IF NOT EXISTS firehawk_purchases_pilot_status ON firehawk_purchases(pilot_id,status);
     `);
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN recovery_hash TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN recovery_created_at INTEGER'); } catch { /* already migrated */ }
+    addColumn(this.database, 'firehawk_purchases', 'recovery_hash TEXT');
+    addColumn(this.database, 'firehawk_purchases', 'recovery_created_at INTEGER');
     // Every pre-mode row was created by the sandbox-only build. SQLite applies
     // this DEFAULT to existing rows, retaining QA history without treating it
     // as commercial revenue or a future LIVE entitlement.
-    try { this.database.exec("ALTER TABLE firehawk_purchases ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'"); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN entitled_pilot_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN refunded_amount INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN refund_updated_at INTEGER'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN refunded_at INTEGER'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN last_refund_event_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE firehawk_purchases ADD COLUMN account_id TEXT'); } catch { /* already migrated */ }
+    addColumn(this.database, 'firehawk_purchases', "stripe_mode TEXT NOT NULL DEFAULT 'test'");
+    addColumn(this.database, 'firehawk_purchases', 'entitled_pilot_id TEXT');
+    addColumn(this.database, 'firehawk_purchases', 'refunded_amount INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'firehawk_purchases', 'refund_updated_at INTEGER');
+    addColumn(this.database, 'firehawk_purchases', 'refunded_at INTEGER');
+    addColumn(this.database, 'firehawk_purchases', 'last_refund_event_id TEXT');
+    addColumn(this.database, 'firehawk_purchases', 'account_id TEXT');
     this.database.exec('UPDATE firehawk_purchases SET entitled_pilot_id=pilot_id WHERE entitled_pilot_id IS NULL');
     this.database.exec('CREATE UNIQUE INDEX IF NOT EXISTS firehawk_purchase_recovery_hash ON firehawk_purchases(recovery_hash) WHERE recovery_hash IS NOT NULL');
     this.database.exec('CREATE INDEX IF NOT EXISTS firehawk_purchases_mode_status ON firehawk_purchases(stripe_mode,status)');

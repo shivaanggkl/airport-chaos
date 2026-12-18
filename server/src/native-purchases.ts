@@ -1,3 +1,4 @@
+import { addColumn } from './database-schema.js';
 import { createHash, createPrivateKey, randomUUID, X509Certificate } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -64,9 +65,9 @@ export class NativePurchaseLedger {
   private readonly database: DatabaseSync;
   private readonly environment?: VerifiedNativePurchase['environment'];
 
-  constructor(databasePath: string, env: NodeJS.ProcessEnv = process.env) {
+  constructor(databasePath: string, env: NodeJS.ProcessEnv = process.env, migrationDb?: DatabaseSync) {
     this.environment = nativeEnvironment(releaseEnvironment(env));
-    this.database = new DatabaseSync(databasePath);
+    this.database = migrationDb ?? new DatabaseSync(databasePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_purchase_contexts (
         context_id TEXT PRIMARY KEY,
@@ -116,7 +117,7 @@ export class NativePurchaseLedger {
         PRIMARY KEY(provider,provider_transaction_id)
       );
     `);
-    try { this.database.exec("ALTER TABLE firehawk_purchase_contexts ADD COLUMN intent TEXT NOT NULL DEFAULT 'purchase'"); } catch { /* already migrated */ }
+    addColumn(this.database, 'firehawk_purchase_contexts', "intent TEXT NOT NULL DEFAULT 'purchase'");
     this.importStripeHistory();
   }
 

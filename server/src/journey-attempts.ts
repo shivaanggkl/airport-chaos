@@ -1,3 +1,4 @@
+import { withSavepoint } from './database-schema.js';
 import { categoryMissionAccess, journeyCategorySlot, journeyDisplayGroups } from '../../shared/journey-categories.mjs';
 import { captureCompetitionOwned, type CaptureCompetition } from './capture-competition.js';
 import { insideSurvivalArea, shiftSurvival, type SurvivalState } from './most-wanted-survival.js';
@@ -167,10 +168,10 @@ export class JourneyAttemptStore {
   private readonly allowAllMissionsForQa: boolean;
   private readonly allowPerPilotQaUnlocks: boolean;
 
-  constructor(filePath: string, allowAllMissionsForQa = false, allowPerPilotQaUnlocks = false) {
+  constructor(filePath: string, allowAllMissionsForQa = false, allowPerPilotQaUnlocks = false, migrationDb?: DatabaseSync) {
     this.allowAllMissionsForQa = allowAllMissionsForQa;
     this.allowPerPilotQaUnlocks = allowPerPilotQaUnlocks;
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.wallet = new PlayerWallet(this.database);
     this.database.exec(`
@@ -212,8 +213,7 @@ export class JourneyAttemptStore {
         PRIMARY KEY(pilot_id, mission_id)
       );
     `);
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       if (!this.database.prepare('SELECT 1 FROM journey_catalog_versions WHERE version=?').get('dallas-30')) {
         const previous = [1,2,3,4,5,6,13,14,15,16,17,18,7,8,9,10,11,12,25,20,21,22,23,19]
           .map(number => `journey-dallas-${String(number).padStart(2, '0')}`);
@@ -286,29 +286,25 @@ export class JourneyAttemptStore {
           SELECT pilot_id,mission_id FROM journey_attempts`);
         this.database.prepare('INSERT INTO journey_catalog_versions(version) VALUES(?)').run('dallas-category-journey-40-v1');
       }
-      // Retire only unfinished encounters. Completion history and wallet receipts are untouched.
+      // Retire only unfinished encounters. continuation() rejects retired
+      // missions, so keep checkpoints until normal expiry and retain receipts.
       for (const id of ['journey-dallas-09','journey-dallas-13','journey-dallas-15','journey-dallas-ace-intercept-01','journey-dallas-25','journey-dallas-20','journey-dallas-21','journey-dallas-22','journey-dallas-24']) {
         this.database.prepare(`UPDATE journey_attempts SET status='ABANDONED',finished_at=?,failure_reason='MISSION_RETIRED'
           WHERE mission_id=? AND status IN ('READY','APPROACH','RACING')`).run(Date.now(), id);
-        this.database.prepare(`DELETE FROM journey_continuations WHERE attempt_id IN
-          (SELECT attempt_id FROM journey_attempts WHERE mission_id=?) AND consumed_at IS NULL`).run(id);
       }
-      this.database.exec('COMMIT');
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+    });
     const columns = this.database.prepare('PRAGMA table_info(journey_attempts)').all() as { name: string }[];
     if (!columns.some(column => column.name === 'most_wanted_state'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN most_wanted_state TEXT');
     if (!columns.some(column => column.name === 'capture_stage'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN capture_stage INTEGER NOT NULL DEFAULT 0 CHECK(capture_stage BETWEEN 0 AND 6)');
     const captureSchema = this.database.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='journey_attempts'").get() as {sql:string};
     if (/CHECK\s*\(\s*"?capture_stage"?\s+BETWEEN\s+0\s+AND\s+3\s*\)/i.test(captureSchema.sql)) {
       // Expand the legacy column atomically, retaining rows, indexes and foreign keys.
-      this.database.exec('BEGIN IMMEDIATE');
-      try {
+      withSavepoint(this.database, () => {
         this.database.exec(`ALTER TABLE journey_attempts ADD COLUMN capture_stage_expanded INTEGER NOT NULL DEFAULT 0 CHECK(capture_stage_expanded BETWEEN 0 AND 6);
           UPDATE journey_attempts SET capture_stage_expanded=capture_stage;
           ALTER TABLE journey_attempts DROP COLUMN capture_stage;
           ALTER TABLE journey_attempts RENAME COLUMN capture_stage_expanded TO capture_stage;`);
-        this.database.exec('COMMIT');
-      } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+      });
     }
     if (!columns.some(column => column.name === 'capture_flight_state'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN capture_flight_state TEXT');
     if (!columns.some(column => column.name === 'definition_revision'))
@@ -422,10 +418,10 @@ export class JourneyAttemptStore {
     if (!columns.some(column => column.name === 'legendary_phase')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN legendary_phase TEXT');
     if (!columns.some(column => column.name === 'monster_health')) {
       this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_health INTEGER');
-      this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_defeated_at INTEGER');
       this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING')")
         .run(journeyDallas19.id);
     }
+    if (!columns.some(column => column.name === 'monster_defeated_at')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_defeated_at INTEGER');
     if (!columns.some(column => column.name === 'fortress_left_health')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN fortress_left_health INTEGER');
     if (!columns.some(column => column.name === 'fortress_right_health')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN fortress_right_health INTEGER');
     if (!columns.some(column => column.name === 'final_phase')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN final_phase TEXT');

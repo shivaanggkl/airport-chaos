@@ -1,0 +1,64 @@
+import { DatabaseSync } from 'node:sqlite';
+import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
+import { archiveBackup, type BackupEntry } from './backup-retention.js';
+import { backupHealth, createBackup, restoreBackup, retryArchive, verifyBackup } from './database-backup.js';
+import { initializeDatabase, migrateDatabase } from './database-migration.js';
+import { checkIntegrity, checkSchema, schemaVersion } from './database-schema.js';
+import { serverConfiguration } from './release-config.js';
+
+async function run([command, arg, extra, ...rest]: string[]) {
+  if (rest.length) throw new Error();
+  if (command === 'verify' && arg && !extra) return verifyBackup(arg);
+  // Recovery must work even when the active file has disappeared. This option
+  // still enforces the pinned release, absolute path, and Render mount.
+  const offline = command === 'init' || command === 'restore';
+  const { database, environment } = serverConfiguration(process.env, offline ? 'initialize' : 'open');
+  const scheduled = process.env.AIRPORT_CHAOS_BACKUP_DAILY === 'true';
+  const bucket = process.env.AIRPORT_CHAOS_BACKUP_BUCKET;
+  const archive = (dir: string, entry: BackupEntry) => {
+    if (!bucket || environment === 'unknown') throw new Error();
+    return archiveBackup(dir, entry, bucket, 'airport-chaos/' + environment + '/');
+  };
+  if (command === 'init' && arg === '--authorize-empty' && !extra) {
+    initializeDatabase(database);
+    return { initialized: true, schemaVersion };
+  }
+  if (command === 'migrate' && !arg) {
+    migrateDatabase(database);
+    return { migrated: true, schemaVersion };
+  }
+  if (command === 'restore' && arg && extra) return restoreBackup(arg, extra, database);
+  if (command === 'backup' && (arg === 'manual' || arg === 'predeploy') && (!extra || extra === '--archive'))
+    return createBackup(database, arg, extra ? archive : undefined);
+  if (command === 'archive' && arg && !extra) {
+    await retryArchive(database, arg, archive);
+    return { archived: true };
+  }
+  if (command === 'daily' && scheduled && bucket && !arg)
+    return (await createBackup(database, 'daily', archive, true)) ?? { alreadyVerifiedToday: true };
+  if (arg || !['status', 'tester-count', 'check'].includes(command)) throw new Error();
+
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema=OFF');
+    const version = checkSchema(db);
+    if (command === 'tester-count') {
+      return db.prepare(`SELECT COUNT(*) AS pilotsWithTesterEvidence FROM (
+        SELECT pilot_id FROM aircraft_entitlement_sources WHERE source='tester' AND entitlement=?
+        UNION SELECT pilot_id FROM analytics_events WHERE event_name='aircraft_unlocked' AND source='tester_code'
+      )`).get(firehawkProduct.entitlement);
+    }
+    if (command === 'check') checkIntegrity(db);
+    return { schemaVersion: version, migration: version === schemaVersion ? 'current' : 'pending',
+      ...(command === 'check' ? { integrity: 'verified' } : {}), ...backupHealth(database, scheduled) };
+  } finally { db.close(); }
+}
+
+process.umask(0o077);
+run(process.argv.slice(2)).then(result => console.log(JSON.stringify(result)), error => {
+  // Avoid forwarding database paths, row details, environment values or CLI stderr.
+  const reason = error instanceof Error && /^(?:\[config\]|\[database\]|Insufficient storage|Backup job already|Private backup transfer|Backup validation failed)/.test(error.message)
+    ? error.message : 'Check arguments, storage, database integrity and archive settings.';
+  console.error('[database] Operation failed.', reason);
+  process.exitCode = 1;
+});

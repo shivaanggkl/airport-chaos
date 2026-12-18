@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { initializeDatabase } from './database-migration.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
 
@@ -51,6 +52,7 @@ test('production enforces session, request and QA boundaries even with tester fl
   const endpoint = `http://127.0.0.1:${address.port}`;
   const directory = mkdtempSync(join(tmpdir(), 'airport-request-security-'));
   const database = join(directory, 'profiles.sqlite');
+  initializeDatabase(database);
   const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
   const testerCode = 'synthetic-isolation-check';
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {

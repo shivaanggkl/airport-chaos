@@ -1,3 +1,4 @@
+import { addColumn, withSavepoint } from './database-schema.js';
 import { localQaEnabled, testerCodeHash } from './release-config.js';
 import { trialSecretConfigured } from './trial-network-guard.js';
 import {portalRules} from '../../shared/intercity-portals.mjs';
@@ -124,8 +125,6 @@ const aircraftOrder = aircraftCatalogOrder;
 const aircraftTypes = new Set<AircraftType>(aircraftOrder);
 const testerCodeEnabled = Boolean(testerCodeHash());
 const firehawkTrialEnabled = trialSecretConfigured(process.env.AIRPORT_CHAOS_TRIAL_IP_SECRET);
-const migratedDevCredits = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_MIGRATED_DEV_CREDITS, 1_000, 10_000);
-const legacyDevCreditThreshold = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_LEGACY_DEV_CREDIT_THRESHOLD, 100_000, 1_000_000);
 const rewardReceiptFormatVersion = '2';
 const rewardReceiptRetentionMs = 7 * 24 * 60 * 60 * 1_000;
 const rewardReceiptPerPilotLimit = 2_048;
@@ -191,11 +190,6 @@ function parseMissionStates(value: unknown): Partial<Record<CityId, MissionCityS
     result[cityId] = { active, completions };
   }
   return result;
-}
-
-function boundedConfiguredInteger(value: string | undefined, fallback: number, maximum: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.min(maximum, Math.floor(parsed)) : fallback;
 }
 
 function boundedInteger(value: unknown, maximum: number): number {
@@ -268,13 +262,6 @@ function parseOwnedAircraft(value: unknown, entitlements: readonly string[] = []
     if (entitlement && entitlements.includes(entitlement)) owned.add(type);
   }
   return aircraftOrder.filter((type) => owned.has(type));
-}
-
-function storedAircraftIncludes(value: unknown, aircraft: AircraftType): boolean {
-  try {
-    const stored = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(stored) && stored.includes(aircraft);
-  } catch { return false; }
 }
 
 function selectedOwnedAircraft(value: unknown, owned: readonly AircraftType[]): AircraftType {
@@ -372,12 +359,12 @@ export class PlayerProfileStore {
   private lastReceiptPruneAt = 0;
   private lastReceiptPruneCount = 0;
 
-  constructor(filePath: string, qaDallasUnlocked = false, localQaAircraftUnlocked = false) {
+  constructor(filePath: string, qaDallasUnlocked = false, localQaAircraftUnlocked = false, migrationDb?: DatabaseSync) {
     this.qaDallasUnlocked = qaDallasUnlocked;
     this.localQaAircraftUnlocked = localQaAircraftUnlocked;
     mkdirSync(dirname(filePath), { recursive: true });
     this.databasePath = filePath;
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS player_profiles (
@@ -548,23 +535,21 @@ export class PlayerProfileStore {
     `);
     // Existing screenplay runs included AIM at index 9. Move later saved
     // positions back one slot exactly once so FIRE and LANDING resume correctly.
-    try { this.database.exec('ALTER TABLE pilot_training_slides ADD COLUMN sequence_version INTEGER NOT NULL DEFAULT 1'); } catch { /* already migrated */ }
+    addColumn(this.database, 'pilot_training_slides', 'sequence_version INTEGER NOT NULL DEFAULT 1');
     this.database.exec('UPDATE pilot_training_slides SET slide_index=CASE WHEN slide_index>9 THEN slide_index-1 ELSE slide_index END,sequence_version=2 WHERE sequence_version=1');
-    // Existing SQLite MVP profiles predate durable ownership. SQLite has no
-    // portable ADD COLUMN IF NOT EXISTS, so tolerate the one expected error.
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN owned_aircraft TEXT NOT NULL DEFAULT '["trainer"]'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN objectives TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN mastery TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN economy_version INTEGER NOT NULL DEFAULT 0`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN aircraft_entitlements TEXT NOT NULL DEFAULT '[]'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN missions TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN fighter_trial TEXT NOT NULL DEFAULT '{"status":"available"}'`); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN score INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN credit_revision INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN inviter_rewarded_at INTEGER'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN inviter_wallet_transaction_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN referred_wallet_transaction_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN attribution_version INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
+    addColumn(this.database, 'player_profiles', `owned_aircraft TEXT NOT NULL DEFAULT '["trainer"]'`);
+    addColumn(this.database, 'player_profiles', `objectives TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `mastery TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `economy_version INTEGER NOT NULL DEFAULT 0`);
+    addColumn(this.database, 'player_profiles', `aircraft_entitlements TEXT NOT NULL DEFAULT '[]'`);
+    addColumn(this.database, 'player_profiles', `missions TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `fighter_trial TEXT NOT NULL DEFAULT '{"status":"available"}'`);
+    addColumn(this.database, 'player_profiles', 'score INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'player_profiles', 'credit_revision INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'pilot_referrals', 'inviter_rewarded_at INTEGER');
+    addColumn(this.database, 'pilot_referrals', 'inviter_wallet_transaction_id TEXT');
+    addColumn(this.database, 'pilot_referrals', 'referred_wallet_transaction_id TEXT');
+    addColumn(this.database, 'pilot_referrals', 'attribution_version INTEGER NOT NULL DEFAULT 0');
     // Historical rewarded referrals already paid both pilots; preserve those
     // payouts when enforcing the new rolling inviter limit.
     this.database.exec("UPDATE pilot_referrals SET inviter_rewarded_at=rewarded_at WHERE status='rewarded' AND inviter_rewarded_at IS NULL AND referred_wallet_transaction_id IS NULL");
@@ -590,7 +575,7 @@ export class PlayerProfileStore {
       meters REAL NOT NULL DEFAULT 0 CHECK(meters>=0),
       batches_consumed INTEGER NOT NULL DEFAULT 0 CHECK(batches_consumed>=0)
     );`);
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN sky_token_deficit INTEGER NOT NULL DEFAULT 0 CHECK(sky_token_deficit >= 0)'); } catch { /* already migrated */ }
+    addColumn(this.database, 'player_profiles', 'sky_token_deficit INTEGER NOT NULL DEFAULT 0 CHECK(sky_token_deficit >= 0)');
     this.database.exec(`CREATE TABLE IF NOT EXISTS sky_token_purchases (
       provider TEXT NOT NULL CHECK(provider IN ('stripe','apple','google')),
       provider_transaction_id TEXT NOT NULL,
@@ -628,15 +613,26 @@ export class PlayerProfileStore {
       expires_at INTEGER NOT NULL,
       consumed_at INTEGER
     );`);
-    const tokenPurchaseColumns = this.database.prepare('PRAGMA table_info(sky_token_purchases)').all() as Array<{ name: string }>;
-    if (!tokenPurchaseColumns.some(column => column.name === 'payment_intent_id'))
-      this.database.exec('ALTER TABLE sky_token_purchases ADD COLUMN payment_intent_id TEXT');
+    addColumn(this.database, 'sky_token_purchases', 'payment_intent_id TEXT');
     this.database.exec('CREATE INDEX IF NOT EXISTS sky_token_purchases_payment_intent ON sky_token_purchases(payment_intent_id)');
+    // Only pre-v2 saves used the owned list as proof of Firehawk access.
+    // A later cached entry may survive a refund. Never derive grants from it.
+    if (migrationDb && this.database.prepare(`SELECT 1 FROM player_profiles WHERE
+        typeof(economy_version) <> 'integer' OR economy_version NOT BETWEEN 0 AND ?
+        OR json_type(owned_aircraft) IS NOT 'array' OR json_type(aircraft_entitlements) IS NOT 'array' LIMIT 1`)
+        .get(ECONOMY_VERSION)) throw new Error('Unexpected economy version or ownership data');
+    this.database.prepare(`UPDATE player_profiles SET economy_version = ?,
+      aircraft_entitlements = CASE WHEN economy_version < 2
+        AND EXISTS (SELECT 1 FROM json_each(owned_aircraft) WHERE value='fighter')
+        AND NOT EXISTS (SELECT 1 FROM json_each(aircraft_entitlements) WHERE value IN (?, 'aircraft:fighter'))
+        THEN json_insert(aircraft_entitlements, '$[#]', ?) ELSE aircraft_entitlements END
+      WHERE economy_version < ?`).run(ECONOMY_VERSION, firehawkProduct.entitlement, firehawkProduct.entitlement, ECONOMY_VERSION);
+
     // Existing aircraft owners keep a usable appearance without a new charge.
     // Historical paint ownership alone does not grant a previously unowned aircraft.
     if (this.metadata('aircraft_appearance_bundle_v1') !== 'complete') this.wallet.transaction(() => {
-      const profiles = this.database.prepare('SELECT pilot_id,owned_aircraft,aircraft_entitlements FROM player_profiles').all() as
-        Array<Pick<ProfileRow, 'pilot_id' | 'owned_aircraft' | 'aircraft_entitlements'>>;
+      const profiles = this.database.prepare('SELECT pilot_id,owned_aircraft,aircraft_entitlements FROM player_profiles').iterate() as
+        Iterable<Pick<ProfileRow, 'pilot_id' | 'owned_aircraft' | 'aircraft_entitlements'>>;
       const ownedPaints = this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?');
       const grantPaint = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
       for (const profile of profiles) {
@@ -649,28 +645,13 @@ export class PlayerProfileStore {
       }
       this.setMetadata('aircraft_appearance_bundle_v1', 'complete');
     });
-    for (const legacyRow of this.database.prepare('SELECT * FROM player_profiles WHERE economy_version < ?').all(ECONOMY_VERSION) as ProfileRow[]) {
-      const storedEconomyVersion = boundedInteger(legacyRow.economy_version, 1_000);
-      const entitlements = new Set(parseEntitlements(legacyRow.aircraft_entitlements));
-      if (storedAircraftIncludes(legacyRow.owned_aircraft, 'fighter')) entitlements.add(aircraftEntitlement('fighter')!);
-      const migratedCredits = localQaEnabled() && storedEconomyVersion < 1 && legacyRow.credits >= legacyDevCreditThreshold
-        ? migratedDevCredits
-        : Math.max(0, legacyRow.credits);
-      this.wallet.transaction((wallet) => {
-        this.database.prepare('UPDATE player_profiles SET economy_version = ?, aircraft_entitlements = ? WHERE pilot_id = ?')
-          .run(ECONOMY_VERSION, JSON.stringify([...entitlements]), legacyRow.pilot_id);
-        const difference = migratedCredits - legacyRow.credits;
-        if (difference > 0) wallet.credit({ pilotId: legacyRow.pilot_id, currency: 'CREDITS', amount: difference, reason: 'MIGRATION', referenceId: `economy-v${storedEconomyVersion}` });
-        if (difference < 0) wallet.debit({ pilotId: legacyRow.pilot_id, currency: 'CREDITS', amount: -difference, reason: 'MIGRATION', referenceId: `economy-v${storedEconomyVersion}` });
-      });
-    }
     // These appearances were automatically included before fixed pricing.
     // Preserve that entitlement for profiles that already existed, once only.
     if (this.metadata('priced_existing_paints_v1') !== 'complete') this.wallet.transaction(() => {
       const now = Date.now();
       const grant = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
-      const profiles = this.database.prepare('SELECT pilot_id,aircraft_entitlements FROM player_profiles').all() as
-        Array<Pick<ProfileRow, 'pilot_id' | 'aircraft_entitlements'>>;
+      const profiles = this.database.prepare('SELECT pilot_id,aircraft_entitlements FROM player_profiles').iterate() as
+        Iterable<Pick<ProfileRow, 'pilot_id' | 'aircraft_entitlements'>>;
       for (const profile of profiles) {
         if (parseEntitlements(profile.aircraft_entitlements).includes(aircraftEntitlement('fighter')!))
           grant.run(profile.pilot_id, 'firehawk-inferno', now);
@@ -682,14 +663,14 @@ export class PlayerProfileStore {
     this.database.exec(`CREATE TRIGGER IF NOT EXISTS player_profiles_credit_revision
       AFTER UPDATE OF credits ON player_profiles WHEN NEW.credits != OLD.credits
       BEGIN UPDATE player_profiles SET credit_revision = OLD.credit_revision + 1 WHERE pilot_id = NEW.pilot_id; END`);
-    try { this.database.exec('ALTER TABLE pilot_tutorial_state ADD COLUMN evidence INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_tutorial_state ADD COLUMN required INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    this.pruneRewardReceipts();
+    addColumn(this.database, 'pilot_tutorial_state', 'evidence INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'pilot_tutorial_state', 'required INTEGER NOT NULL DEFAULT 0');
+    if (!migrationDb) this.pruneRewardReceipts();
     this.database.exec(`
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_pilot_created ON profile_reward_receipts (pilot_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_created ON profile_reward_receipts (created_at DESC);
     `);
-    if (localQaEnabled()) this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
+    if (!migrationDb && localQaEnabled()) this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
   }
 
   setTutorialState(pilotId:string,status:'started'|'completed'|'skipped',now=Date.now()):PlayerProfile|undefined{
@@ -893,21 +874,19 @@ export class PlayerProfileStore {
     try {
       const format = this.metadata('reward_receipt_format_version');
       if (format !== rewardReceiptFormatVersion) {
-        // Receipt format v2 prefixes every currently valid receipt with its
-        // server-validated reward class. Legacy UUID/reward-* rows cannot be
-        // replayed by a protocol-compatible client and are safe to discard.
-        deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'contract:%'").run().changes);
+        // Old client IDs cannot be replayed. Server-issued receipts are durable.
+        deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'contract:%' AND reward_id NOT LIKE 'server:%'").run().changes);
         this.setMetadata('reward_receipt_format_version', rewardReceiptFormatVersion);
       }
-      deleted += Number(this.database.prepare('DELETE FROM profile_reward_receipts WHERE created_at < ?').run(now - rewardReceiptRetentionMs).changes);
+      deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%' AND created_at < ?").run(now - rewardReceiptRetentionMs).changes);
       deleted += Number(this.database.prepare(`DELETE FROM profile_reward_receipts WHERE rowid IN (
         SELECT rowid FROM (
           SELECT rowid, ROW_NUMBER() OVER (PARTITION BY pilot_id ORDER BY created_at DESC, rowid DESC) AS receipt_rank
-          FROM profile_reward_receipts
+          FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%'
         ) WHERE receipt_rank > ?
       )`).run(rewardReceiptPerPilotLimit).changes);
       deleted += Number(this.database.prepare(`DELETE FROM profile_reward_receipts WHERE rowid IN (
-        SELECT rowid FROM profile_reward_receipts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
+        SELECT rowid FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
       )`).run(rewardReceiptGlobalLimit).changes);
       this.lastReceiptPruneAt = now;
       this.lastReceiptPruneCount = deleted;
@@ -949,7 +928,7 @@ export class PlayerProfileStore {
     this.setMetadata('reward_receipt_compaction_token', normalized);
   }
 
-  private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): void {
+  private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): PlayerProfile['cosmetics'] {
     const insertOwned = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
     const now = Date.now();
 
@@ -964,30 +943,37 @@ export class PlayerProfileStore {
       insertOwned.run(pilotId, defaultFirehawkAppearanceId, now);
       ownedIds.add(defaultFirehawkAppearanceId);
     }
-    const slots = aircraftOrder.map(type => `livery:${type}`);
-    this.database.prepare(`DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category NOT IN (${slots.map(() => '?').join(',')})`).run(pilotId, ...slots);
-    const readEquipped = this.database.prepare('SELECT cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category=?');
-    const equip = this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
-      ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`);
-    const remove = this.database.prepare('DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category=?');
+    // Hide unavailable equipment in the live profile, retaining historical
+    // selections on disk until the owner deliberately picks a replacement.
+    const equipped: Record<string, string> = {};
+    const currentBySlot = new Map(this.database.prepare('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?')
+      .all(pilotId).map(row => [String(row.category), String(row.cosmetic_id)]));
+    const equip = this.database.prepare('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)');
     const legacyIncludedPaint: Partial<Record<AircraftType, string>> = {
       cargo: 'mammoth-sand',
     };
     for (const type of aircraftOrder) {
       const slot = `livery:${type}`;
-      const current = (readEquipped.get(pilotId, slot) as { cosmetic_id?: string } | undefined)?.cosmetic_id;
+      const current = currentBySlot.get(slot);
       const currentItem = cosmeticCatalog.find(item => item.id === current);
       const aircraftAvailable = type === 'trainer' || ownedAircraft.includes(type);
       if (aircraftAvailable && !cosmeticCatalog.some(item => item.aircraftRestriction === type && ownedIds.has(item.id))) {
         const included = legacyIncludedPaint[type];
         if (included) { insertOwned.run(pilotId, included, now); ownedIds.add(included); }
       }
-      if (aircraftAvailable && currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) continue;
+      if (!aircraftAvailable) continue;
+      if (currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) {
+        equipped[slot] = currentItem.id;
+        continue;
+      }
       const fallback = fallbackLiveryIds[type] ??
         cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id;
-      if (aircraftAvailable && fallback && ownedIds.has(fallback)) equip.run(pilotId, slot, fallback);
-      else remove.run(pilotId, slot);
+      if (fallback && ownedIds.has(fallback)) {
+        equipped[slot] = fallback;
+        if (!current) equip.run(pilotId, slot, fallback);
+      }
     }
+    return { ownedIds: [...ownedIds].sort(), equipped };
   }
 
   getOrCreate(pilotId: string, pilotName: string): PlayerProfile {
@@ -1197,6 +1183,7 @@ export class PlayerProfileStore {
   }
 
   createFreshGuest(pilotId: string): PlayerProfile {
+    if (this.hasProfile(pilotId)) throw new Error('Guest identifier already in use');
     this.getOrCreate(pilotId, 'Pilot');
     this.database.prepare('UPDATE player_profiles SET legacy_imported = 1 WHERE pilot_id = ?').run(pilotId);
     return this.toProfile(this.getRow(pilotId)!);
@@ -1626,8 +1613,7 @@ export class PlayerProfileStore {
             .run(pilotId, entitlement, source.slice(0, 80), Date.now());
           if (aircraft === 'fighter') {
             this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)').run(pilotId, defaultFirehawkAppearanceId, Date.now());
-            this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
-              ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
+            this.database.prepare('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)')
               .run(pilotId, 'livery:fighter', defaultFirehawkAppearanceId);
           }
         }
@@ -1657,21 +1643,16 @@ export class PlayerProfileStore {
   migrateFighterEntitlementSources(paid: ReadonlyArray<{ pilotId: string; stripeMode: 'test' | 'live' }>, testerPilotIds: readonly string[]): void {
     const entitlement = aircraftEntitlement('fighter')!;
     const insert = this.database.prepare(`INSERT OR IGNORE INTO aircraft_entitlement_sources (pilot_id,entitlement,source,granted_at) VALUES (?,?,?,?)`);
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       for (const grant of paid) insert.run(grant.pilotId, entitlement, `stripe:${grant.stripeMode}`, Date.now());
       for (const pilotId of testerPilotIds) insert.run(pilotId, entitlement, 'tester', Date.now());
-      const unresolved = this.database.prepare(`SELECT pilot_id FROM player_profiles WHERE EXISTS (
-        SELECT 1 FROM json_each(player_profiles.aircraft_entitlements) WHERE value=?
-      ) AND NOT EXISTS (
-        SELECT 1 FROM aircraft_entitlement_sources sources WHERE sources.pilot_id=player_profiles.pilot_id AND sources.entitlement=?
-      )`).all(entitlement, entitlement) as Array<{ pilot_id: string }>;
-      for (const row of unresolved) insert.run(row.pilot_id, entitlement, 'legacy', Date.now());
-      this.database.exec('COMMIT');
-    } catch (error) {
-      this.database.exec('ROLLBACK');
-      throw error;
-    }
+      this.database.prepare(`INSERT INTO aircraft_entitlement_sources(pilot_id,entitlement,source,granted_at)
+        SELECT pilot_id,?, 'legacy', ? FROM player_profiles WHERE EXISTS (
+          SELECT 1 FROM json_each(player_profiles.aircraft_entitlements) WHERE value IN (?, 'aircraft:fighter')
+        ) AND NOT EXISTS (
+          SELECT 1 FROM aircraft_entitlement_sources sources WHERE sources.pilot_id=player_profiles.pilot_id AND sources.entitlement=?
+        )`).run(entitlement, Date.now(), entitlement, entitlement);
+    });
   }
 
   // Compatibility for old callers: client-created contracts can never mint Credits.
@@ -2077,7 +2058,7 @@ export class PlayerProfileStore {
       this.database.prepare('UPDATE player_profiles SET owned_aircraft = ?, selected_aircraft = ? WHERE pilot_id = ?')
         .run(encodedOwnedAircraft, selectedAircraft, row.pilot_id);
     }
-    this.normalizeActiveCosmetics(row.pilot_id, permanentlyUnlocked);
+    const cosmetics = this.normalizeActiveCosmetics(row.pilot_id, permanentlyUnlocked);
     const objectives = this.objectiveStates(row);
     const mastery = parseMastery(row.mastery);
     this.ensurePilotProgression(row);
@@ -2116,10 +2097,7 @@ export class PlayerProfileStore {
         return reward ? { weekId: reward.week_id, rank: reward.rank, category: reward.category, credits: reward.credits, badge: reward.badge, badgeExpiresAt: reward.badge_expires_at } : undefined;
       })(),
       referral: this.referralState(row.pilot_id),
-      cosmetics: {
-        ownedIds: (this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(row.pilot_id) as Array<{ cosmetic_id: string }>).map(item => item.cosmetic_id).filter(id => cosmeticCatalog.some(item => item.id === id)),
-        equipped: Object.fromEntries((this.database.prepare('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>).map(item => [item.category, item.cosmetic_id])),
-      },
+      cosmetics,
       profileCosmetics: (() => {
         const owned = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_ownership WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
         const equipped = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_equipment WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;

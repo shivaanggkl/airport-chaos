@@ -45,8 +45,8 @@ type DailyRow = { date: string; advertiserId: string; campaignId: string; creati
 export class SponsorshipMeasurementStore {
   private readonly db: DatabaseSync;
   private lastPrune = 0;
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, migrationDb?: DatabaseSync) {
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS sponsor_event_dedupe (
         event_id TEXT PRIMARY KEY, received_at TEXT NOT NULL, expires_at TEXT NOT NULL);

@@ -122,8 +122,8 @@ export type SponsorReport = { id: string; advertiserId: string; campaignId: stri
 
 export class SponsorshipReportStore {
   private readonly db: DatabaseSync;
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, migrationDb?: DatabaseSync) {
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS sponsor_reports (
         id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL REFERENCES sponsor_advertisers(id),

@@ -1,3 +1,4 @@
+import { addColumn } from './database-schema.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
@@ -90,8 +91,8 @@ export function validAdminPassword(authorization: string | undefined, expectedHa
 export class AnalyticsStore {
   private readonly database: DatabaseSync;
 
-  constructor(filePath: string) {
-    this.database = new DatabaseSync(filePath);
+  constructor(filePath: string, migrationDb?: DatabaseSync) {
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS analytics_sessions (
         session_id TEXT PRIMARY KEY, pilot_id TEXT NOT NULL, environment TEXT NOT NULL, host TEXT NOT NULL,
@@ -114,9 +115,9 @@ export class AnalyticsStore {
         WHERE event_name='firehawk_restore_succeeded' AND source IS NOT NULL;
     `);
     for (const table of ['analytics_sessions', 'analytics_events']) {
-      try { this.database.exec(`ALTER TABLE ${table} ADD COLUMN platform TEXT`); } catch { /* already migrated */ }
+      addColumn(this.database, table, 'platform TEXT');
     }
-    try { this.database.exec('ALTER TABLE analytics_events ADD COLUMN journey_id TEXT'); } catch { /* already migrated */ }
+    addColumn(this.database, 'analytics_events', 'journey_id TEXT');
     this.database.exec('CREATE INDEX IF NOT EXISTS analytics_events_journey_created ON analytics_events(journey_id,created_at)');
     // Stripe was sandbox-only before event mode metadata existed.
     this.database.prepare(`UPDATE analytics_events SET metadata=json_set(COALESCE(metadata,'{}'),'$.stripeMode','test')

@@ -1,3 +1,5 @@
+import { scheduleDatabaseBackup } from './database-schedule.js';
+import { migrateDatabase } from './database-migration.js';
 import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
 import { enforceCaptureAssignments, advanceCaptureCompetition, advanceCaptureRespawn, captureRespawnDelay, newCaptureCompetition, releaseCaptureActor, type CaptureActor, type CaptureCompetition, type CaptureOpponent } from './capture-competition.js';
 import { defeatSurvivalHunter, insideSurvivalArea, survivalOutcome, survivalReplacement, survivalSteering, type SurvivalHunter, type SurvivalState } from './most-wanted-survival.js';
@@ -910,6 +912,8 @@ const cityEvents = new Map<CityId, CityEvent>();
 const lastEventTypes = new Map<CityId, DynamicEventType>();
 const release = serverConfiguration();
 const profileDatabasePath = release.database;
+migrateDatabase(profileDatabasePath, release.environment === 'local' || (release.environment === 'unknown' && !process.env.NODE_ENV));
+console.info('[database] Player storage ready. Migration verified.');
 const webAuthProviders = { google: providerConfig('google'), apple: providerConfig('apple') };
 const localJourneyQaUnlockAll = localJourneyQaUnlockEnabled();
 const stagingJourneyQaUnlockAll = stagingJourneyQaUnlockEnabled() || localJourneyQaUnlockAll;
@@ -2840,6 +2844,7 @@ const server = new WebSocketServer({
 });
 
 httpServer.listen(port, '0.0.0.0', () => {
+  scheduleDatabaseBackup(release.environment);
   console.log(`[server] healthy and listening on http://0.0.0.0:${port}`);
 });
 

@@ -1,3 +1,4 @@
+import { addColumn } from './database-schema.js';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { PlayerWallet } from './player-wallet.js';
@@ -29,8 +30,8 @@ export class SkyDuelStore {
   private readonly wallet: PlayerWallet;
   private readonly xpLedger: PilotXpLedger;
 
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, migrationDb?: DatabaseSync) {
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.wallet = new PlayerWallet(this.db);
     this.xpLedger = new PilotXpLedger(this.db);
@@ -61,8 +62,8 @@ export class SkyDuelStore {
         completed_a INTEGER NOT NULL, completed_b INTEGER NOT NULL
       );
     `);
-    try { this.db.exec('ALTER TABLE sky_duel_matches ADD COLUMN xp_eligible_a INTEGER NOT NULL DEFAULT 0'); } catch { /* existing column */ }
-    try { this.db.exec('ALTER TABLE sky_duel_matches ADD COLUMN xp_eligible_b INTEGER NOT NULL DEFAULT 0'); } catch { /* existing column */ }
+    addColumn(this.db, 'sky_duel_matches', 'xp_eligible_a INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.db, 'sky_duel_matches', 'xp_eligible_b INTEGER NOT NULL DEFAULT 0');
   }
 
   close(): void { this.db.close(); }

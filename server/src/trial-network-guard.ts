@@ -20,9 +20,9 @@ export class TrialNetworkGuard {
   private readonly database: DatabaseSync;
   private nextPruneAt = 0;
 
-  constructor(filePath: string, private readonly secret: string | undefined) {
+  constructor(filePath: string, private readonly secret: string | undefined, migrationDb?: DatabaseSync) {
     mkdirSync(dirname(filePath), { recursive: true });
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_trial_network_usage (
         hashed_network_id TEXT PRIMARY KEY,
@@ -32,7 +32,7 @@ export class TrialNetworkGuard {
       CREATE INDEX IF NOT EXISTS firehawk_trial_network_expiry
         ON firehawk_trial_network_usage (expires_at);
     `);
-    this.prune();
+    if (!migrationDb) this.prune();
   }
 
   get enabled(): boolean { return trialSecretConfigured(this.secret); }

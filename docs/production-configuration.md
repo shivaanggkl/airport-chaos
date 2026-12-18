@@ -26,7 +26,8 @@ All settings below are optional unless marked **Required**. Off means omit the s
 | `AIRPORT_CHAOS_TRIAL_IP_SECRET` | New Firehawk trial network limit | Stable random secret, at least 32 characters | Separate secret or trials off | Verify both, avoid accidental rotation |
 | **Database** | | | | |
 | `AIRPORT_CHAOS_PROFILE_DB` | **Required** player storage | `/var/data/player-profiles.sqlite` | `/var/data/staging-player-profiles.sqlite` | Verify separate [persistent disks](https://render.com/docs/disks) and current data paths before rollout |
-| `AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE`, `AIRPORT_CHAOS_MIGRATED_DEV_CREDITS`, `AIRPORT_CHAOS_LEGACY_DEV_CREDIT_THRESHOLD` | Local QA maintenance | Ignored | Ignored | Leave unset on hosts |
+| `AIRPORT_CHAOS_BACKUP_DAILY`, `AIRPORT_CHAOS_BACKUP_BUCKET` | Private database archive | Off until approved | Off | Follow the [backup, migration and recovery guide](database-recovery.md) before rollout |
+| `AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE` | Local QA compaction | Ignored | Ignored | Leave unset on hosts |
 | **Gameplay** | | | | |
 | `AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED` | Entry fees and settlement | Off until approved, exact `1` to enable | `1` only for isolated tests | Verify independently. Other game modes and progression need no commercial switches |
 | **Payments** | | | | |

@@ -75,7 +75,7 @@ export class SponsorshipManagementStore {
   private readonly assetRoot: string;
   private readonly databasePath: string;
 
-  constructor(dbPath: string, options: { assetRoot?: string } = {}) {
+  constructor(dbPath: string, options: { assetRoot?: string } = {}, migrationDb?: DatabaseSync) {
     const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8')) as { placements: Placement[] };
     const qualification = JSON.parse(readFileSync(qualificationPath, 'utf8')) as { placements: Qualification[] };
     if (inventory.placements.length !== qualification.placements.length) fail('Placement inventory and qualification differ');
@@ -91,7 +91,7 @@ export class SponsorshipManagementStore {
     this.assetRoot = resolve(options.assetRoot ?? defaultAssetRoot);
     this.databasePath = resolve(dbPath);
     mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = new DatabaseSync(dbPath);
+    this.db = migrationDb ?? new DatabaseSync(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.db.exec(`CREATE TABLE IF NOT EXISTS sponsor_advertisers (
       id TEXT PRIMARY KEY, company_name TEXT NOT NULL, website TEXT, inquiry_id TEXT,
