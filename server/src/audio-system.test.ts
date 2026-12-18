@@ -47,14 +47,14 @@ test('local Free Fly and networked missions share the same registered gunfire cu
   assert.match(main, /audioManager\.updateEngine\([\s\S]*profile\.base \+ engineAmount \* profile\.range/);
 });
 
-test('launching or retrying gameplay never resets or toggles the shared playlist by mode', () => {
+test('menus restore the playlist and flight controls respect the hidden music button', () => {
   assert.match(bootstrap, /audioManager\.setMenuMusicDesired\(true\)/);
   assert.match(bootstrap, /function showHome[\s\S]*audioManager\.setMenuMusicDesired\(true\)/);
   assert.match(bootstrap, /function showSelector[\s\S]*audioManager\.setMenuMusicDesired\(true\)/);
-  const enterCity = bootstrap.slice(bootstrap.indexOf('async function enterCity('), bootstrap.indexOf("await import('./main')"));
-  assert.match(enterCity, /entryState = 'FLIGHT'[\s\S]*audioManager\.setPlaylistInGameplay\(true\)/);
-  assert.doesNotMatch(enterCity, /setPlaylistMusicDesired|setMenuMusicDesired/);
-  assert.doesNotMatch(main, /setPlaylistMusicDesired|setMenuMusicDesired/);
+  assert.match(bootstrap, /function showMissionJourney[\s\S]*audioManager\.setMenuMusicDesired\(true\)/);
+  assert.match(read('client/index.html'), /id="flight-music-toggle"[^>]* hidden>/);
+  assert.match(styles, /#flight-music-toggle\)\[hidden\]\s*\{\s*display: none/);
+  assert.doesNotMatch(main, /setFlightMusicEnabled|setMenuMusicDesired/);
   assert.match(manager, /private playlistMusicDesired = true/);
   assert.match(manager, /if \(this\.playlistMusicDesired === desired\) return/);
   assert.match(manager, /exponentialRampToValueAtTime\(desired \? 1 : 0\.0001/);

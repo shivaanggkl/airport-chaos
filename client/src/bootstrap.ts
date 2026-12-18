@@ -1508,9 +1508,9 @@ async function watchRewardedAd(source: DOMRect): Promise<void> {
     await rewardedAdProvider.load(attempt);
     await recordRewardedAdEvent(attempt.attemptId, 'started');
     hubRewardedAdPhase = 'playing';
-    audioManager.setMenuMusicDesired(false);
+    if (entryState !== 'FLIGHT') audioManager.setMenuMusicDesired(false);
     const shown = await rewardedAdProvider.show();
-    audioManager.setMenuMusicDesired(true);
+    if (entryState !== 'FLIGHT') audioManager.setMenuMusicDesired(true);
     if (shown.state === 'qualified') {
       // Advisory transport failure must not terminally fail a completed video. SSV remains authoritative.
       await recordRewardedAdEvent(attempt.attemptId, 'qualified').catch(() => undefined);
@@ -1523,7 +1523,7 @@ async function watchRewardedAd(source: DOMRect): Promise<void> {
     hubRewardedAdPhase = 'idle';
     hubRewardedAdNotice = shown.state === 'closed' ? 'No reward earned.' : 'Unable to start video. Please try again.';
   } catch (error) {
-    audioManager.setMenuMusicDesired(true);
+    if (entryState !== 'FLIGHT') audioManager.setMenuMusicDesired(true);
     await rewardedAdProvider.discard().catch(() => undefined);
     if (attempt) await recordRewardedAdEvent(attempt.attemptId, 'failed').catch(() => undefined);
     hubRewardedAdPhase = 'idle';
@@ -2359,6 +2359,10 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   } : null);
   missionJourneyReturnPending = false;
 
+  const flightMusicEnabled = !trainingSession && isFreeFlyLaunchMode(resolvedLaunchMode);
+  flightMusicToggle.hidden = !flightMusicEnabled;
+  audioManager.setFlightMusicEnabled(flightMusicEnabled);
+
   if (!gameRoot.hidden) {
     missionJourney.hide();
     appHeader.hide();
@@ -2393,7 +2397,6 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 
   await city.loadWorld();
-  audioManager.setPlaylistInGameplay(true);
   await import('./main');
   notifySharedMenuPreferences();
   gameRoot.hidden = false;

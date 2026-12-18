@@ -5606,7 +5606,7 @@ html.editable-keyboard-open .pilot-menu-card.is-pilot-profile .pilot-profile-nam
   box-shadow: 0 2px 7px rgb(0 0 0 / 40%);
   font: 900 20px/1 var(--font-display);
 }
-#game-root .flight-game-hud #journey-pause-button[hidden] { display: none; }
+#game-root .flight-game-hud :is(#journey-pause-button, #flight-music-toggle)[hidden] { display: none; }
 .home-hangar #hub-music-toggle:focus-visible,
 #game-root .flight-game-hud :is(#journey-pause-button, #flight-music-toggle):focus-visible { outline: 3px solid #6beeff; outline-offset: 3px; }
 .music-toggle svg { width: 22px; height: 22px; }
