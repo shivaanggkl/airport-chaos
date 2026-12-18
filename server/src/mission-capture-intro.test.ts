@@ -43,7 +43,7 @@ test('Territory M1 opens over Las Colinas and eases continuously into the DFW ch
   assert.deepEqual(intro.streamingPosition(), aim);
   assert.deepEqual(chase, originalChase);
   assert.deepEqual(aim, originalAim);
-  assert.equal(intro.text(0), 'Capture 1 TERRITORY before time ends');
+  assert.equal(intro.text(0), mission.objective);
   for (const elapsed of [0, 2999, 10000, 15000]) {
     assert.equal(intro.showsCaptureRow(elapsed), false);
     assert.equal(intro.demonstrationPercent(elapsed), undefined);

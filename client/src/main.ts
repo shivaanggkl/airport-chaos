@@ -318,8 +318,8 @@ flightGameRoot.append(missionPreviewBanner);
 const missionIntroSkip = document.createElement('button');
 missionIntroSkip.type = 'button';
 missionIntroSkip.className = 'mission-intro-skip';
-missionIntroSkip.textContent = 'SKIP PREVIEW';
-missionIntroSkip.setAttribute('aria-label', 'Skip preview');
+missionIntroSkip.textContent = 'SKIP INTRO';
+missionIntroSkip.setAttribute('aria-label', 'Skip intro');
 missionIntroSkip.hidden = true;
 missionIntroSkip.addEventListener('click', () => {
   if (transportView?.arrivalActive) {
@@ -5889,6 +5889,11 @@ function cancelPendingFlightLaunch(): void {
   document.body.classList.remove('launch-cinematic-pending');
 }
 
+// Consume canvas taps and Back during missions without dismissing the intro.
+function skipNonMissionLaunch(): void {
+  if (!journeyMode) requestFlightLaunchSkip();
+}
+
 function requestFlightLaunchSkip(): void {
   flightGameRoot.classList.remove('capture-intro-row');
   if (missionCaptureIntroPath) updateTerritoryPanel(false);
@@ -7742,7 +7747,7 @@ registerUiBackLayer({
   id: 'flight-launch-cinematic',
   priority: uiBackPriority.blockingModal + 10,
   isActive: () => flightLaunchState === 'active',
-  close: requestFlightLaunchSkip,
+  close: skipNonMissionLaunch,
 });
 registerUiBackLayer({
   id: 'gameplay-perfect-landing-cinematic',
@@ -8792,7 +8797,7 @@ const beginCameraOrbit = (event: PointerEvent): void => {
 };
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
-  if (flightLaunchState === 'active') { event.preventDefault(); requestFlightLaunchSkip(); return; }
+  if (flightLaunchState === 'active') { event.preventDefault(); skipNonMissionLaunch(); return; }
   if (flightLaunchState === 'pending') { event.preventDefault(); return; }
   const touch = event.pointerType === 'touch';
   if ((!touch && (event.pointerType !== 'mouse' || event.button !== 0)) || worldMap.isOpen() || pilotMenu.isOpen() || aircraftGarage.isOpen() || flightDialogOpen()) return;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import {
   FLIGHT_LAUNCH_DURATION_MS,
   FLIGHT_LAUNCH_HUD_FADE_MS,
@@ -38,12 +40,47 @@ test('normal launch is client-presentational, aircraft-sized, input-gated, and e
   assert.match(css, /--launch-hud-opacity/);
 });
 
+test('only the skip button can dismiss a mission intro early', () => {
+  const main = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
+  const listeners = [
+    main.slice(main.indexOf("missionIntroSkip.addEventListener('click'"), main.indexOf('flightGameRoot.append(missionIntroSkip)')),
+    main.slice(main.indexOf('function skipNonMissionLaunch('), main.indexOf('function requestFlightLaunchSkip(')),
+    main.slice(main.indexOf("registerUiBackLayer({\n  id: 'flight-launch-cinematic'"), main.indexOf("registerUiBackLayer({\n  id: 'gameplay-perfect-landing-cinematic'")),
+    main.slice(main.indexOf("renderer.domElement.addEventListener('pointerdown'"), main.indexOf("renderer.domElement.addEventListener('pointermove'")),
+  ].join('\n');
+  const canvas = new EventTarget(), button = new EventTarget();
+  let skips = 0, arrivals = 0, back: () => void;
+  const context = {
+    journeyMode: true, flightLaunchState: 'active', renderer: { domElement: canvas }, missionIntroSkip: button,
+    uiBackPriority: { blockingModal: 500 }, registerUiBackLayer: (layer: { close: () => void }) => { back = layer.close; },
+    requestFlightLaunchSkip: () => skips++, completeFlightLaunchCinematic: () => {},
+    transportView: { arrivalActive: false, skipArrival: () => arrivals++ },
+  };
+  runInNewContext(ts.transpileModule(listeners, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  const tap = () => canvas.dispatchEvent(new Event('pointerdown', { cancelable: true }));
+  assert.equal(tap(), false);
+  back!();
+  assert.equal(skips, 0);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(skips, 1);
+  context.transportView.arrivalActive = true;
+  tap();
+  assert.equal(arrivals, 0);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(arrivals, 1);
+  context.transportView.arrivalActive = false;
+  context.journeyMode = false;
+  tap();
+  back!();
+  assert.equal(skips, 3);
+});
+
 test('mission preview and countdown cannot simulate flight or report a preflight crash', () => {
   const main = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
   const server = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
   assert.match(main, /const journeyPreflightActive = \(\): boolean => journeyMode &&[\s\S]*missionStartCountdownStartedAt !== null/);
   assert.match(main, /function endRun\([\s\S]*?if \(journeyPreflightActive\(\)\) return/);
-  assert.match(main, /if \(!crashed && runStarted && !monsterView\?\.timeoutCinematicActive && !visualQaInspectionActive && !screenplayFlightPaused && !journeyPreflightActive\(\)/);
+  assert.match(main, /if \(!crashed && runStarted && !aircraftVictory\?\.pending && !monsterView\?\.timeoutCinematicActive && !visualQaInspectionActive && !screenplayFlightPaused && !journeyPreflightActive\(\)/);
   assert.match(server, /if \(message\.type === 'journeyCrash'\) \{[\s\S]*?if \(player\.hasRespawnTransform\) failPlayerJourney\(playerId, 'CRASHED'\)/);
 });
 
