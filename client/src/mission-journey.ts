@@ -7,7 +7,7 @@ import './mission-journey.css';
 import './context-page-shell.css';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { journeyCategorySlots, journeyDisplayGroups, type JourneyCategory } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots, journeyDisplayGroups, type JourneyChapter } from '../../shared/journey-categories.mjs';
 import { missionJourneyStages, missionJourneyStatuses } from './mission-journey-model';
 import { missionJourneyDetails } from './mission-journey-content';
 export { missionJourneyStages } from './mission-journey-model';
@@ -20,18 +20,29 @@ type Progress = Readonly<Record<string, {
 // Bonuses occupy a full step on the slope, even though they have no mission number.
 const pathIntervals = journeyCategorySlots.length - 1;
 
-function categoryIcon(icon: string, key = icon): string {
-  if (icon === 'plane') return '<img src="/media/hub/aircraft.png" alt="" aria-hidden="true" decoding="async">';
-  const prefix = `journey-icon-${key}`;
-  const art: Record<string, string> = {
-    ring: '<g transform="rotate(36 32 32)"><ellipse cx="32" cy="33" rx="18" ry="25" fill="none" stroke="#8c4609" stroke-width="12"/><ellipse cx="32" cy="31" rx="18" ry="25" fill="none" stroke="url(#gold)" stroke-width="10"/><ellipse cx="32" cy="31" rx="14" ry="21" fill="none" stroke="#fff3a4" stroke-width="1.5"/><path d="M16 19c3-10 11-15 18-12" fill="none" stroke="#fffce4" stroke-width="3" stroke-linecap="round"/></g>',
-    target: '<circle cx="32" cy="32" r="28" fill="url(#steel)" stroke="#0b2944" stroke-width="2"/><circle cx="32" cy="32" r="24" fill="url(#red)"/><circle cx="32" cy="32" r="18" fill="url(#steel)"/><circle cx="32" cy="32" r="12" fill="url(#red)"/><circle cx="32" cy="32" r="5" fill="#fff3c8"/><path d="M2 32h14m32 0h14M32 2v14m0 32v14" stroke="#092b46" stroke-width="4"/><path d="M2 31h14m32 0h14M31 2v14m0 32v14" stroke="#b4eeff" stroke-width="1"/><path d="M13 19c5-8 13-12 22-11" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="2" stroke-linecap="round"/>',
-    giant: '<g transform="rotate(-25 32 32)"><path d="M29 3q3-3 6 0l3 22 24 12v8l-24-6-1 12 11 7v4H16v-4l11-7-1-12L2 45v-8l24-12Z" fill="url(#steel)" stroke="#477392" stroke-width="2"/><path d="m30 7-1 43 3 8 3-8-1-43" fill="url(#blue)"/><path d="m5 37 21-10m12 0 21 10" fill="none" stroke="#fffdf0" stroke-width="2"/><path d="M15 36v10m8-13v11m18-11v11m8-8v10" stroke="#e3ab35" stroke-width="6" stroke-linecap="round"/><path d="M15 41v5m8-7v5m18-5v5m8-3v5" stroke="#173146" stroke-width="3" stroke-linecap="round"/></g>',
-    flag: '<path d="M11 61V6" stroke="#87520d" stroke-width="6" stroke-linecap="round"/><path d="M10 59V7" stroke="url(#gold)" stroke-width="4" stroke-linecap="round"/><circle cx="10" cy="5" r="4" fill="url(#gold)"/><path d="M13 10c15-11 25 9 46-1v31c-21 11-31-10-46 1Z" fill="url(#blue)" stroke="#f1c24c" stroke-width="2"/><path d="M34 12v31c8 3 16 3 25-3V9c-10 5-17 6-25 3Z" fill="#082f60" opacity=".6"/><path d="m30 18 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z" fill="url(#gold)"/><path d="M15 11c13-7 19 5 33 2" fill="none" stroke="#c6f2ff" stroke-opacity=".65" stroke-width="2"/>',
-    gift: '<path d="M7 25h50v35H7Z" fill="url(#red)" stroke="#ffe66c" stroke-width="2"/><path d="M2 17h60v13H2ZM28 17h9v43h-9Z" fill="url(#gold)"/><path d="M32 18C3 17 13-9 32 13 51-9 61 17 32 18Z" fill="none" stroke="#ffdf3a" stroke-width="6"/>',
-    boss: '<path d="M5 64v-9c0-17 54-17 54 0v9" fill="url(#blue)" stroke="#d3dbe5" stroke-width="2"/><path d="m19 46 13 12 13-12-5 18H24Z" fill="url(#steel)"/><path d="m30 54 4 0 3 10H27Z" fill="url(#red)"/><path d="M17 23c-4-24 38-24 32 0l-4 22-13 9-13-9Z" fill="#dca98d" stroke="#825c50" stroke-width="1.5"/><path d="m15 23 2-15L28 2l7 5 11-2 6 12-4 9-4-12-10 3-12-5-3 14Z" fill="url(#steel)" stroke="#697c91" stroke-width="1.5"/><path d="M15 25h16v12H16ZM35 25h16l-1 12H35Z" fill="#13253e" stroke="#e9b54c" stroke-width="2"/><path d="m18 27 8 0-7 6m19-6h8l-7 6" stroke="#7bd4f6" stroke-width="2"/><path d="M31 29h4M25 44h15" stroke="#533429" stroke-width="2"/>',
-  };
-  const body = (art[icon] ?? art.flag).replaceAll('url(#', `url(#${prefix}-`);
+const chapterIcons: Record<JourneyChapter['icon'], string> = {
+  helmet: `<path d="M7 36V27C7-5 57-5 57 27V36L49 53 39 60H25L15 53Z" fill="url(#gold)" stroke="#fff2a6" stroke-width="2"/>
+    <path d="M28 4H36V22H28Z" fill="url(#blue)"/>
+    <path d="M10 24Q32 16 54 24L51 37Q48 45 38 40L32 36 26 40Q16 45 13 37Z" fill="url(#blue)" stroke="#071e3a" stroke-width="3"/>
+    <path d="M17 28L30 25" stroke="white" stroke-width="3" stroke-linecap="round"/>
+    <path d="M2 30H10L14 46H5ZM62 30H54L50 46H59Z" fill="url(#steel)"/>
+    <path d="M23 49H41L37 56H27Z" fill="#173456"/>`,
+  star: `<path d="M32 3 41 22 62 25 47 40 51 60 32 50 13 60 17 40 2 25 23 22Z" fill="url(#gold)" stroke="#fff2a6" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M32 33V3L41 22ZM32 33 62 25 47 40ZM32 33 51 60 32 50Z" fill="#af5300" opacity=".65"/>
+    <path d="M32 33 2 25 23 22ZM32 33 13 60 17 40Z" fill="#fff8c0"/>`,
+  wings: `<path d="M1 13H63L59 23H5ZM6 27H58L53 35H11ZM13 39H51L44 47H20Z" fill="url(#gold)" stroke="#ffe58a"/>
+    <path d="M32 10 46 17V32Q46 46 32 55Q18 46 18 32V17Z" fill="url(#blue)" stroke="url(#gold)" stroke-width="5"/>
+    <path d="M32 19 35 27 43 28 37 33 39 41 32 37 25 41 27 33 21 28 29 27Z" fill="#fff9d5"/>`,
+  chevrons: `<path d="M32 1 36 9 45 10 38 16 40 24 32 20 24 24 26 16 19 10 28 9Z" fill="url(#gold)" stroke="#fff2a6"/>
+    <path d="M5 39 32 25 59 39V49L32 35 5 49ZM5 54 32 40 59 54V63L32 49 5 63Z" fill="url(#gold)" stroke="#ffe58a" stroke-linejoin="round"/>`,
+  crown: `<path d="M3 15 20 29 32 5 44 29 61 15 54 46H10ZM10 51H54V59H10Z" fill="url(#gold)" stroke="#fff2a6" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M32 21 40 32 32 43 24 32Z" fill="url(#blue)" stroke="#fff2a6" stroke-width="2"/>`,
+  boss: '<path d="M5 64v-9c0-17 54-17 54 0v9" fill="url(#blue)" stroke="#d3dbe5" stroke-width="2"/><path d="m19 46 13 12 13-12-5 18H24Z" fill="url(#steel)"/><path d="m30 54 4 0 3 10H27Z" fill="url(#red)"/><path d="M17 23c-4-24 38-24 32 0l-4 22-13 9-13-9Z" fill="#dca98d" stroke="#825c50" stroke-width="1.5"/><path d="m15 23 2-15L28 2l7 5 11-2 6 12-4 9-4-12-10 3-12-5-3 14Z" fill="url(#steel)" stroke="#697c91" stroke-width="1.5"/><path d="M15 25h16v12H16ZM35 25h16l-1 12H35Z" fill="#13253e" stroke="#e9b54c" stroke-width="2"/><path d="m18 27 8 0-7 6m19-6h8l-7 6" stroke="#7bd4f6" stroke-width="2"/><path d="M31 29h4M25 44h15" stroke="#533429" stroke-width="2"/>',
+};
+
+function chapterIcon(group: JourneyChapter): string {
+  const prefix = `journey-icon-${group.id}`;
+  const body = chapterIcons[group.icon].replaceAll('url(#', `url(#${prefix}-`);
   return `<svg viewBox="0 0 64 64" aria-hidden="true"><defs>
     <linearGradient id="${prefix}-gold" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#fff9cf"/><stop offset=".22" stop-color="#ffe36c"/><stop offset=".48" stop-color="#f3b01f"/><stop offset=".64" stop-color="#fff19a"/><stop offset="1" stop-color="#a85a08"/></linearGradient>
     <linearGradient id="${prefix}-steel" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#fffdf0"/><stop offset=".28" stop-color="#d8edfa"/><stop offset=".55" stop-color="#8da9c2"/><stop offset=".7" stop-color="#edfaff"/><stop offset="1" stop-color="#486783"/></linearGradient>
@@ -137,7 +148,7 @@ export class MissionJourney {
     });
     this.renderProgress();
   }
-  private renderGroup(track: HTMLElement, group: JourneyCategory): void {
+  private renderGroup(track: HTMLElement, group: JourneyChapter): void {
     const section = document.createElement('section');
     section.className = 'mission-journey-category';
     section.dataset.category = group.id;
@@ -175,7 +186,7 @@ export class MissionJourney {
     }
     const label = document.createElement('div');
     label.className = 'mission-journey-category-label';
-    label.innerHTML = `<span class="mission-journey-category-icon">${categoryIcon(group.icon, group.id)}</span><strong>${group.label}</strong>`;
+    label.innerHTML = `<span class="mission-journey-category-icon">${chapterIcon(group)}</span><strong>${group.label}</strong>`;
     section.classList.toggle('is-bonus-group', stages.every(stage => stage.kind === 'bonus'));
     section.classList.toggle('is-boss-group', stages[0]?.kind === 'boss');
     label.addEventListener('click', event => {
