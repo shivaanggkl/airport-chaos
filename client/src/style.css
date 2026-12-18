@@ -1762,9 +1762,11 @@ body:has(.desktop-controls-help:not([hidden])) .tutorial-help { bottom: 42px; }
 .sky-challenge.journey-hud.hidden { display: none; }
 .journey-hud strong { color: var(--ui-bright-gold); font: 900 13px/1.15 var(--font-display); }
 .journey-hud span { color: #f6fbff; }
-.journey-hud-header { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 30px; padding-right: 34px; }
-.journey-hud-header [data-journey-heading] { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.journey-hud-header [data-journey-header-timer] { flex: none; color: var(--ui-bright-gold); font: 900 clamp(13px, 1.3vw, 15px)/1 var(--font-display); white-space: nowrap; }
+#sky-challenge.journey-hud { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+/* Leave room for the toggle and move the clock down if a title word cannot fit beside it. */
+.journey-hud-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0; min-height: 30px; padding-right: 34px; }
+.journey-hud-header [data-journey-heading] { flex: 1 1 min-content; min-width: 0; white-space: normal; overflow-wrap: break-word; text-wrap: balance; }
+.journey-hud-header [data-journey-header-timer] { flex: none; color: var(--ui-bright-gold); font: 900 clamp(13px, 1.3vw, 15px)/1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .journey-hud-header [data-journey-header-timer]::before { content: '◷'; margin-right: 3px; }
 .journey-hud [data-journey-target] { color: var(--ui-bright-gold); font-weight: 900; }
 .journey-hud [data-journey-target].reinforcements-arrived { color: #fff; animation: reinforcement-count-pulse 700ms ease-in-out 3; }
@@ -7527,16 +7529,15 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
 #game-root .journey-ring-card [data-journey-progress] strong { color: var(--ui-bright-gold); font: inherit; }
 
 /* Shared mission card finish within the existing card dimensions. */
-#game-root .journey-battle-card { --mission-health-columns: 64px minmax(24px, 1fr) 7ch; }
+#game-root .journey-battle-card { --mission-health-columns: minmax(0, 76px) minmax(16px, 1fr) minmax(7ch, max-content); }
 #game-root .journey-status-layer .sky-challenge:is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) { border-color: var(--ui-bright-gold); background: linear-gradient(#12344f, #09253c); box-shadow: inset 0 0 0 1px rgb(var(--ui-bright-gold-rgb) / 0.439), 0 2px 7px #05182b80; }
-#game-root :is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) .journey-hud-header { gap: 4px; }
-#game-root .journey-status-layer :is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) [data-journey-heading] { font: 900 clamp(9px, 1vw, 11px)/1.15 var(--font-body); letter-spacing: -.035em; white-space: nowrap; overflow-wrap: normal; color: var(--ui-bright-gold); }
+#game-root .journey-status-layer :is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) [data-journey-heading] { font: 900 clamp(9px, 1vw, 11px)/1.2 var(--font-body); letter-spacing: -.035em; color: var(--ui-bright-gold); }
 #game-root :is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) [data-journey-header-timer] { font-size: clamp(11px, 1.1vw, 13px); letter-spacing: -.04em; color: var(--ui-bright-gold); }
 #game-root .journey-status-layer :is(.journey-battle-card, .journey-ring-card, .journey-territory-card, .journey-airport-card, .journey-targets-card, .journey-coins-card) [data-journey-objective] { font: 750 clamp(10px, 1.05vw, 12px)/1.15 var(--font-body); letter-spacing: -.015em; color: #fff; }
 #game-root .journey-status-layer .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) { border-top: 1px solid rgb(var(--ui-bright-gold-rgb) / 0.600); padding-top: 6px; }
 #game-root .journey-status-layer .journey-battle-card .escort-health-hud > div { grid-template-columns: var(--mission-health-columns); gap: 6px; }
-#game-root .journey-status-layer .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) strong { color: var(--ui-bright-gold); font: 900 11px/1.1 var(--font-body); white-space: nowrap; }
-#game-root .journey-status-layer .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) span { color: #fff; font: 900 10px/1.1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+#game-root .journey-status-layer .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) strong { color: var(--ui-bright-gold); font: 900 11px/1.2 var(--font-body); letter-spacing: normal; white-space: normal; overflow-wrap: anywhere; }
+#game-root .journey-status-layer .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) span { color: #fff; font: 900 10px/1.2 var(--font-display); letter-spacing: normal; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 #game-root .journey-battle-card .escort-health-hud > div > div,
 #game-root .journey-battle-card .monster-boss-hud > div { height: 9px; border: 1px solid #e5687c; border-radius: 999px; background: #280b16; }
 #game-root .journey-battle-card :is(.escort-health-hud, .monster-boss-hud) i { background: linear-gradient(#ff8194, var(--ui-crimson) 45%, #910020); border-radius: inherit; }
@@ -7593,8 +7594,6 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
 #game-root .journey-status-layer .journey-battle-card .monster-boss-hud { position: relative; inset: auto; width: 100%; padding: 6px 0 0; border-width: 1px 0 0; border-radius: 0; background: transparent; }
 #game-root .journey-status-layer .journey-battle-card .monster-boss-hud:not(.hidden) { display: grid; grid-template-columns: var(--mission-health-columns); gap: 6px; font: 800 10px/1.1 var(--font-display); }
 #game-root .journey-status-layer .journey-battle-card .monster-boss-hud > strong { min-width: 0; max-width: none; }
-
-#game-root .journey-status-layer :is(.journey-battle-card, .journey-capture-three) [data-journey-heading] { white-space: normal; }
 
 /* Share the available space without pushing direction cues into steering. */
 #game-root > .mission-status-layer.journey-status-layer {
