@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { measure, options, safety, usage } from './staging-capacity.mjs';
+
+const revision = 'a'.repeat(40);
+const args = ['--staging', revision, 'public', '10'];
+const window = {
+  revision, type: 'window', elapsedMs: 10000, players: 10, active: 10, joins: 10,
+  modes: { 'free-fly': 10 }, matches: 0, db: 1, wal: 0, free: 1000, accepted: 1000, sent: 1,
+  bytes: 10, buffered: 0, lost: 0, errors: 0, locks: 0, rejected: 0, overruns: 0, dropped: 0,
+  peakRss: 250e6, meanRss: 200e6, cpu: 40, p95: 12, totalResults: 0,
+};
+
+test('only explicit staging, a specific revision and bounded durations and levels', () => {
+  for (const invalid of [['--other', ...args.slice(1)], ['--staging', 'qa', 'baseline'],
+    [...args, 'https://example.invalid'], ...['0', '51', 'NaN', '10.5'].map(n => [...args.slice(0,3), n])])
+    assert.throws(() => options(invalid));
+  assert.equal(options(args).windows, 18);
+  assert.equal(options(['--staging', revision, 'baseline']).count, 0);
+  assert.equal(options([...args, 'stability']).windows, 90);
+});
+
+test('trailing minute and peak differ, and safety stops use consecutive independent windows', () => {
+  const rows = [0, 40, 50, 60, 70, 80, 90].map(cpu => ({ ...window, cpu }));
+  assert.deepEqual(usage(rows, 'cpu'), { average: 390 / 7, sustained: 65, peak: 90 });
+  for (const invalid of [{ peakContainerMemory: 484e6 }, { peakRss: 484e6 }, { lost: 1 }, { locks: 1 },
+    { rejected: 1 }, { cpu: null }, { elapsedMs: 4000 }]) assert.throws(() => safety()({ ...window, ...invalid }));
+  for (const readings of [{ cpu: 90 }, { containerCpu: 90 }, { p95: 35.1 }]) {
+    const observe = safety(), hot = { ...window, ...readings };
+    observe(hot); observe(hot); observe(window); observe(hot); observe(hot);
+    assert.throws(() => observe(hot));
+  }
+});
+
+function fixture(change = {}) {
+  let at = 0, reset, closed = false, cancelled = false;
+  const emitted = [];
+  const monitor = { async next(command) {
+    if (!at) return { ...window, type: 'ready', players: 0, at: ++at };
+    if (command === 'reset') return { type: 'reset', revision, at: reset = at, db: 1, wal: 0, joins: 10 };
+    if (command === 'finish') return { type: 'summary', at, elapsedMs: at - reset, p50: 10, p95: 19,
+      p99: 26, joins: 10, totalResults: 0, activeSeconds: { 'free-fly': 1800 } };
+    return { ...window, at: at += 10000, ...change };
+  } };
+  const team = { snapshot: () => ({ ...window, transitions: 0, messages: 1, totalResults: 0,
+    boosts: 2, shots: 5, rttP95Ms: 40, jitterMs: 7, driverLagP95Ms: 3, activeSeconds: { 'free-fly': 1800 } }),
+    reset() {}, async close() { closed = true; } };
+  return { run: () => measure(options(args), monitor, async () => team, async () => 50,
+    row => emitted.push(row), () => { cancelled = true; }), emitted, cleaned: () => closed && cancelled };
+}
+
+test('measurement starts after activity and warmup, uses whole-run p95, cleans up on success or interruption', async () => {
+  const ok = fixture();
+  await ok.run();
+  assert.equal(ok.emitted.filter(r => r.phase === 'warm').length, 6);
+  assert.equal(ok.emitted.filter(r => r.phase === 'measure').length, 18);
+  assert.equal(ok.emitted.at(-1).repeat, true);
+  assert.ok(ok.cleaned());
+  for (const failure of [{ active: 0 }, { joins: 11 }, { type: 'abort' }, { revision: 'wrong' }, { errors: 1 }, { totalResults: 1 }]) {
+    const bad = fixture(failure);
+    await assert.rejects(bad.run);
+    assert.ok(bad.cleaned());
+    assert.equal(bad.emitted.some(r => r.summary), false);
+  }
+});

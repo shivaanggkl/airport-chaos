@@ -1,6 +1,7 @@
 import { staticAsset } from './static-assets.js';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { deliverFrame } from './socket-delivery.js';
+import { startStagingCapacity, type CapacityCounters } from './staging-capacity.js';
 import { scheduleDatabaseBackup } from './database-schedule.js';
 import { migrateDatabase } from './database-migration.js';
 import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
@@ -943,6 +944,7 @@ const wantedTransformFreshMs = 1_500;
 const cityEvents = new Map<CityId, CityEvent>();
 const lastEventTypes = new Map<CityId, DynamicEventType>();
 const release = serverConfiguration();
+let capacity: CapacityCounters | undefined;
 const profileDatabasePath = release.database;
 migrateDatabase(profileDatabasePath, release.environment === 'local' || (release.environment === 'unknown' && !process.env.NODE_ENV));
 console.info('[database] Player storage ready. Migration verified.');
@@ -1510,6 +1512,7 @@ let shuttingDown = false;
 const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000 }, (request, response) => {
   if (shuttingDown) { response.writeHead(503, { Connection: 'close' }); response.end(); return; }
   handleHttpRequest(request, response).catch(error => {
+    if (!(error instanceof InvalidBody)) capacity?.error(error);
     if (response.destroyed || response.writableEnded) return;
     if (response.headersSent) { response.destroy(); return; }
     const status = error instanceof InvalidBody ? error.status : 500;
@@ -2955,6 +2958,12 @@ process.once('SIGTERM', shutDown);
 process.once('SIGINT', shutDown);
 
 httpServer.listen(port, '0.0.0.0', () => {
+  const closeCapacity = startStagingCapacity({
+    clients: server.clients,
+    matches: () => skyDuelSessions.size + skyDuelQueue.size + airAssaultEncounters.size + playerJourneyAttempts.size,
+    observe: stats => { capacity = stats; },
+  });
+  if (closeCapacity) httpServer.once('close', closeCapacity);
   scheduleDatabaseBackup(release.environment);
   console.log(`[server] healthy and listening on http://0.0.0.0:${port}`);
 });
@@ -3002,6 +3011,7 @@ function encodeSocketMessage(message: object): string {
 function sendEncodedSocketMessage(socket: WebSocket, encoded: string, message: object): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false;
   const sent = deliverFrame(socket, encoded, messageType(message));
+  capacity?.frame(socket, encoded, message, sent);
   if (!sent && stabilityDiagnosticsEnabled) wsPayloadWindow.droppedBackpressureFrames += 1;
   return sent;
 }
@@ -8651,6 +8661,7 @@ function expectedInitialTransform(cityId: CityId, spawnSlot: number, generic: Ve
 }
 
 function logTransformReject(playerId: string, player: PlayerState, reason: string, distance: number, allowed: number, now: number): void {
+  if (capacity) capacity.counters.rejected++;
   player.stuntEvidence?.interruptTurn();
   const attemptId=playerJourneyAttempts.get(playerId);
   if(attemptId&&[journeyDallasCaptureThree01.id,journeyDallasTerritoryHold01.id,journeyDallasTerritoryDomination01.id,journeyDallasTerritoryDefense01.id].includes(journeyStore.activeSnapshot(player.pilotId,attemptId)?.missionId as typeof journeyDallasTerritoryDefense01.id))player.journeyDefenseRejectedAt=now;
@@ -8886,6 +8897,8 @@ let lastProjectileUpdate = Date.now();
 setInterval(() => {
   const now = Date.now();
   const deltaSeconds = Math.min(0.1, (now - lastProjectileUpdate) / 1000);
+  // Count entire missed periods of the 50 ms authoritative combat step.
+  if (capacity) capacity.counters.overruns += Math.max(0, Math.floor((now - lastProjectileUpdate) / 50) - 1);
   lastProjectileUpdate = now;
   skyDuelCombatStep = true;
   try { updateProjectiles(deltaSeconds); }
@@ -9338,6 +9351,7 @@ function removeHumanConnection(socket: WebSocket): void {
 }
 
 server.on('connection', (socket, request) => {
+  if (capacity) capacity.joins++;
   // ws emits an error after rejecting malformed frames. Let it send its
   // protocol close code and use the same cleanup path as a normal close.
   socket.on('error', () => { if (socket.readyState === WebSocket.OPEN) socket.terminate(); });
@@ -10831,6 +10845,14 @@ server.on('connection', (socket, request) => {
         player.nearMissRequestAt = undefined;
       }
       const currentJourney = journeyAttemptId ? journeyStore.activeSnapshot(player.pilotId, journeyAttemptId) : undefined;
+      if (capacity && !firstValidTransform && traveled > 0 && player.lifeState === 'alive') {
+        if (journeyAttemptId && journeyCountdownComplete.has(journeyAttemptId) && !pausedJourneyAttempts.has(journeyAttemptId) &&
+            (currentJourney?.status === 'RACING' || currentJourney?.status === 'APPROACH')) capacity.moved(socket, 'missions', stateNow);
+        else if (airAssaultEncounters.get(playerId)?.canFight()) capacity.moved(socket, 'air-assault', stateNow);
+        else if (player.skyDuelMatchId && !player.skyDuelPractice && skyDuelSessions.get(player.skyDuelMatchId)?.phase === 'active')
+          capacity.moved(socket, 'sky-duel', stateNow);
+        else if (player.freeFlyMode === 'free-fly' && isPublicCityActor(playerId, player)) capacity.moved(socket, 'free-fly', stateNow);
+      }
       if (firstValidTransform && journeyAttemptId && currentJourney?.status === 'APPROACH' &&
           journeyCountdownComplete.has(journeyAttemptId) && !pausedJourneyAttempts.has(journeyAttemptId)) {
         startReadyJourneyEncounter(playerId, player, journeyAttemptId, currentJourney, stateNow);
@@ -11051,7 +11073,8 @@ server.on('connection', (socket, request) => {
         // discards its own state, but still needs the initial playerState.
         broadcastToCity(player.cityId, update, socket);
       }
-    } catch {
+    } catch (error) {
+      capacity?.error(error);
       // Ignore malformed client messages.
     }
   });
@@ -11066,11 +11089,13 @@ server.on('connection', (socket, request) => {
   });
 });
 
-server.on('error', () => {
+server.on('error', error => {
+  capacity?.error(error);
   console.error('[server] WebSocket error');
 });
 
-httpServer.on('error', () => {
+httpServer.on('error', error => {
+  capacity?.error(error);
   console.error('[server] HTTP error');
 });
 

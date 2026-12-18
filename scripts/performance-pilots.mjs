@@ -5,16 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION, fireIntervalMs } from '../shared/protocol.mjs';
-import { cityAirports } from '../shared/city-airports.mjs';
-import { journeyDallas01 } from '../shared/journey-mission.mjs';
-import { dallasElevationAt } from '../server/dist/dallas-elevation.js';
+import { airport, ground, course, mission, advance, runway } from './performance-flight.mjs';
 import { PlayerProfileStore } from '../server/dist/player-profiles.js';
 import { PilotSessionStore } from '../server/dist/session-auth.js';
-
-const airport = cityAirports.dallas.find(a => a.id === 'dfw');
-const ground = dallasElevationAt(airport.x, airport.z);
-const course = journeyDallas01.gates.map(g => ({ x: g.x, y: dallasElevationAt(g.x, g.z) + g.altitude, z: g.z }));
-const mission = '/api/journey/dallas/mission-01';
 
 // Only report controlled labels. Underlying HTTP/WS errors may carry headers.
 class PilotError extends Error {}
@@ -43,26 +36,6 @@ export async function prepare({ db, count, scenario }) {
       return { index, mode, cookie };
     });
   } finally { conn.close(); }
-}
-
-// Move toward a waypoint within the current aircraft's normal speed and turn
-// limits. The server checks each swept crossing and owns all results.
-function advance(pose, goal, step) {
-  const p = pose.position;
-  const dx = goal.x - p.x, dy = goal.y - p.y, dz = goal.z - p.z;
-  const distance = Math.hypot(dx, dy, dz);
-  if (!distance) return true;
-  const fraction = Math.min(1, step / distance);
-  const turn = Math.atan2(-dx, -dz) - pose.heading;
-  pose.heading += Math.max(-.08, Math.min(.08, Math.atan2(Math.sin(turn), Math.cos(turn))));
-  p.x += dx * fraction;
-  p.y += dy * fraction;
-  p.z += dz * fraction;
-  return fraction === 1;
-}
-
-function runway(spawn) {
-  return { position: { x: airport.x, y: ground, z: airport.z + airport.runwayLength * .32 + spawn.z - 45 }, heading: airport.heading };
 }
 
 export async function run({ pilots, origin, scenario, stats, signal }) {
