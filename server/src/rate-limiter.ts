@@ -64,7 +64,8 @@ export class BoundedRateLimiter {
 
 export function normalizeIp(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
-  let value = raw.trim().slice(0, 128);
+  let value = raw.trim();
+  if (value.length > 128) return undefined;
   const bracketed = /^\[([^\]]+)](?::\d+)?$/.exec(value);
   if (bracketed) value = bracketed[1]!;
   else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(value)) value = value.slice(0, value.lastIndexOf(':'));
@@ -81,10 +82,7 @@ export function trustedClientIp(request: IncomingMessage, renderRuntime = proces
   const socketIp = normalizeIp(request.socket.remoteAddress) ?? 'unknown';
   if (!renderRuntime) return socketIp;
   const header = request.headers['x-forwarded-for'];
-  const forwarded = (Array.isArray(header) ? header.join(',') : header ?? '').slice(-1024).split(',').slice(-16);
-  for (let index = forwarded.length - 1; index >= 0; index -= 1) {
-    const normalized = normalizeIp(forwarded[index]);
-    if (normalized) return normalized;
-  }
-  return socketIp;
+  const forwarded = (Array.isArray(header) ? header.at(-1) : header) ?? '';
+  // Never walk back into client-supplied entries when the trusted hop is invalid.
+  return normalizeIp(forwarded.slice(forwarded.lastIndexOf(',') + 1)) ?? socketIp;
 }

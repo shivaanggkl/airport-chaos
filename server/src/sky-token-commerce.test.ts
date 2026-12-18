@@ -45,7 +45,7 @@ test('verified Token packs are durable, once-only wallet grants with a purchase 
 test('approved packs and aircraft Token prices keep the exact 100-Token base unit', () => {
   assert.deepEqual(Object.values(skyTokenPacks).map(pack => [pack.tokens, pack.usdCents]),
     [[100, 100], [500, 500], [1200, 1200], [2400, 2400]]);
-  assert.deepEqual(aircraftSkyTokenPrices, { cargo: 600, privateJet: 1350, fighter: 2400 });
+  assert.deepEqual(aircraftSkyTokenPrices, { cargo: 600, privateJet: 600, fighter: 2400 });
 });
 
 test('the server resolves all four approved Stripe Price IDs separately for test and live', () => {
@@ -194,12 +194,17 @@ test('verified packs fund fixed aircraft plus appearance combinations', () => {
     assert.equal(stripePurchase(store, 'cs_pack_1200', 'SKY_TOKENS_1200').profile.skyTokens, 1700);
     assert.equal(stripePurchase(store, 'cs_pack_2400', 'SKY_TOKENS_2400').profile.skyTokens, 4100);
     assert.equal(stripePurchase(store, 'cs_pack_extra_500', 'SKY_TOKENS_500').profile.skyTokens, 4600);
-    assert.equal(store.purchaseCosmetic('token-pilot', 'mammoth-sand', 'SKY_TOKENS').ok, true);
+    assert.equal(store.purchaseAircraftWithSkyTokens('token-pilot', 'cargo').ok, false);
+    assert.equal(store.purchaseCosmetic('token-pilot', 'mammoth-sand', 'SKY_TOKENS').ok, false);
+    assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-champagne-luxury', 'SKY_TOKENS').ok, true);
     assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').ok, true);
     assert.equal(store.purchaseAircraftWithSkyTokens('token-pilot', 'fighter').ok, true);
     const profile = store.getOrCreate('token-pilot', 'Token Pilot');
-    assert.equal(profile.skyTokens, 250);
-    assert.ok((['cargo', 'privateJet', 'fighter'] as const).every(aircraft => profile.unlockedAircraft.includes(aircraft)));
+    assert.equal(profile.skyTokens, 1000);
+    assert.deepEqual(profile.unlockedAircraft, ['trainer', 'privateJet', 'fighter']);
+    assert.ok(profile.cosmetics.ownedIds.includes('nightowl-champagne-luxury'));
+    assert.ok(profile.cosmetics.ownedIds.includes('nightowl-sunset-red'));
+    assert.equal(profile.cosmetics.ownedIds.includes('mammoth-sand'), false);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='SKY_TOKEN_SPEND'").get() as { n: number }).n, 3);
   } finally { cleanup(); }
 });
@@ -209,9 +214,9 @@ test('Token combination purchase spends once and preserves Firehawk entitlement'
   try {
     stripePurchase(store, 'cs_purchase_2400_first', 'SKY_TOKENS_2400');
     const first = store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS');
-    assert.equal(first.ok, true); assert.equal(first.profile?.skyTokens, 1050);
+    assert.equal(first.ok, true); assert.equal(first.profile?.skyTokens, 1800);
     assert.ok(first.profile?.unlockedAircraft.includes('privateJet'));
-    assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').profile?.skyTokens, 1050);
+    assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').profile?.skyTokens, 1800);
     assert.equal(store.purchaseAircraftWithSkyTokens('token-pilot', 'fighter').ok, false);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='SKY_TOKEN_SPEND'").get() as { n: number }).n, 1);
     stripePurchase(store, 'cs_purchase_2400', 'SKY_TOKENS_2400');
@@ -256,17 +261,19 @@ test('a one-cent Stripe partial refund reverses one Token once', () => {
   } finally { cleanup(); }
 });
 
-test('a zero-Credit pilot buys Mammoth plus Legacy Gold once for 600 Tokens', () => {
+test('a zero-Credit pilot buys Nightowl plus Sunset Red once for 600 Tokens', () => {
   const { store, cleanup } = fixture();
   try {
     const beforeCredits = store.walletBalances('token-pilot')?.credits;
-    stripePurchase(store, 'cs_mammoth_500', 'SKY_TOKENS_500');
-    stripePurchase(store, 'cs_mammoth_100', 'SKY_TOKENS_100');
-    const unlock = store.purchaseCosmetic('token-pilot', 'mammoth-sand', 'SKY_TOKENS');
+    stripePurchase(store, 'cs_nightowl_500', 'SKY_TOKENS_500');
+    stripePurchase(store, 'cs_nightowl_100', 'SKY_TOKENS_100');
+    const unlock = store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS');
     assert.equal(unlock.ok, true);
     assert.equal(unlock.profile?.skyTokens, 0);
     assert.equal(unlock.profile?.credits, beforeCredits);
-    assert.ok(unlock.profile?.unlockedAircraft.includes('cargo'));
+    assert.ok(unlock.profile?.unlockedAircraft.includes('privateJet'));
+    assert.ok(unlock.profile?.cosmetics.ownedIds.includes('nightowl-sunset-red'));
+    assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').ok, false);
   } finally { cleanup(); }
 });
 
@@ -321,13 +328,15 @@ test('an older Token purchase table gains the payment-intent index without losin
 test('independent profile-store instances cannot spend the same Tokens twice', () => {
   const { store, db, path, cleanup } = fixture();
   try {
-    stripePurchase(store, 'cs_cross_instance', 'SKY_TOKENS_1200');
+    stripePurchase(store, 'cs_cross_instance', 'SKY_TOKENS_500');
     stripePurchase(store, 'cs_cross_instance_100', 'SKY_TOKENS_100');
     stripePurchase(store, 'cs_cross_instance_100b', 'SKY_TOKENS_100');
     const other = new PlayerProfileStore(path);
     assert.equal(store.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').ok, true);
     assert.equal(other.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').ok, false);
-    assert.equal(other.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').profile?.skyTokens, 50);
+    assert.equal(other.purchaseCosmetic('token-pilot', 'nightowl-sunset-red', 'SKY_TOKENS').profile?.skyTokens, 100);
+    assert.equal(other.purchaseCosmetic('token-pilot', 'nightowl-champagne-luxury', 'SKY_TOKENS').ok, false);
+    assert.equal(store.walletBalances('token-pilot')?.skyTokens, 100);
     assert.equal(other.purchaseCosmetic('token-pilot', 'mammoth-sand', 'SKY_TOKENS').ok, false);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='SKY_TOKEN_SPEND'").get() as { n: number }).n, 1);
   } finally { cleanup(); }

@@ -7,6 +7,7 @@ import { sharpshooterTargetPose, type SharpshooterTarget } from '../../shared/sh
 import { createSharpshooterTargets, sharpshooterHitFraction } from './sharpshooter-target.js';
 import { territoryCaptureProgress, territoryCaptureFlightEligible, territoryCaptureCeilingAgl } from '../../shared/city-territories.mjs';
 import { journeyMissionOrder } from '../../shared/journey-mission.mjs';
+import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
 import { PlayerSockets } from './player-sockets.js';
 import {loadDallasCombatBuildings} from './dallas-building-occlusion.js';
 import {queryBuildings} from './collision-buildings.js';
@@ -89,7 +90,7 @@ import { SkyTokenPayments, productionWebOrigin } from './sky-token-payments.js';
 import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googleVoidedPurchaseNotification, type NativePurchaseProvider } from './native-purchases.js';
 import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnection, type SessionIdentity } from './session-auth.js';
 import { createAuthorizationUrl, exchangeAndVerifyProviderCode, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
-import { allowedOAuthReturn, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
+import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 import { validateClientRotation, validateClientTransform } from './transform-validation.js';
 import { boostJitterAllowance, boostVelocityCap, restoreBoost, validateBoost, type BoostReserve } from './boost-validation.js';
@@ -1095,11 +1096,13 @@ const securityLimits = {
   checkoutPilot: { limit: 5, windowMs: 10 * 60_000 }, checkoutIp: { limit: 10, windowMs: 10 * 60_000 },
   recoveryPilot: { limit: 5, windowMs: 15 * 60_000 }, recoveryIp: { limit: 10, windowMs: 15 * 60_000 },
   testerPilot: { limit: 5, windowMs: 10 * 60_000 }, testerIp: { limit: 10, windowMs: 10 * 60_000 },
+  adminIp: { limit: 10, windowMs: 15 * 60_000 },
   sessionIp: { limit: 30, windowMs: 60 * 60_000 },
   signupIp: { limit: 5, windowMs: 60 * 60_000 }, signupEmail: { limit: 3, windowMs: 60 * 60_000 },
   loginIp: { limit: 12, windowMs: 15 * 60_000 }, loginEmail: { limit: 6, windowMs: 15 * 60_000 },
   oauthStartIp: { limit: 12, windowMs: 15 * 60_000 }, oauthStartPilot: { limit: 8, windowMs: 15 * 60_000 },
   oauthCallbackIp: { limit: 30, windowMs: 15 * 60_000 },
+  socketIp: { limit: 240, windowMs: 60_000 },
   realtimeTicketPilot: { limit: 120, windowMs: 15 * 60_000 }, realtimeTicketIp: { limit: 240, windowMs: 15 * 60_000 },
   namePilot: { limit: 5, windowMs: 60 * 60_000 },
   dailyRewardPilot: { limit: 12, windowMs: 15 * 60_000 }, dailyRewardIp: { limit: 30, windowMs: 15 * 60_000 },
@@ -1124,6 +1127,14 @@ function limitedBy(scope: string, identity: string, rule: RateLimitRule): { limi
   const result = securityLimiter.attempt(scope, identity, rule);
   return { limited: !result.allowed, retryAfterMs: result.retryAfterMs };
 }
+function nativeVerificationLimited(response: ServerResponse, identity: { pilotId: string; clientIp: string }): boolean {
+  const pilot = limitedBy('native-verify-pilot', identity.pilotId, securityLimits.nativePurchasePilot);
+  const ip = limitedBy('native-verify-ip', identity.clientIp, securityLimits.nativePurchaseIp);
+  if (!pilot.limited && !ip.limited) return false;
+  rateLimited(response, Math.max(pilot.retryAfterMs, ip.retryAfterMs));
+  return true;
+}
+
 function reconcilePaidFirehawk(profile: PlayerProfile): PlayerProfile {
   let reconciled = firehawkPayments.completedForPilot(profile.pilotId)
     ? profileStore.grantAircraftEntitlements(profile.pilotId, ['fighter'], `stripe:${firehawkPayments.mode}`) ?? profile
@@ -1230,7 +1241,8 @@ const cityTerritoryState = new Map<CityId, Map<string, TerritoryRuntime>>();
 // stopped consuming data (a backgrounded/crashed tab can remain OPEN for a
 // long time).  State traffic is continuous, so that queue must be bounded.
 const maxBufferedSocketBytes = 512 * 1024;
-const stabilityDiagnosticsEnabled = process.env.AIRPORT_CHAOS_DEV_QA === '1';
+const localDevelopment = process.env.NODE_ENV !== 'production' && !process.env.RENDER_SERVICE_ID && process.env.RENDER !== 'true';
+const stabilityDiagnosticsEnabled = localDevelopment && process.env.AIRPORT_CHAOS_DEV_QA === '1';
 const transformRejectLogAt = new Map<string, number>();
 type TransformWorldBounds = { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
 function buildTransformWorldBounds(cityId: CityId): TransformWorldBounds {
@@ -1318,11 +1330,11 @@ async function serveFile(filePath: string, response: ServerResponse, headOnly: b
           return true;
         }
         response.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${file.size}`, 'Content-Length': end - start + 1 });
-        createReadStream(filePath, { start, end }).pipe(response);
+        createReadStream(filePath, { start, end }).on('error', () => response.destroy()).pipe(response);
       } else {
         response.writeHead(200, { ...headers, 'Content-Length': file.size });
         if (headOnly) response.end();
-        else createReadStream(filePath).pipe(response);
+        else createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
       }
       return true;
     }
@@ -1331,48 +1343,47 @@ async function serveFile(filePath: string, response: ServerResponse, headOnly: b
       'Cache-Control': cacheControlFor(filePath),
     });
     if (headOnly) response.end();
-    else createReadStream(filePath).pipe(response);
+    else createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
     return true;
   } catch {
     return false;
   }
 }
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
-  let body = '';
-  for await (const chunk of request) {
-    body += chunk;
-    if (body.length > 16_384) return undefined;
-  }
-  try { return JSON.parse(body) as Record<string, unknown>; } catch { return undefined; }
+class InvalidBody extends Error {
+  constructor(readonly status: 400 | 413) { super('Invalid request body'); }
 }
 
-async function readForm(request: IncomingMessage): Promise<URLSearchParams | undefined> {
-  let body = '';
-  for await (const chunk of request) {
-    body += chunk;
-    if (body.length > 16_384) return undefined;
-  }
-  try { return new URLSearchParams(body); } catch { return undefined; }
+async function readJson(request: IncomingMessage, maximum = 16_384): Promise<Record<string, unknown>> {
+  const body = await readRawBody(request, maximum);
+  if (!body) throw new InvalidBody(413);
+  let value: unknown;
+  try { value = JSON.parse(body.toString('utf8')); } catch { throw new InvalidBody(400); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidBody(400);
+  return value as Record<string, unknown>;
+}
+
+async function readForm(request: IncomingMessage): Promise<URLSearchParams> {
+  const body = await readRawBody(request, 16_384);
+  if (!body) throw new InvalidBody(413);
+  return new URLSearchParams(body.toString('utf8'));
 }
 
 async function readRawBody(request: IncomingMessage, maximum = 1_048_576): Promise<Buffer | undefined> {
-  const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); size += buffer.length;
-    if (size > maximum) return undefined; chunks.push(buffer);
+  if (Number(request.headers['content-length']) > maximum) return undefined;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maximum) { request.resume(); return undefined; }
+    chunks.push(buffer);
   }
-  return Buffer.concat(chunks);
-}
-
-function checkoutOrigin(request: IncomingMessage): string {
-  const host = (request.headers.host ?? '').toLowerCase();
-  return host.startsWith('localhost:') || host.startsWith('127.0.0.1:') ? `http://${host}` : productionWebOrigin;
+  return Buffer.concat(chunks, size);
 }
 
 function secureCookieRequest(request: IncomingMessage): boolean {
-  const host = (request.headers.host ?? '').toLowerCase();
-  return !host.startsWith('localhost:') && !host.startsWith('127.0.0.1:');
+  return !/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(request.headers.host ?? '');
 }
 
 function sessionCookie(request: IncomingMessage, token: string, expiresAt: number): string {
@@ -1444,10 +1455,27 @@ function redirectOAuthResult(response: ServerResponse, returnTo: string, provide
   response.end();
 }
 
-const httpServer = createServer(async (request, response) => {
+function validRequestTarget(request: IncomingMessage): boolean {
+  const target = request.url;
+  return !!target && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\');
+}
+
+const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000 }, (request, response) => {
+  handleHttpRequest(request, response).catch(error => {
+    if (response.destroyed || response.writableEnded) return;
+    if (response.headersSent) { response.destroy(); return; }
+    const status = error instanceof InvalidBody ? error.status : 500;
+    if (status === 500) console.error('[server] Request failed');
+    jsonResponse(response, status, { error: status === 500 ? 'Service unavailable.' : 'Invalid request body.' });
+  });
+});
+
+async function handleHttpRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.setHeader('Content-Security-Policy', "script-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  if (!validRequestTarget(request)) { jsonResponse(response, 400, { error: 'Bad request.' }); return; }
   response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   const requestOrigin = request.headers.origin;
   const trustedOrigin = applyCors(request, response, configuredWebOrigin);
@@ -1636,8 +1664,8 @@ const httpServer = createServer(async (request, response) => {
       }
       if (!granted.ok) console.warn('[rewarded-ad] verified callback rejected', granted.code ?? 'unknown');
       jsonResponse(response, 200, { ok: granted.ok, rewarded: granted.rewarded, duplicate: granted.duplicate });
-    } catch (error) {
-      console.warn('[rewarded-ad] callback verification failed', error instanceof Error ? error.message : 'unknown');
+    } catch {
+      console.warn('[rewarded-ad] callback verification failed');
       jsonResponse(response, 401, { error: 'Reward verification failed.' });
     }
     return;
@@ -1685,13 +1713,20 @@ const httpServer = createServer(async (request, response) => {
     if (callbackLimit.limited) { rateLimited(response, callbackLimit.retryAfterMs); return; }
     const expectedMethod = provider === 'apple' ? 'POST' : 'GET';
     if (request.method !== expectedMethod) { response.writeHead(405, { Allow: expectedMethod }); response.end(); return; }
-    if (provider === 'apple' && !String(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/x-www-form-urlencoded')) {
+    if (provider === 'apple' && !isAppleOAuthFormPostCallback(request, requestUrl.pathname)) {
       jsonResponse(response, 400, { error: 'Provider authentication failed.' }); return;
     }
     const form = provider === 'apple' ? await readForm(request) : requestUrl.searchParams;
     const state = form?.get('state') ?? '';
+    const secure = secureCookieRequest(request);
+    if (!matchesOAuthState(request.headers.cookie, provider, state, secure)) {
+      jsonResponse(response, 400, { error: 'Provider authentication failed.' }); return;
+    }
+    response.setHeader('Set-Cookie', oauthStateCookie(provider, '', secure));
     const flow = pilotSessions.consumeOAuthFlow(state, provider);
-    if (!flow) { jsonResponse(response, 400, { error: 'Provider authentication failed.' }); return; }
+    const current = pilotSessions.resolveSession(request.headers.cookie);
+    if (!flow || flow.redirectUri.startsWith('native:') ||
+        (current && current.tokenHash !== flow.session.tokenHash)) { jsonResponse(response, 400, { error: 'Provider authentication failed.' }); return; }
     try {
       const config = providerConfig(provider);
       const code = form?.get('code') ?? '';
@@ -1716,11 +1751,11 @@ const httpServer = createServer(async (request, response) => {
       profileStore.getOrCreate(result.identity.pilotId, verified.displayName ?? 'Pilot');
       if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host), platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
       if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host) }, 'referral_signup_attributed');
-      response.setHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
+      response.appendHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
       closeSessionConnections(flow.session.tokenHash);
       redirectOAuthResult(response, flow.returnTo, provider, 'success', flow.action === 'link');
-    } catch (error) {
-      console.warn('[auth] provider callback rejected', provider, error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn('[auth] provider callback rejected', provider);
       redirectOAuthResult(response, flow.returnTo, provider, 'failed');
     }
     return;
@@ -1738,7 +1773,9 @@ const httpServer = createServer(async (request, response) => {
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
     const payload = await readJson(request);
-    if (!payload) { jsonResponse(response, 400, { error: 'Invalid request.' }); return; }
+    if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+      jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+    }
     try {
       if (requestUrl.pathname === '/api/auth/native/start') {
         const platform = nativeAuthPlatform(request);
@@ -1822,6 +1859,7 @@ const httpServer = createServer(async (request, response) => {
         if (!config) { jsonResponse(response, 503, { error: 'That sign-in provider is not configured yet.' }); return; }
         const flow = pilotSessions.beginOAuthFlow(identity.session, provider, action, config.redirectUri, returnTo, Date.now(), payload.referralCode);
         if (!flow) { jsonResponse(response, 409, { error: "You're already signed in. Log out first to use another account." }); return; }
+        response.appendHeader('Set-Cookie', oauthStateCookie(provider, flow.state, secureCookieRequest(request)));
         jsonResponse(response, 200, { authorizationUrl: createAuthorizationUrl(config, {
           state: flow.state, nonce: flow.nonce, codeChallenge: flow.codeVerifier ? pkceChallenge(flow.codeVerifier) : undefined,
         }) });
@@ -1876,15 +1914,15 @@ const httpServer = createServer(async (request, response) => {
         return;
       }
       response.writeHead(404); response.end('Not found'); return;
-    } catch (error) {
-      console.error('[auth] account request failed', error instanceof Error ? error.message : 'unknown');
+    } catch {
+      console.error('[auth] account request failed');
       jsonResponse(response, 500, { error: 'Account service is temporarily unavailable.' });
       return;
     }
   }
   if (requestUrl.pathname === '/api/store/apple/notifications') {
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
-    const payload = await readJson(request);
+    const payload = await readJson(request, 65_536);
     const signedPayload = typeof payload?.signedPayload === 'string' ? payload.signedPayload : '';
     try {
       const notification = await nativePurchaseVerifier.decodeAppleNotification(signedPayload);
@@ -1892,13 +1930,11 @@ const httpServer = createServer(async (request, response) => {
         const pack = skyTokenPacks[notification.tokenPurchase.packId];
         profileStore.refundVerifiedSkyTokenPurchase('apple', notification.tokenPurchase.providerTransactionId, pack.tokens);
       }
-      if (!nativePurchaseLedger.recordNotification('apple', notification.notificationId)) {
-        jsonResponse(response, 200, { received: true }); return;
-      }
       if (notification.purchase && !notification.purchase.active) revokeNativeFirehawk('apple', notification.purchase.providerTransactionId);
+      nativePurchaseLedger.recordNotification('apple', notification.notificationId);
       jsonResponse(response, 200, { received: true });
-    } catch (error) {
-      console.warn('[apple-iap] notification rejected', error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn('[apple-iap] notification rejected');
       jsonResponse(response, 400, { error: 'Invalid notification.' });
     }
     return;
@@ -1908,7 +1944,7 @@ const httpServer = createServer(async (request, response) => {
     if (!await nativePurchaseVerifier.verifyGooglePushAuthorization(String(request.headers.authorization ?? ''))) {
       jsonResponse(response, 401, { error: 'Notification authentication failed.' }); return;
     }
-    const payload = await readJson(request);
+    const payload = await readJson(request, 36_864);
     const purchaseToken = googleNotificationToken(payload);
     const tokenNotification = googleSkyTokenNotification(payload);
     const voidedToken = googleVoidedPurchaseNotification(payload);
@@ -1921,15 +1957,17 @@ const httpServer = createServer(async (request, response) => {
         revokeNativeFirehawk('google', transactionId);
       } else if (tokenNotification) {
         const purchase = await nativePurchaseVerifier.verifySkyTokenGoogle(tokenNotification.purchaseToken, tokenNotification.productId);
-        if (!purchase.active) profileStore.refundVerifiedSkyTokenPurchase('google', purchase.providerTransactionId, skyTokenPacks[purchase.packId].tokens);
+        if (purchase.revoked) profileStore.refundVerifiedSkyTokenPurchase('google', purchase.providerTransactionId, skyTokenPacks[purchase.packId].tokens);
       } else {
         const purchase = await nativePurchaseVerifier.verifyGoogle(purchaseToken!);
         const notificationId = createHash('sha256').update(purchaseToken!).digest('base64url');
-        if (nativePurchaseLedger.recordNotification('google', notificationId) && !purchase.active) revokeNativeFirehawk('google', purchase.providerTransactionId);
+        // A later cancellation uses the same purchase token as the original sale.
+        if (purchase.revoked) revokeNativeFirehawk('google', purchase.providerTransactionId);
+        nativePurchaseLedger.recordNotification('google', notificationId);
       }
       jsonResponse(response, 200, { received: true });
-    } catch (error) {
-      console.warn('[google-play] notification rejected', error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn('[google-play] notification rejected');
       jsonResponse(response, 400, { error: 'Invalid notification.' });
     }
     return;
@@ -1959,7 +1997,8 @@ const httpServer = createServer(async (request, response) => {
     if (!identity) return;
     const provider = nativeAuthPlatform(request) === 'ios' ? 'apple' : nativeAuthPlatform(request) === 'android' ? 'google' : undefined;
     if (!identity.session.accountId || !provider) { jsonResponse(response, 403, { error: 'Native purchase is unavailable.' }); return; }
-    const payload = await readJson(request);
+    if (nativeVerificationLimited(response, identity)) return;
+    const payload = await readJson(request, 36_864);
     const contextId = typeof payload?.contextId === 'string' && /^[0-9a-f-]{36}$/i.test(payload.contextId) ? payload.contextId : '';
     const signedTransaction = typeof payload?.signedTransaction === 'string' ? payload.signedTransaction : '';
     const purchaseToken = typeof payload?.purchaseToken === 'string' ? payload.purchaseToken : '';
@@ -1968,6 +2007,7 @@ const httpServer = createServer(async (request, response) => {
       const verified = provider === 'apple' ? await nativePurchaseVerifier.verifySkyTokenApple(signedTransaction)
         : await nativePurchaseVerifier.verifySkyTokenGoogle(purchaseToken, productId);
       if (!verified.active) { jsonResponse(response, 400, { error: 'This purchase is not active.' }); return; }
+      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) { jsonResponse(response, 401, { error: 'Secure session required.' }); return; }
       const grant = profileStore.recordVerifiedSkyTokenPurchase({ pilotId: identity.pilotId, accountId: identity.session.accountId,
         provider, transactionId: verified.providerTransactionId, packId: verified.packId, productId: verified.productId,
         amountCents: verified.amountCents, currency: verified.currency, environment: verified.environment,
@@ -1975,8 +2015,8 @@ const httpServer = createServer(async (request, response) => {
       if (grant.applied) analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) },
         'sky_token_purchase_succeeded', { amount: skyTokenPacks[verified.packId].tokens, source: provider });
       jsonResponse(response, 200, { profile: grant.profile, reference: grant.reference, applied: grant.applied });
-    } catch (error) {
-      console.warn('[sky-tokens] native verification rejected', error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn('[sky-tokens] native verification rejected');
       jsonResponse(response, 400, { error: 'Unable to verify purchase. Please try again.' });
     }
     return;
@@ -2013,7 +2053,8 @@ const httpServer = createServer(async (request, response) => {
     const identity = authenticatedIdentity(request, response);
     if (!identity) return;
     if (!identity.session.accountId) { jsonResponse(response, 403, { error: 'Sign in to restore or purchase Firehawk.' }); return; }
-    const payload = await readJson(request);
+    if (nativeVerificationLimited(response, identity)) return;
+    const payload = await readJson(request, 36_864);
     const provider: NativePurchaseProvider | undefined = payload?.provider === 'apple' || payload?.provider === 'google' ? payload.provider : undefined;
     const platform = nativeAuthPlatform(request);
     if (!provider || (platform === 'ios' ? provider !== 'apple' : platform === 'android' ? provider !== 'google' : true)) {
@@ -2026,6 +2067,7 @@ const httpServer = createServer(async (request, response) => {
       const verified = provider === 'apple'
         ? await nativePurchaseVerifier.verifyApple(signedTransaction)
         : await nativePurchaseVerifier.verifyGoogle(purchaseToken);
+      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) { jsonResponse(response, 401, { error: 'Secure session required.' }); return; }
       const purchaseIntent = nativePurchaseLedger.contextIntent({ accountId: identity.session.accountId, pilotId: identity.pilotId }, contextId, provider);
       const grant = nativePurchaseLedger.recordVerified({ accountId: identity.session.accountId, pilotId: identity.pilotId }, contextId, verified);
       if (!grant.ok || !grant.source) {
@@ -2042,8 +2084,8 @@ const httpServer = createServer(async (request, response) => {
       if (purchaseIntent === 'restore') analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request),
         aircraftType: 'fighter', ...analyticsHost(request.headers.host) }, 'firehawk_restore_succeeded', { source: contextId });
       jsonResponse(response, 200, { profile: reconcilePaidFirehawk(profile), transactionId: verified.providerTransactionId });
-    } catch (error) {
-      console.warn(`[${provider ?? 'native'}-purchase] verification rejected`, error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn(`[${provider ?? 'native'}-purchase] verification rejected`);
       analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'firehawk_purchase_failed', { source: provider ?? 'native' });
       jsonResponse(response, 400, { error: 'Unable to verify purchase. Try again.' });
     }
@@ -2095,8 +2137,8 @@ const httpServer = createServer(async (request, response) => {
         });
       }
       response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"received":true}');
-    } catch (error) {
-      console.warn('[stripe] webhook rejected', error instanceof Error ? error.message : 'invalid');
+    } catch {
+      console.warn('[stripe] webhook rejected');
       response.writeHead(400, { 'Content-Type': 'application/json' }); response.end('{"error":"Invalid webhook"}');
     }
     return;
@@ -2185,10 +2227,15 @@ const httpServer = createServer(async (request, response) => {
     response.end(JSON.stringify({ profile: profile ? reconcilePaidFirehawk(profile) : undefined, recoveryCode: restored.recoveryCode, reference: restored.reference })); return;
   }
   if (requestUrl.pathname === '/admin/analytics') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { Allow: 'GET, HEAD' }); response.end(); return; }
+    const clientIp = trustedClientIp(request);
+    const adminLimit = limitedBy('admin-ip', clientIp, securityLimits.adminIp);
+    if (adminLimit.limited) { rateLimited(response, adminLimit.retryAfterMs); return; }
     if (!validAdminPassword(request.headers.authorization, process.env.AIRPORT_CHAOS_ADMIN_PASSWORD_HASH)) {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Airport Chaos Analytics"', 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end('Authentication required'); return;
     }
+    securityLimiter.clear('admin-ip', clientIp);
     const includeDevelopment = requestUrl.searchParams.get('environment') === 'all';
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" });
     response.end(analyticsStore.dashboardHtml(!includeDevelopment, Date.now(), firehawkPayments.metrics(), firehawkPayments.mode)); return;
@@ -2263,8 +2310,8 @@ const httpServer = createServer(async (request, response) => {
       analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, 'daily_reward_claimed',
         { amount: result.credits, metadata: { day: result.day, delaySeconds: before?.nextEligibleAt ? Math.max(0, Math.round((Date.now() - before.nextEligibleAt) / 1_000)) : 0 } });
       jsonResponse(response, 200, { ...result, serverNow: Date.now() });
-    } catch (error) {
-      console.warn('[daily-reward] claim failed', error instanceof Error ? error.message : 'unknown');
+    } catch {
+      console.warn('[daily-reward] claim failed');
       jsonResponse(response, 503, { error: 'Unable to claim reward. Please try again.' });
     }
     return;
@@ -2328,9 +2375,9 @@ const httpServer = createServer(async (request, response) => {
         jsonResponse(response, created.ok ? 201 : 409, created.ok ? { attempt: created.attempt } : { error: 'Rewarded video unavailable. Please try again later.' }); return;
       }
       const now = Date.now();
-      restoreJourneyRecovery(checkpoint.playerId, current!, checkpoint.recovery);
       const resumed = typeof payload.adAttemptId === 'string' && journeyStore.continueAfterAd(session.pilotId, attemptId, payload.adAttemptId, now);
       if (!resumed) { jsonResponse(response, 409, { error: 'Waiting for ad verification. Your checkpoint is saved.' }); return; }
+      restoreJourneyRecovery(checkpoint.playerId, current, checkpoint.recovery);
       shiftJourneyRuntime(checkpoint.playerId, attemptId, now - checkpoint.failedAt);
       const transport = transportEncounters.get(attemptId);
       journeyCountdownComplete.add(attemptId);
@@ -2547,6 +2594,9 @@ const httpServer = createServer(async (request, response) => {
     if (request.method === 'POST') {
       if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
       const payload = await readJson(request);
+      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+        jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+      }
       let profile: PlayerProfile | undefined;
       let error: string | undefined;
       let storeUnlockChanged = false;
@@ -2554,7 +2604,10 @@ const httpServer = createServer(async (request, response) => {
         profile = profileStore.getOrCreate(identity.pilotId, identity.pilotName);
         const host = analyticsHost(request.headers.host);
         analyticsStore.recordEvent({ pilotId: identity.pilotId, ...host }, payload.analyticsEvent, { source: 'start_garage' });
-      } else if (payload?.legacy) {
+      } else if (payload.legacy !== undefined) {
+        if (!payload.legacy || typeof payload.legacy !== 'object' || Array.isArray(payload.legacy)) {
+          jsonResponse(response, 400, { error: 'Invalid profile update.' }); return;
+        }
         profile = identity.session.accountId
           ? profileStore.getOrCreate(identity.pilotId, identity.pilotName)
           : profileStore.importLegacy(identity.pilotId, payload.legacy as LegacyProfileImport);
@@ -2687,7 +2740,9 @@ const httpServer = createServer(async (request, response) => {
         const expectedAttemptId = abandonMission.expectedAttemptId;
         if (typeof cityId !== 'string' || !cityIds.has(cityId as CityId) || typeof expectedAttemptId !== 'string') error = 'Invalid mission state';
         else profile = profileStore.abandonMission(identity.pilotId, cityId as CityId, expectedAttemptId);
-      } else if (payload) profile = profileStore.updateProgress(identity.pilotId, payload.progress ?? {});
+      } else if (payload.progress && typeof payload.progress === 'object' && !Array.isArray(payload.progress)) {
+        profile = profileStore.updateProgress(identity.pilotId, payload.progress);
+      }
       if (payload?.storeSource === true) {
         const itemId = typeof payload.purchaseCosmetic === 'string' ? payload.purchaseCosmetic
           : typeof payload.purchaseAircraft === 'string' ? payload.purchaseAircraft
@@ -2715,6 +2770,9 @@ const httpServer = createServer(async (request, response) => {
     const relativePath = pathname === '/' ? 'index.html'
       : pathname === '/advertise' || pathname === '/sponsors' || /^\/sponsors\/[0-9a-f-]{36}$/.test(pathname) ? 'advertise.html'
       : decodeURIComponent(pathname.slice(1));
+    if (/(^|[\\/])\.(?!well-known\/)|\.(?:db|sqlite3?|pem|key|p12|p8|env)(?:$|-)/i.test(relativePath)) {
+      response.writeHead(404); response.end('Not found'); return;
+    }
     const requestedPath = resolve(clientDist, relativePath);
     if (requestedPath !== clientDist && !requestedPath.startsWith(`${clientDist}${sep}`)) {
       response.writeHead(404);
@@ -2740,15 +2798,23 @@ const httpServer = createServer(async (request, response) => {
     response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
     response.end('Bad request');
   }
-});
+}
+
+const connectionsByIp = new Map<string, number>();
+const awaitingPong = new WeakSet<WebSocket>();
 
 // Yield between inbound messages so a buffered reward/state burst cannot
 // monopolize the event loop and starve Dallas chunk HTTP responses.
 const server = new WebSocketServer({
   server: httpServer,
   allowSynchronousEvents: false,
-  verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) =>
-    isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin),
+  maxPayload: maxRealtimePayload,
+  perMessageDeflate: false,
+  verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) => {
+    if (!validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) return false;
+    const ip = trustedClientIp(req);
+    return (connectionsByIp.get(ip) ?? 0) < 64 && !limitedBy('socket-ip', ip, securityLimits.socketIp).limited;
+  },
 });
 
 httpServer.listen(port, '0.0.0.0', () => {
@@ -4148,8 +4214,14 @@ function recordWeeklyActivity(playerId: string, category: WeeklyLeaderboardCateg
 }
 
 function weeklyLeaderboardSnapshot(cityId: CityId, playerId: string): object[] {
+  const pilotId = players.get(playerId)?.pilotId ?? playerId;
   return (['stunt', 'kills', 'wantedSurvival', 'events', 'territories', 'precisionLanding', 'mastery'] as const)
-    .map((category) => ({ category, ...profileStore.weeklyLeaderboard(cityId, category, playerId) }));
+    .map(category => {
+      const board = profileStore.weeklyLeaderboard(cityId, category, pilotId);
+      // Clients only need to distinguish their own entry from other ranks.
+      board.top.forEach((row, index) => { row.pilotId = row.pilotId === pilotId ? playerId : 'rank-' + (index + 1); });
+      return { category, ...board };
+    });
 }
 
 function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, amount = 1, airportId?: string): void {
@@ -8405,7 +8477,7 @@ function logTransformReject(playerId: string, player: PlayerState, reason: strin
   if(attemptId&&[journeyDallasCaptureThree01.id,journeyDallasTerritoryHold01.id,journeyDallasTerritoryDomination01.id,journeyDallasTerritoryDefense01.id].includes(journeyStore.activeSnapshot(player.pilotId,attemptId)?.missionId as typeof journeyDallasTerritoryDefense01.id))player.journeyDefenseRejectedAt=now;
   if (!stabilityDiagnosticsEnabled || now - (transformRejectLogAt.get(playerId) ?? 0) < 2_000) return;
   transformRejectLogAt.set(playerId, now);
-  console.warn(`PLAYER_TRANSFORM_REJECT pilot=${player.pilotId} aircraft=${player.aircraftType} reason=${reason} distance=${distance.toFixed(1)}m allowed=${allowed.toFixed(1)}m`);
+  console.warn(`PLAYER_TRANSFORM_REJECT player=${playerId.slice(0, 8)} aircraft=${player.aircraftType} reason=${reason} distance=${distance.toFixed(1)}m allowed=${allowed.toFixed(1)}m`);
 }
 
 function broadcastRepair(playerId: string, player: PlayerState, sourceId: string, full: boolean, cooldownMs?: number): void {
@@ -8716,6 +8788,15 @@ setInterval(() => {
 }, 500);
 setInterval(() => {
   const now = Date.now();
+  for (const [socket, id] of playerSockets) {
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    if (awaitingPong.has(socket)) { socket.terminate(); continue; }
+    const player = players.get(id);
+    const session = player?.sessionTokenHash && pilotSessions.resolveTokenHash(player.sessionTokenHash, now);
+    if (!session || session.pilotId !== player?.pilotId) { socket.close(4003, 'Session expired'); continue; }
+    awaitingPong.add(socket);
+    socket.ping();
+  }
   pruneEphemeralRuntimeState(now);
   logStabilityDiagnostics();
 }, 30_000);
@@ -8727,8 +8808,8 @@ setInterval(() => {
   }
 }, 60_000);
 setInterval(() => {
-  try { profileStore.pruneRewardReceipts(); analyticsStore.prune(); nativePurchaseLedger.prune(); }
-  catch (error) { console.error('[profiles] reward receipt prune failed', error); }
+  try { pilotSessions.prune(); profileStore.pruneRewardReceipts(); analyticsStore.prune(); nativePurchaseLedger.prune(); }
+  catch { console.error('[profiles] reward receipt prune failed'); }
 }, 6 * 60 * 60_000);
 
 function cityFromRequest(request: IncomingMessage): CityId {
@@ -8737,7 +8818,7 @@ function cityFromRequest(request: IncomingMessage): CityId {
 }
 
 function chaosQaFromRequest(request: IncomingMessage): boolean {
-  return process.env.AIRPORT_CHAOS_DEV_QA === '1' &&
+  return stabilityDiagnosticsEnabled &&
     new URL(request.url ?? '/', 'http://localhost').searchParams.get('chaosqa') === '1';
 }
 
@@ -8755,25 +8836,26 @@ function authenticatedIdentity(request: IncomingMessage, response: ServerRespons
   const clientIp = trustedClientIp(request);
   const resolved = pilotSessions.resolveSession(request.headers.cookie);
   if (resolved) return { pilotId: resolved.pilotId, pilotName: requestedPilotName(request), clientIp, session: resolved };
+  const url = new URL(request.url ?? '/', 'http://localhost');
+  if (request.method !== 'GET' || (url.pathname !== '/api/profile' && url.pathname !== '/api/auth/status')) {
+    jsonResponse(response, 401, { error: 'Secure session required.' }); return undefined;
+  }
   const issuanceLimit = limitedBy('session-ip', clientIp, securityLimits.sessionIp);
   if (issuanceLimit.limited) { rateLimited(response, issuanceLimit.retryAfterMs); return undefined; }
-  const url = new URL(request.url ?? '/', 'http://localhost');
   const legacyId = url.searchParams.get('pilotId') ?? '';
   const validLegacyId = /^[a-zA-Z0-9-]{16,80}$/.test(legacyId);
   const existingLegacyProfile = validLegacyId && profileStore.hasProfile(legacyId);
-  const issued = pilotSessions.issue(legacyId, existingLegacyProfile);
-  // If an existing local pilot ID has already been claimed, it may be a stale
-  // cache from a signed-out account.  The replacement guest must never accept
-  // that cache as a legacy import.  A genuinely first migration remains
-  // allowed through issued.migrated.
-  if (!validLegacyId || (existingLegacyProfile && !issued.migrated)) {
+  // A cached pilot ID is public. It can signal a stale local cache, never
+  // authenticate a returning pilot or grant access to a stored profile.
+  const issued = pilotSessions.issue(undefined, false);
+  if (!validLegacyId || existingLegacyProfile) {
     profileStore.createFreshGuest(issued.pilotId);
   }
   response.setHeader('Set-Cookie', sessionCookie(request, issued.cookie, issued.expiresAt));
   return { pilotId: issued.pilotId, pilotName: requestedPilotName(request), clientIp, session: { pilotId: issued.pilotId, tokenHash: issued.tokenHash } };
 }
 
-function sessionIdentity(request: IncomingMessage): { pilotId: string; pilotName: string; session: SessionIdentity } | undefined {
+function sessionIdentity(request: IncomingMessage): { pilotId: string; pilotName: string; session: SessionIdentity & { expiresAt: number } } | undefined {
   const ticket = new URL(request.url ?? '/', 'http://localhost').searchParams.get('ticket') ?? undefined;
   const session = ticket
     ? (request.headers.origin === 'capacitor://localhost' ? pilotSessions.consumeWebSocketTicket(ticket) : undefined)
@@ -9063,6 +9145,16 @@ function removeHumanConnection(socket: WebSocket): void {
 }
 
 server.on('connection', (socket, request) => {
+  // ws emits an error after rejecting malformed frames. Let it send its
+  // protocol close code and use the same cleanup path as a normal close.
+  socket.on('error', () => { if (socket.readyState === WebSocket.OPEN) socket.terminate(); });
+  const ip = trustedClientIp(request);
+  connectionsByIp.set(ip, (connectionsByIp.get(ip) ?? 0) + 1);
+  socket.once('close', () => {
+    const remaining = (connectionsByIp.get(ip) ?? 1) - 1;
+    if (remaining > 0) connectionsByIp.set(ip, remaining);
+    else connectionsByIp.delete(ip);
+  });
   if (!protocolMatchesRequest(request)) {
     sendSocketMessage(socket, { type: 'protocolMismatch', expectedProtocolVersion: PROTOCOL_VERSION });
     socket.close(4002, 'Protocol mismatch');
@@ -9395,8 +9487,7 @@ server.on('connection', (socket, request) => {
   }
   console.log(`[server] player connected: ${playerId} (${playerSockets.size} humans online)`);
   if (stabilityDiagnosticsEnabled) console.info('[connection]', {
-    pilotId: profile.pilotId, sessionId: playerId, cityId, kind: connectionKind,
-    browser: (request.headers['user-agent'] ?? 'unknown').slice(0, 140),
+    sessionId: playerId, cityId, kind: connectionKind,
     humans: [...players.values()].filter(player => !player.isBot && player.cityId === cityId).length,
   });
   // Populate a newly occupied city before its first snapshot, so a late join
@@ -9550,8 +9641,14 @@ server.on('connection', (socket, request) => {
   }
   broadcastLeaderboard(cityId, true);
 
-  socket.on('message', (data) => {
-    if (playerSockets.get(socket) !== playerId) return;
+  const inputBudget = new RealtimeBudget();
+  socket.on('pong', () => awaitingPong.delete(socket));
+  socket.on('message', (data, isBinary) => {
+    if (socket.readyState !== WebSocket.OPEN || playerSockets.get(socket) !== playerId) return;
+    const receivedAt = Date.now();
+    if (receivedAt >= identity.session.expiresAt) { socket.close(4003, 'Session expired'); return; }
+    if (isBinary || !Buffer.isBuffer(data)) { socket.close(1003, 'Text messages required'); return; }
+    if (!inputBudget.accept(data.length, receivedAt)) return;
     try {
       const message = JSON.parse(data.toString()) as {
         type?: string; attemptId?: unknown; matchId?: unknown;
@@ -9606,17 +9703,16 @@ server.on('connection', (socket, request) => {
         routeId?: unknown; transitionId?:unknown;
       } & Partial<Transform>;
       if (hasClientOpponentOverride(message)) { socket.close(1008, 'Opponent configuration is server-owned'); return; }
+      if (!validRealtimeMessage(message, data.length)) return;
       const player = players.get(playerId);
       if (!player) return;
       if(message.type?.startsWith('portal')){handlePortalMessage(playerId,player,message);return;}
       if(player.portalTransit && message.type!=='state' && message.type!=='analyticsEvent')return;
       if(player.soloExploreMode){
-        if(!securityLimiter.attempt('solo-explore-packets',playerId,{limit:180,windowMs:1000}).allowed)return;
         if(typeof message.type!=='string'||!soloExploreMessages.has(message.type))return;
       }
       if(player.airAssaultId){
         const encounter=airAssaultEncounters.get(playerId);if(!encounter)return;
-        if(!securityLimiter.attempt('air-assault-packets',playerId,{limit:180,windowMs:1000}).allowed)return;
         if(message.type?.startsWith('airAssault')&&!securityLimiter.attempt('air-assault-controls',playerId,{limit:12,windowMs:10000}).allowed)return;
         if(message.type==='airAssaultReady'){encounter.ready(Date.now());return;}
         if(message.type==='airAssaultSkip'){encounter.skip(Date.now());return;}
@@ -9874,11 +9970,19 @@ server.on('connection', (socket, request) => {
         return;
       }
 
+      // Profile sync normally runs once per second and performs database reads.
+      if ((message.type === 'profileImport' || message.type === 'profileProgress') &&
+          !securityLimiter.attempt('profile-sync', player.pilotId, { limit: 8, windowMs: 1000 }, receivedAt).allowed) return;
+
       if (message.type === 'profileImport') {
-        const profile = player.accountId
-          ? profileStore.getOrCreate(player.pilotId, player.displayName)
-          : profileStore.importLegacy(player.pilotId, message.legacy ?? {});
-        if (player.aircraftType === 'fighter' || (profile.selectedAircraft === 'fighter' && !ownsFirehawk(profile))) {
+        if (player.accountId || !player.profile.legacyImportPending ||
+            !profileStore.getOrCreate(player.pilotId, player.displayName).legacyImportPending) {
+          sendProfile(playerId, player.profile, undefined, undefined, undefined, true);
+          return;
+        }
+        const profile = profileStore.importLegacy(player.pilotId, message.legacy!);
+        if (player.hasRespawnTransform || playerJourneyAttempts.has(playerId) || player.aircraftType === 'fighter' ||
+            (profile.selectedAircraft === 'fighter' && !ownsFirehawk(profile))) {
           sendProfile(playerId, profile, undefined, undefined, undefined, true);
           return;
         }
@@ -9897,7 +10001,11 @@ server.on('connection', (socket, request) => {
       }
 
       if (message.type === 'profileProgress') {
-        // Client progress is a presentation snapshot, never proof of activity.
+        // A snapshot is neither proof of progress nor permission to swap a plane mid-flight.
+        if (player.aircraftType !== player.profile.selectedAircraft || player.hasRespawnTransform) {
+          sendProfile(playerId, player.profile, undefined, undefined, undefined, true);
+          return;
+        }
         sendProfile(playerId, player.profile);
         return;
       }
@@ -10055,7 +10163,7 @@ server.on('connection', (socket, request) => {
       if (message.type === 'missionAccept') {
         if (player.tutorialMode || playerJourneyAttempts.has(playerId)) return;
         if (typeof message.missionId !== 'string') return;
-        if (process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-accept]', { requested: message.missionId, replace: message.replaceMission, expected: message.expectedAttemptId, active: profileStore.missionState(player.pilotId, player.cityId)?.active?.attemptId });
+        if (localDevelopment && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-accept]', { requested: message.missionId, replace: message.replaceMission, expected: message.expectedAttemptId, active: profileStore.missionState(player.pilotId, player.cityId)?.active?.attemptId });
         const definition = missionForCity(player.cityId, message.missionId);
         if (!definition) return;
         const unavailableReason = missionAcceptanceUnavailableReason(playerId, player, definition);
@@ -10092,7 +10200,7 @@ server.on('connection', (socket, request) => {
           profile = profileStore.updateMissionAttempt(player.pilotId, player.cityId, initialized) ?? profile;
         }
         sendProfile(playerId, profile);
-        if (process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-issued]', profile.missions[player.cityId]?.active?.attemptId);
+        if (localDevelopment && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-issued]', profile.missions[player.cityId]?.active?.attemptId);
         sendToPlayer(playerId, { type: 'missionResult', ok: true, missionId: definition.id, attemptId: profile.missions[player.cityId]?.active?.attemptId });
         // Existing server ownership counts on the accepted attempt immediately;
         // no new capture event is required to initialize its checklist/timer.
@@ -10300,15 +10408,8 @@ server.on('connection', (socket, request) => {
         (message.stateSequence as number) <= (player.acceptedStateSequence ?? -1))) return;
 
       const stateNow = Date.now();
-      const values = [
-        message.position.x,
-        message.position.y,
-        message.position.z,
-        message.rotation.x,
-        message.rotation.y,
-        message.rotation.z,
-      ];
-      if (!values.every(Number.isFinite)) {
+      if (!Number.isFinite(message.position.x) || !Number.isFinite(message.position.y) || !Number.isFinite(message.position.z) ||
+          !Number.isFinite(message.rotation.x) || !Number.isFinite(message.rotation.y) || !Number.isFinite(message.rotation.z)) {
         logTransformReject(playerId, player, 'MALFORMED', Infinity, 0, stateNow);
         return;
       }
@@ -10368,11 +10469,11 @@ server.on('connection', (socket, request) => {
       const previousAcceptedPosition = player.lastAcceptedPosition;
       const previousAcceptedRotation = player.rotation;
       player.lastStateAt = stateNow;
-      player.position = message.position;
-      player.lastAcceptedPosition = { ...message.position };
+      player.position = { x: message.position.x, y: message.position.y, z: message.position.z };
+      player.lastAcceptedPosition = { ...player.position };
       player.lastAcceptedTransformAt = stateNow;
       if (typeof message.stateSequence === 'number') player.acceptedStateSequence = message.stateSequence;
-      player.rotation = message.rotation;
+      player.rotation = { x: message.rotation.x, y: message.rotation.y, z: message.rotation.z };
       player.boostReserve = boost;
       player.lastBoostInputMs = input;
       player.boostActive = message.boostActive === true && boost.charge > 0.05;
@@ -10641,12 +10742,12 @@ server.on('connection', (socket, request) => {
   });
 });
 
-server.on('error', (error) => {
-  console.error('[server] WebSocket error:', error);
+server.on('error', () => {
+  console.error('[server] WebSocket error');
 });
 
-httpServer.on('error', (error) => {
-  console.error('[server] HTTP error:', error);
+httpServer.on('error', () => {
+  console.error('[server] HTTP error');
 });
 
 

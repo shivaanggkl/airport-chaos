@@ -23,6 +23,7 @@ test('legacy pilot identity can be bound once and cookie—not query ID—is aut
   const legacy = profiles.getOrCreate('legacy-pilot-000001', 'Legacy');
   const first = sessions.issue(legacy.pilotId, profiles.hasProfile(legacy.pilotId), 1_000);
   assert.equal(first.pilotId, legacy.pilotId);
+  assert.equal(sessions.resolveSession('airport_chaos_session=%E0%A4%A', 2_000), undefined);
   assert.equal(sessions.resolve(`airport_chaos_session=${first.cookie}`, 2_000), legacy.pilotId);
   const attacker = sessions.issue(legacy.pilotId, profiles.hasProfile(legacy.pilotId), 3_000);
   assert.notEqual(attacker.pilotId, legacy.pilotId);
@@ -98,6 +99,11 @@ test('legacy unique-pilot session schema migrates without signing out existing g
   assert.equal(sessions.resolve(`airport_chaos_session=${token}`, 2_000), 'legacy-pilot-000002');
   const second = sessions.issue(undefined, false, 3_000);
   assert.ok(second.pilotId);
+  sessions.prune(100_000);
+  assert.equal(sessions.resolve(`airport_chaos_session=${token}`, 100_001), undefined);
+  const reclaim = sessions.issue('legacy-pilot-000002', true, 100_002);
+  assert.equal(reclaim.migrated, false);
+  assert.notEqual(reclaim.pilotId, 'legacy-pilot-000002', 'expired sessions cannot reopen a migration claim');
 });
 
 test('legacy globally unique identity email schema migrates to provider-neutral identities without data loss', () => {
@@ -130,7 +136,7 @@ test('new profiles start at zero Credits while existing balances persist', () =>
   const profiles = new PlayerProfileStore(databasePath);
   const pilot = profiles.getOrCreate('new-pilot-credits-00001', 'New Pilot');
   assert.equal(pilot.credits, 0);
-  profiles.awardServerReward(pilot.pilotId, 75);
+  profiles.awardServerReward(pilot.pilotId, 75, undefined, 'ADMIN_ADJUSTMENT');
   const reopened = new PlayerProfileStore(databasePath).getOrCreate(pilot.pilotId, 'New Pilot');
   assert.equal(reopened.credits, 75);
 });
@@ -173,9 +179,9 @@ test('existing-account login keeps unlinked guest progress separate and supports
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-login-')), 'profiles.sqlite');
   const profiles = new PlayerProfileStore(databasePath);
   const sessions = new PilotSessionStore(databasePath);
-  const ownerGuest = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(ownerGuest.pilotId, 'Owner'); profiles.awardServerReward(ownerGuest.pilotId, 900);
+  const ownerGuest = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(ownerGuest.pilotId, 'Owner'); profiles.awardServerReward(ownerGuest.pilotId, 900, undefined, 'ADMIN_ADJUSTMENT');
   const account = await sessions.signUp(sessions.resolveSession(`airport_chaos_session=${ownerGuest.cookie}`, 2_000)!, 'owner@example.com', 'very secure password', 3_000);
-  const deviceGuest = sessions.issue(undefined, false, 4_000); profiles.getOrCreate(deviceGuest.pilotId, 'Device Guest'); profiles.awardServerReward(deviceGuest.pilotId, 75);
+  const deviceGuest = sessions.issue(undefined, false, 4_000); profiles.getOrCreate(deviceGuest.pilotId, 'Device Guest'); profiles.awardServerReward(deviceGuest.pilotId, 75, undefined, 'ADMIN_ADJUSTMENT');
   const firstLogin = await sessions.signIn(sessions.resolveSession(`airport_chaos_session=${deviceGuest.cookie}`, 5_000)!, 'OWNER@EXAMPLE.COM', 'very secure password', 6_000);
   assert.equal(firstLogin.ok, true); assert.equal(firstLogin.guestPreserved, true); assert.equal(firstLogin.identity?.pilotId, ownerGuest.pilotId);
   assert.equal(profiles.getOrCreate(deviceGuest.pilotId, 'Ignored').credits, 75);
@@ -232,7 +238,7 @@ test('guest Google and Apple sign-in atomically attach the current profile and r
     const databasePath = join(mkdtempSync(join(tmpdir(), `airport-chaos-${provider}-guest-`)), 'profiles.sqlite');
     const profiles = new PlayerProfileStore(databasePath); const sessions = new PilotSessionStore(databasePath);
     const guest = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(guest.pilotId, 'Guest Ace');
-    profiles.awardServerReward(guest.pilotId, 321); profiles.awardScore(guest.pilotId, 654); profiles.grantAircraftEntitlements(guest.pilotId, ['fighter'], 'test:purchase');
+    profiles.awardServerReward(guest.pilotId, 321, undefined, 'ADMIN_ADJUSTMENT'); profiles.awardScore(guest.pilotId, 654); profiles.grantAircraftEntitlements(guest.pilotId, ['fighter'], 'test:purchase');
     const result = completeTestProvider(sessions, guest.cookie, provider, 'login', `${provider}-guest-sub`, {
       email: provider === 'apple' ? 'relay@privaterelay.appleid.com' : 'guest@example.com', displayName: 'Guest Ace',
       avatarUrl: provider === 'google' ? 'https://lh3.googleusercontent.com/a/verified=s96-c' : 'https://attacker.example/apple.png',
@@ -253,9 +259,9 @@ test('guest Google and Apple sign-in atomically attach the current profile and r
 test('existing provider login resolves the original account while preserving an unrelated device guest', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-google-login-')), 'profiles.sqlite');
   const profiles = new PlayerProfileStore(databasePath); const sessions = new PilotSessionStore(databasePath);
-  const owner = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(owner.pilotId, 'Owner'); profiles.awardServerReward(owner.pilotId, 900);
+  const owner = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(owner.pilotId, 'Owner'); profiles.awardServerReward(owner.pilotId, 900, undefined, 'ADMIN_ADJUSTMENT');
   const created = completeTestProvider(sessions, owner.cookie, 'google', 'login', 'google-owner', { email: 'owner@example.com', now: 2_000 });
-  const visitor = sessions.issue(undefined, false, 4_000); profiles.getOrCreate(visitor.pilotId, 'Visitor'); profiles.awardServerReward(visitor.pilotId, 25);
+  const visitor = sessions.issue(undefined, false, 4_000); profiles.getOrCreate(visitor.pilotId, 'Visitor'); profiles.awardServerReward(visitor.pilotId, 25, undefined, 'ADMIN_ADJUSTMENT');
   const login = completeTestProvider(sessions, visitor.cookie, 'google', 'login', 'google-owner', { email: 'owner@example.com', now: 5_000 });
   assert.equal(login.ok, true); assert.equal(login.guestPreserved, true); assert.equal(login.identity?.pilotId, created.identity?.pilotId);
   assert.equal(profiles.getOrCreate(visitor.pilotId, 'Ignored').credits, 25);
@@ -268,7 +274,9 @@ test('Google A logout cannot leak cached profile data into Google B and returnin
 
   const firstGuest = sessions.issue(undefined, false, 1_000);
   profiles.getOrCreate(firstGuest.pilotId, 'Pilot');
-  profiles.importLegacy(firstGuest.pilotId, { pilotName: '666', credits: 9_300, score: 700, totalDistance: 321 });
+  profiles.importLegacy(firstGuest.pilotId, { pilotName: '666' });
+  profiles.awardServerReward(firstGuest.pilotId, 9_300, undefined, 'ADMIN_ADJUSTMENT');
+  profiles.awardScore(firstGuest.pilotId, 700);
   profiles.awardVerifiedXp({ pilotId: firstGuest.pilotId, source: 'MISSION_FIRST', eventId: 'dallas:test-extreme',
     cityId: 'dallas', missionId: 'test-extreme', difficulty: 'EXTREME', now: 1_000 });
   profiles.awardVerifiedXp({ pilotId: firstGuest.pilotId, source: 'LANDING', eventId: 'dallas:dfw:1970-01-01', cityId: 'dallas', now: 1_000 });
@@ -280,6 +288,7 @@ test('Google A logout cannot leak cached profile data into Google B and returnin
   const accountAProfile = profiles.getOrCreate(accountA.identity!.pilotId, 'Ignored');
   assert.equal(accountAProfile.pilotName, '666');
   assert.equal(accountAProfile.credits, 9_300);
+  assert.equal(accountAProfile.score, 700);
 
   const afterALogout = sessions.signOut(sessions.resolveSession(`airport_chaos_session=${accountA.cookie}`, 3_000)!, 4_000);
   const guestAfterA = profiles.createFreshGuest(afterALogout.identity!.pilotId);
@@ -290,6 +299,7 @@ test('Google A logout cannot leak cached profile data into Google B and returnin
   assert.equal(staleAImport.pilotId, guestAfterA.pilotId);
   assert.notEqual(staleAImport.pilotName, accountAProfile.pilotName);
   assert.notEqual(staleAImport.credits, accountAProfile.credits);
+  assert.equal(staleAImport.score, 0);
   assert.equal(staleAImport.legacyImportPending, false);
 
   const accountB = completeTestProvider(sessions, afterALogout.cookie!, 'google', 'login', 'google-account-b', {
@@ -414,7 +424,7 @@ test('expired Google OAuth flow state is rejected without changing the guest ses
   assert.equal(sessions.resolveSession(`airport_chaos_session=${guest.cookie}`, 2_001 + 10 * 60_000 + 1)?.pilotId, guest.pilotId);
 });
 
-test('Apple callback state is cookie-independent, provider-bound, expiring, and atomically single-use', () => {
+test('Apple state recovers the session without its Lax cookie and is provider-bound, expiring, and atomically single-use', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-apple-form-post-')), 'profiles.sqlite');
   const profiles = new PlayerProfileStore(databasePath); const sessions = new PilotSessionStore(databasePath);
   const guest = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(guest.pilotId, 'Apple Guest');
@@ -426,7 +436,7 @@ test('Apple callback state is cookie-independent, provider-bound, expiring, and 
   assert.equal(sessions.consumeOAuthFlow('A'.repeat(43), 'apple', 2_003), undefined, 'unknown state is rejected');
   assert.equal(sessions.consumeOAuthFlow(valid.state, 'google', 2_004), undefined, 'wrong-provider state is rejected without consuming it');
   const recovered = sessions.consumeOAuthFlow(valid.state, 'apple', 2_005)!;
-  assert.equal(recovered.session.pilotId, guest.pilotId, 'flow recovers the server-side session without a callback cookie');
+  assert.equal(recovered.session.pilotId, guest.pilotId, 'flow recovers the server-side session without the Lax session cookie');
   assert.equal(sessions.consumeOAuthFlow(valid.state, 'apple', 2_006), undefined, 'replayed state is rejected');
 
   const expired = sessions.beginOAuthFlow(session, 'apple', 'login', 'https://game.example/api/auth/oauth/apple/callback', 'https://game.example/', 3_000)!;
@@ -450,6 +460,9 @@ test('client-shaped progress cannot set credits or paid ownership', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-economy-authority-')), 'profiles.sqlite');
   const profiles = new PlayerProfileStore(databasePath);
   const pilot = profiles.getOrCreate('economy-pilot-000001', 'Economy Pilot');
+  const legacy = profiles.importLegacy(pilot.pilotId, { score: 999_999, credits: 999_999 });
+  assert.equal(legacy.score, 0);
+  assert.equal(legacy.credits, 0);
   const updated = profiles.updateProgress(pilot.pilotId, { credits: 999_999, score: 999_999, ownedAircraft: ['fighter'], aircraftEntitlements: ['aircraft:firehawk'] } as never)!;
   assert.equal(updated.credits, 0);
   assert.equal(updated.score, 0);

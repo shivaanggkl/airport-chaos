@@ -24,6 +24,7 @@ export type VerifiedNativePurchase = {
   currency?: string;
   accountBinding?: string;
   active: boolean;
+  revoked?: boolean;
   acknowledged?: boolean;
 };
 export type NativePurchaseGrant = {
@@ -101,6 +102,12 @@ export class NativePurchaseLedger {
         received_at INTEGER NOT NULL,
         PRIMARY KEY(provider,notification_id)
       );
+      CREATE TABLE IF NOT EXISTS firehawk_purchase_revocations (
+        provider TEXT NOT NULL,
+        provider_transaction_id TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY(provider,provider_transaction_id)
+      );
     `);
     try { this.database.exec("ALTER TABLE firehawk_purchase_contexts ADD COLUMN intent TEXT NOT NULL DEFAULT 'purchase'"); } catch { /* already migrated */ }
     this.importStripeHistory();
@@ -138,7 +145,7 @@ export class NativePurchaseLedger {
 
   recordVerified(identity: PurchaseAccount, contextId: string, purchase: VerifiedNativePurchase, now = Date.now()): NativePurchaseGrant {
     if (!identity.accountId) return { ok: false, reason: 'ACCOUNT_REQUIRED' };
-    if (!purchase.active) return { ok: false, reason: 'PURCHASE_INACTIVE' };
+    if (!purchase.active || purchase.revoked) return { ok: false, reason: 'PURCHASE_INACTIVE' };
     if (purchase.productId !== productIds[purchase.provider] || !safeIdentifier(purchase.providerTransactionId)) return { ok: false, reason: 'INVALID_CONTEXT' };
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -151,6 +158,10 @@ export class NativePurchaseLedger {
         if (existing.status !== 'active') { this.database.exec('ROLLBACK'); return { ok: false, reason: 'PURCHASE_INACTIVE' }; }
         this.database.exec('COMMIT');
         return { ok: true, pilotId: existing.pilot_id, source: existing.source, duplicate: true };
+      }
+      if (this.database.prepare('SELECT 1 FROM firehawk_purchase_revocations WHERE provider=? AND provider_transaction_id=?')
+        .get(purchase.provider, purchase.providerTransactionId)) {
+        this.database.exec('ROLLBACK'); return { ok: false, reason: 'PURCHASE_INACTIVE' };
       }
       const context = this.database.prepare(`SELECT context_id,store_account_id,account_id,pilot_id,provider,intent,expires_at,consumed_at
         FROM firehawk_purchase_contexts WHERE context_id=?`).get(contextId) as PurchaseContextRow | undefined;
@@ -217,12 +228,15 @@ export class NativePurchaseLedger {
   }
 
   revoke(provider: NativePurchaseProvider, providerTransactionId: string, now = Date.now()): { pilotId: string; source: string } | undefined {
-    const row = this.database.prepare(`SELECT pilot_id,source,status FROM firehawk_purchase_ledger
-      WHERE provider=? AND provider_transaction_id=?`).get(provider, providerTransactionId) as { pilot_id: string; source: string; status: string } | undefined;
-    if (!row || row.status !== 'active') return undefined;
-    const changed = this.database.prepare(`UPDATE firehawk_purchase_ledger SET status='revoked',revoked_at=?,updated_at=?
-      WHERE provider=? AND provider_transaction_id=? AND status='active'`).run(now, now, provider, providerTransactionId);
-    return changed.changes ? { pilotId: row.pilot_id, source: row.source } : undefined;
+    if (!safeIdentifier(providerTransactionId)) return undefined;
+    // A verified refund can arrive before the device finishes its initial purchase.
+    this.database.prepare(`INSERT OR IGNORE INTO firehawk_purchase_revocations(provider,provider_transaction_id,recorded_at)
+      SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM firehawk_purchase_ledger WHERE provider=? AND provider_transaction_id=?)`)
+      .run(provider, providerTransactionId, now, provider, providerTransactionId);
+    const row = this.database.prepare(`UPDATE firehawk_purchase_ledger SET status='revoked',revoked_at=?,updated_at=?
+      WHERE provider=? AND provider_transaction_id=? AND status='active' RETURNING pilot_id,source`)
+      .get(now, now, provider, providerTransactionId) as { pilot_id: string; source: string } | undefined;
+    return row && { pilotId: row.pilot_id, source: row.source };
   }
 
   activeEntitlementOwners(): Array<{ pilotId: string; source: string }> {
@@ -250,6 +264,14 @@ type GoogleProductPurchase = {
   acknowledgementState?: number; purchaseType?: number; productId?: string; quantity?: number;
   obfuscatedExternalAccountId?: string; refundableQuantity?: number;
 };
+
+export function googlePurchaseStatus({ purchaseState, refundableQuantity }: GoogleProductPurchase): { active: boolean; revoked: boolean } {
+  // Pending or unknown states must neither grant an item nor permanently revoke it.
+  return {
+    active: purchaseState === 0 && (refundableQuantity === undefined || refundableQuantity === 1),
+    revoked: purchaseState === 1 || (purchaseState === 0 && refundableQuantity === 0),
+  };
+}
 
 export class NativePurchaseVerifier {
   readonly appleEnabled: boolean;
@@ -347,7 +369,7 @@ export class NativePurchaseVerifier {
       provider: 'google', providerTransactionId: digest(purchaseToken), providerOriginalId: purchase.orderId,
       productId: purchase.productId, environment: purchase.purchaseType === 0 ? 'sandbox' : 'production',
       purchasedAt: Number(purchase.purchaseTimeMillis), accountBinding: purchase.obfuscatedExternalAccountId,
-      active: purchase.purchaseState === 0 && (purchase.refundableQuantity === undefined || purchase.refundableQuantity > 0),
+      ...googlePurchaseStatus(purchase),
       acknowledged: purchase.acknowledgementState === 1,
     };
   }
@@ -361,7 +383,7 @@ export class NativePurchaseVerifier {
     return { provider: 'google', providerTransactionId: digest(purchaseToken), productId,
       environment: purchase.purchaseType === 0 ? 'sandbox' : 'production', purchasedAt: Number(purchase.purchaseTimeMillis),
       accountBinding: purchase.obfuscatedExternalAccountId,
-      active: purchase.purchaseState === 0 && (purchase.refundableQuantity === undefined || purchase.refundableQuantity > 0), packId };
+      ...googlePurchaseStatus(purchase), packId };
   }
 
   async acknowledgeGoogle(purchaseToken: string): Promise<void> {

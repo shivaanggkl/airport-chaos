@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { NativePurchaseLedger, googleNotificationToken, type VerifiedNativePurchase } from './native-purchases.js';
+import { NativePurchaseLedger, googleNotificationToken, googlePurchaseStatus, type VerifiedNativePurchase } from './native-purchases.js';
 import { PlayerProfileStore } from './player-profiles.js';
 
 function databasePath(): string {
@@ -119,6 +119,29 @@ test('inactive, wrong-product, expired, and already-consumed purchase contexts d
   assert.equal(ledger.recordVerified(identity, consumedContext.contextId, applePurchase(consumedContext.contextId, '2000000123456790')).ok, true);
   assert.deepEqual(ledger.recordVerified(identity, consumedContext.contextId, applePurchase(consumedContext.contextId, '2000000123456791')),
     { ok: false, reason: 'INVALID_CONTEXT' });
+});
+
+test('a verified Firehawk revocation before the first grant survives restart and stays provider scoped', () => {
+  const path = databasePath();
+  const ledger = new NativePurchaseLedger(path);
+  const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
+  const context = ledger.createContext(identity, 'apple')!;
+  const purchase = applePurchase(context.contextId);
+  assert.equal(ledger.revoke('apple', purchase.providerTransactionId), undefined);
+  const reopened = new NativePurchaseLedger(path);
+  assert.deepEqual(reopened.recordVerified(identity, context.contextId, purchase), { ok: false, reason: 'PURCHASE_INACTIVE' });
+  assert.deepEqual(reopened.activeNativeSourcesForPilot(identity.pilotId), []);
+  const google = reopened.createContext(identity, 'google')!;
+  assert.equal(reopened.recordVerified(identity, google.contextId, googlePurchase(google.storeAccountId, purchase.providerTransactionId)).ok, true);
+});
+
+test('Google pending and unknown purchases remain ungranted without recording a cancellation', () => {
+  for (const purchaseState of [2, 99, undefined]) {
+    assert.deepEqual(googlePurchaseStatus({ purchaseState, refundableQuantity: 0 }), { active: false, revoked: false });
+  }
+  assert.deepEqual(googlePurchaseStatus({ purchaseState: 0, refundableQuantity: 1 }), { active: true, revoked: false });
+  assert.deepEqual(googlePurchaseStatus({ purchaseState: 0, refundableQuantity: 0 }), { active: false, revoked: true });
+  assert.deepEqual(googlePurchaseStatus({ purchaseState: 1 }), { active: false, revoked: true });
 });
 
 test('Google purchase uses obfuscated account binding and revocation removes only its source', () => {

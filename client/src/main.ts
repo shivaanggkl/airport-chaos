@@ -158,7 +158,8 @@ audioManager.install();
 
 // Local production-build QA uses the same diagnostics as Vite DEV without
 // exposing transform presets or telemetry on a deployed beta hostname.
-const localQaEnabled = import.meta.env.DEV || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+// Packaged Capacitor builds also run on localhost.
+const localQaEnabled = import.meta.env.DEV;
 const flightTestMode = localQaEnabled && new URLSearchParams(window.location.search).get('flighttest') === '1';
 const chaosQaMode = localQaEnabled && new URLSearchParams(window.location.search).get('chaosqa') === '1';
 const stabilityQaMode = localQaEnabled && new URLSearchParams(window.location.search).get('stabilityqa') === '1';

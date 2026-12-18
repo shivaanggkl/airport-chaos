@@ -219,7 +219,7 @@ function profileName(value: unknown, fallback: string): string {
 }
 
 export function normalizePilotName(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (typeof value !== 'string' || value.length > 256) return undefined;
   if (/[\p{Cc}\p{Cf}]/u.test(value)) return undefined;
   const name = value.normalize('NFKC').trim().replace(/\s+/g, ' ');
   const visibleLength = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)].length;
@@ -1460,10 +1460,9 @@ export class PlayerProfileStore {
         ? row.selected_aircraft
         : legacy.selectedAircraft;
       const selectedAircraft = selectedOwnedAircraft(requestedAircraft, usableAircraft);
-      this.database.prepare(`UPDATE player_profiles SET pilot_name = ?, score = MAX(score, ?), selected_aircraft = ?, total_distance = ?, successful_landings = ?, discoveries = ?, legacy_imported = 1 WHERE pilot_id = ?`)
+      this.database.prepare(`UPDATE player_profiles SET pilot_name = ?, selected_aircraft = ?, legacy_imported = 1 WHERE pilot_id = ?`)
         .run(
-          assignedPilotName(legacy.pilotName ?? row.pilot_name, pilotId), boundedInteger(legacy.score, 100_000_000), selectedAircraft,
-          row.total_distance, row.successful_landings, row.discoveries, pilotId,
+          assignedPilotName(legacy.pilotName ?? row.pilot_name, pilotId), selectedAircraft, pilotId,
         );
 
       return this.toProfile(this.getRow(pilotId)!);

@@ -109,7 +109,8 @@ test('local QA grants every available aircraft and its Store appearances without
     const existing = regular.getOrCreate('existing-pilot', 'Pilot');
     const startingCredits = existing.credits;
     assert.deepEqual(existing.unlockedAircraft, ['trainer']);
-    assert.deepEqual(existing.cosmetics.ownedIds, []);
+    assert.deepEqual(existing.cosmetics.ownedIds, [bluejayRoyalSkyId]);
+    assert.equal(existing.cosmetics.equipped['livery:trainer'], bluejayRoyalSkyId);
 
     const qa = new PlayerProfileStore(path, true, true);
     for (const pilotId of ['existing-pilot', 'new-pilot']) {

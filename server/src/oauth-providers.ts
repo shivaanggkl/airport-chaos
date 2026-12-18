@@ -145,9 +145,10 @@ export function verifyProviderIdToken(
   if (!signatureValid) throw new Error('Provider authentication failed.');
 
   const nowSeconds = Math.floor((expected.now ?? Date.now()) / 1_000);
-  const issuerValid = provider === 'google' ? googleIssuer.has(String(claims.iss)) : claims.iss === 'https://appleid.apple.com';
+  const issuerValid = provider === 'google' ? typeof claims.iss === 'string' && googleIssuer.has(claims.iss) : claims.iss === 'https://appleid.apple.com';
   if (!issuerValid || !exactAudience(claims, expected.clientId)) throw new Error('Provider authentication failed.');
-  if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds || typeof claims.iat !== 'number' || claims.iat > nowSeconds + 60) throw new Error('Provider authentication failed.');
+  if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
+      typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 || claims.iat >= claims.exp) throw new Error('Provider authentication failed.');
   if (claims.nonce !== expected.nonce) throw new Error('Provider authentication failed.');
   if (typeof claims.sub !== 'string' || claims.sub.length < 1 || claims.sub.length > 255) throw new Error('Provider authentication failed.');
 

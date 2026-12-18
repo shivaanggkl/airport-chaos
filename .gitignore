@@ -6,6 +6,14 @@ dist/
 server/data/
 *.zip
 .env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.pem
+*.key
 *.p8
 *.p12
 *.jks

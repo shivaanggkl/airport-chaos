@@ -24,7 +24,7 @@ export function nativePlatformForOrigin(value: string | undefined): 'ios' | 'and
 
 export function isTrustedRequestOrigin(originValue: string | undefined, hostValue: string | undefined, configuredWebOrigin: string): boolean {
   const origin = normalizedOrigin(originValue);
-  if (!origin) return false;
+  if (!origin || originValue !== origin) return false;
   if (nativeOrigins.has(origin)) return true;
 
   const configured = normalizedOrigin(configuredWebOrigin);
@@ -33,10 +33,9 @@ export function isTrustedRequestOrigin(originValue: string | undefined, hostValu
   const host = String(hostValue ?? '').toLowerCase();
   let parsed: URL;
   try { parsed = new URL(origin); } catch { return false; }
-  if (parsed.protocol === 'https:' && parsed.host.toLowerCase() === host) return true;
-  const localHost = host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
-  return localHost && parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+  // Only local Vite and the local API need separate loopback ports.
+  return /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(host) &&
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname === host.split(':')[0];
 }
 
 export function applyCors(request: IncomingMessage, response: ServerResponse, configuredWebOrigin: string): boolean {

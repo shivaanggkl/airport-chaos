@@ -25,6 +25,9 @@ const request = {
 assert.equal(trustedClientIp(request, false), '127.0.0.1', 'public forwarding headers are ignored off Render');
 assert.equal(trustedClientIp(request, true), '203.0.113.9', 'the Render-owned final forwarding hop is used');
 
+request.headers['x-forwarded-for'] = '203.0.113.9, invalid';
+assert.equal(trustedClientIp(request, true), '127.0.0.1', 'an invalid final hop cannot select an earlier address');
+
 const issuance = new BoundedRateLimiter();
 const issuanceRule = { limit: 30, windowMs: 60 * 60_000 };
 for (let index = 0; index < 30; index += 1) assert.equal(issuance.attempt('session-ip', '198.51.100.1', issuanceRule, index).allowed, true);

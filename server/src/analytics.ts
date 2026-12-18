@@ -175,7 +175,7 @@ export class AnalyticsStore {
           context.pilotId, context.sessionId ?? null, context.environment, context.host,
           context.cityId ?? null, context.aircraftType ?? null, context.platform ?? 'unknown', context.journeyId ?? null, now,
         ).changes === 1;
-    } catch (error) { console.error('[analytics] activation write failed', error); return false; }
+    } catch { console.error('[analytics] activation write failed'); return false; }
   }
 
   flightCreditsEarned(pilotId: string, startedAt: number, endedAt: number): number {
@@ -309,7 +309,7 @@ export class AnalyticsStore {
     return `<section class="card"><h2>${label}</h2><div class="metrics">${metric('Unique Players', sessions.players)}${metric('New Accounts', newPlayers)}${metric('Sessions', sessions.sessions)}${metric('Game Starts', count('game_started'))}${metric('Avg Session Time', formatDuration(sessions.avg_ms))}${metric('Successful Landings', count('successful_landing'))}${metric('Crashes', count('crash'))}${metric('Credits Earned', (values.get('credits_earned')?.amount ?? 0).toLocaleString())}${metric('Aircraft Unlocks', count('aircraft_unlocked'))}${metric('Missions Completed', count('mission_completed'))}${metric('Territory Captures', count('territory_captured'))}</div></section>`;
   }
 
-  private safe(action: () => void): void { try { action(); } catch (error) { console.error('[analytics] write failed', error instanceof Error ? error.message : 'unknown'); } }
+  private safe(action: () => void): void { try { action(); } catch { console.error('[analytics] write failed'); } }
 }
 
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }

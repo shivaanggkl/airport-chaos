@@ -47,7 +47,7 @@ function hashToken(token: string): string { return createHash('sha256').update(t
 function cookieValue(cookieHeader: string | undefined): string | undefined {
   for (const part of (cookieHeader ?? '').split(';')) {
     const [name, ...value] = part.trim().split('=');
-    if (name === cookieName) return decodeURIComponent(value.join('='));
+    if (name === cookieName) return value.join('=');
   }
   return undefined;
 }
@@ -124,6 +124,12 @@ export class PilotSessionStore {
     this.migrateAuthIdentities();
     this.migrateSessions();
     this.database.exec(`
+      INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at)
+        SELECT pilot_id,created_at FROM pilot_sessions;
+      INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at)
+        SELECT pilot_id,linked_at FROM account_profile_links;
+      UPDATE pilot_sessions SET revoked_at=created_at WHERE revoked_at IS NULL AND account_id IS NULL
+        AND pilot_id IN (SELECT pilot_id FROM account_profile_links);
       CREATE INDEX IF NOT EXISTS pilot_sessions_expiry ON pilot_sessions(expires_at);
       CREATE INDEX IF NOT EXISTS pilot_sessions_pilot ON pilot_sessions(pilot_id);
       CREATE INDEX IF NOT EXISTS pilot_sessions_account ON pilot_sessions(account_id);
@@ -208,22 +214,21 @@ export class PilotSessionStore {
     } catch (error) { this.database.exec('ROLLBACK'); throw error; }
   }
 
-  resolveSession(cookieHeader: string | undefined, now = Date.now()): SessionIdentity | undefined {
+  resolveSession(cookieHeader: string | undefined, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     const token = cookieValue(cookieHeader);
     if (!token || !/^[A-Za-z0-9_-]{40,128}$/.test(token)) return undefined;
     const tokenHash = hashToken(token);
-    const row = this.database.prepare('SELECT token_hash,pilot_id,account_id,expires_at,revoked_at FROM pilot_sessions WHERE token_hash=?').get(tokenHash) as SessionRow | undefined;
-    if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
-    this.database.prepare('UPDATE pilot_sessions SET last_seen_at=? WHERE token_hash=?').run(now, tokenHash);
-    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash };
+    const session = this.resolveTokenHash(tokenHash, now);
+    if (session) this.database.prepare('UPDATE pilot_sessions SET last_seen_at=? WHERE token_hash=?').run(now, tokenHash);
+    return session;
   }
 
   resolve(cookieHeader: string | undefined, now = Date.now()): string | undefined { return this.resolveSession(cookieHeader, now)?.pilotId; }
 
-  resolveTokenHash(tokenHash: string, now = Date.now()): SessionIdentity | undefined {
+  resolveTokenHash(tokenHash: string, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     const row = this.database.prepare('SELECT token_hash,pilot_id,account_id,expires_at,revoked_at FROM pilot_sessions WHERE token_hash=?').get(tokenHash) as SessionRow | undefined;
     if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
-    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash };
+    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash, expiresAt: row.expires_at };
   }
 
   issueWebSocketTicket(identity: SessionIdentity, now = Date.now()): { ticket: string; expiresAt: number } | undefined {
@@ -236,7 +241,7 @@ export class PilotSessionStore {
     return { ticket, expiresAt };
   }
 
-  consumeWebSocketTicket(ticket: string | undefined, now = Date.now()): SessionIdentity | undefined {
+  consumeWebSocketTicket(ticket: string | undefined, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     if (!ticket || !/^[A-Za-z0-9_-]{40,128}$/.test(ticket)) return undefined;
     const ticketHash = hashToken(ticket);
     this.database.exec('BEGIN IMMEDIATE');
@@ -255,6 +260,7 @@ export class PilotSessionStore {
     } catch (error) { this.database.exec('ROLLBACK'); throw error; }
   }
 
+  // A pre-session profile can only be bound by a trusted migration, never by a public pilot ID.
   issue(preferredPilotId: string | undefined, existingProfile: boolean, now = Date.now()): { pilotId: string; cookie: string; migrated: boolean; expiresAt: number; tokenHash: string } {
     let pilotId: string = randomUUID(); let migrated = false;
     if (preferredPilotId && pilotIdPattern.test(preferredPilotId) && existingProfile) {
