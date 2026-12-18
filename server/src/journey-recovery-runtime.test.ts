@@ -1,3 +1,4 @@
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext} from 'node:vm';
@@ -99,7 +100,7 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
   const {DatabaseSync}=await import('node:sqlite');const {default:WebSocket}=await import('ws');
   const {PROTOCOL_VERSION}=await import('../../shared/protocol.mjs');
   const {PlayerProfileStore}=await import('./player-profiles.js');const {PilotSessionStore}=await import('./session-auth.js');
-  const {JourneyAttemptStore}=await import('./journey-attempts.js');const {RewardedAdStore}=await import('./rewarded-ads.js');
+  const {JourneyAttemptStore,JOURNEY_PAUSE_LIMIT_MS}=await import('./journey-attempts.js');const {RewardedAdStore}=await import('./rewarded-ads.js');
   const dir=mkdtempSync(join(tmpdir(),'airport-chaos-continuation-')),path=join(dir,'profiles.sqlite');
   const profiles=new PlayerProfileStore(path),sessions=new PilotSessionStore(path),journeys=new JourneyAttemptStore(path,true);
   const adUnitId='ca-app-pub-3940256099942544/1712485313';
@@ -147,6 +148,16 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(now,now,retiredSession.pilotId);
     db.prepare(`INSERT INTO journey_attempts(attempt_id,pilot_id,mission_id,city_id,aircraft_type,status,created_at,definition_revision)
       VALUES('retired-ws',?,'journey-dallas-25','dallas','trainer','RACING',?,2)`).run(retiredSession.pilotId,now);
+    const expiredSession=sessions.issue(undefined,false,now);
+    profiles.getOrCreate(expiredSession.pilotId,'Pilot');
+    db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(now,now,expiredSession.pilotId);
+    const expired=journeys.launch(expiredSession.pilotId,'trainer',now-JOURNEY_PAUSE_LIMIT_MS-2000,missions.journeyDallas01.id);
+    journeys.pause(expiredSession.pilotId,expired.attemptId,now-JOURNEY_PAUSE_LIMIT_MS);
+    const trainee=sessions.issue(undefined,false,now);
+    profiles.getOrCreate(trainee.pilotId,'Trainee');
+    profiles.setTutorialState(trainee.pilotId,'started');
+    profiles.startTrainingSlides(trainee.pilotId);
+    assert.ok(profiles.advanceTrainingSlide(trainee.pilotId,0,'throttle'));
     const probe=createServer();await new Promise<void>(r=>probe.listen(0,'127.0.0.1',r));
     const port=(probe.address() as {port:number}).port;await new Promise<void>(r=>probe.close(()=>r()));
     child=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{cwd:resolve(import.meta.dirname,'../..'),
@@ -167,6 +178,39 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
       {origin:`http://127.0.0.1:${port}`,headers:{Cookie:`airport_chaos_session=${captureSession.cookie}`}});
     sockets.push(captureSocket);captureSocket.on('message',d=>captureMessages.push(JSON.parse(String(d))));
     const waitFor=async(predicate:()=>boolean)=>{const until=Date.now()+5000;while(!predicate()&&Date.now()<until)await new Promise(r=>setTimeout(r,25));assert.ok(predicate(),JSON.stringify(captureMessages));};
+    const openFlight=(cookie:string,query:string)=>{
+      const ws=new WebSocket(`ws://127.0.0.1:${port}/?protocol=${PROTOCOL_VERSION}&${query}`,
+        {origin:`http://127.0.0.1:${port}`,headers:{Cookie:`airport_chaos_session=${cookie}`}});
+      const messages:any[]=[];
+      ws.on('message',b=>messages.push(JSON.parse(String(b))));
+      sockets.push(ws);
+      return {ws,messages,closed:new Promise<number>(resolve=>ws.once('close',resolve))};
+    };
+    const missingJourney=openFlight(expiredSession.cookie,'city=dallas&launchMode=missions');
+    assert.equal(await missingJourney.closed,realtimeClose.journeyUnavailable);
+    const expiredJourney=openFlight(expiredSession.cookie,`city=dallas&resume=1&journeyAttempt=${expired.attemptId}`);
+    assert.equal(await expiredJourney.closed,realtimeClose.missionExpired);
+    assert.equal(journeys.get(expiredSession.pilotId,expired.attemptId)?.failureReason,'PAUSE_EXPIRED');
+    const training='city=milwaukee&training=1';
+    const missing=openFlight(trainee.cookie,training+'&resume=1');
+    assert.equal(await missing.closed,realtimeClose.trainingExpired,'lost pose after restart requires an explicit restart');
+    assert.equal(profiles.trainingSlideIndex(trainee.pilotId),1);
+    const first=openFlight(trainee.cookie,training);
+    await waitFor(()=>first.messages.some(m=>m.type==='welcome'));
+    first.ws.terminate();await first.closed;
+    const retried=openFlight(trainee.cookie,training+'&resume=1');
+    await waitFor(()=>retried.messages.some(m=>m.type==='welcome'));
+    const recovered=retried.messages.find(m=>m.type==='welcome');
+    assert.equal(recovered.playerId,first.messages.find(m=>m.type==='welcome').playerId);
+    assert.equal(recovered.trainingSlideIndex,1);
+    assert.ok(recovered.resumeFlight && recovered.trainingPausedAt<=recovered.serverNow);
+    retried.ws.send(JSON.stringify({type:'trainingResume'}));
+    await waitFor(()=>retried.messages.some(m=>m.type==='trainingPauseState'&&!m.paused));
+    retried.ws.send(JSON.stringify({type:'tutorialState',tutorialStatus:'skipped'}));
+    assert.equal(await retried.closed,realtimeClose.trainingEnded);
+    const finished=openFlight(trainee.cookie,training+'&resume=1');
+    assert.equal(await finished.closed,realtimeClose.trainingEnded);
+    assert.equal(finished.messages.some(m=>m.type==='welcome'),false);
     await waitFor(()=>captureMessages.some(m=>m.type==='journeyAttempt'));
     const welcome=captureMessages.find(m=>m.type==='welcome');
     assert.equal(welcome.spawnAirportId,missions.journeyDallasCapture01.startAirportId);
@@ -195,7 +239,7 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     const rejectedMessages:any[]=[];
     rejected.on('message',d=>rejectedMessages.push(JSON.parse(String(d))));
     const closeCode=await new Promise<number>((resolve,reject)=>{rejected.once('close',resolve);rejected.once('error',reject);});
-    assert.equal(closeCode,4003);
+    assert.equal(closeCode, realtimeClose.journeyUnavailable);
     assert.equal(rejectedMessages.some(message=>message.type==='journeyAttempt'),false);
     for(const f of fixtures) {
       const messages:any[]=[],socket=new WebSocket(`ws://127.0.0.1:${port}/?city=dallas&launchMode=missions&protocol=${PROTOCOL_VERSION}&pilotId=${f.session.pilotId}&journeyAttempt=${f.attemptId}`,{origin:`http://127.0.0.1:${port}`,headers:{Cookie:`airport_chaos_session=${f.session.cookie}`}});

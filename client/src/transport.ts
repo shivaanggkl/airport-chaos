@@ -21,12 +21,15 @@ export function apiUrl(path: string): URL {
   return new URL(path, apiOrigin);
 }
 
+export class RealtimeSessionExpired extends Error {}
+
 export async function realtimeUrl(): Promise<URL> {
   const url = new URL(transport.websocketOrigin);
   if (!useIosNativeHttp) return url;
   const response = await apiFetch('/api/realtime-ticket', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
   });
+  if (response.status === 401) throw new RealtimeSessionExpired();
   const result = await response.json() as { ticket?: string };
   if (!response.ok || !result.ticket || !/^[A-Za-z0-9_-]{40,128}$/.test(result.ticket)) {
     throw new Error('Unable to authorize realtime connection.');

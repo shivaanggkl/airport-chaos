@@ -121,7 +121,8 @@ import { weatherZoneAt, weatherZonesForCity, type WeatherZone } from '../../shar
 import { combatThreatDirection } from '../../shared/combat-warning.mjs';
 import { killNotice } from '../../shared/kill-notice.mjs';
 import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DESTRUCTION_EFFECTS, groundContactVisualOffset, runwayVisualSurfaceOffset, smoothAirborneGroundContactOffset } from '../../shared/aircraft-visual-rules.mjs';
-import { apiFetch, apiUrl, realtimeUrl } from './transport';
+import { apiFetch, apiUrl, realtimeUrl, RealtimeSessionExpired } from './transport';
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
 import { acquireNativeCredential, configuredProviders, type AuthProviders, clearNativeProviderState, nativeAuthPlatform, type NativeAuthChallenge } from './native-auth';
@@ -3884,7 +3885,7 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
       : surpriseMission ? 'ATTACKING BLUEJAY DESTROYED'
       : formationMission ? `Transport destroyed. Time: ${finishTime}`
       : `${dfwMission ? '10/10 GOLDEN' : gravityMission || slalomMission ? '5/5' : '4/4'} GATES CLEARED · FINISH TIME: ${finishTime}`
-    : attempt.failureReason === 'PAUSE_EXPIRED' ? 'PAUSE LIMIT REACHED · RETURN WITHIN 2 MINUTES'
+    : attempt.failureReason === 'PAUSE_EXPIRED' ? 'Mission pause expired. Try again.'
       : elevatorMission && attempt.failureReason==='TIME_UP' ? `${gunshipMission ? 'Gunship' : 'Transport'} escaped`
       : elevatorMission && (attempt.failureReason==='CRASHED'||attempt.failureReason==='MONSTER_KILLED') ? 'Aircraft destroyed'
       : attempt.failureReason === 'LANDING_TOO_ROUGH' ? 'SMOOTH LANDING REQUIRED'
@@ -6381,6 +6382,7 @@ type ServerMessage =
       trainingPausedAt?: number;
       serverNow?: number;
       journeyPauseSupported?: boolean; airAssaultSupported?: boolean; soloExploreSupported?: boolean;
+      skyDuelRecovery?: 'match' | 'result' | 'unavailable';
       skyDuelStakesEnabled?: boolean;
       skyDuelAiPracticeEnabled?: boolean;
       health: number;
@@ -6659,7 +6661,7 @@ async function accountRequest(path: 'logout' | 'pilot-name', payload: Record<str
     });
     const result = await response.json() as { error?: string; message?: string; account?: ClientAccountState; profile?: unknown; guestPreserved?: boolean };
     if (!response.ok) {
-      if (rotatesIdentity) identityTransitionInProgress = false;
+      if (rotatesIdentity) { identityTransitionInProgress = false; resumeRealtime(); }
       return { ok: false, message: result.error ?? 'ACCOUNT REQUEST FAILED' };
     }
     if (result.account) clientAccount = result.account;
@@ -6668,11 +6670,11 @@ async function accountRequest(path: 'logout' | 'pilot-name', payload: Record<str
     else if (result.profile && isNetworkProfile(result.profile)) cacheIdentityTransitionProfile(result.profile);
     updateAuthHudControl();
     if (pilotMenu.isOpen()) renderPilotMenu();
-    if (rotatesIdentity) reconnectRealtimeSession();
+    if (rotatesIdentity) returnToHub();
     showProgressMessage(result.message ?? 'ACCOUNT UPDATED');
     return { ok: true, message: result.message ?? 'ACCOUNT UPDATED' };
   } catch {
-    if (rotatesIdentity) identityTransitionInProgress = false;
+    if (rotatesIdentity) { identityTransitionInProgress = false; resumeRealtime(); }
     return { ok: false, message: 'ACCOUNT SERVICE UNAVAILABLE' };
   }
 }
@@ -6701,21 +6703,23 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
         ...(credential.displayName ? { displayName: credential.displayName } : {}),
       });
       credential.idToken = '';
+      identityTransitionInProgress = true;
       const completeResponse = await apiFetch(apiUrl('/api/auth/native/complete'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: completionBody,
       });
       const result = await completeResponse.json() as { error?: string; message?: string; account?: ClientAccountState; profile?: unknown };
       if (!completeResponse.ok || !result.account || !result.profile || !isNetworkProfile(result.profile)) {
+        identityTransitionInProgress = false;
+        resumeRealtime();
         audioManager.playSignInResult(false);
         return { ok: false, message: result.error ?? 'PROVIDER SIGN-IN FAILED' };
       }
-      identityTransitionInProgress = true;
       clientAccount = result.account;
       audioManager.playSignInResult(true);
       cacheIdentityTransitionProfile(result.profile);
       updateAuthHudControl();
       if (pilotMenu.isOpen()) renderPilotMenu();
-      reconnectRealtimeSession();
+      returnToHub();
       showProgressMessage(result.message ?? 'ACCOUNT LOADED');
       return { ok: true, message: result.message ?? 'ACCOUNT LOADED' };
     }
@@ -6729,28 +6733,39 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
     if (!response.ok || !result.authorizationUrl) return { ok: false, message: result.error ?? 'PROVIDER SIGN-IN UNAVAILABLE' };
     window.location.assign(result.authorizationUrl);
     return { ok: true, message: `OPENING ${provider.toUpperCase()}…` };
-  } catch { return { ok: false, message: 'ACCOUNT SERVICE UNAVAILABLE' }; }
+  } catch {
+    if (nativeAuthPlatform) { identityTransitionInProgress = false; resumeRealtime(); }
+    return { ok: false, message: 'ACCOUNT SERVICE UNAVAILABLE' };
+  }
 }
 
-async function refreshAccountStatus(reconnectOnIdentityChange = false): Promise<void> {
+async function refreshAccountStatus(): Promise<void> {
+  const generation = realtimeGeneration;
+  let bodyTimeout: number | undefined;
   try {
-    const response = await apiFetch(apiUrl('/api/auth/status'), { cache: 'no-store' });
-    const result = await response.json() as { account?: ClientAccountState; profile?: unknown; authProviders?: AuthProviders; firehawkRecoveryEnabled?: boolean };
-    if (!response.ok || !result.account) return;
+    const response = await apiFetch(apiUrl('/api/auth/status'), { cache: 'no-store' }, REALTIME_WELCOME_TIMEOUT_MS);
+    if (!response.ok) return;
+    const result = await Promise.race([
+      response.json(),
+      new Promise<never>((_, reject) => { bodyTimeout = window.setTimeout(reject, REALTIME_WELCOME_TIMEOUT_MS); }),
+    ]) as { account?: ClientAccountState; profile?: unknown; authProviders?: AuthProviders; firehawkRecoveryEnabled?: boolean };
+    if (!result.account || generation !== realtimeGeneration ||
+        identityTransitionInProgress || realtimeStopped || protocolBlocked) return;
+    if (isNetworkProfile(result.profile)) sessionPilot = result.profile.pilotId;
+    else return blockProtocolConnection();
+    if (connectedPilot && (sessionPilot !== connectedPilot || result.account.state !== clientAccount.state)) {
+      stopRejectedConnection(clientAccount.state === 'account' && result.account.state === 'guest'
+        ? realtimeClose.authExpired : realtimeClose.sessionChanged);
+      return;
+    }
     clientProviders = result.authProviders;
     aircraftGarage.setPurchaseRecoveryEnabled(result.firehawkRecoveryEnabled === true &&
       (result.account?.state === 'account' || configuredProviders(clientProviders).length > 0));
-    const previousState = clientAccount.state;
     clientAccount = result.account;
     updateAuthHudControl();
     if (pilotMenu.isOpen()) renderPilotMenu();
-    if ((profileHydrated || reconnectOnIdentityChange) && result.profile && isNetworkProfile(result.profile) &&
-      (result.profile.pilotId !== serverProfile.pilotId || previousState !== result.account.state)) {
-      identityTransitionInProgress = true;
-      cacheIdentityTransitionProfile(result.profile);
-      reconnectRealtimeSession();
-    }
-  } catch { /* gameplay remains available as a guest */ }
+  } catch { /* A failed initial check is retried through the socket backoff. */ }
+  finally { window.clearTimeout(bodyTimeout); }
 }
 let activeMissionAttemptId: string | undefined;
 const profileActiveMissionCity = (profile: NetworkProfile): CityId | undefined =>
@@ -7587,7 +7602,7 @@ function updateTrainingPause():void{
   const seconds=Math.max(0,Math.ceil((trainingPauseDeadlineAt-Date.now())/1_000));
   trainingPauseTime.textContent=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
   trainingResumeButton.disabled=seconds===0||!connectionReady()||trainingResumePending||document.hidden;
-  trainingPauseStatus.textContent=seconds===0?'Pause expired. Reconnecting to restart training…':
+  trainingPauseStatus.textContent=seconds===0?'Training paused too long. Restart training.':
     !connectionReady()?'Reconnecting…':'';
 }
 function pauseTraining():void{
@@ -8015,7 +8030,7 @@ async function endTrainingAndNavigate(destination:'city'|'hub',completion:'fligh
     const profile=await response.json() as {tutorial?:{completedAt?:number;dallasUnlocked?:boolean}};
     const completedAt=profile.tutorial?.completedAt;
     if(status==='completed'&&!serverProfile.tutorial.completedAt&&profile.tutorial?.dallasUnlocked===true&&typeof completedAt==='number'&&Number.isFinite(completedAt))firstDallasUnlockAt=completedAt;
-  }catch{tutorialExitPending=false;if(completion!=='slides')showProgressMessage('SERVER REQUIRED TO EXIT TRAINING');return false;}
+  }catch{tutorialExitPending=false;resumeRealtime();if(completion!=='slides')showProgressMessage('SERVER REQUIRED TO EXIT TRAINING');return false;}
   window.clearTimeout(tutorialAdvanceTimer);window.clearTimeout(tutorialLockPreviewTimer);tutorialPanel.hidden=true;tutorialDimmer.hidden=true;trainingModeLabel.hidden=true;document.body.dataset.tutorialControl='';
   if(completion==='flight'&&connectionReady())socket.send(JSON.stringify({type:'tutorialState',tutorialStatus:status}));
   const url=new URL(window.location.href);url.searchParams.delete(CITY_QUERY_PARAM);url.searchParams.delete('time');url.searchParams.delete('training');
@@ -12052,7 +12067,7 @@ function applyIntercityPose(pose: PortalPose): void {
     const airport = airports.find(airport => airport.id === nearest?.id);
     if (airport) setRestartAirport(airport);
 }
-async function handlePortalTransition(message: PortalMessage): Promise<void> {
+async function handlePortalTransition(message: PortalMessage, currentSocket: () => boolean): Promise<void> {
     if (!portalEligible)
         return;
     if (message.phase === 'APPROVED') {
@@ -12105,8 +12120,10 @@ async function handlePortalTransition(message: PortalMessage): Promise<void> {
         worldPreparationAbort?.abort();
         applyIntercityPose(message.pose);
         await portalWorldSwap?.catch(() => { });
+        if (!currentSocket()) return;
         if (cityId !== message.from)
             await replaceCityWorld(message.from);
+        if (!currentSocket()) return;
         portalNavigationState = message.navigation;
         refreshPortalGate();
         finishPortal();
@@ -12174,8 +12191,9 @@ function updateIntercity(delta: number): void {
                 scene.background = portalTunnelBackground;
                 if (!portalWorldSwap) {
                     const transition = portalTransition;
+                    const departureSocket = socket;
                     portalWorldSwap = replaceCityWorld(transition.to).then(() => {
-                        if (portalTransition !== transition)
+                        if (portalTransition !== transition || socket !== departureSocket || !connectionReady())
                             return;
                         portalWorldReady = true;
                         cityScene.visible = false;
@@ -12183,7 +12201,7 @@ function updateIntercity(delta: number): void {
                     }).catch(error => {
                         if(error instanceof DOMException&&error.name==='AbortError')return;
                         console.warn('Intercity destination preparation failed', import.meta.env.DEV ? error : undefined);
-                        if(portalTransition===transition&&connectionReady())socket.send(JSON.stringify({type:'portalCancel',transitionId:transition.id}));
+                        if(portalTransition===transition&&socket===departureSocket&&connectionReady())socket.send(JSON.stringify({type:'portalCancel',transitionId:transition.id}));
                     });
                 }
             }
@@ -12235,7 +12253,7 @@ function animate(): void {
   if (realDelta > STEEP_TURN_MAX_GAP_SECONDS || journeyPaused || trainingPaused || dallasFinale?.active) stuntCombo?.interruptTurn();
   audioManager.setScenePaused(journeyPaused||trainingPaused||document.hidden);
   if(dallasFinale?.active){dallasFinale.update(delta);return;}
-  if (journeyPaused || trainingPaused) return;
+  if (journeyPaused || trainingPaused || (connectedPilot && !connectionReady())) return;
   updateMissionStartCountdown();
   updateMissionClear(delta);
   updateAircraftVictory(delta);
@@ -12646,7 +12664,10 @@ window.addEventListener('resize', () => {
 async function realtimeSocketUrl(): Promise<URL> {
   const url = await realtimeUrl();
   url.searchParams.set(CITY_QUERY_PARAM, cityId);
-  url.searchParams.set('pilotId', persistedPlayer.pilotId);
+  url.searchParams.set('pilotId', connectedPilot ?? persistedPlayer.pilotId);
+  url.searchParams.set('flightTab', flightTab);
+  if (resumeFlightSession) url.searchParams.set('resume', '1');
+  if (trainingFlight) url.searchParams.set('training', '1');
   url.searchParams.set('pilotName', displayName);
   url.searchParams.set('protocol', String(PROTOCOL_VERSION));
   url.searchParams.set('analyticsSession', productAnalyticsSessionId());
@@ -12746,13 +12767,36 @@ let networkOnline = navigator.onLine;
 let realtimePaused = document.hidden;
 let realtimeStopped = false;
 let realtimeConnectInFlight = false;
+let realtimeGeneration = 0;
 let stopConnectivityMonitor: () => void = () => undefined;
-let resumeRefreshInFlight = false;
 const REALTIME_WELCOME_TIMEOUT_MS = 10_000;
+const flightTab = createPilotId();
+const tabOwnerKey = 'airport-chaos-active-flight-tab';
+let sessionPilot: string | undefined;
+let connectedPilot: string | undefined;
+let resumeFlightSession = false;
+
+// Keep just a document nonce. Suspended tabs may never receive the server's
+// replacement close frame. This marker cannot authorize a profile or a flight.
+function newerTabOwnsFlight(): boolean {
+  if (!connectedPilot) return false;
+  try {
+    const owner = localStorage.getItem(tabOwnerKey);
+    return Boolean(owner && owner !== flightTab);
+  } catch { return false; }
+}
 
 function setConnectionWarning(visible: boolean): void {
-  if(visible&&connectionStatusElement.classList.contains('hidden'))audioManager.playEffect('minorError',{gain:.25,cooldown:5});
-  connectionStatusElement.classList.toggle('hidden', !visible);
+  const show = visible && !protocolBlocked && !realtimeStopped && !realtimePaused && !flightExitPending && !tutorialExitPending;
+  if (show) {
+    const text = !networkOnline ? 'You’re offline. Check your internet connection.'
+      : !connectedPilot || reconnectAttempt >= 3 ? 'Unable to connect. Please try again.'
+      : 'Connection lost. Reconnecting…';
+    if (connectionStatusElement.textContent !== text) connectionStatusElement.textContent = text;
+  }
+  connectionStatusElement.classList.toggle('hidden', !show);
+  if (show) flightGameRoot.dataset.connectionWarning = connectionStatusElement.textContent ?? '';
+  else delete flightGameRoot.dataset.connectionWarning;
 }
 
 function clearReconnectTimer(): void {
@@ -12761,21 +12805,40 @@ function clearReconnectTimer(): void {
 }
 
 function closeRealtimeSocket(reason: string): void {
+  ++realtimeGeneration;
+  clearReconnectTimer();
   const current = socket;
   if (!current || (current.readyState !== WebSocket.OPEN && current.readyState !== WebSocket.CONNECTING)) return;
   skyDuelUi?.stopMatchmakingAudio();
   try { current.close(1000, reason); } catch { /* a connecting socket will close asynchronously */ }
 }
 
-async function replaceRealtimeSocket(reason: string): Promise<void> {
-  if (realtimeStopped || realtimePaused || !networkOnline || protocolBlocked || realtimeConnectInFlight) return;
+function canConnect(): boolean {
+  return !realtimeStopped && !realtimePaused && networkOnline && !protocolBlocked && !flightExitPending && !tutorialExitPending && !identityTransitionInProgress;
+}
+
+async function replaceRealtimeSocket(restartReason?: string): Promise<void> {
+  if (restartReason) {
+    // A new attempt must retire the old socket even if acquiring its ticket fails.
+    resumeFlightSession = false;
+    closeRealtimeSocket(restartReason);
+  }
+  if (!canConnect() || realtimeConnectInFlight) return;
+  if (newerTabOwnsFlight()) return stopRejectedConnection(realtimeClose.replaced);
   clearReconnectTimer();
+  const generation = ++realtimeGeneration;
   realtimeConnectInFlight = true;
-  let failed = false;
   try {
+    if (!sessionPilot) {
+      await refreshAccountStatus();
+      if (!sessionPilot || generation !== realtimeGeneration || !canConnect()) {
+        if (generation === realtimeGeneration) setConnectionWarning(true);
+        return;
+      }
+    }
     const nextUrl = await realtimeSocketUrl();
-    if (realtimeStopped || realtimePaused || !networkOnline || protocolBlocked) return;
-    const previous = socket;
+    if (generation !== realtimeGeneration || !canConnect()) return;
+    if (newerTabOwnsFlight()) return stopRejectedConnection(realtimeClose.replaced);
     const replacement = new WebSocket(nextUrl);
     if (stabilityQaMode) {
       stabilityQaSocketsCreated += 1;
@@ -12785,40 +12848,27 @@ async function replaceRealtimeSocket(reason: string): Promise<void> {
     protocolReady = false;
     profileHydrated = false;
     bindSocketEvents(replacement);
-    if (previous && (previous.readyState === WebSocket.OPEN || previous.readyState === WebSocket.CONNECTING)) {
-      try { previous.close(1000, reason); } catch { /* replacement remains authoritative */ }
-    }
-  } catch {
-    failed = true;
+  } catch (error) {
+    if (generation !== realtimeGeneration || !canConnect()) return;
+    if (error instanceof RealtimeSessionExpired) return stopRejectedConnection(realtimeClose.authExpired);
     setConnectionWarning(true);
   } finally {
     realtimeConnectInFlight = false;
-    if (failed) scheduleRealtimeReconnect();
+    scheduleRealtimeReconnect(generation !== realtimeGeneration);
   }
 }
 
 function scheduleRealtimeReconnect(immediate = false): void {
-  if (realtimeStopped || realtimePaused || !networkOnline || protocolBlocked || realtimeConnectInFlight || reconnectTimer !== undefined) return;
+  if (!canConnect() || realtimeConnectInFlight) return;
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+  if (immediate) clearReconnectTimer();
+  if (reconnectTimer !== undefined) return;
   const delay = immediate ? 0 : reconnectDelay(reconnectAttempt++);
   if (stabilityQaMode) stabilityQaReconnectsScheduled += 1;
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = undefined;
-    void replaceRealtimeSocket('Reconnecting');
+    void replaceRealtimeSocket();
   }, delay);
-}
-
-function refreshSessionAndReconnect(): void {
-  if (resumeRefreshInFlight || realtimeStopped || realtimePaused || !networkOnline) return;
-  resumeRefreshInFlight = true;
-  void refreshAccountStatus().finally(() => {
-    resumeRefreshInFlight = false;
-    if (connectionReady()) setConnectionWarning(false);
-    else {
-      setConnectionWarning(true);
-      scheduleRealtimeReconnect(true);
-    }
-  });
 }
 const oauthResult = new URLSearchParams(window.location.search);
 if (oauthResult.has('auth')) {
@@ -12944,30 +12994,61 @@ function resumeJourney(): void {
   }, 5_000);
 }
 
-function reconnectRealtimeSession(): void {
-  protocolReady = false;
-  protocolBlocked = false;
-  profileHydrated = false;
-  localPlayerId = null;
-  pendingEquip = undefined;
-  clearCombatThreats();
-  cityHumanRoster.clear();
-  humanRadarTracks.clear();
-  gameplayInfoCard.reset();
-  playersPanel.update([], null);
-  cityTerritoriesPanel.update(cityTerritoryEntries(), null, false);
-  for (const playerId of [...remotePlayers.keys()]) removeRemotePlayer(playerId);
-  reconnectAttempt = 0;
-  void replaceRealtimeSocket('Session changed');
+function returnToHub(): void {
+  realtimeStopped = true;
+  closeRealtimeSocket('Return to hub');
+  window.location.replace(new URL('/', location.href));
 }
 
-function blockProtocolConnection(message: string): void {
-  if (protocolBlocked) return;
-  cancelPendingFlightLaunch();
+function stopRejectedConnection(code: number): void {
+  if (protocolBlocked || realtimeStopped || flightExitPending || tutorialExitPending) return;
+  // An inactive page must never overwrite the current pilot's local cache.
+  if (code !== realtimeClose.trainingExpired) {
+    identityTransitionInProgress = true;
+    window.clearTimeout(progressSaveTimer);
+  }
   protocolBlocked = true;
   protocolReady = false;
-  showProgressMessage(message);
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) socket.close(4002, 'Protocol mismatch');
+  profileHydrated = false;
+  cancelPendingFlightLaunch();
+  clearTrainingPause();
+  setJourneyPaused(false, undefined, true);
+  if (pilotMenu.isOpen()) pilotMenu.close(false);
+  setConnectionWarning(false);
+  closeRealtimeSocket('Session ended');
+  let message: string;
+  const home = { label: 'HOME', run: returnToHub };
+  let action: FlightDialogAction = home;
+  switch (code) {
+    case realtimeClose.version:
+      message = 'A new version of Airport Chaos is available. Refresh to continue.';
+      action = { label: 'REFRESH GAME', run: () => location.reload() };
+      break;
+    case realtimeClose.replaced: message = 'Game opened in another tab.'; break;
+    case realtimeClose.pausedElsewhere: message = 'Mission opened on another device.'; break;
+    case realtimeClose.missionExpired: message = 'Mission pause expired. Try again.'; break;
+    case realtimeClose.trainingEnded: message = 'Training ended. Return home to continue.'; break;
+    case realtimeClose.trainingExpired:
+      message = 'Training paused too long. Restart training.';
+      action = { label: 'RESTART TRAINING', run: () => {
+        protocolBlocked = false;
+        resumeFlightSession = false;
+        scheduleRealtimeReconnect(true);
+      } };
+      break;
+    case realtimeClose.authExpired: message = 'Session expired. Sign in again.'; break;
+    case realtimeClose.sessionChanged: message = 'Your account changed. Return home to continue.'; break;
+    case realtimeClose.trainingRequired: message = 'Complete training to unlock this mission.'; break;
+    case realtimeClose.journeyUnavailable: message = 'Mission unavailable. Return to Journey and try again.'; break;
+    case realtimeClose.encounterUnavailable: message = 'Air Assault ended. Start a new flight.'; break;
+    case realtimeClose.unsupportedMode: message = 'This game mode is unavailable.'; break;
+    default: message = 'Unable to connect. Please try again.';
+  }
+  showFlightDialog('FLIGHT CONNECTION', message, [action], returnToHub);
+}
+
+function blockProtocolConnection(): void {
+  stopRejectedConnection(realtimeClose.version);
 }
 
 if (chaosQaMode) {
@@ -13190,7 +13271,7 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
         journeyAttempt=result.attempt;completedJourneyExit=true;
       }
     } catch {
-      if(journeyAttempt.missionId===journeyDallasCoinHunt01.id){flightExitPending=false;showProgressMessage('Unable to finish bonus round. Please try again.');return;}
+      if(journeyAttempt.missionId===journeyDallasCoinHunt01.id){flightExitPending=false;resumeRealtime();showProgressMessage('Unable to finish bonus round. Please try again.');return;}
     }
   }
   const activeMission = soloExploreMode ? undefined : profileActiveMissionAttempt(serverProfile);
@@ -13213,6 +13294,7 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
       }
     } catch {
       flightExitPending = false;
+      resumeRealtime();
       showProgressMessage('SERVER REQUIRED TO EXIT ACTIVE MISSION');
       return;
     }
@@ -13240,6 +13322,7 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
     if (closed && !await closed) {
       realtimeStopped = false;
       flightExitPending = false;
+      resumeRealtime();
       showProgressMessage('COULD NOT END FLIGHT SESSION · TRY AGAIN');
       return;
     }
@@ -13353,7 +13436,8 @@ window.addEventListener('airport-chaos-city-exit', (event) => {
   stopWorldSponsorship();
   adPlacementManager.dispose(scene);
   cityWorld.disposeWorldStreaming?.();
-  socket?.close(1000,'Change city');
+  realtimeStopped = true;
+  closeRealtimeSocket('Change city');
   const url = new URL(window.location.href);
   url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[destination.cityId]);
   url.searchParams.set('time', resolveCityTimePreset(getCity(destination.cityId)!, destination.timePreset));
@@ -13458,13 +13542,15 @@ function sendRespawn(): void {
 }
 
 function bindSocketEvents(boundSocket: WebSocket): void {
+const currentSocket = () => boundSocket === socket && boundSocket.readyState === WebSocket.OPEN &&
+  !protocolBlocked && !realtimeStopped && !identityTransitionInProgress;
 const welcomeTimeout = window.setTimeout(() => {
   if (boundSocket !== socket || protocolBlocked || realtimeStopped || realtimePaused || !networkOnline) return;
   protocolReady = false;
   profileHydrated = false;
   setConnectionWarning(true);
   closeRealtimeSocket('Realtime handshake timed out');
-  void replaceRealtimeSocket('Realtime handshake timed out');
+  scheduleRealtimeReconnect();
 }, REALTIME_WELCOME_TIMEOUT_MS);
 
 boundSocket.addEventListener('open', () => {
@@ -13475,15 +13561,24 @@ boundSocket.addEventListener('open', () => {
   /* Welcome packet completes protocol verification. */
 });
 
-let messageChain=Promise.resolve();
-boundSocket.addEventListener('message', (event) => {messageChain=messageChain.then(()=>handleServerMessage(event)).catch(error=>{console.error('Flight message failed', import.meta.env.DEV ? error : undefined);});});
+let messageChain = Promise.resolve();
+boundSocket.addEventListener('message', event => {
+  messageChain = messageChain.then(() => handleServerMessage(event)).catch(error => {
+    if (import.meta.env.DEV) console.error('Flight message failed', error);
+    if (currentSocket() && (!protocolReady || portalInTransit)) {
+      closeRealtimeSocket('Flight preparation interrupted');
+      setConnectionWarning(true);
+      scheduleRealtimeReconnect();
+    }
+  });
+});
 async function handleServerMessage(event:MessageEvent):Promise<void> {
-  if (boundSocket !== socket) return;
+  if (!currentSocket()) return;
   let message: ServerMessage;
   try {
     message = JSON.parse(event.data) as ServerMessage;
   } catch {
-    blockProtocolConnection('Server sent invalid data — restart server and reload');
+    blockProtocolConnection();
     return;
   }
   if(message.type==='airAssault'){
@@ -13511,7 +13606,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     return;
   }
   if (message.type === 'protocolMismatch') {
-    blockProtocolConnection(`Version mismatch (server v${message.expectedProtocolVersion}) — reload/restart server`);
+    blockProtocolConnection();
     return;
   }
   if (message.type === 'journeyUnavailable') {
@@ -13520,7 +13615,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     journeyGates?.setProgress(0, false);
     missionObjective = null;
     missionObjectiveGuidance?.setObjective(null);
-    showProgressMessage(message.reason);
+    // The following close code selects the single, actionable dialog.
     return;
   }
   if (message.type === 'monsterState') {
@@ -13616,11 +13711,11 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
   if (message.type === 'journeyAttempt') {
     if (!journeyMode || message.attempt.attemptId !== journeyAttemptId) return;
     if (message.attempt.missionId === journeyDallas13.id && message.attempt.firstContactSupported !== true) {
-      blockProtocolConnection('First Contact needs a server update. Return to Journey.');
+      blockProtocolConnection();
       return;
     }
     if (message.attempt.missionId === journeyDallas14.id && message.attempt.surpriseAttackSupported !== true) {
-      blockProtocolConnection('This mission needs a server update. Return to Journey.');
+      blockProtocolConnection();
       return;
     }
     const previousAttempt = journeyAttempt;
@@ -14073,29 +14168,49 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     }
     return;
   }
-  if(message.type==='portalTransition'){await handlePortalTransition(message);return;}
+  if(message.type==='portalTransition'){await handlePortalTransition(message, currentSocket);return;}
   if (message.type === 'welcome') {
-    void audioManager.prepareFlightAudio();
-  void audioManager.prepareGameplay();
-    freeFlyRespawnPending = false;
-    if(portalEligible){worldPreparationAbort?.abort();await cityLifecycle.catch(()=>{});if(boundSocket!==socket)return;}
-    if(message.portalDallasTimePreset)portalDallasTimeOfDay=resolveCityTimePreset(getCity('dallas')!,message.portalDallasTimePreset);
-    if(message.cityId&&message.cityId!==cityId&&portalEligible){portalInTransit=true;await replaceCityWorld(message.cityId);if(boundSocket!==socket)return;finishPortal();}
-    if(portalTransition)finishPortal();
-    portalNavigationState=message.portalNavigation;refreshPortalGate();
-    if(soloExploreMode&&message.soloExploreSupported!==true){blockProtocolConnection('Free Fly requires the matching server update.');return;}
-    if(airAssaultMode&&message.airAssaultSupported!==true){blockProtocolConnection('Air Assault requires the matching server update.');return;}
+    if(soloExploreMode&&message.soloExploreSupported!==true){blockProtocolConnection();return;}
+    if(airAssaultMode&&message.airAssaultSupported!==true){blockProtocolConnection();return;}
     if (message.protocolVersion !== PROTOCOL_VERSION || typeof message.competitiveFlight !== 'boolean') {
-      blockProtocolConnection('Version mismatch — reload page and restart server');
+      blockProtocolConnection();
       return;
     }
+    if (!isNetworkProfile(message.profile) || !Number.isSafeInteger(message.selectionRevision) || message.selectionRevision < 0) {
+      blockProtocolConnection();
+      return;
+    }
+    if (message.pilotId !== message.profile.pilotId || message.pilotId !== sessionPilot) {
+      stopRejectedConnection(realtimeClose.sessionChanged);
+      return;
+    }
+    if (newerTabOwnsFlight()) return stopRejectedConnection(realtimeClose.replaced);
+    // World streaming has its own deadlines. Do not time out a valid handshake
+    // while preparing the authoritative city after a portal interruption.
+    window.clearTimeout(welcomeTimeout);
+    connectedPilot = message.pilotId;
+    resumeFlightSession = true;
+    try { localStorage.setItem(tabOwnerKey, flightTab); } catch { /* server still checks the active tab */ }
+    void audioManager.prepareFlightAudio();
+    void audioManager.prepareGameplay();
+    freeFlyRespawnPending = false;
+    if (portalEligible) {
+      worldPreparationAbort?.abort();
+      await cityLifecycle.catch(() => {});
+      if (!currentSocket()) return;
+    }
+    if(message.portalDallasTimePreset)portalDallasTimeOfDay=resolveCityTimePreset(getCity('dallas')!,message.portalDallasTimePreset);
+    if (message.cityId && message.cityId !== cityId && portalEligible) {
+      portalInTransit = true;
+      await replaceCityWorld(message.cityId);
+      if (!currentSocket()) return;
+      finishPortal();
+    }
+    if(portalTransition)finishPortal();
+    portalNavigationState=message.portalNavigation;refreshPortalGate();
     competitiveFlight = message.competitiveFlight;
     trainingFlight = message.tutorialMode;
     currentAircraft = flightDefinition();
-    if (!isNetworkProfile(message.profile) || !Number.isSafeInteger(message.selectionRevision) || message.selectionRevision < 0) {
-      blockProtocolConnection('Server profile is incompatible — restart server and reload');
-      return;
-    }
     if(portalEligible){const url=new URL(location.href);url.searchParams.delete('newFreeFly');history.replaceState(null,'',url);if(isDallas&&message.portalDallasTimePreset)setLocalTimePreset(portalDallasTimeOfDay);}
     journeyPauseSupported = message.journeyPauseSupported === true;
     if (!journeyPauseSupported) setJourneyPaused(false);
@@ -14108,7 +14223,6 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     airborneIntroAwaiting = shouldBeginFlightLaunch && journeyMode && Boolean(message.airborneSpawn);
     runwayJourneyIntroAwaiting = shouldBeginFlightLaunch && journeyMode && !message.airborneSpawn;
     flightLaunchWelcomeHandled = true;
-    window.clearTimeout(welcomeTimeout);
     protocolReady = true;
     reconnectAttempt = 0;
     clearReconnectTimer();
@@ -14124,7 +14238,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       skyDuelUi?.setWelcome(message.pilotId, message.profile.credits, message.profile.skyTokens ?? 0,
         message.skyDuelStakesEnabled === true, message.skyDuelAiPracticeEnabled === true,
         { name: message.profile.pilotName, level: message.profile.pilotProgress.level,
-          aircraft: message.profile.selectedAircraft, avatar: clientAccount.avatarUrl });
+          aircraft: message.profile.selectedAircraft, avatar: clientAccount.avatarUrl }, message.skyDuelRecovery);
       if (typeof message.skyDuelStakesEnabled !== 'boolean' || typeof message.skyDuelAiPracticeEnabled !== 'boolean')
         skyDuelUi?.showServerUnavailable();
     }
@@ -14238,7 +14352,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       }
     }
     if(trainingSlidesOpen&&!trainingPaused)trainingSlides.retryPendingSave();
-    if ((journeyMode||message.tutorialMode||airAssaultMode||portalEligible) && message.resumeFlight) {
+    if ((journeyMode||message.tutorialMode||airAssaultMode||skyDuelMode||portalEligible) && message.resumeFlight) {
       const flight = message.resumeFlight;
       if(portalEligible){
         applyIntercityPose(flight);onGround=flight.onGround;setFlightState(onGround?'TAXI':'FLYING');
@@ -14247,8 +14361,12 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
           smoothedCameraRelativeOffset.copy(camera.position).sub(airplane.position);lastValidCameraPosition.copy(camera.position);lastValidCameraQuaternion.copy(camera.quaternion);
         }
       }else{
-      runStarted = true;
-      crashed = false;
+      crashed = skyDuelMode && localLifeState === 'destroyed';
+      if (skyDuelMode && !crashed) {
+        resetCrashPresentation();
+        airplane.visible = true;
+      }
+      runStarted = !crashed;
       onGround = flight.onGround;
       airplane.position.set(flight.position.x, flight.position.y, flight.position.z);
       airplane.rotation.set(flight.rotation.x, flight.rotation.y, flight.rotation.z, 'YXZ');
@@ -14302,7 +14420,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         if(trainingCrashFeedback)trainingSlides.setGuidance(trainingCrashFeedback);
       }
       else void postTrainingSlides('start').then(started=>{
-        if(!trainingSlidesOpen)return;
+        if(!currentSocket()||!trainingSlidesOpen)return;
         if(started)trainingSlides.restart();
         else showProgressMessage('SERVER REQUIRED TO RESTART TRAINING');
       });
@@ -14476,11 +14594,12 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       airplane.visible = true;
     }
   } else if (message.type === 'profile') {
+    if (message.profile.pilotId !== connectedPilot) return stopRejectedConnection(realtimeClose.sessionChanged);
     legendaryPilotUnlocked = message.legendaryPilot === true;
     if (!applyServerProfile(message.profile, message.rewardId, message.selectionRevision, message.equipRequestId, message.creditReason, message.preserveActiveAircraft === true, message.serverReset === true, message.creditReceipt)) {
-      blockProtocolConnection('Server profile is incompatible — restart server and reload');
+      blockProtocolConnection();
     }
-    if (skyDuelMode) skyDuelUi?.setBalance(message.profile.credits);
+    if (skyDuelMode) skyDuelUi?.setBalance(serverProfile.credits);
   } else if (message.type === 'equipRejected') {
     if (pendingEquip?.id === message.equipRequestId) {
       pendingEquip = undefined;
@@ -14878,6 +14997,13 @@ boundSocket.addEventListener('close', (event) => {
     missionObjective = null;
     missionObjectiveGuidance?.hide();
   }
+  clearHeldActions();
+  mobileInput.reset();
+  boostActive = false;
+  clearCombatTarget();
+  clearProjectileVisuals();
+  activePvpChallenge = null;
+  worldPreparationAbort?.abort();
   clearCombatThreats();
   cityHumanRoster.clear();
   applyMissionFocus(null);
@@ -14887,96 +15013,83 @@ boundSocket.addEventListener('close', (event) => {
   cityTerritoriesPanel.update(cityTerritoryEntries(), null, false);
   for (const playerId of [...remotePlayers.keys()]) removeRemotePlayer(playerId);
   pendingEquip = undefined;
-  if (journeyPauseSupported && journeyMode && journeyAttempt && ['READY', 'APPROACH', 'RACING'].includes(journeyAttempt.status))
-    setJourneyPaused(true);
-  if (protocolBlocked) return;
   protocolReady = false;
   profileHydrated = false;
-  if (realtimeStopped || realtimePaused) return;
-  setConnectionWarning(true);
-  if (event.code === 4003) {
-    if (!identityTransitionInProgress) {
-      clientAccount = { state: 'guest', providers: { password: false, google: false, apple: false } };
-      updateAuthHudControl();
-    }
-    void refreshAccountStatus(true).finally(() => scheduleRealtimeReconnect());
-    showProgressMessage(identityTransitionInProgress ? 'SWITCHING ACCOUNT…' : 'SESSION CHANGED — RECONNECTING');
+  if (protocolBlocked || realtimeStopped || flightExitPending) return;
+  if (tutorialExitPending) return;
+  if (event.code === realtimeClose.sessionChanged && identityTransitionInProgress) return;
+  if ((event.code >= 4000 && event.code < 5000) || [1002, 1003, 1007, 1008, 1009].includes(event.code)) {
+    stopRejectedConnection(event.code);
     return;
   }
-  if (event.code === 4001) {
-    setConnectionWarning(false);
-    showProgressMessage('OPENED IN ANOTHER TAB — RELOAD TO PLAY HERE');
-    return;
-  }
+  if (journeyPauseSupported && journeyMode && journeyAttempt && ['READY', 'APPROACH', 'RACING'].includes(journeyAttempt.status))
+    setJourneyPaused(true);
+  if (realtimePaused) return;
+  if (event.code !== 1000) setConnectionWarning(true);
   scheduleRealtimeReconnect();
 });
-
-boundSocket.addEventListener('error', () => {
-  if (boundSocket !== socket) return;
-  skyDuelUi?.stopMatchmakingAudio();
-  if (protocolBlocked) return;
-  if (!realtimePaused) setConnectionWarning(true);
-});
 }
-setConnectionWarning(true);
-void initialAccountStatus.finally(() => replaceRealtimeSocket('Initial connection'));
 
-// Same 10Hz transform stream, but not tied to requestAnimationFrame: Safari
-// can suspend rendering when Chrome is foreground. Timer throttling still
-// allows a current stationary transform without pretending the socket left.
+if (!networkOnline) setConnectionWarning(true);
+void initialAccountStatus.finally(() => scheduleRealtimeReconnect(true));
+
 const stateSendTimer = window.setInterval(sendLocalState, 100);
-const accountStatusTimer = window.setInterval(() => void refreshAccountStatus(), 60_000);
+const accountStatusTimer = window.setInterval(() => {
+  if (connectionReady() && !identityTransitionInProgress) void refreshAccountStatus();
+}, 60_000);
+
+function resumeRealtime(): void {
+  if (realtimeStopped || protocolBlocked || realtimePaused) return;
+  if (newerTabOwnsFlight()) return stopRejectedConnection(realtimeClose.replaced);
+  if (!networkOnline) return setConnectionWarning(true);
+  void initialAccountStatus.finally(() => scheduleRealtimeReconnect(true));
+}
+
 void monitorConnectivity((connected) => {
   networkOnline = connected;
   if (!connected) {
-    clearReconnectTimer();
-    if (!document.hidden) setConnectionWarning(true);
+    pauseJourney();
+    setConnectionWarning(true);
     closeRealtimeSocket('Offline');
     return;
   }
-  if (!realtimePaused) {
-    refreshSessionAndReconnect();
-  }
+  resumeRealtime();
 }, async () => {
   try {
     return (await apiFetch(apiUrl('/api/auth/status'), { cache: 'no-store' })).ok;
   } catch {
     return false;
   }
-}).then((stop) => { stopConnectivityMonitor = stop; });
+}).then((stop) => {
+  if (realtimeStopped) stop();
+  else stopConnectivityMonitor = stop;
+});
+
 window.addEventListener('pagehide', (event) => {
   pauseJourney();
-  if (!event.persisted) stopMissionStory();
-  if (event.persisted) {
-    realtimePaused = true;
-    clearReconnectTimer();
-    closeRealtimeSocket('Page cached');
-    return;
+  realtimePaused = true;
+  if (!event.persisted) {
+    stopMissionStory();
+    realtimeStopped = true;
+    stopConnectivityMonitor();
+    window.clearInterval(stateSendTimer);
+    window.clearInterval(accountStatusTimer);
   }
-  realtimeStopped = true;
-  clearReconnectTimer();
-  stopConnectivityMonitor();
-  window.clearInterval(stateSendTimer);
-  window.clearInterval(accountStatusTimer);
-  closeRealtimeSocket('Page hidden');
+  closeRealtimeSocket(event.persisted ? 'Page cached' : 'Page hidden');
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
-  realtimePaused = false;
-  if (networkOnline) refreshSessionAndReconnect();
+  realtimePaused = document.hidden;
+  resumeRealtime();
 });
 document.addEventListener('visibilitychange', () => {
   realtimePaused = document.hidden;
   if (document.hidden) {
     pauseJourney();
-    clearReconnectTimer();
     closeRealtimeSocket('Backgrounded');
     return;
   }
-  sendLocalState();
-  if (networkOnline) {
-    refreshSessionAndReconnect();
-  }
+  resumeRealtime();
 });
 
 updateCamera(1);

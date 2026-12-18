@@ -1,3 +1,5 @@
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
+import { deliverFrame } from './socket-delivery.js';
 import { scheduleDatabaseBackup } from './database-schedule.js';
 import { migrateDatabase } from './database-migration.js';
 import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
@@ -118,7 +120,7 @@ import { ReferralFlightTracker } from './referral-flight.js';
 import { SkyDuelStore, type DuelOutcome } from './sky-duel-store.js';
 import {skyDuelOnlineCount} from './sky-duel-presence.js';
 import { closestDuelOpponent, type DuelQueueEntry } from './sky-duel-matchmaking.js';
-import { duelTimeoutWinner, duelScoreWinner } from './sky-duel-rules.js';
+import { duelAbsenceExpired, duelReconnectMs, duelTimeoutWinner, duelScoreWinner } from './sky-duel-rules.js';
 import { competitiveAircraftType, competitiveModes, usesCompetitiveAircraft } from '../../shared/competitive-modes.mjs';
 import { skyDuelAirportIds, skyDuelArenaCenter, skyDuelRunwaySpawn } from './sky-duel-spawn.js';
 
@@ -140,6 +142,8 @@ type PlayerState = Transform & {
   pilotId: string;
   accountId?: string;
   sessionTokenHash?: string;
+  flightTab?: string;
+  trainingEnded?: boolean;
   profile: PlayerProfile;
   trialFlight?: boolean;
   entityType: 'player';
@@ -380,8 +384,9 @@ const skyDuelScoredMatches = new Set<string>();
 const skyDuelCombatDeaths = new Set<string>();
 let skyDuelCombatStep = false;
 const skyDuelFairWaitNotified = new Set<string>();
-const pendingSkyDuelResults = new Map<string, { matchId: string; message: object }>();
-type SkyDuelRematch = { matchId: string; pilotA: string; pilotB: string; aiOpponent: boolean; practice: boolean;
+const pendingSkyDuelResults = new Map<string, { matchId: string; message: object; expiresAt: number; sessionTokenHash: string }>();
+const skyDuelResultWindowMs = 60_000;
+type SkyDuelRematch = { matchId: string; playerA: string; playerB: string; aiOpponent: boolean; practice: boolean;
   readyA: boolean; readyB: boolean; startsAt: number; expiresAt: number };
 const skyDuelRematches = new Map<string, SkyDuelRematch>();
 const SKY_DUEL_RUNWAY_INTRO_MS = 5_000;
@@ -438,11 +443,11 @@ function markSkyDuelDisconnected(playerId: string, now: number): void {
   if (isA) session.disconnectedA = now;
   else session.disconnectedB = now;
   if (session.phase === 'loading') {
-    if (isA) session.readyA = false;
-    else session.readyB = false;
+    if (isA) session.readyA = session.presentationReadyA = false;
+    else session.readyB = session.presentationReadyB = false;
   }
   sendToPlayer(isA ? session.playerB : session.playerA,
-    { type: 'skyDuelOpponentDisconnected', reconnectSeconds: 15 });
+    { type: 'skyDuelOpponentDisconnected', reconnectSeconds: duelReconnectMs / 1000 });
 }
 
 function skyDuelCardDetails(player: PlayerState | undefined): { aircraft?: AircraftType; avatar?: string } {
@@ -533,6 +538,8 @@ function startSkyDuelHumanMatch(playerId: string, opponentId: string, now: numbe
     lastStateAt: 0,
   };
   skyDuelSessions.set(session.id, session);
+  pendingSkyDuelResults.delete(player.pilotId);
+  pendingSkyDuelResults.delete(other.pilotId);
   player.skyDuelMatchId = session.id; other.skyDuelMatchId = session.id;
   skyDuelSpawn(playerId, session, now); skyDuelSpawn(opponentId, session, now);
   sendProfile(playerId, undefined, undefined, undefined, 'Sky Duel Entry', true);
@@ -547,24 +554,24 @@ function startSkyDuelHumanMatch(playerId: string, opponentId: string, now: numbe
   return true;
 }
 
-function connectedSkyDuelPilot(pilotId: string): string | undefined {
-  return [...players.entries()].find(([id, player]) => player.pilotId === pilotId && player.skyDuelMode &&
-    !player.skyDuelMatchId && ![...skyDuelQueue.values()].some(entry => entry.pilotId === pilotId) &&
-    hasOpenPlayerSocket(id))?.[0];
+function connectedSkyDuelPilot(playerId: string): string | undefined {
+  const player = players.get(playerId);
+  return player?.skyDuelMode && !player.skyDuelMatchId && hasOpenPlayerSocket(playerId) &&
+    ![...skyDuelQueue.values()].some(entry => entry.pilotId === player.pilotId) ? playerId : undefined;
 }
 
 function sendSkyDuelRematchState(offer: SkyDuelRematch, available = true, reason?: string): void {
   const message = { type: 'skyDuelRematchState', matchId: offer.matchId, available,
     readyA: offer.readyA, readyB: offer.readyB, ...(reason ? { reason } : {}) };
-  const a = connectedSkyDuelPilot(offer.pilotA);
-  const b = offer.aiOpponent ? undefined : connectedSkyDuelPilot(offer.pilotB);
+  const a = connectedSkyDuelPilot(offer.playerA);
+  const b = offer.aiOpponent ? undefined : connectedSkyDuelPilot(offer.playerB);
   if (a) sendToPlayer(a, message);
   if (b) sendToPlayer(b, message);
 }
 
-function abandonSkyDuelRematches(pilotId: string): void {
+function abandonSkyDuelRematches(playerId: string): void {
   for (const [id, offer] of skyDuelRematches) {
-    if (offer.pilotA !== pilotId && offer.pilotB !== pilotId) continue;
+    if (offer.playerA !== playerId && offer.playerB !== playerId) continue;
     skyDuelRematches.delete(id);
     sendSkyDuelRematchState(offer, false, 'OPPONENT_LEFT');
   }
@@ -574,9 +581,9 @@ function offerSkyDuelRematch(session: SkyDuelSession, now: number): SkyDuelRemat
   const a = players.get(session.playerA), b = players.get(session.playerB);
   if (!a || !b || a.isBot || b.isBot || session.aiOpponent || session.practice || !skyDuelStakesEnabled ||
     !hasOpenPlayerSocket(session.playerA) || !hasOpenPlayerSocket(session.playerB)) return undefined;
-  const offer: SkyDuelRematch = { matchId: session.id, pilotA: a.pilotId, pilotB: b.pilotId,
+  const offer: SkyDuelRematch = { matchId: session.id, playerA: session.playerA, playerB: session.playerB,
     aiOpponent: false, practice: false,
-    readyA: false, readyB: false, startsAt: 0, expiresAt: now + 60_000 };
+    readyA: false, readyB: false, startsAt: 0, expiresAt: now + skyDuelResultWindowMs };
   skyDuelRematches.set(session.id, offer);
   return offer;
 }
@@ -652,9 +659,10 @@ function skyDuelFinish(session: SkyDuelSession, outcome: DuelOutcome, now: numbe
   sendSkyDuel(session, resultMessage);
   for (const playerId of [session.playerA, session.playerB]) {
     const player = players.get(playerId);
-    if (player && !player.isBot && (!hasOpenPlayerSocket(playerId) ||
-      (session.playerA === playerId ? session.disconnectedA : session.disconnectedB) !== 0))
-      pendingSkyDuelResults.set(player.pilotId, { matchId: session.id, message: resultMessage });
+    // The connection may fail between sending the result and the client's acknowledgement.
+    if (player?.sessionTokenHash && !player.isBot)
+      pendingSkyDuelResults.set(player.pilotId, { matchId: session.id, message: resultMessage,
+        sessionTokenHash: player.sessionTokenHash, expiresAt: now + skyDuelResultWindowMs });
   }
   for (const playerId of [session.playerA, session.playerB]) {
     if (session.aiOpponent && playerId === session.playerB) continue;
@@ -695,7 +703,26 @@ function sendSkyDuelScore(session: SkyDuelSession): void {
     endsAt: session.startedAt + competitiveModes.skyDuel.durationMs });
 }
 
+function expireSkyDuel(session: SkyDuelSession, now: number): boolean {
+  if (duelAbsenceExpired(session, now)) {
+    const aConnected = !session.disconnectedA && hasOpenPlayerSocket(session.playerA);
+    const bConnected = session.aiOpponent || !session.disconnectedB && hasOpenPlayerSocket(session.playerB);
+    const outcome = !aConnected && !bConnected ? 'CANCELLED' : !aConnected ? 'WIN_B' : 'WIN_A';
+    if (!session.practice && outcome !== 'CANCELLED' && session.phase !== 'active')
+      skyDuelStore.start(session.id, now);
+    skyDuelFinish(session, outcome, now, 'absence');
+    return true;
+  }
+  if (session.phase === 'active' && now >= session.startedAt + competitiveModes.skyDuel.durationMs) {
+    skyDuelFinish(session, duelTimeoutWinner(session.scoreA, session.scoreB), now);
+    return true;
+  }
+  return false;
+}
+
 function skyDuelTick(now: number): void {
+  for (const [pilot, result] of pendingSkyDuelResults)
+    if (now >= result.expiresAt) pendingSkyDuelResults.delete(pilot);
   for (const [id, offer] of skyDuelRematches) {
     if (now >= offer.expiresAt) {
       skyDuelRematches.delete(id);
@@ -704,8 +731,8 @@ function skyDuelTick(now: number): void {
     }
     if (!offer.startsAt || now < offer.startsAt) continue;
     skyDuelRematches.delete(id);
-    const a = connectedSkyDuelPilot(offer.pilotA);
-    const b = offer.aiOpponent ? undefined : connectedSkyDuelPilot(offer.pilotB);
+    const a = connectedSkyDuelPilot(offer.playerA);
+    const b = offer.aiOpponent ? undefined : connectedSkyDuelPilot(offer.playerB);
     if (!a || !offer.aiOpponent && !b) {
       sendSkyDuelRematchState(offer, false, 'OPPONENT_LEFT');
       continue;
@@ -736,17 +763,9 @@ function skyDuelTick(now: number): void {
   }
   for (const session of skyDuelSessions.values()) {
     if (skyDuelScoredMatches.has(session.id)) continue; // The combat step owns pending terminal trades.
+    if (expireSkyDuel(session, now)) continue;
     const aConnected = !session.disconnectedA && hasOpenPlayerSocket(session.playerA);
     const bConnected = session.aiOpponent || !session.disconnectedB && hasOpenPlayerSocket(session.playerB);
-    if (session.disconnectedA && now - session.disconnectedA >= 15_000 ||
-      session.disconnectedB && now - session.disconnectedB >= 15_000) {
-      const outcome = !aConnected && !bConnected ? 'CANCELLED' : !aConnected ? 'WIN_B' : !bConnected ? 'WIN_A' : 'CANCELLED';
-      if (!session.practice && outcome !== 'CANCELLED' &&
-        (session.phase === 'loading' || session.phase === 'countdown' || session.phase === 'launch'))
-        skyDuelStore.start(session.id, now);
-      skyDuelFinish(session, outcome, now, 'absence');
-      continue;
-    }
     if (session.phase === 'loading') {
       if (aConnected && bConnected && now >= session.loadingEndsAt) { skyDuelFinish(session, 'CANCELLED', now); continue; }
       if (!session.readyA || !session.readyB || !session.presentationReadyA || !session.presentationReadyB ||
@@ -794,10 +813,6 @@ function skyDuelTick(now: number): void {
       }
       if (!session.practice) skyDuelStore.start(session.id, now);
     }
-    if (session.phase === 'active' && now >= session.startedAt + competitiveModes.skyDuel.durationMs) {
-      skyDuelFinish(session, duelTimeoutWinner(session.scoreA, session.scoreB), now);
-      continue;
-    }
     for (const [playerId, isA] of [[session.playerA, true], [session.playerB, false]] as const) {
       const player = players.get(playerId);
       if (!player) continue;
@@ -822,6 +837,15 @@ function skyDuelTick(now: number): void {
 
 function challengeForPlayer(playerId: string): PvpChallenge | undefined {
   return [...pvpChallenges.values()].find(item => item.challengerId === playerId || item.opponentId === playerId);
+}
+
+function cancelPvpChallenge(playerId: string, reason: string): void {
+  const challenge = challengeForPlayer(playerId);
+  if (!challenge) return;
+  pvpChallenges.delete(challenge.id);
+  for (const id of [challenge.challengerId, challenge.opponentId]) {
+    sendToPlayer(id, { type: 'pvpChallengeCancelled', challengeId: challenge.id, reason });
+  }
 }
 
 function completePvpChallenge(challenge: PvpChallenge, winnerId: string, now: number): void {
@@ -996,11 +1020,14 @@ function startAirAssault(ownerId: string, owner: PlayerState, now: number): void
 function tickAirAssault(now: number): void {
   for (const [ownerId, encounter] of airAssaultEncounters) {
     const owner = players.get(ownerId);
-    if (!owner) {
+    if (!owner || encounter.disconnectedAt !== null && !encounter.canReconnect(now)) {
+      encounter.end('disconnected', now);
       airAssaultEncounters.delete(ownerId);
       airAssaultLastSnapshot.delete(ownerId);
+      if (owner) cleanupHumanPlayer(ownerId);
       continue;
     }
+    if (encounter.disconnectedAt !== null) continue;
     if (encounter.canFight() && landingFlightState.get(ownerId)?.airborne && owner.position.y <= botRunwayHeight(owner.cityId, owner.position.x, owner.position.z) + 4) {
       const envelope = gameplayFlightEnvelope(owner);
       if (Math.hypot(owner.velocity.x, owner.velocity.z) > envelope.safeLandingSpeed || owner.velocity.y < -envelope.safeDescentRate || Math.abs(owner.rotation.z) > envelope.landingTilt)
@@ -1015,12 +1042,6 @@ function tickAirAssault(now: number): void {
     encounter.tick(assaultPilot(ownerId), now);
     if (wasCountingDown && encounter.phase === 'takeoff') releaseTrialControls(ownerId, owner, now);
     sendAirAssault(ownerId, now);
-    if (encounter.disconnectedAt !== null && now - encounter.disconnectedAt >= 30000) {
-      encounter.end('disconnected', now);
-      airAssaultEncounters.delete(ownerId);
-      airAssaultLastSnapshot.delete(ownerId);
-      cleanupHumanPlayer(ownerId);
-    }
   }
 }
 setInterval(() => tickAirAssault(Date.now()), 50);
@@ -1257,7 +1278,6 @@ const cityTerritoryState = new Map<CityId, Map<string, TerritoryRuntime>>();
 // `ws` will otherwise retain every outgoing frame for a client that has
 // stopped consuming data (a backgrounded/crashed tab can remain OPEN for a
 // long time).  State traffic is continuous, so that queue must be bounded.
-const maxBufferedSocketBytes = 512 * 1024;
 const stabilityDiagnosticsEnabled = localQaEnabled();
 const transformRejectLogAt = new Map<string, number>();
 type TransformWorldBounds = { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
@@ -1485,7 +1505,9 @@ function validRequestTarget(request: IncomingMessage): boolean {
   return !!target && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\');
 }
 
+let shuttingDown = false;
 const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000 }, (request, response) => {
+  if (shuttingDown) { response.writeHead(503, { Connection: 'close' }); response.end(); return; }
   handleHttpRequest(request, response).catch(error => {
     if (response.destroyed || response.writableEnded) return;
     if (response.headersSent) { response.destroy(); return; }
@@ -2809,15 +2831,16 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
             response.writeHead(400,{'Content-Type':'application/json'});response.end(JSON.stringify({error:`Finish ${cityDisplayNames.milwaukee} training, including a verified landing.`}));return;
           }
           if(tutorialState.status!=='started')for(const [id,player] of sessions){
+            player.trainingEnded = true;
             removeTrainingTarget(id);removePlayerProjectiles(id);
             // Keep the old socket isolated until navigation disconnects it.
-            for(const [peer,peerId] of playerSockets)if(peerId===id)peer.close(1000,'Training ended');
+            for(const [peer,peerId] of playerSockets)if(peerId===id)peer.close(realtimeClose.trainingEnded, 'Training ended');
           }
           if(tutorialState.status==='started'&&tutorialState.freshRun===true){
             // Discard the old flight before clearing its slides, including a socket
             // still closing as the pilot returns to the hub.
             for(const [id] of sessions){
-              for(const [peer,peerId] of playerSockets)if(peerId===id){playerSockets.delete(peer);peer.close(1000,'Training restarted');}
+              for(const [peer,peerId] of playerSockets)if(peerId===id){playerSockets.delete(peer);peer.close(realtimeClose.replaced, 'Training restarted');}
               cleanupHumanPlayer(id);
             }
             profileStore.resetTutorialRun(identity.pilotId);
@@ -2903,28 +2926,56 @@ const server = new WebSocketServer({
   maxPayload: maxRealtimePayload,
   perMessageDeflate: false,
   verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) => {
-    if (!validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) return false;
+    if (shuttingDown || !validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) return false;
     const ip = trustedClientIp(req);
     return (connectionsByIp.get(ip) ?? 0) < 64 && !limitedBy('socket-ip', ip, securityLimits.socketIp).limited;
   },
 });
+
+function shutDown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // Drain HTTP and websocket connections before stopping the simulation.
+  // Unanswered close handshakes cannot block a rolling restart indefinitely.
+  let pending = 2;
+  const complete = () => { if (--pending === 0) process.exit(0); };
+  httpServer.close(complete);
+  server.close(complete);
+  for (const socket of server.clients) {
+    removeHumanConnection(socket);
+    socket.close(1012, 'Service restart');
+  }
+  setTimeout(() => {
+    for (const socket of server.clients) socket.terminate();
+    httpServer.closeAllConnections();
+  }, 3_000).unref();
+}
+process.once('SIGTERM', shutDown);
+process.once('SIGINT', shutDown);
 
 httpServer.listen(port, '0.0.0.0', () => {
   scheduleDatabaseBackup(release.environment);
   console.log(`[server] healthy and listening on http://0.0.0.0:${port}`);
 });
 
+function isPublicCityActor(id: string, player: PlayerState): boolean {
+  return !player.skyDuelMode && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit &&
+    !player.tutorialMode && !player.trainingOwnerId && !playerJourneyAttempts.has(id) &&
+    !player.bot?.journeyAttemptId && !player.bot?.journeyLeader && !player.bot?.journeyTargetPlayerId;
+}
+
 function broadcastToCity(cityId: CityId, message: object, except?: WebSocket): void {
   const actorId=(message as {playerId?:string}).playerId;
-  if(actorId && (players.get(actorId)?.soloExploreMode||players.get(actorId)?.portalTransit)){sendToPlayer(actorId,message);return;}
-  const actor=actorId ? players.get(actorId) : undefined;
-  if(actor?.bot?.journeyAttemptId && actor.bot.journeyTargetPlayerId) {sendToPlayer(actor.bot.journeyTargetPlayerId,message);return;}
-  if(actorId && playerJourneyAttempts.has(actorId)) {sendToPlayer(actorId,message);return;}
+  const actor = actorId ? players.get(actorId) : undefined;
+  if (actorId && actor && !isPublicCityActor(actorId, actor)) {
+    sendToPlayer(actor.trainingOwnerId ?? actor.bot?.journeyTargetPlayerId ?? actorId, message);
+    return;
+  }
   const encoded = encodeSocketMessage(message);
   for (const [client, playerId] of playerSockets.inCity(cityId)) {
     const player = playerId ? players.get(playerId) : undefined;
-    if(actorId && playerId && missionFocusedPlayers.has(playerId) && actorId!==playerId && !allowedFocusedBot(actorId,playerId)) continue;
-    if (client !== except && player?.cityId === cityId && !player.skyDuelMode && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit) sendEncodedSocketMessage(client, encoded);
+    if (actorId && player && !isPublicCityActor(playerId, player)) continue;
+    if (client !== except && player?.cityId === cityId && !player.skyDuelMode && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit) sendEncodedSocketMessage(client, encoded, message);
   }
 }
 
@@ -2947,32 +2998,20 @@ function encodeSocketMessage(message: object): string {
   return encoded;
 }
 
-function sendEncodedSocketMessage(socket: WebSocket, encoded: string): boolean {
+function sendEncodedSocketMessage(socket: WebSocket, encoded: string, message: object): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false;
-  // State traffic is coalescible.  Never add to a slow peer's queue: retaining
-  // its input channel lets it keep flying/firing while the next current state
-  // catches it up after the browser drains the backlog.
-  if (socket.bufferedAmount > maxBufferedSocketBytes) {
-    if (stabilityDiagnosticsEnabled) wsPayloadWindow.droppedBackpressureFrames += 1;
-    return false;
-  }
-  socket.send(encoded);
-  return true;
+  const sent = deliverFrame(socket, encoded, messageType(message));
+  if (!sent && stabilityDiagnosticsEnabled) wsPayloadWindow.droppedBackpressureFrames += 1;
+  return sent;
 }
 
 function sendSocketMessage(socket: WebSocket, message: object): boolean {
-  return sendEncodedSocketMessage(socket, encodeSocketMessage(message));
+  return sendEncodedSocketMessage(socket, encodeSocketMessage(message), message);
 }
 
 function sendLockState(playerId: string, targetId?: string): void {
   const player = players.get(playerId);
   if (!player) return;
-  const pvp = challengeForPlayer(playerId);
-  if (pvp) {
-    pvpChallenges.delete(pvp.id);
-    const otherId = pvp.challengerId === playerId ? pvp.opponentId : pvp.challengerId;
-    sendToPlayer(otherId, { type: 'pvpChallengeCancelled', challengeId: pvp.id });
-  }
   const aim = player.assistedAim;
   const socket = playerSockets.socketFor(playerId);
   if (socket?.readyState === WebSocket.OPEN) {
@@ -3048,7 +3087,7 @@ function broadcastLeaderboard(cityId: CityId, immediate = false): void {
     type: 'leaderboard',
     cityId,
     players: [...players.entries()]
-      .filter(([playerId, player]) => player.cityId === cityId && !player.isBot && !player.skyDuelMode && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit && !pausedJourneyPlayers.has(playerId) && !pausedTrainingPlayers.has(playerId))
+      .filter(([playerId, player]) => player.cityId === cityId && !player.isBot && isPublicCityActor(playerId, player))
       .map(([playerId, player]) => ({
         playerId,
         displayName: player.displayName,
@@ -3072,7 +3111,7 @@ function broadcastLeaderboard(cityId: CityId, immediate = false): void {
 
   for (const [client, playerId] of playerSockets.inCity(cityId)) {
     const player = playerId ? players.get(playerId) : undefined;
-    if (player?.cityId === cityId && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit) sendEncodedSocketMessage(client, encoded);
+    if (player?.cityId === cityId && isPublicCityActor(playerId, player)) sendEncodedSocketMessage(client, encoded, message);
   }
 }
 
@@ -3100,9 +3139,9 @@ function updateKing(cityId: CityId, preferredId?: string): void {
     return;
   }
   const eligible = [...players.entries()]
-    .filter(([, player]) => player.cityId === cityId && player.entityType === 'player' && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit)
+    .filter(([id, player]) => player.cityId === cityId && player.entityType === 'player' && isPublicCityActor(id, player))
     .sort(([, a], [, b]) => b.score - a.score || a.displayName.localeCompare(b.displayName));
-  const nextId = preferredId && players.get(preferredId)?.cityId === cityId && !players.get(preferredId)?.airAssaultId ? preferredId : eligible[0]?.[0];
+  const nextId = preferredId && eligible.some(([id]) => id === preferredId) ? preferredId : eligible[0]?.[0];
   if (cityKings.get(cityId) === nextId) return;
   if (nextId) cityKings.set(cityId, nextId);
   else cityKings.delete(cityId);
@@ -4139,7 +4178,26 @@ function sendProfile(playerId: string, _profile?: PlayerProfile, rewardId?: stri
   player.profile = current;
   player.displayName = current.pilotName;
   if (!keepActiveAircraft) player.aircraftType = current.selectedAircraft;
-  sendToPlayer(playerId, { type: 'profile', profile: current, legendaryPilot: journeyStore.progress(player.pilotId, journeyDallas24.id).completed, rewardId, creditReceipt: receipt, selectionRevision: player.selectionRevision ?? 0, equipRequestId, creditReason, preserveActiveAircraft: keepActiveAircraft, serverReset });
+  const legendaryPilot = journeyStore.progress(player.pilotId, journeyDallas24.id).completed;
+  sendToPlayer(playerId, { type: 'profile', profile: current, legendaryPilot, rewardId, creditReceipt: receipt,
+    selectionRevision: player.selectionRevision ?? 0, equipRequestId, creditReason, preserveActiveAircraft: keepActiveAircraft, serverReset });
+
+  // A purchase or reward in one live session can change the other device's
+  // wallet. Do not replay a receipt, an equip request or an aircraft reset.
+  if (!player.accountId || (preserveActiveAircraft && !creditReason)) return;
+  for (const [peerSocket, peerId] of playerSockets) {
+    if (peerId === playerId) continue;
+    const peer = players.get(peerId);
+    if (!peer || peer.accountId !== player.accountId || peer.pilotId !== player.pilotId) continue;
+    const prior = peer.profile;
+    if (prior.creditRevision === current.creditRevision && prior.skyTokens === current.skyTokens &&
+        prior.unlockedAircraft.length === current.unlockedAircraft.length &&
+        prior.cosmetics.ownedIds.length === current.cosmetics.ownedIds.length) continue;
+    peer.profile = current;
+    lastSentCredits.set(peerId, current.credits);
+    sendSocketMessage(peerSocket, { type: 'profile', profile: current, legendaryPilot,
+      selectionRevision: peer.selectionRevision ?? 0, preserveActiveAircraft: true });
+  }
 }
 
 function reportPilotXp(playerId: string, source: string, result: XpAwardResult, now = Date.now()): void {
@@ -8626,6 +8684,7 @@ function clearRepairState(playerId: string): void {
 // so remove every such reference in the same lifecycle path.
 function clearPlayerRuntimeState(playerId: string): void {
   const player = players.get(playerId);
+  if (isHumanPilot(player)) cancelPvpChallenge(playerId, 'PILOT DISCONNECTED');
   if (player?.lockedTargetId) setServerLock(playerId, player);
   clearLocksForTarget(playerId);
   playerChaos.delete(playerId);
@@ -8918,7 +8977,7 @@ setInterval(() => {
     if (awaitingPong.has(socket)) { socket.terminate(); continue; }
     const player = players.get(id);
     const session = player?.sessionTokenHash && pilotSessions.resolveTokenHash(player.sessionTokenHash, now);
-    if (!session || session.pilotId !== player?.pilotId) { socket.close(4003, 'Session expired'); continue; }
+    if (!session || session.pilotId !== player?.pilotId) { socket.close(realtimeClose.authExpired, 'Session expired'); continue; }
     awaitingPong.add(socket);
     socket.ping();
   }
@@ -9002,7 +9061,7 @@ function closeSessionConnections(tokenHash: string): void {
   for (const [socket, playerId] of playerSockets) {
     if (players.get(playerId)?.sessionTokenHash !== tokenHash) continue;
     removeHumanConnection(socket);
-    socket.close(4003, 'Session changed');
+    socket.close(realtimeClose.sessionChanged, 'Session changed');
   }
 }
 
@@ -9050,7 +9109,7 @@ function pausePlayerJourney(playerId: string, now = Date.now()): boolean {
 
 function pausePlayerTraining(playerId: string, now = Date.now()): boolean {
   const player = players.get(playerId);
-  if (!player?.tutorialMode || !player.sessionTokenHash) return false;
+  if (!player?.tutorialMode || !player.sessionTokenHash || player.trainingEnded) return false;
   pausedTrainingPlayers.set(playerId, { pausedAt: pausedTrainingPlayers.get(playerId)?.pausedAt ?? now, sessionTokenHash: player.sessionTokenHash });
   return true;
 }
@@ -9062,7 +9121,7 @@ function expirePausedTraining(now = Date.now()): void {
     for (const [socket, connectedId] of playerSockets) {
       if (connectedId !== playerId) continue;
       playerSockets.delete(socket);
-      socket.close(4001, 'Training pause expired');
+      socket.close(realtimeClose.trainingExpired, 'Training pause expired');
     }
     cleanupHumanPlayer(playerId);
   }
@@ -9176,7 +9235,7 @@ function expirePausedJourneys(now = Date.now()): void {
     for (const [socket, connectedId] of playerSockets) {
       if (connectedId !== playerId) continue;
       playerSockets.delete(socket);
-      socket.close(4001, 'Mission pause expired');
+      socket.close(realtimeClose.missionExpired, 'Mission pause expired');
     }
     cleanupHumanPlayer(playerId);
   }
@@ -9185,7 +9244,8 @@ function expirePausedJourneys(now = Date.now()): void {
 function cleanupHumanPlayer(playerId: string, socket?: WebSocket): void {
   const player = players.get(playerId);
   if (!player) return;
-  if (player.skyDuelMode) abandonSkyDuelRematches(player.pilotId);
+  const wasPublic = isPublicCityActor(playerId, player);
+  if (player.skyDuelMode) abandonSkyDuelRematches(playerId);
   if (isHumanPilot(player) && (player.distanceXpMeters ?? 0) > 0) {
     const now = Date.now();
     if (progressionEnabled(player)) {
@@ -9244,7 +9304,7 @@ function cleanupHumanPlayer(playerId: string, socket?: WebSocket): void {
   if (cityKings.get(player.cityId) === playerId) updateKing(player.cityId);
   if (!player.soloExploreMode && !player.portalTransit && player.spawnSlot !== undefined) usedSpawnSlots.get(player.cityId)?.delete(player.spawnSlot);
   reconcileMostWanted(player.cityId, Date.now());
-  if(!player.soloExploreMode && !player.portalTransit) broadcastToCity(player.cityId, { type: 'remove', playerId }, socket);
+  if (wasPublic) broadcastToCity(player.cityId, { type: 'remove', playerId }, socket);
   broadcastLeaderboard(player.cityId);
   if (stabilityDiagnosticsEnabled) console.log(`[server] player disconnected: ${playerId} (${playerSockets.size} humans online)`);
 }
@@ -9254,6 +9314,7 @@ function removeHumanConnection(socket: WebSocket): void {
   if (!playerId) return; // Replacement and the subsequent close are idempotent.
   const player = players.get(playerId);
   playerSockets.delete(socket);
+  awaitingPong.delete(socket);
   if (!player) return;
   const portal=portalFlights.get(playerId);if(portal){portal.health=player.health;portal.pose=portalPose(player);portalStore.save(portal);}
   if(player.airAssaultId){const encounter=airAssaultEncounters.get(playerId);if(encounter){encounter.disconnectedAt=Date.now();return;}}
@@ -9293,7 +9354,7 @@ server.on('connection', (socket, request) => {
   });
   if (!protocolMatchesRequest(request)) {
     sendSocketMessage(socket, { type: 'protocolMismatch', expectedProtocolVersion: PROTOCOL_VERSION });
-    socket.close(4002, 'Protocol mismatch');
+    socket.close(realtimeClose.version, 'Protocol mismatch');
     return;
   }
   let playerId: string = randomUUID();
@@ -9302,44 +9363,125 @@ server.on('connection', (socket, request) => {
   const identity = sessionIdentity(request);
   if (!identity) {
     sendSocketMessage(socket, { type: 'sessionRequired' });
-    socket.close(4003, 'Secure session required');
+    socket.close(realtimeClose.authExpired, 'Secure session required');
     return;
   }
   const entryProfile = profileStore.getOrCreate(identity.pilotId, identity.pilotName);
   const connectionParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
+  const requestedMode = connectionParams.get('launchMode');
+  if ((requestedMode && !['missions', 'training', 'free-fly', 'solo-free-fly', 'sky-duel', 'air-assault'].includes(requestedMode)) ||
+      (requestedMode === 'sky-duel' && cityId !== 'dallas')) {
+    socket.close(realtimeClose.unsupportedMode, 'Unsupported mode'); return;
+  }
+  const tab = connectionParams.get('flightTab');
+  const flightTab = tab && /^[a-zA-Z0-9_-]{16,64}$/.test(tab) ? tab : undefined;
+  if (connectionParams.get('resume') === '1') {
+    if (connectionParams.has('pilotId') && connectionParams.get('pilotId') !== identity.pilotId) {
+      socket.close(realtimeClose.sessionChanged, 'Session changed'); return;
+    }
+    // A delayed retry must never evict a newer tab. This nonce is only a
+    // tie-breaker within an already authenticated session.
+    for (const id of playerSockets.values()) {
+      const active = players.get(id);
+      if (active?.sessionTokenHash === identity.session.tokenHash && active.flightTab && active.flightTab !== flightTab) {
+        socket.close(realtimeClose.replaced, 'Newer connection active'); return;
+      }
+    }
+  }
   const requestedTime = connectionParams.get('time');
   const timePreset = requestedTime === 'dusk' || requestedTime === 'evening' ? requestedTime : 'day';
-  if(connectionParams.get('launchMode')==='air-assault'&&cityId!=='dallas'){socket.close(4003,'Air Assault is unavailable in this city');return;}
-  const soloExploreMode=connectionParams.get('launchMode')==='solo-free-fly';
-  if(connectionParams.get('newFreeFly')==='1'&&portalModeAllowed(connectionParams.get('launchMode')??'')){
+  const requestedJourneyAttemptId = connectionParams.get('journeyAttempt');
+  if (!requestedJourneyAttemptId && (requestedMode === 'missions' || connectionParams.has('journeyAttempt'))) {
+    socket.close(realtimeClose.journeyUnavailable, 'Missing mission attempt'); return;
+  }
+  if (requestedJourneyAttemptId && requestedMode && requestedMode !== 'missions') {
+    socket.close(realtimeClose.unsupportedMode, 'Choose one flight mode'); return;
+  }
+  expirePausedTraining(Date.now());
+  if (connectionParams.get('resume') === '1' && connectionParams.get('training') === '1') {
+    if (entryProfile.tutorial.status !== 'started') { socket.close(realtimeClose.trainingEnded, 'Training ended'); return; }
+    const available = [...players.values()].some(player =>
+      player.tutorialMode && player.cityId === cityId && shouldReplaceRealtimeConnection(player, identity.session));
+    if (!available) { socket.close(realtimeClose.trainingExpired, 'Training pause expired'); return; }
+  }
+  if(requestedMode==='air-assault'&&cityId!=='dallas'){socket.close(realtimeClose.unsupportedMode, 'Air Assault is unavailable in this city');return;}
+  const soloExploreMode = requestedMode === 'solo-free-fly';
+  const portalMode = portalModeAllowed(requestedMode ?? '');
+  const freshFreeFly = connectionParams.get('newFreeFly') === '1' && portalMode;
+  const recoveredPortal = portalMode && !freshFreeFly ? portalStore.get(identity.pilotId, identity.session.tokenHash) : undefined;
+  let portalRestore = recoveredPortal?.mode === requestedMode ? recoveredPortal : undefined;
+  if (portalRestore) cityId = ['COMMITTED','ARRIVED'].includes(portalRestore.phase) ? portalRestore.to : portalRestore.from;
+  if (soloExploreMode && cityId !== 'dallas' && !portalRestore) {
+    socket.close(realtimeClose.unsupportedMode, `Solo Free Fly is available in ${cityDisplayNames.dallas} without a mission`); return;
+  }
+  if(freshFreeFly){
     const active=[...portalFlights].some(([id,f])=>f.pilotId===identity.pilotId&&players.get(id)?.portalTransit&&hasOpenPlayerSocket(id));
     if(active){socket.close(1013,'Previous portal flight is still closing');return;}
     portalStore.clear(identity.pilotId,identity.session.tokenHash);
     for(const [id,f] of portalFlights)if(f.pilotId===identity.pilotId&&f.session===identity.session.tokenHash)portalFlights.delete(id);
   }
-  const recoveredPortal=portalStore.get(identity.pilotId,identity.session.tokenHash);
-  if(recoveredPortal?.phase==='COMMITTED'){recoveredPortal.phase='ARRIVED';portalStore.save(recoveredPortal);}
-  const portalRestore=recoveredPortal&&recoveredPortal.mode===connectionParams.get('launchMode')?recoveredPortal:undefined;
-  if(portalRestore){cityId=['COMMITTED','ARRIVED'].includes(portalRestore.phase)?portalRestore.to:portalRestore.from;}
-  if(soloExploreMode && ((cityId!=='dallas'&&!portalRestore)||connectionParams.has('journeyAttempt'))){socket.close(4003,`Solo Free Fly is available in ${cityDisplayNames.dallas} without a mission`);return;}
   const airAssaultMode=cityId==='dallas'&&connectionParams.get('launchMode')==='air-assault';
-  const reconnectingAssaultPlayerId=airAssaultMode?[...players.entries()].find(([,p])=>p.airAssaultId&&!p.isBot&&p.pilotId===identity.pilotId&&p.sessionTokenHash===identity.session.tokenHash&&airAssaultEncounters.get(p.airAssaultOwnerId!)?.phase!=='finished'&&(!airAssaultEncounters.get(p.airAssaultOwnerId!)?.disconnectedAt||Date.now()-airAssaultEncounters.get(p.airAssaultOwnerId!)!.disconnectedAt!<30000)&&airAssaultEncounters.has(p.airAssaultOwnerId!))?.[0]:undefined;
-  if(reconnectingAssaultPlayerId)playerId=reconnectingAssaultPlayerId;
-  const skyDuelMode = cityId === 'dallas' && connectionParams.get('launchMode') === 'sky-duel';
-  const requestedJourneyAttemptId = connectionParams.get('journeyAttempt');
-  if (requestedJourneyAttemptId && (skyDuelMode || airAssaultMode)) {
-    socket.close(4003, 'Choose one flight mode'); return;
-  }
-  if (requestedJourneyAttemptId && cityId === 'dallas' && !entryProfile.tutorial.dallasUnlocked) {
-    sendSocketMessage(socket, { type: 'journeyUnavailable', reason: `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.` });
-    socket.close(4003, 'Training required');
+  const reconnectingAssaultPlayerId = airAssaultMode ? [...airAssaultEncounters].find(([ownerId, encounter]) => {
+    const owner = players.get(ownerId);
+    return owner?.pilotId === identity.pilotId && owner.sessionTokenHash === identity.session.tokenHash &&
+      encounter.canReconnect(Date.now());
+  })?.[0] : undefined;
+  if (airAssaultMode && !reconnectingAssaultPlayerId && connectionParams.get('resume') === '1') {
+    socket.close(realtimeClose.encounterUnavailable, 'Air Assault unavailable');
     return;
   }
+  if(reconnectingAssaultPlayerId)playerId=reconnectingAssaultPlayerId;
+  const skyDuelMode = cityId === 'dallas' && connectionParams.get('launchMode') === 'sky-duel';
+  if (requestedJourneyAttemptId && cityId === 'dallas' && !entryProfile.tutorial.dallasUnlocked) {
+    sendSocketMessage(socket, { type: 'journeyUnavailable', reason: `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.` });
+    socket.close(realtimeClose.trainingRequired, 'Training required');
+    return;
+  }
+  // Validate before replacing a socket. A second device must not interrupt or
+  // simulate the same live attempt. Paused flights can transfer within an account.
+  let journeyAircraft: AircraftType | undefined;
+  let grace = false;
+  if (requestedJourneyAttemptId) {
+    const now = Date.now();
+    expirePausedJourneys(now);
+    journeyStore.settleExpiredCoinHunts(now);
+    const pilot = profileStore.consumeExpiredFighterTrial(identity.pilotId, now)!;
+    const candidate = journeyStore.get(pilot.pilotId, requestedJourneyAttemptId);
+    if (candidate?.failureReason === 'PAUSE_EXPIRED' && connectionParams.get('resume') === '1') {
+      socket.close(realtimeClose.missionExpired, 'Mission pause expired'); return;
+    }
+    const ownerId = [...playerJourneyAttempts].find(([, id]) => id === requestedJourneyAttemptId)?.[0];
+    const owner = ownerId && players.get(ownerId);
+    if (candidate && ownerId && owner && owner.sessionTokenHash !== identity.session.tokenHash) {
+      if (!pausedJourneyPlayers.has(ownerId) || !owner.accountId || owner.accountId !== identity.session.accountId) {
+        sendSocketMessage(socket, { type: 'journeyUnavailable', reason: 'This mission is active on another device.' });
+        socket.close(realtimeClose.journeyUnavailable, 'Mission active elsewhere'); return;
+      }
+      if (connectionParams.get('resume') === '1' && hasOpenPlayerSocket(ownerId)) {
+        socket.close(realtimeClose.pausedElsewhere, 'Paused mission opened elsewhere'); return;
+      }
+    }
+    // A later Hangar selection must not rewrite the launch aircraft or extend a trial.
+    journeyAircraft = pilot.unlockedAircraft.find(type => type === candidate?.aircraftType);
+    const bound = owner || candidate?.coinHunt || candidate?.captureFlight || candidate?.mostWanted;
+    grace = trialExpired(pilot, now) && trialMissionGrace(candidate, bound ? requestedJourneyAttemptId : undefined, pilot.fighterTrial.expiresAt, now);
+    if (cityId !== journeyDallas01.cityId || !candidate || (!journeyAircraft && !grace) ||
+        !journeyStore.canAccessMission(pilot.pilotId, candidate.bonusSlotId ?? candidate.missionId)) {
+      sendSocketMessage(socket, { type: 'journeyUnavailable', reason: 'Mission attempt is no longer available. Return to Journey and retry.' });
+      socket.close(realtimeClose.journeyUnavailable, 'Journey attempt unavailable'); return;
+    }
+  }
   let connectionKind = 'NEW';
-  const reconnectingDuelPlayerId = skyDuelMode
-    ? [...players.entries()].find(([, candidate]) => candidate.skyDuelMode && candidate.pilotId === identity.pilotId &&
-      candidate.sessionTokenHash === identity.session.tokenHash && candidate.skyDuelMatchId &&
-      skyDuelSessions.has(candidate.skyDuelMatchId))?.[0] : undefined;
+  const reconnectingDuelPlayerId = skyDuelMode ? [...players.entries()].find(([, candidate]) => {
+    if (!candidate.skyDuelMatchId || candidate.pilotId !== identity.pilotId ||
+      candidate.sessionTokenHash !== identity.session.tokenHash) return false;
+    const session = skyDuelSessions.get(candidate.skyDuelMatchId);
+    return session && !expireSkyDuel(session, Date.now());
+  })?.[0] : undefined;
+  const result = skyDuelMode && !reconnectingDuelPlayerId ? pendingSkyDuelResults.get(identity.pilotId) : undefined;
+  const pendingResult = result?.sessionTokenHash === identity.session.tokenHash && result.expiresAt > Date.now() ? result : undefined;
+  const skyDuelRecovery = reconnectingDuelPlayerId ? 'match' : pendingResult ? 'result' :
+    skyDuelMode && connectionParams.get('resume') === '1' ? 'unavailable' : undefined;
   if (reconnectingDuelPlayerId) playerId = reconnectingDuelPlayerId;
   // A persistent profile may be active on multiple authenticated devices.
   // Replace only another socket from this exact first-party session; a Web
@@ -9349,15 +9491,16 @@ server.on('connection', (socket, request) => {
     if (!existingPlayer || !shouldReplaceRealtimeConnection(existingPlayer, identity.session)) continue;
     connectionKind = 'REPLACED';
     removeHumanConnection(otherSocket);
-    otherSocket.close(4001, 'Session opened in another tab');
+    // Disconnection flushes the last accepted pose and health to the checkpoint.
+    if (portalRestore) portalRestore = portalStore.get(identity.pilotId, identity.session.tokenHash);
+    otherSocket.close(realtimeClose.replaced, 'Session opened in another tab');
   }
-  profileStore.consumeExpiredFighterTrial(identity.pilotId);
+  if (!requestedJourneyAttemptId) profileStore.consumeExpiredFighterTrial(identity.pilotId);
   let profile = profileStore.objectivesForCity(identity.pilotId, cityId)!;
   const tutorialMode = Boolean(!portalModeAllowed(connectionParams.get('launchMode')??'') && !skyDuelMode && !airAssaultMode && !soloExploreMode && cityCapabilities(cityId)?.tutorialEnabled && profile.tutorial.status === 'started');
   const competitiveFlight = usesCompetitiveAircraft({
     skyDuelMode, soloExploreMode, airAssaultMode, tutorialMode, journeyMode: Boolean(requestedJourneyAttemptId),
   });
-  expirePausedTraining(Date.now());
   let restoringPausedTraining = false;
   if (tutorialMode) {
     const pausedPlayerId = [...pausedTrainingPlayers].find(([id, paused]) =>
@@ -9382,32 +9525,17 @@ server.on('connection', (socket, request) => {
   const restoredFlight = reconnectingDuelPlayerId ?? reconnectingAssaultPlayerId;
   let activeAircraftType: AircraftType = tutorialMode ? 'trainer' : restoredFlight
     ? players.get(restoredFlight)!.aircraftType : launchAircraft(profile, !competitiveFlight);
-  if (requestedJourneyAttemptId) expirePausedJourneys(Date.now());
   let journeyAttempt: JourneyAttempt | undefined;
   let restoringPausedJourney = false;
   if (requestedJourneyAttemptId) {
-    journeyStore.settleExpiredCoinHunts();
-    profile = profileStore.getOrCreate(identity.pilotId, identity.pilotName);
-    let candidate = journeyStore.get(profile.pilotId, requestedJourneyAttemptId);
+    // Replacement can checkpoint the previous socket's final state above.
+    let candidate = journeyStore.get(profile.pilotId, requestedJourneyAttemptId)!;
     const pausedPlayerId = [...pausedJourneyPlayers].find(([id, paused]) =>
       paused.attemptId === requestedJourneyAttemptId &&
       (paused.accountId && paused.accountId === identity.session.accountId ||
         paused.sessionTokenHash === identity.session.tokenHash) &&
       players.get(id)?.pilotId === profile.pilotId)?.[0];
-    // The server already chose this aircraft at launch. An intervening
-    // purchase or Hangar selection must not rewrite the stored attempt.
-    const boundAircraft = profile.unlockedAircraft.find(type => type === candidate?.aircraftType);
-    const checkpointedTrial = candidate && (candidate.coinHunt || candidate.captureFlight || candidate.mostWanted);
-    const boundAttemptId = pausedPlayerId ? playerJourneyAttempts.get(pausedPlayerId)
-      : checkpointedTrial ? candidate?.attemptId : undefined;
-    const grace = trialExpired(profile, Date.now()) &&
-      trialMissionGrace(candidate, boundAttemptId, profile.fighterTrial.expiresAt, Date.now());
-    if (cityId !== journeyDallas01.cityId || tutorialMode || !candidate || (!boundAircraft && !grace) ||
-        !journeyStore.canAccessMission(profile.pilotId, candidate.bonusSlotId ?? candidate.missionId)) {
-      sendSocketMessage(socket, { type: 'journeyUnavailable', reason: 'Mission attempt is no longer available. Return to Journey and retry.' });
-      socket.close(4003, 'Journey attempt unavailable'); return;
-    }
-    activeAircraftType = boundAircraft ?? 'fighter';
+    activeAircraftType = journeyAircraft ?? 'fighter';
     // A server restart loses the in-memory aircraft pose. Fail honestly through
     // the normal result dialog rather than leave a paused attempt inaccessible.
     const checkpointedSurvival=candidate.missionId===journeyDallasMostWantedSurvival01.id&&(candidate.mostWanted!==undefined||candidate.status==='APPROACH');
@@ -9423,7 +9551,7 @@ server.on('connection', (socket, request) => {
     if (pausedPlayerId) {
       for (const [otherSocket, otherId] of playerSockets) if (otherId === pausedPlayerId) {
         removeHumanConnection(otherSocket);
-        otherSocket.close(4001, 'Paused mission opened elsewhere');
+        otherSocket.close(realtimeClose.pausedElsewhere, 'Paused mission opened elsewhere');
       }
       playerId = pausedPlayerId;
       restoringPausedJourney = true;
@@ -9433,9 +9561,9 @@ server.on('connection', (socket, request) => {
       : checkpointedSurvival||checkpointedCapture||candidate.missionId===journeyDallasCoinHunt01.id ? candidate : candidate.status === 'APPROACH' || candidate.status === 'RACING'
         ? journeyStore.fail(profile.pilotId, requestedJourneyAttemptId, 'INTERRUPTED')
         : candidate);
-    if (!journeyAttempt) { socket.close(4003, 'Journey attempt unavailable'); return; }
+    if (!journeyAttempt) { socket.close(realtimeClose.journeyUnavailable, 'Journey attempt unavailable'); return; }
   }
-  const spawnSlot = airAssaultMode || soloExploreMode ? 0 : restoringPausedJourney || restoringPausedTraining ? players.get(playerId)?.spawnSlot ?? 0 : reserveSpawnSlot(cityId);
+  const spawnSlot = airAssaultMode || soloExploreMode ? 0 : reconnectingDuelPlayerId || restoringPausedJourney || restoringPausedTraining ? players.get(playerId)?.spawnSlot ?? 0 : reserveSpawnSlot(cityId);
   const spawnPosition = { x: 0, y: 1.2, z: 45 + spawnSlot * 15 };
   const spawnAirportId = journeyAttempt?.missionId === journeyDallasCapture01.id ? journeyDallasCapture01.startAirportId : (journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)) ? journeyDallasCaptureThree01.startAirportId : journeyAttempt?.missionId === journeyDallasTwinHunters01.id ? journeyDallasTwinHunters01.startAirportId : journeyAttempt?.missionId === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01.startAirportId : journeyAttempt?.missionId === journeyDallasAirportHop01.id ? (journeyAttempt.airportHopStage >= 2 ? 'love' : 'dfw') : soloExploreMode ? 'dfw' : journeyAttempt?.missionId === journeyDallas24.id ? journeyDallas24.startAirportId
     : journeyAttempt?.missionId === journeyDallas19.id ? journeyDallas19.startAirportId
@@ -9531,10 +9659,15 @@ server.on('connection', (socket, request) => {
     soloExploreMode,
     freeFlyMode:portalModeAllowed(connectionParams.get('launchMode')??'',tutorialMode,Boolean(requestedJourneyAttemptId))?connectionParams.get('launchMode')!:undefined,
     territoryIds: new Set(),
-    spawnSlot,
+    spawnSlot: airAssaultMode || soloExploreMode ? undefined : spawnSlot,
   });
   if(portalRestore){
     const p=players.get(playerId)!;
+    if (portalRestore.phase === 'COMMITTED') {
+      portalRestore.phase = 'ARRIVED';
+      portalRestore.finishedAt = portalRestore.updatedAt = Date.now();
+      portalStore.save(portalRestore);
+    }
     p.boostReserve = restoreBoost(portalRestore.boostReserve);
     let pose=portalRestore.pose;
     const cap = boostVelocityCap(gameplayFlightEnvelope(p), p.boostReserve);
@@ -9559,7 +9692,11 @@ server.on('connection', (socket, request) => {
     const session = restored.skyDuelMatchId && skyDuelSessions.get(restored.skyDuelMatchId);
     if (session) {
       const disconnectedAt = session.playerA === playerId ? session.disconnectedA : session.disconnectedB;
-      if (session.phase === 'loading' && disconnectedAt) session.loadingEndsAt += Date.now() - disconnectedAt;
+      if (session.phase === 'loading' && disconnectedAt) {
+        // When both pilots drop, count only the non-overlapping portion of this pause.
+        const peerDisconnectedAt = session.playerA === playerId ? session.disconnectedB : session.disconnectedA;
+        session.loadingEndsAt += Math.max(0, (peerDisconnectedAt || Date.now()) - disconnectedAt);
+      }
       if (session.playerA === playerId) session.disconnectedA = 0;
       else session.disconnectedB = 0;
       if (session.phase === 'countdown' || session.phase === 'launch') {
@@ -9581,6 +9718,7 @@ server.on('connection', (socket, request) => {
   lastSentCredits.set(playerId, profile.credits);
   players.get(playerId)!.acceptedStateSequence = undefined;
   players.get(playerId)!.lastBoostInputMs = 0;
+  players.get(playerId)!.flightTab = flightTab;
   playerSockets.set(socket, playerId);
   if (journeyAttempt) {
     playerJourneyAttempts.set(playerId, journeyAttempt.attemptId);
@@ -9630,6 +9768,7 @@ server.on('connection', (socket, request) => {
   // immediately receives the same server-owned bot roster as existing pilots.
   if (!skyDuelMode && !airAssaultMode && !soloExploreMode) reconcileBots(cityId);
 
+  const publicFlight = isPublicCityActor(playerId, players.get(playerId)!);
   sendSocketMessage(socket,
     {
       type: 'welcome',
@@ -9647,6 +9786,7 @@ server.on('connection', (socket, request) => {
       tutorialMode,
       competitiveFlight,
       skyDuelStakesEnabled: skyDuelMode && skyDuelStakesEnabled,
+      skyDuelRecovery,
       skyDuelAiPracticeEnabled: false,
       tutorialSteps: profileStore.tutorialStepStates(profile.pilotId),
       ...(restoringPausedTraining ? { trainingSlideIndex: profileStore.trainingSlideIndex(profile.pilotId) } : {}),
@@ -9669,8 +9809,8 @@ server.on('connection', (socket, request) => {
       lifeState: players.get(playerId)!.lifeState,
       event: !airAssaultMode && !skyDuelMode && !soloExploreMode && cityEvents.get(cityId) ? (eventSnapshot(cityEvents.get(cityId)!) as { event?: unknown }).event : undefined,
       social: soloExploreMode ? undefined : socialSnapshot(cityId),
-      heatStates: soloExploreMode ? [] : [...players.entries()]
-        .filter(([, existing]) => existing.cityId === cityId)
+      heatStates: !publicFlight ? [] : [...players.entries()]
+        .filter(([id, existing]) => existing.cityId === cityId && isPublicCityActor(id, existing))
         .map(([existingPlayerId]) => heatSnapshot(existingPlayerId)),
       territories: soloExploreMode ? [] : territorySnapshot(cityId),
       weeklyLeaderboards: weeklyLeaderboardSnapshot(cityId, playerId),
@@ -9680,10 +9820,10 @@ server.on('connection', (socket, request) => {
         return remainingMs > 0 ? [{ id: beacon.id, remainingMs }] : [];
       }),
       players: skyDuelMode || airAssaultMode || soloExploreMode || (journeyAttempt && journeyCompetitiveCaptureMission(journeyAttempt.missionId)) ? [] : [...players.entries()]
-        .filter(([existingPlayerId, player]) => existingPlayerId !== playerId && !pausedJourneyPlayers.has(existingPlayerId) && !pausedTrainingPlayers.has(existingPlayerId) && player.cityId === cityId &&
-          !player.skyDuelMode && !player.airAssaultId && !player.soloExploreMode && !player.portalTransit &&
-          (!(player.bot?.journeyRearGuardEscort || player.bot?.journeyFirstContact || player.bot?.journeyCaptureSlot !== undefined) || player.bot.journeyTargetPlayerId === playerId) &&
-          (!player.trainingOwnerId || player.trainingOwnerId === playerId))
+        .filter(([id, player]) => id !== playerId && player.cityId === cityId && (publicFlight
+          ? isPublicCityActor(id, player)
+          : tutorialMode ? player.trainingOwnerId === playerId
+          : player.bot?.journeyAttemptId === journeyAttempt?.attemptId && player.bot?.journeyTargetPlayerId === playerId))
         .map(([existingPlayerId, player]) => ({
           playerId: existingPlayerId,
           cityId: player.cityId,
@@ -9748,9 +9888,9 @@ server.on('connection', (socket, request) => {
     }
   }
   if(airAssaultMode)sendAirAssault(playerId,Date.now(),true);
-  if (skyDuelMode && !reconnectingDuelPlayerId) {
-    const pendingResult = pendingSkyDuelResults.get(profile.pilotId);
-    if (pendingResult) sendToPlayer(playerId, pendingResult.message);
+  if (pendingResult) {
+    sendToPlayer(playerId, { ...pendingResult.message, recovered: true,
+      rematchAvailable: skyDuelRematches.has(pendingResult.matchId) });
   }
   if (journeyAttempt) {
     const saved = journeyStore.continuation<JourneyRecovery>(profile.pilotId, journeyAttempt.attemptId);
@@ -9768,7 +9908,7 @@ server.on('connection', (socket, request) => {
   if (restoringPausedTraining && (profileStore.trainingSlideIndex(profile.pilotId) ?? 0) >= trainingSlideIds.indexOf('approach') &&
       (profileStore.trainingSlideIndex(profile.pilotId) ?? 0) <= trainingSlideIds.indexOf('fire'))
     createTrainingTarget(playerId, players.get(playerId)!);
-  if(!airAssaultMode)broadcastToCity(cityId, { type: 'cosmeticChanged', playerId, equipped: profile.cosmetics.equipped });
+  if (publicFlight) broadcastToCity(cityId, { type: 'cosmeticChanged', playerId, equipped: profile.cosmetics.equipped });
   const pushSocket = randomUUID();
   push?.flight(pushSocket,identity.pilotId,true);
   if (weeklyRewardNew && weeklyReward) {
@@ -9782,7 +9922,7 @@ server.on('connection', (socket, request) => {
   socket.on('message', (data, isBinary) => {
     if (socket.readyState !== WebSocket.OPEN || playerSockets.get(socket) !== playerId) return;
     const receivedAt = Date.now();
-    if (receivedAt >= identity.session.expiresAt) { socket.close(4003, 'Session expired'); return; }
+    if (receivedAt >= identity.session.expiresAt) { socket.close(realtimeClose.authExpired, 'Session expired'); return; }
     if (isBinary || !Buffer.isBuffer(data)) { socket.close(1003, 'Text messages required'); return; }
     if (!inputBudget.accept(data.length, receivedAt)) return;
     try {
@@ -9861,19 +10001,19 @@ server.on('connection', (socket, request) => {
         if (message.type === 'skyDuelRematchReady' || message.type === 'skyDuelRematchLeave') {
           if (typeof message.matchId !== 'string') return;
           const offer = skyDuelRematches.get(message.matchId);
-          if (!offer || offer.pilotA !== player.pilotId && offer.pilotB !== player.pilotId) {
+          if (!offer || offer.playerA !== playerId && offer.playerB !== playerId) {
             sendToPlayer(playerId, { type: 'skyDuelRematchState', matchId: message.matchId, available: false,
               readyA: false, readyB: false, reason: 'EXPIRED' });
             return;
           }
-          if (message.type === 'skyDuelRematchLeave') { abandonSkyDuelRematches(player.pilotId); return; }
+          if (message.type === 'skyDuelRematchLeave') { abandonSkyDuelRematches(playerId); return; }
           if (!skyDuelStakesEnabled && !offer.practice || player.skyDuelMatchId ||
             !offer.practice && (skyDuelStore.balance(player.pilotId) ?? 0) < competitiveModes.skyDuel.entryCredits) {
             skyDuelRematches.delete(offer.matchId);
             sendSkyDuelRematchState(offer, false, 'INSUFFICIENT_CREDITS');
             return;
           }
-          if (offer.pilotA === player.pilotId) offer.readyA = true;
+          if (offer.playerA === playerId) offer.readyA = true;
           else offer.readyB = true;
           if (offer.aiOpponent) offer.readyB = true;
           if (offer.readyA && offer.readyB && !offer.startsAt) offer.startsAt = Date.now() + 650;
@@ -9888,7 +10028,8 @@ server.on('connection', (socket, request) => {
         }
         if (message.type === 'skyDuelResultSeen') {
           const pending = pendingSkyDuelResults.get(player.pilotId);
-          if (pending?.matchId === ('matchId' in message ? message.matchId : undefined)) pendingSkyDuelResults.delete(player.pilotId);
+          if (pending && pending.sessionTokenHash === player.sessionTokenHash && 'matchId' in message && pending.matchId === message.matchId)
+            pendingSkyDuelResults.delete(player.pilotId);
           return;
         }
         if (message.type === 'skyDuelReady') {
@@ -9908,7 +10049,7 @@ server.on('connection', (socket, request) => {
           return;
         }
         if (message.type === 'skyDuelQueue') {
-          abandonSkyDuelRematches(player.pilotId);
+          abandonSkyDuelRematches(playerId);
           if (!skyDuelStakesEnabled) { sendToPlayer(playerId, { type: 'skyDuelError', reason: 'PAID_MATCHES_UNAVAILABLE' }); return; }
           if (!hasOpenPlayerSocket(playerId)) return;
           if (player.skyDuelMatchId || skyDuelStore.activeFor(player.pilotId) ||
@@ -10041,16 +10182,13 @@ server.on('connection', (socket, request) => {
         if(message.tutorialStatus!=='started'){
           removeTrainingTarget(playerId);removePlayerProjectiles(playerId);
           profileStore.setTutorialState(player.pilotId,message.tutorialStatus,Date.now());
-          socket.close(1000,'Training ended');return;
+          player.trainingEnded = true;
+          socket.close(realtimeClose.trainingEnded, 'Training ended');return;
         }
         player.tutorialMode=message.tutorialStatus==='started';
         const profile=profileStore.setTutorialState(player.pilotId,message.tutorialStatus,Date.now());
         if(player.tutorialMode && profile) {
-          const challenge = challengeForPlayer(playerId);
-          if (challenge) {
-            pvpChallenges.delete(challenge.id);
-            for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, {type:'pvpChallengeCancelled',challengeId:challenge.id,reason:'TUTORIAL FLIGHT STARTED'});
-          }
+          cancelPvpChallenge(playerId, 'TUTORIAL FLIGHT STARTED');
           resetHumanToSafeRunway(playerId, player, profile, Date.now(), true, 'trainer');
         } else if(profile){removeTrainingTarget(playerId);player.profile=profile;sendProfile(playerId,profile,undefined,undefined,undefined,true);}
         recordAnalytics(playerId,message.tutorialStatus==='started'?'tutorial_started':message.tutorialStatus==='completed'?'tutorial_completed':'tutorial_skipped',{metadata:{cityId:player.cityId,tutorialVersion:'tutorial_v1'}},Date.now());
@@ -10498,7 +10636,9 @@ server.on('connection', (socket, request) => {
         if (typeof message.opponentId !== 'string' || challengeForPlayer(playerId)) return;
         const opponent = players.get(message.opponentId);
         const mode = message.mode === 'airportSprint' ? 'airportSprint' : message.mode === 'dogfight' ? 'dogfight' : undefined;
-        if (!mode || !isHumanPilot(opponent) || opponent.tutorialMode || opponent.cityId !== player.cityId || challengeForPlayer(message.opponentId)) return;
+        if (!mode || !isHumanPilot(opponent) || opponent.tutorialMode || opponent.cityId !== player.cityId ||
+            opponent.pilotId === player.pilotId || player.skyDuelMode || !sameCombatContext(player, opponent) ||
+            playerSockets.socketFor(message.opponentId)?.readyState !== WebSocket.OPEN || challengeForPlayer(message.opponentId)) return;
         const destination = mode === 'airportSprint' && typeof message.destinationAirportId === 'string' ? airportForCity(player.cityId, message.destinationAirportId) : undefined;
         if (mode === 'airportSprint' && !destination) return;
         if (mode === 'airportSprint') {
@@ -10974,12 +11114,7 @@ function handlePortalMessage(id: string, p: PlayerState, m: {
             if (other.lockedTargetId === id)
                 setServerLock(otherId, other, undefined, true);
         const sourceCity = p.cityId;
-        const challenge = challengeForPlayer(id);
-        if (challenge) {
-            pvpChallenges.delete(challenge.id);
-            for (const peer of [challenge.challengerId, challenge.opponentId])
-                sendToPlayer(peer, { type: 'pvpChallengeCancelled', challengeId: challenge.id, reason: 'INTERCITY TRAVEL' });
-        }
+        cancelPvpChallenge(id, 'INTERCITY TRAVEL');
         activeChallenges.delete(id);
         removeTerritoryContribution(id, true);
         for (const formationsInCity of formations.values())

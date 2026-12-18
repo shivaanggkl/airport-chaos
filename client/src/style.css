@@ -215,6 +215,9 @@ body[data-weather='dusk_signal']::before { opacity: .12; background: radial-grad
   letter-spacing: .1em;
   content: 'PREPARING MISSION…';
 }
+#game-root:is(.journey-flight.launch-cinematic-pending, .training-start-pending)[data-connection-warning]::after {
+  content: attr(data-connection-warning);
+}
 body.launch-cinematic-pending:has(#game-root.journey-flight) #tutorial-help {
   visibility: hidden;
 }

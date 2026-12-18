@@ -138,6 +138,10 @@ export class AirAssaultEncounter {
   } }
   get destroyed(): number { return this.enemies.filter(e => e.phase === 'destroyed').length; }
   canFight(): boolean { return this.phase === 'active' && this.disconnectedAt === null; }
+  canReconnect(now: number): boolean {
+    return this.phase !== 'finished' && (this.deadlineAt === null || now < this.deadlineAt) &&
+      (this.disconnectedAt === null || now - this.disconnectedAt < rules.reconnectMs);
+  }
   active(): Enemy[] { return this.enemies.filter(e => e.phase === 'takeoff' || e.phase === 'combat'); }
   defeated(id: string, now: number): void {
     if (!this.canFight() || this.deadlineAt === null || now >= this.deadlineAt)
@@ -177,7 +181,7 @@ export class AirAssaultEncounter {
     if (this.phase === 'finished')
       return;
     if (this.disconnectedAt !== null) {
-      if (now - this.disconnectedAt >= rules.reconnectMs)
+      if (!this.canReconnect(now))
         this.end('disconnected', now);
       return;
     }

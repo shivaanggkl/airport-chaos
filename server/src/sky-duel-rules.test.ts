@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { duelTimeoutWinner,duelScoreWinner } from './sky-duel-rules.js';
+import { duelAbsenceExpired, duelTimeoutWinner,duelScoreWinner } from './sky-duel-rules.js';
 import {competitiveModes} from '../../shared/competitive-modes.mjs';
+
+test('Sky Duel cannot recover at or past the first expired 15-second absence', () => {
+  const now = 100_000;
+  for (const session of [{ disconnectedA: now, disconnectedB: 0 }, { disconnectedA: now + 500, disconnectedB: now }]) {
+    assert.equal(duelAbsenceExpired(session, now + 14_999), false);
+    assert.equal(duelAbsenceExpired(session, now + 15_000), true);
+    assert.equal(duelAbsenceExpired(session, now + 15_001), true);
+  }
+  assert.equal(duelAbsenceExpired({ disconnectedA: 0, disconnectedB: 0 }, now), false);
+});
 
 test('Sky Duel has a real four-minute deadline and resolves terminal scores after the step',()=>{
   assert.equal(competitiveModes.skyDuel.durationMs,240000);

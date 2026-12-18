@@ -13,6 +13,7 @@ import { PilotSessionStore } from './session-auth.js';
 import { PortalTransitionStore } from './portal-transitions.js';
 import { portalForCity, type PortalCity } from '../../shared/intercity-portals.mjs';
 import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 type Packet = Record<string, any>;
 async function freePort() { return new Promise<number>(resolve => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as {
@@ -40,6 +41,26 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
     const identities = [0, 1, 2, 3].map(() => sessions.issue(undefined, false));
     identities.forEach((id, i) => profiles.getOrCreate(id.pilotId, `Pilot${i}`));
     const gate = portalForCity('dallas', dallasHeight)!;
+    // Simulate a process stopping after each durable transition write.
+    const db = profiles.purchaseDatabase;
+    const interrupted = (['APPROVED', 'TRANSIT', 'DESTINATION_READY', 'COMMITTED', 'ARRIVED', 'CANCELLED'] as const).map(phase => {
+        const pilot = sessions.issue(undefined, false);
+        const credits = profiles.getOrCreate(pilot.pilotId, 'Pilot').credits;
+        const pose = { position: { x: gate.x, y: gate.y, z: gate.z }, rotation: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: -100 } };
+        const flight = transitions.approve(pilot.pilotId, pilot.tokenHash, 'free-fly', 'dallas', 'milwaukee', 'dallas-milwaukee', pose, 63, Date.now() - 9000)!;
+        const arrived = phase === 'COMMITTED' || phase === 'ARRIVED';
+        flight.phase = arrived ? 'DESTINATION_READY' : phase;
+        flight.ready = flight.phase === 'DESTINATION_READY';
+        transitions.save(flight);
+        if (arrived) {
+            flight.phase = 'COMMITTED';
+            flight.pose.position = { x: 0, y: 250, z: 2700 };
+            profiles.commitPortalArrival(pilot.pilotId, flight.routeId, flight.id, JSON.stringify(flight));
+            flight.phase = phase;
+            transitions.save(flight);
+        }
+        return { pilot, flight, credits, arrived };
+    });
     for (const [i, mode] of ['solo-free-fly', 'free-fly'].entries()) {
         const id = identities[i], pose = { position: { x: gate.x, y: gate.y, z: gate.z + 120 }, rotation: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: -300 } };
         const state = transitions.approve(id.pilotId, id.tokenHash, mode, 'milwaukee', 'dallas', 'milwaukee-dallas', pose, 75, Date.now() - 15000)!;
@@ -65,6 +86,26 @@ test('authenticated solo and public portal handoffs, rejection, reward and recon
             await sleep(30);
         assert.equal(server.exitCode, null, logs);
         assert.match(logs, /healthy and listening/, 'isolated server must be listening before clients connect');
+        for (const { pilot, flight, credits, arrived } of interrupted) {
+            const mixed = new Client(port, pilot.cookie, 'free-fly&journeyAttempt=wrong-mode', 'dallas', true);
+            clients.push(mixed);
+            assert.equal(await new Promise(resolve => mixed.socket.once('close', resolve)), realtimeClose.unsupportedMode);
+            assert.equal(transitions.get(pilot.pilotId)?.phase, flight.phase, 'invalid launch cannot clear or finalize the checkpoint');
+            const c = new Client(port, pilot.cookie, 'free-fly');
+            clients.push(c);
+            const restored = await c.wait('welcome');
+            assert.equal(restored.cityId, arrived ? 'milwaukee' : 'dallas');
+            assert.equal(restored.health, 63);
+            assert.equal(transitions.get(pilot.pilotId)?.phase, arrived ? 'ARRIVED' : 'CANCELLED');
+            assert.deepEqual(restored.resumeFlight.position, transitions.get(pilot.pilotId)?.pose.position);
+            c.send({ type: 'portalArrived', transitionId: flight.id });
+            c.send({ type: 'portalReady', transitionId: flight.id });
+            c.socket.close();
+            await new Promise(resolve => c.socket.once('close', resolve));
+            assert.equal(db.prepare('SELECT count(*) AS n FROM pilot_intercity_completions WHERE pilot_id=?').get(pilot.pilotId)?.n, Number(arrived));
+            assert.equal(profiles.getOrCreate(pilot.pilotId, 'Pilot').credits, credits);
+        }
+        clients.length = 0; // All interrupted connections above have closed.
         for (const [i, mode] of ['solo-free-fly', 'free-fly'].entries()) {
             const c = new Client(port, identities[i].cookie, mode);
             clients.push(c);

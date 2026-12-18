@@ -217,7 +217,8 @@ test('native offline recovery probes only while connectivity remains down', () =
   assert.match(connectivity, /window\.clearInterval\(offlineProbeTimer\)/);
   assert.match(main, /apiFetch\(apiUrl\('\/api\/auth\/status'\), \{ cache: 'no-store' \}\)/);
   assert.match(main, /REALTIME_WELCOME_TIMEOUT_MS = 10_000/);
-  assert.match(main, /replaceRealtimeSocket\('Realtime handshake timed out'\)/);
+  assert.match(main, /closeRealtimeSocket\('Realtime handshake timed out'\);\s*scheduleRealtimeReconnect\(\)/);
+  assert.match(main, /immediate \? 0 : reconnectDelay\(reconnectAttempt\+\+\)/);
   assert.match(main, /window\.clearTimeout\(welcomeTimeout\)/);
 });
 
@@ -227,7 +228,7 @@ test('gameplay bootstrap is not blocked by the initial realtime ticket request',
   assert.doesNotMatch(main, /new WebSocket\(await realtimeSocketUrl\(\)\)/);
   assert.match(main, /let socket!: WebSocket/);
   assert.match(main, /const initialAccountStatus = refreshAccountStatus\(\)/);
-  assert.match(main, /setConnectionWarning\(true\);\s*void initialAccountStatus\.finally\(\(\) => replaceRealtimeSocket\('Initial connection'\)\)/);
+  assert.match(main, /if \(!networkOnline\) setConnectionWarning\(true\);\s*void initialAccountStatus\.finally\(\(\) => scheduleRealtimeReconnect\(true\)\)/);
   assert.match(bootstrap, /enterCity\(city, preset\)\.catch/);
   assert.match(bootstrap, /showSelector\('Unable to load this city\.'\)/);
 });
