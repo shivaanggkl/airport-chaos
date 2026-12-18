@@ -3,9 +3,16 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { missionTimePreset } from '../../client/src/mission-time-presets.ts';
 
-test('all 24 Dallas missions use Evening, including their cinematics', () => {
-  const expected = Array(24).fill('evening');
-  assert.deepEqual(Array.from({length:24},(_,i)=>missionTimePreset(i+1)),expected);
+import { journeyCategorySlots } from '../../shared/journey-categories.mjs';
+import { journeyMissionSlot } from '../../shared/journey-mission.mjs';
+
+test('all 32 Journey entries use Evening, including their cinematics', () => {
+  assert.equal(journeyCategorySlots.length, 32);
+  for (const stage of journeyCategorySlots) {
+    const slot = journeyMissionSlot(stage.missionId);
+    assert.ok(slot > 0, stage.id);
+    assert.equal(missionTimePreset(slot), 'evening', stage.id);
+  }
 });
 
 test('missions skip the chooser and reapply defaults from the received mission', () => {
@@ -13,7 +20,7 @@ test('missions skip the chooser and reapply defaults from the received mission',
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
   const launch=bootstrap.slice(bootstrap.indexOf('async function playJourneyMission'),bootstrap.indexOf('const PENDING_FLY_STORAGE_KEY'));
   assert.doesNotMatch(launch,/showTimeSelection\(/);
-  assert.match(launch,/await enterCity\(dallas, missionTimePreset\(missionNumber\)\)/);
+  assert.match(launch,/await enterCity\(dallas, missionTimePreset\(journeyMissionSlot\(stage\.missionId\)!\)\)/);
   assert.match(main,/setLocalTimePreset\(missionTimePreset\(missionNumber\)\)/);
   assert.match(bootstrap,/function showTimeSelection\(/,'existing presets and optional time UI implementation remain preserved');
 });

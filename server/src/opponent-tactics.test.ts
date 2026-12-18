@@ -9,6 +9,12 @@ import { enemyAiLevels, type EnemyAiLevel } from '../../shared/enemy-ai.mjs';
 import { ballisticShotSpeed, COMBAT_RANGE } from '../../shared/protocol.mjs';
 const wrap=(n:number)=>Math.atan2(Math.sin(n),Math.cos(n));
 const floor=()=>100;
+const hunterCruise=aircraftFlightEnvelope.fighter.maxSpeed*.78;
+// Turn tracking clamps to the observed aircraft's speed-dependent yaw and bank limits.
+function bluejayHalfSpeed(yaw:number) {
+ const speed=aircraftFlightEnvelope.trainer.maxSpeed*.5;
+ return {x:-Math.sin(yaw)*speed,y:0,z:-Math.cos(yaw)*speed};
+}
 function aircraft(type:OpponentAircraft='trainer',z=0):TacticalAircraft { return {aircraftType:type,position:{x:-14000,y:1000,z},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:-400}}; }
 function opponent(level:EnemyAiLevel='HARD',type:OpponentAircraft='trainer') {
  return createOpponent({aircraft:type,level,cityId:'dallas',position:{x:-14000,y:1000,z:0},rotation:{x:0,y:0,z:0},speed:400,health:150,behavior:'pursuit'});
@@ -142,9 +148,9 @@ for(const baseline of [true,false]){
  const e={aircraftType:'fighter' as const,position:{...r.definition.position},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:-900}},p={aircraftType:'trainer' as const,position:{x:-14000,y:1200,z:1000},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:-800}};
  const em={speed:900,bankControl:0,combatTurnSign:1,expertControl:!baseline},pm={speed:800,bankControl:0,combatTurnSign:1};let exposed=0,opportunities=0;const tactics=new Set();
  for(let i=0;i<1200;i++){
- const dx=e.position.x-p.position.x,dz=e.position.z-p.position.z,range=Math.hypot(dx,dz);const cone=Math.abs(wrap(Math.atan2(-dx,-dz)-p.rotation.y))<.2&&Math.abs(Math.atan2(e.position.y-p.position.y,range)-p.rotation.x)<.2&&range<4500;if(cone)exposed+=.05;
+ const dx=e.position.x-p.position.x,dz=e.position.z-p.position.z,range=Math.hypot(dx,dz);const cone=Math.abs(wrap(Math.atan2(-dx,-dz)-p.rotation.y))<.2&&Math.abs(Math.atan2(e.position.y-p.position.y,range)-p.rotation.x)<.2&&range<COMBAT_RANGE;if(cone)exposed+=.05;
  const sol=hunterBallisticSolution(e.position,e.velocity,p.position,p.velocity,runtime.profile.tactics.expert?runtime.tactics?.targetTurnRate??0:0);const firing=!!sol&&Math.abs(wrap(Math.atan2(-sol.direction.x,-sol.direction.z)-e.rotation.y))<.2&&Math.abs(Math.asin(sol.direction.y)-e.rotation.x)<.2;if(firing)opportunities+=.05;
- const plan=planOpponentTactics(runtime,{enemy:e,target:p,targetId:'p',speed:em.speed,now:i*50,cruise:1046,firingSolution:firing,lockedByTarget:cone,floorAt:()=>100});tactics.add(plan.tactic);em.combatTurnSign=plan.turnSign;
+ const plan=planOpponentTactics(runtime,{enemy:e,target:p,targetId:'p',speed:em.speed,now:i*50,cruise:hunterCruise,firingSolution:firing,lockedByTarget:cone,floorAt:()=>100});tactics.add(plan.tactic);em.combatTurnSign=plan.turnSign;
  advanceHunterFlight(e,em,plan.waypoint,plan.cruise,.05,()=>100);advanceHunterFlight(p,pm,{...e.position},800,.05,()=>100);
  }
  results.push({baseline,exposed,opportunities});t.diagnostic(JSON.stringify({baseline,exposed,opportunities,tactics:[...tactics]}));
@@ -172,11 +178,12 @@ test('Legendary tracks a sustained fast Bluejay turn within its real envelope an
 
 test('Legendary leads the observed flight path rather than a nose turn that momentum has not followed',()=>{
  const runtime=opponent('LEGENDARY','fighter'),enemy=aircraft('fighter'),target=aircraft('trainer',-1800);
+ target.velocity=bluejayHalfSpeed(0);
  const input={enemy,target,targetId:'pilot',speed:400,now:0,cruise:1000,firingSolution:true,floorAt:floor};
  planOpponentTactics(runtime,input);planOpponentTactics(runtime,{...input,now:500});
  target.rotation.y=.18;
  planOpponentTactics(runtime,{...input,now:600});assert.equal(runtime.tactics!.targetTurnRate,0);
- target.velocity={x:-Math.sin(.12)*400,y:0,z:-Math.cos(.12)*400};
+ target.velocity=bluejayHalfSpeed(.12);
  planOpponentTactics(runtime,{...input,now:700});assert.ok(runtime.tactics!.targetTurnRate>1.1&&runtime.tactics!.targetTurnRate<1.3);
 });
 
@@ -205,22 +212,23 @@ test('roaming breakaways use normal flight across kilometres, expire and reengag
 });
 
 test('a reused accepted packet does not erase Legendary turn tracking or double the next measured turn',()=>{
- const runtime=opponent('LEGENDARY','fighter'),enemy=aircraft('fighter'),target={...aircraft('trainer',-1800),lastStateAt:1000};
+ const runtime=opponent('LEGENDARY','fighter'),enemy=aircraft('fighter'),target={...aircraft('trainer',-1800),velocity:bluejayHalfSpeed(0),lastStateAt:1000};
  const input={enemy,target,targetId:'pilot',speed:400,now:1000,cruise:1000,firingSolution:true,floorAt:floor};
  planOpponentTactics(runtime,input);
- target.lastStateAt=1100;target.velocity={x:-Math.sin(.1)*400,y:0,z:-Math.cos(.1)*400};
+ target.lastStateAt=1100;target.velocity=bluejayHalfSpeed(.1);
  planOpponentTactics(runtime,{...input,now:1100});const rate=runtime.tactics!.targetTurnRate;assert.ok(rate>.9&&rate<1.1);
  planOpponentTactics(runtime,{...input,now:1200});assert.equal(runtime.tactics!.targetTurnRate,rate);
- target.lastStateAt=1300;target.velocity={x:-Math.sin(.3)*400,y:0,z:-Math.cos(.3)*400};
+ target.lastStateAt=1300;target.velocity=bluejayHalfSpeed(.3);
  planOpponentTactics(runtime,{...input,now:1300});assert.ok(runtime.tactics!.targetTurnRate>.9&&runtime.tactics!.targetTurnRate<1.1);
 });
 
 test('a faster roaming Legendary aircraft commits a full-speed firing pass while continuing to observe the target',()=>{
  const runtime=opponent('LEGENDARY','fighter'),enemy=aircraft('fighter'),target=aircraft('trainer',-1500);
+ target.velocity=bluejayHalfSpeed(0);
  const input={enemy,target,targetId:'pilot',speed:900,now:0,cruise:aircraftFlightEnvelope.fighter.maxSpeed,firingSolution:true,floorAt:floor,roaming:true};
  planOpponentTactics(runtime,input);const pass=planOpponentTactics(runtime,{...input,now:500});
  assert.equal(pass.tactic,'attackPass');assert.equal(pass.cruise,input.cruise);assert.ok(pass.waypoint.z<target.position.z);
- const goal=pass.waypoint;target.velocity={x:-Math.sin(.1)*400,y:0,z:-Math.cos(.1)*400};
+ const goal=pass.waypoint;target.velocity=bluejayHalfSpeed(.1);
  const next=planOpponentTactics(runtime,{...input,now:600});
  assert.equal(next.waypoint,goal,'flight intent stays forward through the pass rather than orbiting the target');
  assert.ok(runtime.tactics!.targetTurnRate>.9,'gun tracking continues during the committed flight pass');
@@ -260,13 +268,15 @@ test('Legendary reacts to a newly acquired lock during a departure without cance
 
 test('a locked departure breaks the firing line and still creates distance from a moving pursuer',()=>{
  const runtime=opponent('LEGENDARY','fighter'),enemy=aircraft('fighter'),target=aircraft('trainer',2000);
- target.rotation.y=Math.PI;target.velocity={x:0,y:0,z:-800};
- const input={enemy,target,targetId:'pilot',speed:600,now:0,cruise:aircraftFlightEnvelope.fighter.maxSpeed,firingSolution:false,floorAt:floor,roaming:true};
+ // Start at hunter cruise so clearing the combat radius is physically possible before the fixed deadline.
+ enemy.velocity.z=-hunterCruise;
+ target.rotation.y=Math.PI;target.velocity.z=-aircraftFlightEnvelope.trainer.maxSpeed;
+ const input={enemy,target,targetId:'pilot',speed:hunterCruise,now:0,cruise:aircraftFlightEnvelope.fighter.maxSpeed,firingSolution:false,floorAt:floor,roaming:true};
  planOpponentTactics(runtime,input);planOpponentTactics(runtime,{...input,now:500});
  for(let i=0;i<5;i++)recordOpponentShot(runtime);
  planOpponentTactics(runtime,{...input,now:5000});
  const deadline=runtime.tactics!.travelUntil!;target.rotation.y=0;
- const motion={speed:600,bankControl:0,combatTurnSign:1,expertControl:true};
+ const motion={speed:input.speed,bankControl:0,combatTurnSign:1,expertControl:true};
  let brokeLine=false,leftRange=false,reacted=false;
  for(let now=5100;now<deadline;now+=50) {
   const dx=enemy.position.x-target.position.x,dy=enemy.position.y-target.position.y,dz=enemy.position.z-target.position.z;

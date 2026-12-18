@@ -24,7 +24,7 @@ test('server warning events reuse authoritative human and bot combat state', () 
   assert.match(server, /sendToPlayer\(previousTargetId, \{ type: 'combatThreat', attackerId: playerId, locked: false \}\)/);
   assert.match(server, /sendToPlayer\(targetId, \{ type: 'combatThreat', attackerId: playerId, locked: true \}\)/);
   assert.match(server, /if \(targetId\) sendToPlayer\(targetId, \{ type: 'combatThreat', attackerId: playerId, locked: true \}\)/);
-  assert.match(server, /const botLockTargetId = canAttack && combatTarget && combatSolution && !combatSolution\.reason/);
+  assert.match(server, /const botLockTargetId = \(!bot\.journeyCrossfire\|\|crossfireFireCoordinators\.get\(bot\.journeyAttemptId!\)\?\.activeShooterId===botId\) && canAttack && combatTarget && combatSolution && !combatSolution\.reason/);
   assert.match(server, /setServerLock\(botId, player, botLockTargetId\)/);
   assert.match(server, /player\.lastFireAt = now;\s*sendIncomingFire\(targetId, playerId\);\s*const muzzle/);
   assert.match(server, /if \(player\.lockedTargetId === targetId\) sendIncomingFire\(targetId, botId\)/);
@@ -33,9 +33,9 @@ test('server warning events reuse authoritative human and bot combat state', () 
 
 test('the assigned Journey Hunter retaliates only after its pilot locks or hits the assigned target', () => {
   assert.match(server, /attempt\.status !== 'RACING' \|\|\s*attempt\.targetId !== targetId && attempt\.secondaryTargetId !== targetId/);
-  assert.match(server, /bot\.journeyProvoked = true;\s*beginHunterApproach\(hunter, bot, pilotId, pilot, now\)/);
-  assert.match(server, /const canAttack = !bot\.journeyAttemptId \|\| bot\.journeyProvoked === true/);
-  assert.match(server, /if \(canAttack && combatTarget && combatSolution && \(bot\.journeyRearGuardEscort \|\| now >= Math\.max\(bot\.nextFireAt, bot\.attackFireAfter\)\)\)/);
+  assert.match(server, /bot\.journeyProvoked = true;\s*if \(bot\.journeySurpriseAttack\) bot\.ambush = \{ activatedAt: now \};\s*beginHunterApproach\(hunter, bot, pilotId, pilot, now\)/);
+  assert.match(server, /const canAttack = \(!bot\.journeyAttemptId \|\| bot\.journeyProvoked === true\) &&\s*\(bot\.journeyFirstFireAt === undefined \|\| now >= bot\.journeyFirstFireAt\)/);
+  assert.match(server, /if \(canAttack && \(!bot\.finalShowdownBurst \|\| finalShowdownFireReady\(bot\.finalShowdownBurst, now\)\) && combatTarget && combatSolution && \(now >= Math\.max\(bot\.nextFireAt, bot\.attackFireAfter, player\.lastFireAt \+ firingProfile\.shotIntervalMs\)\)\)/);
 });
 
 test('one shared warning drives HUD, radar, audio, and stale-threat cleanup', () => {

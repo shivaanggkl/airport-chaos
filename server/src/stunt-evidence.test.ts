@@ -1,7 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { isPrecisionLanding, scaledDallasStuntZones, type MotionFrame } from '../../shared/stunt-rules.mjs';
+import { boostJitterAllowance, validateBoost, type BoostReserve } from './boost-validation.js';
 import { nearMissCrossing, StuntEvidence } from './stunt-evidence.js';
+import { scoringSpeedScale, validateClientTransform } from './transform-validation.js';
+
+test('a steady high-speed pass survives alternate late and early packets using accepted movement only', () => {
+  for (const aircraftType of ['trainer', 'privateJet', 'fighter'] as const) {
+    const envelope = playerFlightEnvelope[aircraftType];
+    const evidence = new StuntEvidence();
+    let reserve: BoostReserve | undefined;
+    let previousMs: number | undefined;
+    let previousDistance: number | undefined;
+    let position = { x: 0, y: 100, z: 0 };
+    let now = 0;
+    for (let i = 0; i < 10; i++) {
+      const elapsed = i % 2 ? 70 : 130;
+      now += elapsed;
+      const next = { ...position, z: position.z - 0.1 * envelope.maxSpeed };
+      const step = validateClientTransform(position, next, elapsed, envelope, boostJitterAllowance(envelope, elapsed));
+      assert.ok(step.accepted);
+      reserve = validateBoost(reserve, envelope, elapsed, step.distance, false, 0);
+      assert.ok(reserve);
+      const speed = -step.velocity.z * scoringSpeedScale(previousMs, previousDistance, elapsed, step.distance);
+      evidence.update(now, { delta: elapsed / 1000, position: next, speed, maxSpeed: envelope.maxSpeed,
+        stallSpeed: envelope.stallSpeed, airborne: true, altitude: 100, verticalSpeed: 0, roll: 0, aircraftType });
+      previousMs = elapsed;
+      previousDistance = step.distance;
+      position = next;
+    }
+    assert.ok(evidence.request(now));
+    assert.equal(evidence.request(now + 1), false);
+  }
+});
 
 test('stunt hints require recent accepted motion, in either packet order, and consume it once', () => {
   const evidence = new StuntEvidence();

@@ -256,3 +256,35 @@ test('hidden playback stops and resumes from the last audio position',()=>{
  playback.dispose();
  assert.equal(stops,2);
 });
+
+test('a missing boss offers a safe exit and late failures cannot dismiss another attempt', () => {
+  const main = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
+  const source = main.slice(main.indexOf('function handleMonsterLoadFailure'), main.indexOf('async function prepareMonsterMissionIntro'));
+  const view = {}, events = [];
+  let exit, dismiss;
+  const ctx = vm.createContext({
+    monsterView: view, journeyAttempt: { attemptId: 'current', status: 'APPROACH' },
+    flightExitPending: false, runStarted: true,
+    abortFlightLaunchCinematic: () => events.push('abort'),
+    cancelMissionStartCountdown: () => events.push('cancel'),
+    exitFlightToHub: (garage, journey) => events.push([garage, journey]),
+    showFlightDialog: (_title, _message, actions, back) => {
+      events.push(actions[0].label);
+      exit = actions[0].run;
+      dismiss = back;
+    },
+  });
+  vm.runInContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022 }), ctx);
+  ctx.handleMonsterLoadFailure('old', view);
+  ctx.handleMonsterLoadFailure('current', {});
+  assert.deepEqual(events, []);
+  ctx.handleMonsterLoadFailure('current', view);
+  assert.equal(ctx.runStarted, false);
+  assert.deepEqual(events, ['abort', 'cancel', 'EXIT TO JOURNEY']);
+  assert.equal(exit, dismiss);
+  exit();
+  assert.deepEqual(events.pop(), [false, true]);
+  ctx.journeyAttempt = { attemptId: 'next', status: 'APPROACH' };
+  dismiss();
+  assert.equal(events.length, 3);
+});

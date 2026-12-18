@@ -5673,6 +5673,21 @@ function updateMissionCombatIntroIdentityTags(): void {
   }
 }
 
+function handleMonsterLoadFailure(attemptId: string, view: MonsterArrivalView | undefined): void {
+  if (flightExitPending || !view || monsterView !== view || journeyAttempt?.attemptId !== attemptId ||
+      (journeyAttempt.status !== 'APPROACH' && journeyAttempt.status !== 'RACING')) return;
+  // A missing boss cannot be played safely. Leave through the normal abandon
+  // path, including when the player dismisses the dialog with Back.
+  abortFlightLaunchCinematic();
+  cancelMissionStartCountdown();
+  runStarted = false;
+  const leave = () => {
+    if (journeyAttempt?.attemptId === attemptId && monsterView === view) void exitFlightToHub(false, true);
+  };
+  showFlightDialog('MISSION UNAVAILABLE', 'The boss could not load. Return to Journey and try again.',
+    [{ label: 'EXIT TO JOURNEY', run: leave }], leave);
+}
+
 async function prepareMonsterMissionIntro(attemptId:string):Promise<void>{
   const view=monsterView;if(!view)return;
   await Promise.all([view.ready,airplane.userData.assetReady]);
@@ -13786,7 +13801,14 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         monsterView = new MonsterArrivalView(scene,
           getTerrainHeight(journeyDallas19.monster.x, journeyDallas19.monster.z),
           getTerrainHeight(M19_DOWNTOWN.x, M19_DOWNTOWN.z), camera, undefined, getTerrainHeight, () => renderer.domElement.height,ashenWarlordModel,message.attempt.missionId===journeyDallas25.id,(message.attempt.missionId===journeyDallas20.id||message.attempt.missionId===journeyDallas21.id||message.attempt.missionId===journeyDallas22.id||message.attempt.missionId===journeyDallas23.id||message.attempt.missionId===journeyDallas19.id),(message.attempt.missionId===journeyDallas21.id||message.attempt.missionId===journeyDallas22.id||message.attempt.missionId===journeyDallas23.id||message.attempt.missionId===journeyDallas19.id),(message.attempt.missionId===journeyDallas23.id||message.attempt.missionId===journeyDallas19.id),(message.attempt.missionId===journeyDallas19.id||message.attempt.missionId===journeyDallas23.id),message.attempt.missionId===journeyDallas23.id,obstacleBounds);
-        {titanAssetsReady=false;const id=message.attempt.attemptId;void monsterView.ready.then(()=>{if(journeyAttempt?.attemptId===id){titanAssetsReady=true;beginMissionStartCountdown();}}).catch(()=>showProgressMessage('Character could not load. Exit and retry.'));}
+        titanAssetsReady = false;
+        const view = monsterView;
+        const id = message.attempt.attemptId;
+        void view.ready.then(() => {
+          if (monsterView !== view || journeyAttempt?.attemptId !== id || flightExitPending) return;
+          titanAssetsReady = true;
+          beginMissionStartCountdown();
+        }, () => handleMonsterLoadFailure(id, view));
         monsterView.onCasting=()=>audioManager.playMonster('charge');
         const liveMonster = () => journeyAttempt?.status === 'RACING' && !journeyPreflightActive();
         const drBossContinuation = () => drBossStoryLaunch && flightLaunchSkipStartedAt === undefined
@@ -13988,7 +14010,11 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       } else if ((message.attempt.missionId === journeyDallas13.id || message.attempt.missionId === journeyDallas14.id || Boolean(journeyCrossfireMission(message.attempt.missionId)) || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id) && message.attempt.status === 'APPROACH') {
         void prepareMissionCombatIntro(message.attempt.attemptId, message.attempt.missionId);
       } else if([journeyDallas25.id,journeyDallas20.id,journeyDallas21.id,journeyDallas22.id,journeyDallas23.id,journeyDallas19.id].includes(message.attempt.missionId as typeof journeyDallas19.id)&&message.attempt.status==='APPROACH'){
-        void prepareMonsterMissionIntro(message.attempt.attemptId).catch(()=>{if(journeyAttempt?.attemptId!==message.attempt.attemptId)return;if(message.attempt.missionId===journeyDallas25.id||message.attempt.missionId===journeyDallas20.id||message.attempt.missionId===journeyDallas21.id){monsterView?.setIntroTime(null);cancelPendingFlightLaunch();}showProgressMessage('Boss could not load. Exit and retry.');});
+        const view = monsterView;
+        void prepareMonsterMissionIntro(message.attempt.attemptId).catch(() => {
+          // Model rejection already cancels the launch. This covers other required intro assets.
+          if (flightLaunchState === 'pending') handleMonsterLoadFailure(message.attempt.attemptId, view);
+        });
       } else if (runwayIntro) {
         beginFlightLaunchCinematic();
       } else {

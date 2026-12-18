@@ -97,7 +97,7 @@ import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnecti
 import { createAuthorizationUrl, exchangeAndVerifyProviderCode, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
 import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
-import { acceptedFlightMs, validateClientRotation, validateClientTransform } from './transform-validation.js';
+import { acceptedFlightMs, scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
 import { boostJitterAllowance, boostVelocityCap, restoreBoost, validateBoost, type BoostReserve } from './boost-validation.js';
 import { policyPage } from './legal-pages.js';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
@@ -849,6 +849,7 @@ function expirePvpChallenges(now: number): void {
 const landingReceipts = new Map<string, number>();
 const landingFlightState = new Map<string, {
   baselineY: number; airborne: boolean;
+  sampleMs?: number; sampleDistance?: number;
   pendingLanding?: { airportId: string; telemetry: LandingTelemetry; at: number };
 }>();
 const championshipTouchdowns = new Map<string, { attemptId: string; approachCycle: number; airportId: string; telemetry: LandingTelemetry; at: number }>();
@@ -4415,7 +4416,7 @@ function passSkyChallengeGate(playerId: string, player: PlayerState, active: Act
       player.lifeState !== 'alive' || !progressionEnabled(player) || playerJourneyAttempts.has(playerId)) return;
   const center = { x: gate.x, y: botTerrainHeight(player.cityId, gate.x, gate.z) + gate.altitude, z: gate.z };
   if (distanceToSegmentSquared(center, previous.x, previous.y, previous.z, player.position) > (gate.radius + 24) ** 2) return;
-  if (gate.maxAltitude !== undefined && player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z) > gate.maxAltitude) return;
+  if (gate.maxAltitude !== undefined && player.position.y - (botTerrainHeight(player.cityId, player.position.x, player.position.z) + aircraftGroundOffset) > gate.maxAltitude) return;
   if (gate.inverted && Math.cos(player.rotation.z) > -Math.cos(0.72) && Math.cos(previousRotation.z) > -Math.cos(0.72)) return;
   if (gate.minDescentRate !== undefined && player.velocity.y > gate.minDescentRate) return;
   active.lastGateAt = now;
@@ -4450,7 +4451,7 @@ function validLandingTelemetry(value: unknown, minimumSpeed = 12): LandingTeleme
 }
 
 function validateAndRecordLanding(playerId: string, player: PlayerState, airportId: unknown, telemetryValue: unknown,
-  previous?: Vector3, previousRotation?: Vector3): void {
+  previous?: Vector3, previousRotation?: Vector3, speedScale = 1): void {
   if (typeof airportId !== 'string' || player.lifeState !== 'alive' || !player.hasRespawnTransform || Date.now() - player.lastStateAt > 1_500) return;
   const airport = airportForCity(player.cityId, airportId);
   const telemetry = validLandingTelemetry(telemetryValue, player.tutorialMode ? 0 : 12);
@@ -4497,7 +4498,7 @@ function validateAndRecordLanding(playerId: string, player: PlayerState, airport
     const elevation = player.cityId === 'dallas' ? dallasAirportElevations.get(airport.id) : 0;
     if (elevation === undefined) return;
     serverLandingTelemetry = observedChampionshipTouchdown(previous, player.position, player.velocity, previousRotation,
-      airport, elevation + aircraftGroundOffset, envelope);
+      airport, elevation + aircraftGroundOffset, envelope, speedScale);
   }
   if (!serverLandingTelemetry) return;
   // Taxi/parked contacts cannot satisfy the runway, speed, fresh-transform,
@@ -10648,14 +10649,20 @@ server.on('connection', (socket, request) => {
       const wasAirborne = Boolean(flight?.airborne);
       if (!flight) landingFlightState.set(playerId, { baselineY: player.position.y, airborne: false });
       else if (player.position.y >= flight.baselineY + 8) flight.airborne = true;
+      let speedScale = 1;
+      if (flight?.airborne) {
+        speedScale = scoringSpeedScale(flight.sampleMs, flight.sampleDistance, elapsedMs, traveled);
+        flight.sampleMs = firstValidTransform ? undefined : elapsedMs;
+        flight.sampleDistance = traveled;
+      }
       if (firstValidTransform || !progressionEnabled(player) || player.lifeState !== 'alive' || elapsedMs > 1500) {
         player.stuntEvidence = undefined;
         player.nearMissRequestAt = undefined;
       } else if (flight?.airborne) {
         const evidence = player.stuntEvidence ??= new StuntEvidence();
-        const altitude = player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z);
+        const altitude = player.position.y - (botTerrainHeight(player.cityId, player.position.x, player.position.z) + aircraftGroundOffset);
         const delta = Math.max(0, elapsedMs / 1000);
-        const speed = Math.min(velocityLength, velocityCap);
+        const speed = Math.min(velocityLength * speedScale, velocityCap);
         if (evidence.update(stateNow, { position: player.position, delta, altitude, airborne: altitude > 0,
           maxSpeed: envelope.maxSpeed, stallSpeed: envelope.stallSpeed, speed, roll: player.rotation.z,
           verticalSpeed: player.velocity.y, aircraftType: gameplayAircraftType(player) }))
@@ -10663,7 +10670,7 @@ server.on('connection', (socket, request) => {
 
         // Evaluate a claimed close pass once against the next accepted segment.
         if (player.nearMissRequestAt !== undefined && stateNow - player.nearMissRequestAt <= combatTransformFreshMs &&
-            speed >= envelope.stallSpeed && !runwayOrTaxiSpawnArea(player)) {
+            velocityLength >= envelope.stallSpeed && !runwayOrTaxiSpawnArea(player)) {
           for (const [id, peer] of players) {
             if (id === playerId || peer.cityId !== player.cityId || peer.lifeState !== 'alive' || peer.tutorialMode ||
                 !peer.hasRespawnTransform || peer.entityType !== 'player' || stateNow - peer.lastStateAt > combatTransformFreshMs ||
@@ -10688,7 +10695,7 @@ server.on('connection', (socket, request) => {
         const intent = flight.pendingLanding;
         flight.pendingLanding = undefined;
         if (!firstValidTransform && wasAirborne && elapsedMs <= 1_500 && stateNow - intent.at <= 1_500)
-          validateAndRecordLanding(playerId, player, intent.airportId, intent.telemetry, previousAcceptedPosition, previousAcceptedRotation);
+          validateAndRecordLanding(playerId, player, intent.airportId, intent.telemetry, previousAcceptedPosition, previousAcceptedRotation, speedScale);
       }
       if (journeyAttemptId && wasAirborne) {
         const active = currentJourney;
@@ -10698,7 +10705,7 @@ server.on('connection', (socket, request) => {
             const runwayElevation = dallasAirportElevations.get(airport.id);
             if (runwayElevation === undefined) continue;
             const touchdown = observedChampionshipTouchdown(previousAcceptedPosition, player.position, player.velocity, previousAcceptedRotation,
-              airport, runwayElevation + aircraftGroundOffset, { speed: aircraft.safeLandingSpeed, descent: aircraft.safeDescentRate, tilt: aircraft.landingTilt });
+              airport, runwayElevation + aircraftGroundOffset, { speed: aircraft.safeLandingSpeed, descent: aircraft.safeDescentRate, tilt: aircraft.landingTilt }, speedScale);
             if (touchdown) {
               championshipTouchdowns.set(playerId, { attemptId: journeyAttemptId, approachCycle: active.approachCycle, airportId: airport.id, telemetry: touchdown, at: stateNow });
               break;

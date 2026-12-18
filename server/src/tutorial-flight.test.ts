@@ -261,7 +261,7 @@ test('landing coach names the active desktop bindings and mobile pitch direction
 test('final lesson sends landing intent from valid LANDED transition and clears earlier tutorial receipt',()=>{
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
   const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
-  assert.match(main,/setFlightState\('LANDED'\);\s*if\(guidedTutorialActive&&\(trainingSlides\.currentStep\(\)==='landing'\|\|guidedTutorialStep==='landing'\)\)\{\s*sendLocalState\(\);\s*tutorialLandingIntentPending=/);
+  assert.match(main,/setFlightState\('LANDED'\);\s*audioManager\.playRegisteredEvent\(landingStatus\.rough \? '22C' : '22B'\);\s*if\(guidedTutorialActive&&\(trainingSlides\.currentStep\(\)==='landing'\|\|guidedTutorialStep==='landing'\)\)\{\s*sendLocalState\(\);\s*tutorialLandingIntentPending=/);
   assert.match(main,/sendLocalState\(\);\s*tutorialLandingIntentPending=\{airport:landingAirport,quality:landingQuality,attempts:0,lastSentAt:0\};\s*if\(sendLandingIntent/);
   assert.match(main,/if\(landingQuality&&\!\(guidedTutorialActive&&\(trainingSlides\.currentStep\(\)==='landing'\|\|guidedTutorialStep==='landing'\)\)\)sendLandingIntent/);
   assert.match(main,/pending\.attempts<4&&now-pending\.lastSentAt>=150&&sendLandingIntent/);
@@ -501,7 +501,7 @@ test('training HUD provides authoritative fresh entry, persistent exits, and fre
   assert.match(main,/tutorialNavigationCoach='map';syncTutorialNavigationMap\(\)/);
   assert.match(main,/tutorialNavigationCoach==='map'&&!worldMap\.isOpen\(\)\)setTutorialNavigationCoach\('players'\)/);
   assert.match(main,/tutorialNavigationCoach==='players'\)setTutorialNavigationCoach\('territories'\)/);
-  assert.match(main,/AVAILABLE IN DALLAS/);
+  assert.match(main,/AVAILABLE IN \$\{cityDisplayNames\.dallas\.toUpperCase\(\)\}/);
   assert.match(css,/data-tutorial-control="players".*#real-players/);
   assert.match(css,/data-tutorial-control="territories".*#city-territories/);
   assert.match(main, /data-training-replay[^\n]*restartGuidedTutorial/);
@@ -518,7 +518,7 @@ test('training HUD provides authoritative fresh entry, persistent exits, and fre
   assert.match(server, /landingFlightState\.set\(playerId,\{baselineY:approach\.position\.y-8,airborne:true\}\)/);
   assert.match(main, /message\.type==='tutorialLandingApproach'/);
   assert.match(main, /message\.type==='tutorialStepResult'/);
-  assert.match(main, /tutorialRunReset[\s\S]*TRAINING RESTARTED/);
+  assert.match(main, /message\.type==='tutorialRunReset'[\s\S]*?postTrainingSlides\('start'\)\.then\(started=>\{\s*if\(!trainingSlidesOpen\)return;\s*if\(started\)trainingSlides\.restart\(\);\s*else showProgressMessage\('SERVER REQUIRED TO RESTART TRAINING'\)/);
   assert.match(main, /message\.reason==='crash'&&message\.trainingSlideIndex!==undefined\)\{\s*trainingSlides\.retryStage\(message\.trainingSlideIndex\)/);
   assert.match(main, /guidedTrainingCrash[\s\S]*requestTutorialRunReset\('crash'\)/);
   assert.match(server, /resetTutorialRun\(player\.pilotId,message\.tutorialResetReason==='crash'\)[\s\S]*resetHumanToSafeRunway\(playerId,player,profile,Date\.now\(\),true,'trainer'\)/);

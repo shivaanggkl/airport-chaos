@@ -29,6 +29,19 @@ export function acceptedFlightMs(elapsedMs: number, firstTransform: boolean): nu
   return firstTransform || !Number.isFinite(elapsedMs) ? 0 : Math.min(maximumCatchupSeconds * 1000, Math.max(0, elapsedMs));
 }
 
+// The client streams at 100 ms. A late packet followed by an early one (or
+// vice versa) can make steady flight look like a speed spike. Use the two
+// accepted intervals only for scoring, never for accepting a pose or Boost.
+export function scoringSpeedScale(previousMs: number | undefined, previousDistance: number | undefined,
+  elapsedMs: number, distance: number): number {
+  if (!previousMs || !previousDistance || previousMs < 70 || previousMs > 130 || elapsedMs < 70 || elapsedMs > 130 ||
+      (elapsedMs - 100) * (previousMs - 100) >= 0 || Math.abs(previousMs + elapsedMs - 200) > 20 ||
+      Math.abs(distance - previousDistance) > previousDistance * 0.05) return 1;
+  // Average the timing alone. An earlier slow sample must not dilute the
+  // latest displacement into a safe landing speed.
+  return 2 * elapsedMs / (previousMs + elapsedMs);
+}
+
 function yxzQuaternion(rotation: AcceptedRotation): readonly [number, number, number, number] {
   const c1 = Math.cos(rotation.x * 0.5), c2 = Math.cos(rotation.y * 0.5), c3 = Math.cos(rotation.z * 0.5);
   const s1 = Math.sin(rotation.x * 0.5), s2 = Math.sin(rotation.y * 0.5), s3 = Math.sin(rotation.z * 0.5);

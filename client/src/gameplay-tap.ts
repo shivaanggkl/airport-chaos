@@ -30,6 +30,11 @@ export function bindGameplayTap(element: HTMLElement, activate: () => void): voi
         event.clientX >= bounds.left && event.clientX <= bounds.right &&
         event.clientY >= bounds.top && event.clientY <= bounds.bottom) activate();
   });
+  // A tap can open a menu under the finger. Cancel the native click at its
+  // source so it cannot land on the new menu's Back button instead.
+  element.addEventListener('touchend', event => {
+    if (event.cancelable && performance.now() - lastTouchUp < 650) event.preventDefault();
+  }, { passive: false });
   element.addEventListener('click', event => {
     // Some Safari versions dispatch a MouseEvent for a tap instead of PointerEvent.
     // Keyboard and scripted clicks have detail zero. Mouse pointerdown clears the guard.

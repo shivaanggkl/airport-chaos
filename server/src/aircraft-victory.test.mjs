@@ -1,4 +1,4 @@
-import {journeyCrossfireMission,journeyDallasTwinHunters01} from '../../shared/journey-mission.mjs';
+import * as catalog from '../../shared/journey-mission.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -7,7 +7,7 @@ import ts from 'typescript';
 import * as THREE from 'three';
 import {AircraftVictory} from '../../client/src/aircraft-victory.js';
 import {aircraftPresentationMuzzleSockets,aircraftPresentationScale} from '../../shared/aircraft-presentation-scale.mjs';
-import {journeyDallas07,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,journeyMissionSlot} from '../../shared/journey-mission.mjs';
+const {journeyDallas07,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,journeyMissionSlot}=catalog;
 
 import {createProjectileCore,fitProjectileRound as fitRound} from '../../client/src/projectile-visual.js';
 
@@ -56,12 +56,12 @@ test('a giant plane gets the final bullet before its existing crash and a queued
  };
  const escort=new AircraftVictory('attempt','escort','pilot');
  escort.confirmDestruction({...hit,playerId:'escort'},0);
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,AircraftVictory,transportView,journeyAttemptId:'attempt',localPlayerId:'pilot',
+ const ctx=vm.createContext({...catalog,AircraftVictory,transportView,journeyAttemptId:'attempt',localPlayerId:'pilot',
   message:{attemptId:'attempt',kind:'defeat',finishingShot:{id:'fatal',origin,impact,pose,speed:800}},
   journeyAttempt:{attemptId:'attempt',status:'RACING'},aircraftVictory:null,aircraftVictoryQueue:[],
   aircraftVictoryTransport:undefined,aircraftVictoryReplay:null,clearHeldActions:no,mobileInput:{reset:no},boostActive:false,
   clearAircraftVictoryReplay:no,prepareAircraftVictoryReplay:ending=>events.push(ending.targetId),
-  createDestructionEffect:()=>events.push('escort blast'),playDestructionSound:no,audioManager:{playDestroyConfirm:no},
+  createDestructionEffect:()=>events.push('escort blast'),audioManager:{playEnemyDestroyed:no},
   transportCrashFlash:{style:{}},flightGameRoot:{classList:{add:no,remove:no}},escort});
  vm.runInContext([receiveTransportFinal,code('playAircraftVictory'),code('updateAircraftVictory'),
   'receiveTransportFinal();playAircraftVictory(escort);updateAircraftVictory(.25);'].join('\n'),ctx);
@@ -82,12 +82,12 @@ test('real M7 destruction handler uses the ground-crash breakup once at the serv
  const plane=new THREE.Group();plane.position.set(-999,111,222);plane.rotation.y=.6;
  const no=()=>{},remote={plane,aircraftType:'privateJet',identityTag:{visible:true},hullTag:{visible:true},playerProxy:{visible:true}};
  const effects=[],events=[],classes=new Set(['aircraft-victory-active']);
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,THREE,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[ending],aircraftVictory:ending,aircraftVictoryReplay:null,prepareAircraftVictoryReplay(){},clearAircraftVictoryReplay(){},journeyMode:true,journeyAttempt:{missionId:journeyDallas13.id,attemptId:'attempt',targetId:'enemy',status:'COMPLETED'},
+ const ctx=vm.createContext({...catalog,THREE,aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[ending],aircraftVictory:ending,aircraftVictoryReplay:null,prepareAircraftVictoryReplay(){},clearAircraftVictoryReplay(){},journeyMode:true,journeyAttempt:{missionId:journeyDallas13.id,attemptId:'attempt',targetId:'enemy',status:'COMPLETED'},
   message:hit,localPlayerId:'pilot',airplane:new THREE.Group(),remotePlayers:new Map([['enemy',remote]]),recentDestructionIds:new Map(),performance:{now:()=>1000},
   updateHumanRosterStatus:no,destructionPosition:new THREE.Vector3(),recordEscortHudHealth:no,selectedCombatTarget:undefined,
-  hapticsManager:{emit:no},audioManager:{playDestroyConfirm:no},airAssaultMode:false,skyDuelMode:false,
+  hapticsManager:{emit:no},audioManager:{playEnemyDestroyed:()=>events.push('sound')},airAssaultMode:false,skyDuelMode:false,
   flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
-  createDestructionEffect:(position,type,scale)=>{effects.push({position:position.clone(),type,scale});events.push('blast');},playDestructionSound:()=>events.push('sound'),
+  createDestructionEffect:(position,type,scale)=>{effects.push({position:position.clone(),type,scale});events.push('blast');},
   transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove:c=>classes.delete(c)}},showJourneyResult:()=>events.push('success')});
  vm.runInContext(receive+'\n'+code('updateAircraftVictory')+'\nreceive();receive();',ctx);
  assert.equal(plane.visible,false);assert.equal(effects.length,0,'generic destruction must not duplicate the cinematic effect');
@@ -101,17 +101,19 @@ test('real M7 destruction handler uses the ground-crash breakup once at the serv
 
 test('retry/exit cleanup clears the ending, cinematic chrome and flash',()=>{
  const classes=new Set(['aircraft-victory-active']);
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,clearAircraftVictoryReplay(){},aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[],aircraftVictory:new AircraftVictory('old','enemy','pilot'),flightGameRoot:{classList:{remove:c=>classes.delete(c)}},
+ const ctx=vm.createContext({...catalog,airplane:new THREE.Group(),crashAudioPlayed:true,
+  updateAircraftControlSurfaces:(plane,delta,active)=>{assert.equal(plane,ctx.airplane);assert.equal(delta,0);assert.equal(active,false);},
+  clearAircraftVictoryReplay(){},aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[],aircraftVictory:new AircraftVictory('old','enemy','pilot'),flightGameRoot:{classList:{remove:c=>classes.delete(c)}},
   crashSequence:{},crashTrainingResetPending:true,transportCrashFlash:{style:{opacity:'1'}},crashPresentationStarted:false,transportCollisionAttemptId:'old'});
  vm.runInContext(code('resetCrashPresentation')+'\nresetCrashPresentation();',ctx);
- assert.equal(ctx.aircraftVictory,null);assert.equal(classes.size,0);assert.equal(ctx.transportCrashFlash.style.opacity,'0');
+ assert.equal(ctx.crashAudioPlayed,false);assert.equal(ctx.aircraftVictory,null);assert.equal(classes.size,0);assert.equal(ctx.transportCrashFlash.style.opacity,'0');
 });
 
 
 for(const mission of [journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas17,journeyDallas18])test(`${mission.name}: actual success presentation waits behind the ending without restarting it`,()=>{
  const config=(mission===journeyDallas08||mission===journeyDallas09||mission===journeyDallas10||mission===journeyDallas12)?{enemyAircraft:mission.escortAircraft[0],enemyLivery:mission.escortLiveries[0],fromGameplayCamera:true}:mission;
  const ending=new AircraftVictory('attempt','enemy','pilot',config),hidden=new Set();
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,aircraftVictory:ending,aircraftVictoryQueue:[],crashSequence:null,
+ const ctx=vm.createContext({...catalog,dallasFinaleAttemptId:null,aircraftVictory:ending,aircraftVictoryQueue:[],crashSequence:null,
   clearHeldActions(){},mobileInput:{reset(){}},boostActive:true,runStarted:true,cinematicDirector:{clearPresentation(){}},
   journeyResultElement:{classList:{add:c=>hidden.add(c)}},flightGameRoot:{classList:{add(){}}}});
  ctx.result={missionId:mission.id,attemptId:'attempt',status:'COMPLETED'};
@@ -131,8 +133,8 @@ test('M16 plays the shared victory flyby after combat and before the success box
   defeatFinished:new Promise(resolve=>{finishTransport=resolve;}),
  };
  const no=()=>{};
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,
-  events,result,journeyAttempt:result,journeyDallas07,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12,
+ const ctx=vm.createContext({...catalog,
+  events,result,journeyAttempt:result,dallasFinaleAttemptId:null,missionClearCapturePreludeMs:0,missionCaptureBar:{stopCelebration:no},
   aircraftVictory:{attemptId:result.attemptId,complete:false,confirmSuccess:no},aircraftVictoryQueue:[],
   transportView,pendingTransportResultId:null,clearHeldActions:no,mobileInput:{reset:no},cinematicDirector:{clearPresentation:no},
   journeyResultElement:{classList:{add:no}},flightGameRoot:{classList:{add:no,remove:no}},
@@ -216,12 +218,12 @@ for (const {mission, config, giant} of replayCases) test(`M${journeyMissionSlot(
  camera.lookAt(new THREE.Vector3().copy(hit.position));
  airplane.position.set(11745,2456,-34562);
  const transport=giant ? {root:new THREE.Group(),finishFinishingShot:()=>events.push('giant crash')} : undefined;
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,THREE,aircraftVictory:ending,aircraftVictoryReplay:null,aircraftVictoryQueue:[],aircraftVictoryCandidates:[],transportView:transport,aircraftVictoryTransport:transport,airplane,scene,
-  journeyDallas13,getCurrentMuzzlePosition:out=>out.copy(airplane.position).add(new THREE.Vector3(0,0,-5)),camera,createProjectileCore,fitRound,CAMERA_CHASE_FOV:58,skyDome:new THREE.Group(),window:{innerHeight:1080},aircraftType:'trainer',aircraftPresentationMuzzleSockets,serverProfile:{cosmetics:{equipped:{}}},applyEquippedLivery:(_plane,type,paint)=>liveries.push({type,paint}),
+ const ctx=vm.createContext({...catalog,THREE,aircraftVictory:ending,aircraftVictoryReplay:null,aircraftVictoryQueue:[],aircraftVictoryCandidates:[],transportView:transport,aircraftVictoryTransport:transport,airplane,scene,
+  getCurrentMuzzlePosition:out=>out.copy(airplane.position).add(new THREE.Vector3(0,0,-5)),camera,createProjectileCore,fitRound,CAMERA_CHASE_FOV:58,skyDome:new THREE.Group(),window:{innerHeight:1080},aircraftType:'trainer',aircraftPresentationMuzzleSockets,serverProfile:{cosmetics:{equipped:{}}},applyEquippedLivery:(_plane,type,paint)=>liveries.push({type,paint}),
   createAirplane:type=>{created.push(type);const p=new THREE.Group();p.userData.airframeRoot=new THREE.Group();p.add(p.userData.airframeRoot);return p;},
-  transport,audioManager:{playDestroyConfirm(){}},disposeAirplaneMaterials:()=>events.push('dispose'),
-  createDestructionEffect:(position,type)=>{assert.equal(type,config.enemyAircraft);assert.deepEqual(position.toArray(),[12345,2456,-34567]);events.push('blast');},playDestructionSound(){},
-  transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove(){}}},journeyDallas17,journeyDallas18,journeyAttempt:{attemptId:'attempt',status:'COMPLETED'},showJourneyResult:()=>events.push('success')});
+  transport,audioManager:{playEnemyDestroyed(){}},disposeAirplaneMaterials:()=>events.push('dispose'),
+  createDestructionEffect:(position,type)=>{assert.equal(type,config.enemyAircraft);assert.deepEqual(position.toArray(),[12345,2456,-34567]);events.push('blast');},
+  transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove(){}}},journeyAttempt:{attemptId:'attempt',status:'COMPLETED'},showJourneyResult:()=>events.push('success')});
  vm.runInContext([code('fitProjectileRound'),code('createProjectileMesh'),code('clearAircraftVictoryReplay'),code('prepareAircraftVictoryReplay'),
   code('updateAircraftVictory'),victoryCameraCode,
   'prepareAircraftVictoryReplay(aircraftVictory, undefined, transport);updateAircraftVictory(.3);updateVictoryCamera();'].join('\n'),ctx);
@@ -261,7 +263,7 @@ for (const {mission,config,giant} of replayCases) for (const aircraftType of ['t
  airframe.position.set(0,-2,0);airframe.scale.setScalar(aircraftPresentationScale[aircraftType]);
  const camera=new THREE.PerspectiveCamera(58);camera.position.copy(airplane.position).add(new THREE.Vector3(0,20,100));camera.lookAt(airplane.position);
  const launch=airplane.position.clone().add(new THREE.Vector3(2,1,-10));
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,THREE,aircraftVictoryReplay:null,journeyDallas13,journeyDallas17,journeyDallas18,airplane,camera,aircraftType,
+ const ctx=vm.createContext({...catalog,THREE,aircraftVictoryReplay:null,airplane,camera,aircraftType,
   aircraftPresentationMuzzleSockets,serverProfile:{cosmetics:{equipped:{}}},applyEquippedLivery(){},scene:new THREE.Scene(),createProjectileMesh:()=>new THREE.Group(),
   getCurrentMuzzlePosition:out=>out.copy(launch),createAirplane:()=>{const p=new THREE.Group();p.userData.airframeRoot=new THREE.Group();p.add(p.userData.airframeRoot);return p;},ending,transport:giant ? {root:new THREE.Group()} : undefined});
  vm.runInContext(code('prepareAircraftVictoryReplay')+'\nprepareAircraftVictoryReplay(ending, undefined, transport);',ctx);
@@ -317,9 +319,10 @@ test('M8 holds the opponent at its confirmed pose while only the finishing bulle
  assert.deepEqual(ending.impactPosition.toArray(),ending.enemyPosition.toArray());
 });
 
-const crossfireResultStart=source.indexOf("    if ((message.attempt.missionId === journeyDallas16.id || message.attempt.missionId === journeyDallas17.id || message.attempt.missionId === journeyDallas18.id) && localPlayerId");
-const crossfireResultEnd=source.indexOf('    if (previousAttempt?.missionId',crossfireResultStart);
-const crossfireResult=ts.transpileModule(source.slice(crossfireResultStart,crossfireResultEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const victoryStateStart=source.indexOf('    if ((message.attempt.missionId !== journeyDallas13.id');
+const victoryStateEnd=source.indexOf('    if (previousAttempt?.missionId !== message.attempt.missionId)',victoryStateStart);
+assert.ok(victoryStateStart>=0 && victoryStateEnd>victoryStateStart,'extract the current victory state handler');
+const stateHandler=ts.transpileModule(source.slice(victoryStateStart,victoryStateEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 for(const finalOrdinal of [0,1])for(const overlapping of [false,true])test(`M10 replays both opponents, final target ${finalOrdinal}, overlapping ${overlapping}`,()=>{
  const ids=['nightowl','bluejay'],first=1-finalOrdinal;
  const candidates=journeyDallas16.enemies.map((enemy,index)=>new AircraftVictory('attempt',ids[index],'pilot',
@@ -329,15 +332,15 @@ for(const finalOrdinal of [0,1])for(const overlapping of [false,true])test(`M10 
   ending.recordFatalHit({playerId:ending.targetId,shooterId:'pilot',health:0,impactId:'finish',impactPosition:hit.position});
  }
  const planes=ids.map(()=>new THREE.Group()),events=[],effects=[];
- const no=()=>{},ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,THREE,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,
+ const no=()=>{},ctx=vm.createContext({...catalog,THREE,
   aircraftVictory:candidates[0],aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:candidates,aircraftVictoryReplay:null,
   clearHeldActions:no,mobileInput:{reset:no},boostActive:true,prepareAircraftVictoryReplay:ending=>events.push(`replay:${ending.targetId}`),clearAircraftVictoryReplay(){},
   journeyMode:true,journeyAttempt:{missionId:journeyDallas16.id,attemptId:'attempt',targetId:ids[0],secondaryTargetId:ids[1],crossfireKills:1<<first,status:'RACING'},
   message:{...hit,playerId:ids[first],aircraftType:journeyDallas16.enemies[first].aircraft},localPlayerId:'pilot',airplane:new THREE.Group(),
   remotePlayers:new Map(ids.map((id,index)=>[id,{plane:planes[index],aircraftType:journeyDallas16.enemies[index].aircraft,identityTag:{visible:true},hullTag:{visible:true},playerProxy:{visible:true}}])),
   recentDestructionIds:new Map(),performance:{now:()=>1000},updateHumanRosterStatus:no,destructionPosition:new THREE.Vector3(),recordEscortHudHealth:no,selectedCombatTarget:undefined,
-  hapticsManager:{emit:no},audioManager:{playDestroyConfirm:no},airAssaultMode:false,skyDuelMode:false,flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
-  createDestructionEffect:(_position,type)=>effects.push(type),playDestructionSound:no,transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove:no,add:no}},showJourneyResult:()=>events.push('success')});
+  hapticsManager:{emit:no},audioManager:{playEnemyDestroyed:no},airAssaultMode:false,skyDuelMode:false,flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
+  createDestructionEffect:(_position,type)=>effects.push(type),transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove:no,add:no}},showJourneyResult:()=>events.push('success')});
  vm.runInContext([receive,code('playAircraftVictory'),code('updateAircraftVictory'),'receive();receive();'].join('\n'),ctx);
  assert.deepEqual(events,[`replay:${ids[first]}`]);
  assert.equal(ctx.aircraftVictory,candidates[first]);
@@ -354,7 +357,7 @@ for(const finalOrdinal of [0,1])for(const overlapping of [false,true])test(`M10 
  ctx.previousAttempt=ctx.journeyAttempt;
  ctx.journeyAttempt={...ctx.previousAttempt,status:'COMPLETED',crossfireKills:3};
  ctx.message={attempt:ctx.journeyAttempt};
- vm.runInContext(crossfireResult,ctx);
+ vm.runInContext(stateHandler,ctx);
  ctx.message={...hit,playerId:ids[finalOrdinal],aircraftType:journeyDallas16.enemies[finalOrdinal].aircraft};
  vm.runInContext('receive();receive();',ctx);
  if(overlapping){
@@ -406,12 +409,9 @@ test('every Journey result follows the numbered path and labels bonus rounds sep
 });
 
 for(const mission of [journeyDallas17,journeyDallas18])test(`${mission.name}: state packets preserve the recorded fatal shot through completion instead of resetting the replay`,()=>{
- const start=source.indexOf('    if ((message.attempt.missionId !== journeyDallas13.id');
- const end=source.indexOf('    if (previousAttempt?.missionId !== message.attempt.missionId)',start);
- const stateHandler=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  const attempt={missionId:mission.id,attemptId:'state-replay',targetId:'enemy',secondaryTargetId:'second',rearGuardThirdId:'third',rearGuardFourthId:'fourth',crossfireKills:mission===journeyDallas18?14:6,status:'RACING'};
  let clears=0;
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,AircraftVictory,
+ const ctx=vm.createContext({...catalog,AircraftVictory,
   message:{attempt},previousAttempt:attempt,localPlayerId:'pilot',aircraftVictory:null,aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[],clearAircraftVictoryReplay:()=>clears++,flightGameRoot:{classList:{remove(){}}},transportCrashFlash:{style:{}}});
  vm.runInContext(stateHandler,ctx);
  const ending=ctx.aircraftVictory;
@@ -473,25 +473,22 @@ for(const mission of [journeyDallas17,journeyDallas18])test(`${mission.name}: st
  assert.equal(ending.update(1.1).complete,true);
 });
 
-const m14StateStart=source.indexOf('    if ((message.attempt.missionId !== journeyDallas13.id');
-const m14StateEnd=source.indexOf('    if (previousAttempt?.missionId !== message.attempt.missionId)',m14StateStart);
-const m14StateHandler=ts.transpileModule(source.slice(m14StateStart,m14StateEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function m14Fixture(mission=journeyDallas08) {
  const aircraft=mission.enemies?.map(enemy=>enemy.aircraft)??mission.escortAircraft;
  const ids=['escort-a','escort-b','escort-c','escort-d'].slice(0,aircraft.length),events=[],effects=[],no=()=>{},camera=new THREE.PerspectiveCamera(58);
  camera.position.set(100,200,300);camera.lookAt(0,150,0);camera.updateMatrixWorld();
  const attempt={missionId:mission.id,attemptId:'escorts',targetId:ids[0],secondaryTargetId:ids[1],rearGuardThirdId:ids[2],rearGuardFourthId:ids[3],rearGuardKills:0,monsterHealth:2000,fortressLeftHealth:0,fortressRightHealth:0,status:'RACING'};
  const planes=ids.map(()=>new THREE.Group());
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,THREE,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,journeyDallas16,journeyDallas17,journeyDallas18,AircraftVictory,
+ const ctx=vm.createContext({...catalog,THREE,AircraftVictory,
   aircraftVictory:null,aircraftVictoryQueue:[],transportView:undefined,aircraftVictoryTransport:undefined,aircraftVictoryCandidates:[],aircraftVictoryReplay:null,
   prepareAircraftVictoryReplay:ending=>{ending.beginFromGameplayCamera(camera);events.push(`replay:${ending.targetId}`);},clearAircraftVictoryReplay:no,
   clearHeldActions:no,mobileInput:{reset:no},boostActive:false,journeyMode:true,journeyAttempt:attempt,previousAttempt:undefined,localPlayerId:'pilot',airplane:new THREE.Group(),camera,
   remotePlayers:new Map(ids.map((id,index)=>[id,{plane:planes[index],aircraftType:aircraft[index],identityTag:{visible:true},hullTag:{visible:true},playerProxy:{visible:true}}])),
   recentDestructionIds:new Map(),performance:{now:()=>1000},updateHumanRosterStatus:no,destructionPosition:new THREE.Vector3(),recordEscortHudHealth:no,selectedCombatTarget:undefined,
-  hapticsManager:{emit:no},audioManager:{playDestroyConfirm:no},airAssaultMode:false,skyDuelMode:false,flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
-  createDestructionEffect:(_p,type)=>effects.push(type),playDestructionSound:no,transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove:no,add:no}},showJourneyResult:()=>events.push('success')});
+  hapticsManager:{emit:no},audioManager:{playEnemyDestroyed:no},airAssaultMode:false,skyDuelMode:false,flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
+  createDestructionEffect:(_p,type)=>effects.push(type),transportCrashFlash:{style:{}},flightGameRoot:{classList:{remove:no,add:no}},showJourneyResult:()=>events.push('success')});
  vm.runInContext([receive,code('playAircraftVictory'),code('updateAircraftVictory')].join('\n'),ctx);
- const state=next=>{ctx.previousAttempt=ctx.journeyAttempt;ctx.journeyAttempt=next;ctx.message={attempt:next};vm.runInContext(m14StateHandler,ctx);};
+ const state=next=>{ctx.previousAttempt=ctx.journeyAttempt;ctx.journeyAttempt=next;ctx.message={attempt:next};vm.runInContext(stateHandler,ctx);};
  state(attempt);
  return {ctx,ids,events,effects,camera,state,attempt,destroy(index){ctx.message={...hit,playerId:ids[index],aircraftType:aircraft[index]};vm.runInContext('receive();',ctx);}};
 }
@@ -582,7 +579,6 @@ for(const mission of [journeyDallas17,journeyDallas18])for(const finalOrdinal of
 });
 
 test('M16 enemy destruction keeps the live player visible and the capture/hold mission running',async()=>{
- const catalog=await import('../../shared/journey-mission.mjs');
  const creationAt=source.indexOf('      aircraftVictory = new AircraftVictory(message.attempt.attemptId, message.attempt.targetId');
  const creationStart=source.lastIndexOf('\n    if (',creationAt);
  const creationEnd=source.indexOf('\n    if (',creationAt);
@@ -594,9 +590,9 @@ test('M16 enemy destruction keeps the live player visible and the capture/hold m
   aircraftVictory:null,aircraftVictoryCandidates:[],aircraftVictoryQueue:[],remotePlayers:new Map([['enemy',remote]]),
   prepareAircraftVictoryReplay:()=>assert.fail('M16 must not hide the player for a completion replay'),playAircraftVictory:()=>assert.fail('M16 is still active'),
   recentDestructionIds:new Map(),performance:{now:()=>1000},updateHumanRosterStatus:no,destructionPosition:new THREE.Vector3(),recordEscortHudHealth:no,selectedCombatTarget:undefined,
-  hapticsManager:{emit:no},audioManager:{playDestroyConfirm:no},airAssaultMode:false,skyDuelMode:false,journeyMode:true,
+  hapticsManager:{emit:no},audioManager:{playEnemyDestroyed:no},airAssaultMode:false,skyDuelMode:false,journeyMode:true,
   flightRecap:{kills:0},gameplayFeedback:{push:no},killNotice:()=>'',score:0,recordBestScore:no,handleContractKill:no,showCombatMessage:no,
-  createDestructionEffect:()=>blasts++,playDestructionSound:no});
+  createDestructionEffect:()=>blasts++});
  vm.runInContext(creation,ctx);assert.equal(ctx.aircraftVictory,null);
  ctx.message=hit;vm.runInContext(receive+'\nreceive();receive();',ctx);
  assert.equal(airplane.visible,true);assert.equal(enemy.visible,false);assert.equal(blasts,1);

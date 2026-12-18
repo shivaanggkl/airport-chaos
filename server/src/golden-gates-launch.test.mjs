@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import * as missions from '../../shared/journey-mission.mjs';
 import { authorizedJourneyAirborneSpawn } from './journey-airborne-spawn.js';
 import { dallasElevationAt } from './dallas-elevation.js';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
 
 function parse(file) {
@@ -29,9 +30,9 @@ const initial = find(server, n => ts.isVariableDeclaration(n) && n.name.getText(
 const welcome = find(server, n => ts.isSpreadAssignment(n) && n.expression.getText(server).includes('!restoringPausedJourney && airborneSpawn ? { airborneSpawn } : {}')).expression;
 const spawnBlock = find(client, n => ts.isIfStatement(n) && n.expression.getText(client) === 'journeyMode && message.airborneSpawn' && n.thenStatement.getText(client).includes('spawnPosition.set')).thenStatement;
 const flyingBlock = find(client, n => ts.isIfStatement(n) && n.expression.getText(client) === 'journeyMode && message.airborneSpawn' && n.thenStatement.getText(client).includes('onGround = false')).thenStatement;
-const races = [1,2,3,4,5,6].map(n => missions[`journeyDallas0${n}`]);
+const races = [1,3,4,5,6].map(n => missions[`journeyDallas0${n}`]);
 function serverContext(attempt) {
-  return { ...missions, authorizedJourneyAirborneSpawn, journeyAttempt: attempt, dallasTerrain: { elevationAt: dallasElevationAt } };
+  return { ...missions, survivalResume: undefined, captureResume: undefined, resumingBonus: false, authorizedJourneyAirborneSpawn, journeyAttempt: attempt, dallasTerrain: { elevationAt: dallasElevationAt } };
 }
 
 test('actual server launch/welcome and client welcome start every Golden Gates race airborne, including retry', () => {
@@ -39,15 +40,16 @@ test('actual server launch/welcome and client welcome start every Golden Gates r
   const db = new DatabaseSync(path);
   db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0)");
   try {
-    const store = new JourneyAttemptStore(path, true);
+    const store = new JourneyAttemptStore(path);
     for (const mission of races) for (let retry = 0; retry < 2; retry++) {
+      if (retry === 0) seedJourneyPrerequisites(db, 'pilot', mission.id);
       const launched = store.launch('pilot', 'trainer', 1000, mission.id);
       const attempt = store.approach('pilot', launched.attemptId, 1100);
       const context = serverContext(attempt), spawn = evaluate(airborne, server, context);
       assert(spawn, `${mission.name}: server must select its airborne spawn`);
       assert.equal(spawn.position.x, mission.airborneSpawn.x);
       assert.equal(spawn.position.z, mission.airborneSpawn.z);
-      assert.equal(spawn.position.y, dallasElevationAt(spawn.position.x, spawn.position.z) + mission.airborneSpawn.altitude);
+      assert.equal(spawn.position.y, dallasElevationAt(mission.gates[0].x, mission.gates[0].z) + mission.airborneSpawn.altitude);
       assert.equal(spawn.heading, mission.airborneSpawn.heading); assert.equal(spawn.speed, 650);
       const accepted = evaluate(initial, server, { ...context, airborneSpawn: spawn,
         expectedInitialTransform() { assert.fail('Golden Gates launch fell back to a runway'); } });
@@ -71,7 +73,7 @@ test('actual server launch/welcome and client welcome start every Golden Gates r
 });
 
 test('the real launch selector cannot create an airborne Golden Gates spawn without an authorized APPROACH attempt', () => {
-  for (const mission of races) for (const status of ['READY', 'RACING', 'FAILED', 'COMPLETED', 'ABANDONED'])
+  for (const mission of [...races, missions.journeyDallas02]) for (const status of ['READY', 'RACING', 'FAILED', 'COMPLETED', 'ABANDONED'])
     assert.equal(evaluate(airborne, server, serverContext({ missionId: mission.id, status })), undefined);
   for (const attempt of [undefined, { missionId: 'unknown', status: 'APPROACH' }, { missionId: missions.journeyDallas13.id, status: 'APPROACH' }])
     assert.equal(evaluate(airborne, server, serverContext(attempt)), undefined);

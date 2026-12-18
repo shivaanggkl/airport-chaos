@@ -26,7 +26,11 @@ export function observedChampionshipLanding(position: Vector3, velocity: Vector3
 
 /** A low pass over the runway is not a landing; accepted movement must reach the surface. */
 export function observedChampionshipTouchdown(previous: Vector3, current: Vector3, velocity: Vector3,
-  rotation: Vector3, runway: Runway, runwayY: number, envelope: LandingEnvelope) {
-  if (previous.y <= runwayY + .01 || current.y < runwayY - .5 || current.y > runwayY + .5) return null;
-  return observedChampionshipLanding(current, velocity, rotation, runway, runwayY, envelope);
+  rotation: Vector3, runway: Runway, runwayY: number, envelope: LandingEnvelope, speedScale = 1) {
+  // The client snaps to the shared runway elevation. A sample just above it
+  // must not cache an early score that hides an unsafe final approach.
+  if (previous.y <= runwayY + .01 || current.y < runwayY - .5 || current.y > runwayY + .01) return null;
+  // Correct horizontal arrival jitter without easing the descent or runway checks.
+  const approach = speedScale === 1 ? velocity : { x: velocity.x * speedScale, y: velocity.y, z: velocity.z * speedScale };
+  return observedChampionshipLanding(current, approach, rotation, runway, runwayY, envelope);
 }

@@ -11,6 +11,7 @@ import {createAshenPose} from './ashen-warlord-pose.js';
 import {SpeciesRegistry} from './titan/definitions.js';
 import {ashenWarlordGeometry as geometry} from '../../shared/ashen-warlord-geometry.mjs';
 import {createM19Encounter,stepM19,disposeM19,permittedM19Damage} from './m19-titan.js';
+import {seedJourneyPrerequisites} from '../test-support/journey.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
 import {cityRegistry} from '../../shared/city-registry.mjs';
 import {journeyDallas23} from '../../shared/journey-mission.mjs';
@@ -25,13 +26,17 @@ const source=loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOff
 const zero={x:0,y:0,z:0};
 const encounter=()=>createPursuitWarlordEncounter('m23','p',100000,()=>135,[]);
 test('M23 victory, timeout, replay, mission migration, and first-clear credits remain transactional', () => {
-    assert.equal(journeyDallas23.bossHealth,2000);assert.equal(pursuitWarlordSpecies.health,2000);
-    const monster=encounter();assert.equal(monster.frame.health,2000);disposeM19(monster);
+    assert.equal(journeyDallas23.bossHealth,3000);assert.equal(pursuitWarlordSpecies.health,3000);
+    const monster=encounter();assert.equal(monster.frame.health,3000);disposeM19(monster);
     const dir = mkdtempSync(join(tmpdir(), 'apex-ledger-')), path = join(dir, 'profiles.sqlite'), db = new DatabaseSync(path);
     db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('p',0,0)");
     db.close();
     try {
-        const store = new JourneyAttemptStore(path, true), win = now => { let a = store.launch('p', 'trainer', now, journeyDallas23.id); store.approach('p', a.attemptId, now + 1); assert.equal(store.startTimedGateClock('p', a.attemptId, now + 2), undefined); a = store.startMonsterArrival('p', a.attemptId, now + 3); assert.equal(a.deadlineAt, now + 3 + journeyDallas23.timeLimitMs); assert.equal(store.acceptGate('p', a.attemptId, 0, now + 4), undefined); for (let i = 0; i < journeyDallas23.bossHealth / 25; i++)
+        const store = new JourneyAttemptStore(path);
+        const fixture = new DatabaseSync(path);
+        seedJourneyPrerequisites(fixture, 'p', journeyDallas23.id);
+        fixture.close();
+        const win = now => { let a = store.launch('p', 'trainer', now, journeyDallas23.id); store.approach('p', a.attemptId, now + 1); assert.equal(store.startTimedGateClock('p', a.attemptId, now + 2), undefined); a = store.startMonsterArrival('p', a.attemptId, now + 3); assert.equal(a.deadlineAt, now + 3 + journeyDallas23.timeLimitMs); assert.equal(store.acceptGate('p', a.attemptId, 0, now + 4), undefined); for (let i = 0; i < journeyDallas23.bossHealth / 25; i++)
             a = store.hitMonster('p', a.attemptId, now + 200 + i * 250, 25); assert.equal(a.status, 'COMPLETED'); assert.equal(a.monsterHealth, 0); assert.equal(store.hitMonster('p', a.attemptId, now + 31000, 25), undefined); return a; };
         assert.equal(new JourneyAttemptStore(path, false).canAccessMission('p', 'journey-dallas-19'), false);
         assert.equal(win(1000).firstClearCredits, 3150);
@@ -59,7 +64,7 @@ test('M23 walks continuously, fires six balls while walking and renders matching
  const actor=new AshenWarlordModel(source,false,true,true,true,true);await actor.ready;
  assert.equal(pursuitWarlordSpecies.level,'EASY');assert.equal(pursuitWarlordSpecies.hunting,undefined);
  const shot=pursuitWarlordSpecies.abilities.find(a=>a.mechanism==='projectile');
- assert.equal(shot.count,6);assert.equal(shot.cooldown,1.5);assert.equal(shot.damage,25);assert(shot.moving);
+ assert.equal(shot.count,6);assert(Math.abs(shot.cooldown+shot.warning+shot.windup+shot.active+shot.recovery-6)<1e-10);assert.equal(shot.damage,25);assert(shot.moving);
  let walking=0,movingShot=false,anchorError=0;const attacks=new Map();
  for(let i=1;i<=1400;i++){
   const target=titanAnchor(origin,yaw,{x:0,y:1400,z:10000+i*10});
@@ -79,7 +84,7 @@ test('M23 walks continuously, fires six balls while walking and renders matching
 test('M23 has no punch ability or punch damage',()=>{
  assert(!pursuitWarlordSpecies.abilities.some(a=>a.mechanism==='sweep'||a.id==='hand-strike'));
 });
-test('M23 requires 80 confirmed Bluejay hits, rejects replays and foreign hits, then completes the shared blast and dissolve before success',async()=>{
+test('M23 requires 120 confirmed Bluejay hits, rejects replays and foreign hits, then completes the shared blast and dissolve before success',async()=>{
  const e=encounter();
  const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1100,z:4200});
  let now=100000;for(let i=1;i<=400;i++){now+=50;stepM19(e,target,zero,20,now);if(e.frame.ability)break;}
@@ -89,16 +94,16 @@ test('M23 requires 80 confirmed Bluejay hits, rejects replays and foreign hits, 
   assert.equal(e.engine.damage({...shot,encounterId:'foreign'}),0);assert.equal(e.engine.damage(shot),25);assert.equal(e.engine.damage(shot),0);
  }
  stepM19(e,body,zero,20,now+50);assert.equal(e.frame.health,0);assert.equal(e.frame.ability,null);assert.equal(e.frame.projectiles.length,0);assert(!e.events.some(v=>v.kind==='damage'));disposeM19(e);
- const scene=new THREE.Scene(),view=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true);await view.ready;
+ const scene=new THREE.Scene(),view=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true,true,true);await view.ready;
  let ended=0;view.onEndingComplete=()=>ended++;view.finish('defeat');view.finish('defeat');
  for(let i=0;i<130;i++)view.update(.05);
  assert.equal(ended,0);assert(view.creature.root.visible);assert(scene.getObjectByName('m19-victory-rising-ash'));assert(scene.getObjectByName('m19-victory-smoke').visible);
- for(let i=0;i<20;i++)view.update(.05);assert.equal(ended,1);assert(!view.creature.root.visible);view.dispose();assert.equal(scene.children.length,0);
- const timeout=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true);await timeout.ready;
- let released=0,impacts=0;timeout.onProjectile=()=>released++;timeout.onDestruction=()=>impacts++;
- timeout.onEndingComplete=()=>ended++;timeout.finish('timeout');for(let i=0;i<100;i++)timeout.update(.05);
- assert.equal(released,1);assert.equal(impacts,6);assert.equal(ended,1,'failure waits for the city destruction');assert(timeout.timeoutCinematicActive);assert(scene.getObjectByName('m19-downtown-timeout-blast'));
- for(let i=0;i<95;i++)timeout.update(.05);assert.equal(timeout.timeoutBlackoutOpacity,1);
+ for(let i=0;i<95;i++)view.update(.05);assert.equal(ended,1);assert(!view.creature.root.visible);view.dispose();assert.equal(scene.children.length,0);
+ const timeout=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true,true,true);await timeout.ready;
+ let released=0,impacts=0;timeout.onProjectile=()=>released++;timeout.onTimeoutVolleyImpact=()=>impacts++;
+ timeout.onEndingComplete=()=>ended++;timeout.finish('timeout');for(let i=0;i<132;i++)timeout.update(.05);
+ assert.equal(released,1);assert.equal(impacts,1);assert.equal(ended,1,'failure waits for the city destruction');assert(timeout.timeoutCinematicActive);assert.equal(scene.children.filter(child=>child.name==='m1-downtown-failure-blast').length,6);assert(timeout.timeoutVolley.every(round=>round.played));
+ for(let i=0;i<140;i++)timeout.update(.05);assert(timeout.holdsTimeoutCityView);assert.equal(timeout.timeoutBlackoutOpacity,0);
  assert.equal(ended,2);timeout.dispose();assert.equal(scene.children.length,0);
 });
 
@@ -121,7 +126,7 @@ test('retired aircraft and heart events cannot advance M23; pause, migration, re
  const db=new DatabaseSync(path);db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('p',0,0)");
  try{
   const store=new JourneyAttemptStore(path,true),a=store.launch('p','trainer',1000,journeyDallas23.id);
-  assert.equal(a.targetId,null);assert.equal(a.secondaryTargetId,null);assert.equal(a.monsterHealth,2000);
+  assert.equal(a.targetId,null);assert.equal(a.secondaryTargetId,null);assert.equal(a.monsterHealth,3000);
   assert.equal(store.assignDoubleHunter('p',a.attemptId,'fake',1,50000),undefined);
   assert.equal(store.defeatDoubleFirst('p',a.attemptId,'fake',{x:0,y:0,z:0}),undefined);
   assert.equal(store.collectDoubleHeart('p',a.attemptId,journeyDallas23.heartId,50000),undefined);
@@ -135,7 +140,7 @@ test('retired aircraft and heart events cannot advance M23; pause, migration, re
   const started=reopened.startMonsterArrival('p',retry.attemptId,60002);
   reopened.pause('p',retry.attemptId,60003);const resumed=reopened.resume('p',retry.attemptId,61003);
   assert.equal(resumed.pausedMs,1000);assert.equal(resumed.attempt.deadlineAt,started.deadlineAt+1000);
-  assert.equal(resumed.attempt.monsterHealth,2000);
+  assert.equal(resumed.attempt.monsterHealth,3000);
   const won=reopened.hitMonster('p',retry.attemptId,61004,journeyDallas23.bossHealth);assert.equal(won.status,'COMPLETED');assert.equal(won.firstClearCredits,0);
   assert.equal(db.prepare("SELECT credits FROM player_profiles WHERE pilot_id='p'").get().credits,0);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}

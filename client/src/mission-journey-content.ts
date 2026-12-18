@@ -48,14 +48,14 @@ const descriptions: Readonly<Record<(typeof missions)[number]['id'], string>> = 
   'journey-dallas-13': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
   'journey-dallas-14': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
   'journey-dallas-16': 'Take off from airport\nSHOOT down 2 PLANES before time ends',
-  'journey-dallas-17': 'Take off from airport\nSHOOT down 3 PLANE before time ends',
+  'journey-dallas-17': 'Take off from airport\nSHOOT down 3 PLANES before time ends',
   'journey-dallas-18': 'Take off from airport\nSHOOT down 4 PLANES before time ends',
   'journey-dallas-25': 'Destroy The MONSTER Before Time Runs Out.',
-  'journey-dallas-19': 'Dr. BOSS is more powerful now\nTake off from airport\nDestroy Dr. BOSS before he destroy city',
+  'journey-dallas-19': 'Dr. BOSS is more powerful now\nTake off from airport\nDestroy Dr. BOSS to save the city',
   'journey-dallas-20': 'DEFEAT THE MONSTER',
   'journey-dallas-21': 'DEFEAT THE MONSTER',
   'journey-dallas-22': 'DEFEAT THE MONSTER',
-  'journey-dallas-23': 'Take off from airport\nDestroy Dr. BOSS before he destroy city',
+  'journey-dallas-23': 'Take off from airport\nDestroy Dr. BOSS to save the city',
 };
 
 const formatTimeLimit = (milliseconds: number | undefined): string => milliseconds === undefined

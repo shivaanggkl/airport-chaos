@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
+import { aircraftFlightEnvelope, playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { COORDINATED_TURN_STRONG_INPUT, stepCoordinatedBank } from '../../shared/flight-control-rules.mjs';
 import { validateClientRotation, validateClientTransform } from './transform-validation.js';
+import { boostJitterAllowance } from './boost-validation.js';
 
 const origin = { x: 0, y: 1_000, z: 0 };
+
+test('pilot envelopes accept fast turns, climbs and dives at boost through jitter and dropped frames', () => {
+  for (const type of ['trainer', 'privateJet', 'fighter'] as const) {
+    const envelope = playerFlightEnvelope[type];
+    for (const pitch of [envelope.maxClimbPitch, -envelope.maxDivePitch]) {
+      for (const [flightMs, arrivalMs] of [[100, 70], [100, 130], [350, 350]]) {
+        const distance = envelope.maxSpeed * envelope.boostMaxSpeed * flightMs / 1000;
+        const next = { x: 0, y: origin.y + distance * Math.sin(pitch), z: -distance * Math.cos(pitch) };
+        assert.ok(validateClientTransform(origin, next, arrivalMs, envelope, boostJitterAllowance(envelope, arrivalMs)).accepted);
+        let rotation = { x: pitch, y: 0, z: 0 };
+        for (let ms = 0; ms < flightMs; ms += 50) {
+          const z = stepCoordinatedBank(rotation.z, COORDINATED_TURN_STRONG_INPUT, 0.05, envelope);
+          const rate = envelope.yawRate / envelope.inertia + Math.sin(z) * envelope.bankTurn;
+          rotation = { x: pitch, y: rotation.y + 0.05 * rate, z };
+        }
+        assert.ok(validateClientRotation({ x: pitch, y: 0, z: 0 }, rotation, arrivalMs, envelope).accepted);
+      }
+    }
+  }
+});
 
 test('accepts normal, boosted, skipped-packet, and bounded stunt movement', () => {
   assert.equal(validateClientTransform(origin, { x: 0, y: 1_001, z: -38 }, 100, aircraftFlightEnvelope.trainer).accepted, true);

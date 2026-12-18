@@ -13,7 +13,7 @@ const tree = ts.createSourceFile('bootstrap.ts', source, ts.ScriptTarget.Latest,
 const functions = ['playJourneyMission', 'enterCity'].map(name => {
   const node = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
   return node.getText(tree);
-}).join('\n').replace("import('./main')", 'loadMain()');
+}).join('\n').replace("import('./main')", 'loadMain()').replaceAll('import.meta.env.DEV', 'false');
 const code = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 function setup(missionNumber, failLoading = false) {

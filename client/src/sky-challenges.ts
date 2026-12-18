@@ -129,8 +129,11 @@ export class SkyChallengeSystem {
         this.distanceToGate(position, startGate) <= startGate.radius ||
         (this.hasPreviousPosition && this.segmentDistanceToGate(this.previousPosition, position, startGate) <= startGate.radius)
       ));
-      if (this.nearbyStart && crossedStart) {
+      if (this.nearbyStart && startGate && crossedStart) {
         this.activate(this.nearbyStart.definition.id);
+        // The whole entry ring can pass between two rendered frames. Validate
+        // that crossing now, before replacing the start of the swept segment.
+        this.checkCrossing(startGate, roll, altitude, verticalSpeed);
       }
       this.previousPosition.copy(position);
       this.hasPreviousPosition = true;
@@ -147,7 +150,10 @@ export class SkyChallengeSystem {
     }
     const gate = definition.gates[active.gateIndex];
     const distance = this.distanceToGate(position, gate);
-    if (distance > 12_000) {
+    // The entrance edge of a long leg can still be >12 km from the next
+    // centre. Keep the normal off-course limit once clear of the last ring.
+    const previous = definition.gates[active.gateIndex - 1];
+    if (distance > 12_000 && (!previous || this.distanceToGate(position, previous) > previous.radius)) {
       this.fail('LEFT ROUTE');
       return;
     }
@@ -158,7 +164,14 @@ export class SkyChallengeSystem {
     const crossed = distance <= gate.radius || (this.hasPreviousPosition && this.segmentDistanceToGate(this.previousPosition, position, gate) <= gate.radius);
     this.previousPosition.copy(position);
     this.hasPreviousPosition = true;
-    if (!crossed) return;
+    if (crossed) this.checkCrossing(gate, roll, altitude, verticalSpeed);
+  }
+
+  private checkCrossing(gate: SkyChallengeGate, roll: number, altitude: number, verticalSpeed: number): void {
+    if (gate.maxAltitude !== undefined && altitude > gate.maxAltitude) {
+      this.fail('ALTITUDE LIMIT');
+      return;
+    }
     if (gate.inverted && Math.abs(Math.abs(normalizedAngle(roll)) - Math.PI) > 0.72) {
       this.fail('INVERTED REQUIRED');
       return;
