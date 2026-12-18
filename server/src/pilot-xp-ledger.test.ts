@@ -104,22 +104,26 @@ test('only registered server-observed discoveries can be recorded once', () => {
   assert.equal(profiles.recordVerifiedDiscovery(pilot.pilotId, 'dallas', 'fabricated-location', day), undefined);
   const found = profiles.recordVerifiedDiscovery(pilot.pilotId, 'dallas', 'reunion-tower', day)!;
   assert.equal(found.xp.amount, 15);
-  assert.equal(found.profile.credits, pilot.credits + 100);
+  assert.equal(found.profile.credits, pilot.credits, 'discovery awards XP only');
   assert.equal(profiles.recordVerifiedDiscovery(pilot.pilotId, 'dallas', 'reunion-tower', day + 1_000), undefined);
 });
 
-test('verified flight reward XP and Credits commit or roll back together', () => {
+test('authorized Credits and verified XP commit or roll back together, while landing alone only grants XP', () => {
   const profiles = new PlayerProfileStore(databasePath());
   const before = profiles.getOrCreate('pilot-a', 'Pilot A');
-  assert.throws(() => profiles.awardServerRewardAndXp('pilot-a', 25, undefined, 'LANDING_REWARD', 'airport-1',
+  assert.throws(() => profiles.awardServerRewardAndXp('pilot-a', 25, undefined, 'ADMIN_ADJUSTMENT', 'airport-1',
     { source: 'LANDING', eventId: 'invalid event', cityId: 'dallas', now: day }), /Invalid XP award identifier/);
   assert.equal(profiles.getOrCreate('pilot-a', 'Pilot A').credits, before.credits);
   assert.equal(profiles.getOrCreate('pilot-a', 'Pilot A').pilotProgress.xp, before.pilotProgress.xp);
-  const reward = profiles.awardServerRewardAndXp('pilot-a', 25, undefined, 'LANDING_REWARD', 'airport-1',
+  const reward = profiles.awardServerRewardAndXp('pilot-a', 25, undefined, 'ADMIN_ADJUSTMENT', 'airport-1',
     { source: 'LANDING', eventId: 'dallas:airport-1:2026-01-01', cityId: 'dallas', now: day });
   assert.equal(reward.xp?.amount, 25);
   assert.equal(reward.profile?.credits, before.credits + 25);
   assert.equal(reward.profile?.pilotProgress.xp, before.pilotProgress.xp + 25);
+  const landing = profiles.awardServerRewardAndXp('pilot-a', 25, undefined, 'LANDING_REWARD', 'airport-2',
+    { source: 'LANDING', eventId: 'dallas:airport-2:2026-01-02', cityId: 'dallas', now: day + 86_400_000 });
+  assert.equal(landing.xp?.amount, 25);
+  assert.equal(landing.profile?.credits, before.credits + 25);
 });
 
 test('a legitimate award can cross multiple levels and rank remains derived', () => {
@@ -178,7 +182,7 @@ test('existing XP receives a baseline and forged client progress is inert', () =
 test('ranked Sky Duel awards only eligible results and limits repeated matchups', () => {
   const path = databasePath();
   const profiles = new PlayerProfileStore(path);
-  for (const id of ['pilot-a', 'pilot-b']) { profiles.getOrCreate(id, id); profiles.awardServerReward(id, 5_000); }
+  for (const id of ['pilot-a', 'pilot-b']) { profiles.getOrCreate(id, id); profiles.awardServerReward(id, 5_000, undefined, 'ADMIN_ADJUSTMENT'); }
   const duel = new SkyDuelStore(path);
   for (let index = 0; index < 3; index += 1) {
     const match = duel.reserve('pilot-a', 'pilot-b', day + index * 120_000);
@@ -193,7 +197,7 @@ test('ranked Sky Duel awards only eligible results and limits repeated matchups'
   assert.equal(forfeited.ok, true);
   if (forfeited.ok) {
     duel.start(forfeited.match.id, day + 401_000);
-    duel.settle(forfeited.match.id, 'WIN_A', 0, 0, day + 402_000, { a: true, b: true });
+    duel.settle(forfeited.match.id, 'WIN_A', 0, 0, day + 402_000, { a: true, b: true }, true);
   }
   assert.equal(profiles.getOrCreate('pilot-a', 'Pilot A').pilotProgress.xp, 80);
   duel.reconcileXp();
@@ -203,7 +207,7 @@ test('ranked Sky Duel awards only eligible results and limits repeated matchups'
 
 test('Sky Duel reconciliation restores a missing award from a durable verified result', () => {
   const path = databasePath(); const profiles = new PlayerProfileStore(path);
-  for (const id of ['pilot-a', 'pilot-b']) { profiles.getOrCreate(id, id); profiles.awardServerReward(id, 1_000); }
+  for (const id of ['pilot-a', 'pilot-b']) { profiles.getOrCreate(id, id); profiles.awardServerReward(id, 1_000, undefined, 'ADMIN_ADJUSTMENT'); }
   const duel = new SkyDuelStore(path);
   const match = duel.reserve('pilot-a', 'pilot-b', day);
   assert.equal(match.ok, true);

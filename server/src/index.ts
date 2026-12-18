@@ -54,7 +54,7 @@ import { aircraftPresentationMuzzleSockets } from '../../shared/aircraft-present
 import { primaryTerritoryAt, territoriesForCity, territoryContains, territoryMembershipTransition, type CityTerritory } from '../../shared/city-territories.mjs';
 import { missionForCity, missionsForCity, type CityMission } from '../../shared/city-missions.mjs';
 import { advanceMission, initializeMissionAttempt, type MissionSignal } from './mission-engine.js';
-import { challengeForCity, dfwSpeedGates } from '../../shared/city-challenges.mjs';
+import { challengeForCity } from '../../shared/city-challenges.mjs';
 import { publicStoreCatalog } from '../../shared/store-catalog.mjs';
 import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journeyDallasTerritoryHold01, journeyDallasTerritoryDomination01, journeyCompetitiveCaptureMission, journeyTerritoryCaptureMission, journeyCaptureTerritoryId, journeyGateCrossing, journeyDallasTerritoryDefense01, journeyDallasTwinHunters01, journeyCrossfireMission, journeyDallasCoinHunt01, journeySharpshooterMission, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallasSharpshooter03, journeyDallasSharpshooter04, journeyDallasSharpshooter05, journeyDallasAirportHop01, journeyDallasCapture01, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas25, journeyDallas19, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas24 } from '../../shared/journey-mission.mjs';
 import { reinforcementApproachPoint } from './reinforcement-approach.js';
@@ -82,6 +82,8 @@ import { aircraftFlightEnvelope, playerFlightEnvelope } from '../../shared/aircr
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
 import { repairsForCity } from '../../shared/city-repairs.mjs';
 import { creditReceipt } from '../../shared/credit-receipts.mjs';
+import { isPrecisionLanding } from '../../shared/stunt-rules.mjs';
+import { nearMissCrossing, StuntEvidence } from './stunt-evidence.js';
 import { projectileImpactFraction } from '../../shared/projectile-collision.mjs';
 import { AIM_ENVELOPE, AIM_SWITCH_MARGIN, COMBAT_RANGE, botFireIntervalMs, fireIntervalMs, nextFireDelayMs, projectileDamageForAircraft, aimTargetScore, aimGoal, biasAim, stepAim, interpolateAim, insideDynamicLock, localFiringDirection, ballisticShotSpeed, PROTOCOL_VERSION } from '../../shared/protocol.mjs';
 import { startPush } from './push-runtime.js';
@@ -95,7 +97,7 @@ import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnecti
 import { createAuthorizationUrl, exchangeAndVerifyProviderCode, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
 import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
-import { validateClientRotation, validateClientTransform } from './transform-validation.js';
+import { acceptedFlightMs, validateClientRotation, validateClientTransform } from './transform-validation.js';
 import { boostJitterAllowance, boostVelocityCap, restoreBoost, validateBoost, type BoostReserve } from './boost-validation.js';
 import { policyPage } from './legal-pages.js';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
@@ -164,6 +166,8 @@ type PlayerState = Transform & {
   lastStateAt: number;
   lastNetworkStateAt?: number;
   lastAcceptedPosition: Vector3;
+  stuntEvidence?: StuntEvidence;
+  nearMissRequestAt?: number;
   lastAcceptedTransformAt: number;
   chaosQaEnabled: boolean;
   tutorialMode: boolean;
@@ -317,7 +321,7 @@ type ProjectileState = {
   skyDuelPractice?: boolean;
   airAssaultId?: string;
 };
-type ActiveChallenge = { challengeId: string; cityId: CityId; startedAt: number; lastGateAt: number; gateIndex: number; rewarded: boolean };
+type ActiveChallenge = { challengeId: string; cityId: CityId; startedAt: number; lastGateAt: number; gateIndex: number; gateRequestedAt?: number; rewarded: boolean };
 
 const soloExploreMessages=new Set(['state','player','profileImport','profileProgress','equipAircraft','equipCosmetic','startFighterTrial','fighterTrialBoundary','landingIntent','respawn','analyticsEvent']);
 const players = new Map<string, PlayerState>();
@@ -341,7 +345,6 @@ const dallasTerrain = (() => {
   const elevationAt = dallasElevationAt;
   const airportElevations = new Map<string, number>([
     ...cityAirports.dallas.map(airport => [airport.id, elevationAt(airport.x, airport.z)] as [string, number]),
-    ...dfwSpeedGates.map((gate, index) => [`dfw-speed:${index}`, elevationAt(gate.x, gate.z)] as [string, number]),
   ]);
   return { elevationAt, airportElevations };
 })();
@@ -614,7 +617,7 @@ function skyDuelFinish(session: SkyDuelSession, outcome: DuelOutcome, now: numbe
     b: !session.aiOpponent && naturalResult && (outcome === 'WIN_B' || session.activeMsB >= 60_000 && session.scoreB > 0),
   };
   const receipt = skyDuelStore.settle(session.id, outcome, session.scoreA, session.scoreB, now, xpEligibility,
-    cause === 'absence' && session.aiOpponent === true && outcome === 'WIN_B');
+    cause !== 'completed' && outcome !== 'CANCELLED');
   skyDuelSessions.delete(session.id);
   for (const playerId of [session.playerA, session.playerB]) {
     const player = players.get(playerId);
@@ -844,7 +847,10 @@ function expirePvpChallenges(now: number): void {
   }
 }
 const landingReceipts = new Map<string, number>();
-const landingFlightState = new Map<string, { baselineY: number; airborne: boolean }>();
+const landingFlightState = new Map<string, {
+  baselineY: number; airborne: boolean;
+  pendingLanding?: { airportId: string; telemetry: LandingTelemetry; at: number };
+}>();
 const championshipTouchdowns = new Map<string, { attemptId: string; approachCycle: number; airportId: string; telemetry: LandingTelemetry; at: number }>();
 const airborneMilestones = new ReferralFlightTracker();
 const flightAnalytics = new Map<string, { startedAt: number; airborneMs: number; distanceMeters: number; startingScore: number; kills: number; landings: number; missions: number }>();
@@ -1067,23 +1073,17 @@ const playerJourneyAddisonTakeoff = new Set<string>();
 const playerJourneyExecutiveTakeoff = new Set<string>();
 const playerJourneyRunwayPrep = new Set<string>();
 const analyticsStore = new AnalyticsStore(profileDatabasePath);
-const firehawkPayments = new FirehawkPayments(profileDatabasePath);
+const firehawkPayments = new FirehawkPayments(profileDatabasePath, undefined, process.env, profileStore.purchaseDatabase);
 const skyTokenPayments = new SkyTokenPayments(firehawkPayments.mode);
-const nativePurchaseLedger = new NativePurchaseLedger(profileDatabasePath);
+const nativePurchaseLedger = new NativePurchaseLedger(profileDatabasePath, process.env, profileStore.purchaseDatabase);
 const nativePurchaseVerifier = new NativePurchaseVerifier();
 const rewardedAdStore = new RewardedAdStore(profileDatabasePath);
 const admobSsvVerifier = new AdMobSsvVerifier();
-const trialNetworkGuard = new TrialNetworkGuard(profileDatabasePath, process.env.AIRPORT_CHAOS_TRIAL_IP_SECRET);
+const trialNetworkGuard = new TrialNetworkGuard(profileDatabasePath, process.env.AIRPORT_CHAOS_TRIAL_IP_SECRET, profileStore.purchaseDatabase);
 function reserveFighterTrial(profile: PlayerProfile, networkId: string | undefined): ReturnType<PlayerProfileStore['requestFighterTrial']> {
   if (!securityLimiter.attempt('trial-request', profile.pilotId, { limit: 5, windowMs: 60_000 }).allowed)
     return { ok: false, profile, reason: rateLimitMessage };
-  if (ownsFirehawk(profile)) return { ok: false, profile, reason: 'FIREHAWK ALREADY OWNED' };
-  if (profile.fighterTrial.status === 'pending') return { ok: true, profile };
-  const decision = trialNetworkGuard.authorizeNewTrial(profile.fighterTrial.status, false, networkId);
-  if (!decision.allowed) return { ok: false, profile, reason: decision.reason === 'used'
-    ? 'FREE TEST FLIGHT ALREADY USED ON THIS NETWORK\nTry again later or unlock Firehawk for 2,400 Sky Tokens.'
-    : 'FREE TEST FLIGHT TEMPORARILY UNAVAILABLE' };
-  return profileStore.requestFighterTrial(profile.pilotId);
+  return profileStore.requestFighterTrial(profile.pilotId, { guard: trialNetworkGuard, id: networkId });
 }
 const firehawkPromotionShownConnections = new Set<string>();
 const firehawkPromotionRequestCounts = new Map<string, number>();
@@ -1151,11 +1151,21 @@ function reconcilePaidFirehawk(profile: PlayerProfile): PlayerProfile {
   }
   return reconciled;
 }
-function revokeNativeFirehawk(provider: NativePurchaseProvider, transactionId: string): void {
-  const revoked = nativePurchaseLedger.revoke(provider, transactionId);
-  if (!revoked || nativePurchaseLedger.hasActiveSource(revoked.pilotId, revoked.source)) return;
-  const updated = profileStore.revokeAircraftEntitlementSource(revoked.pilotId, 'fighter', revoked.source);
-  if (updated) syncRefundedFirehawkProfile(revoked.pilotId, updated);
+function syncWalletProfile(pilotId: string): void {
+  for (const [id, player] of players)
+    if (isHumanPilot(player) && player.pilotId === pilotId) sendProfile(id, undefined, undefined, undefined, undefined, true);
+}
+function refundNativeTokens(provider: NativePurchaseProvider, transactionId: string, quantity: number): void {
+  const reversal = profileStore.refundVerifiedSkyTokenPurchase(provider, transactionId, quantity);
+  if (reversal.applied && reversal.profile) syncWalletProfile(reversal.profile.pilotId);
+}
+function revokeNativeFirehawk(provider: NativePurchaseProvider, transactionId: string, originalId?: string): void {
+  const updated = profileStore.purchaseTransaction(() => {
+    const revoked = nativePurchaseLedger.revoke(provider, transactionId, Date.now(), originalId);
+    if (!revoked || nativePurchaseLedger.hasActiveSource(revoked.pilotId, revoked.source)) return;
+    return profileStore.revokeAircraftEntitlementSource(revoked.pilotId, 'fighter', revoked.source);
+  });
+  if (updated) syncRefundedFirehawkProfile(updated.pilotId, updated);
 }
 const analyticsContexts = new Map<string, AnalyticsContext>();
 const lastClientCrashAnalytics = new Map<string, number>();
@@ -1495,7 +1505,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
   const trustedOrigin = applyCors(request, response, configuredWebOrigin);
   if (request.method === 'OPTIONS') {
     if (!requestOrigin || !trustedOrigin) { response.writeHead(403); response.end(); return; }
-    response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST', 'Access-Control-Allow-Headers': 'Content-Type' }); response.end(); return;
+    response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST', 'Access-Control-Allow-Headers': 'Content-Type, X-Expected-Pilot' }); response.end(); return;
   }
   if (request.url === '/health') {
     response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1667,10 +1677,18 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }); response.end(); return; }
     const callbackLimit = limitedBy('rewarded-ad-ssv-ip', trustedClientIp(request), securityLimits.rewardedAdSsvIp);
     if (callbackLimit.limited) { rateLimited(response, callbackLimit.retryAfterMs); return; }
+    let verified;
     try {
-      const verified = await admobSsvVerifier.verify(request.url ?? '');
+      verified = await admobSsvVerifier.verify(request.url ?? '');
+    } catch {
+      console.warn('[rewarded-ad] callback verification failed');
+      jsonResponse(response, 401, { error: 'Reward verification failed.' });
+      return;
+    }
+    try {
       const granted = rewardedAdStore.grantVerifiedReward(verified);
       if (granted.ok && granted.rewarded && !granted.duplicate && granted.pilotId) {
+        if (granted.rewardCredits) syncWalletProfile(granted.pilotId);
         const context: AnalyticsContext = { pilotId: granted.pilotId, platform: granted.platform, ...analyticsHost(request.headers.host) };
         analyticsStore.recordEvent(context, 'rewarded_ad_verified', { source: 'admob' });
         analyticsStore.recordEvent(context, 'rewarded_ad_reward_granted', {
@@ -1678,10 +1696,10 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         });
       }
       if (!granted.ok) console.warn('[rewarded-ad] verified callback rejected', granted.code ?? 'unknown');
-      jsonResponse(response, 200, { ok: granted.ok, rewarded: granted.rewarded, duplicate: granted.duplicate });
+      jsonResponse(response, granted.code === 'BALANCE_LIMIT' ? 503 : 200, { ok: granted.ok, rewarded: granted.rewarded, duplicate: granted.duplicate });
     } catch {
-      console.warn('[rewarded-ad] callback verification failed');
-      jsonResponse(response, 401, { error: 'Reward verification failed.' });
+      console.warn('[rewarded-ad] verified callback settlement unavailable');
+      jsonResponse(response, 503, { error: 'Reward settlement unavailable.' });
     }
     return;
   }
@@ -1947,9 +1965,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const notification = await nativePurchaseVerifier.decodeAppleNotification(signedPayload);
       if (notification.tokenPurchase && !notification.tokenPurchase.active) {
         const pack = skyTokenPacks[notification.tokenPurchase.packId];
-        profileStore.refundVerifiedSkyTokenPurchase('apple', notification.tokenPurchase.providerTransactionId, pack.tokens);
+        refundNativeTokens('apple', notification.tokenPurchase.providerTransactionId, pack.tokens);
       }
-      if (notification.purchase && !notification.purchase.active) revokeNativeFirehawk('apple', notification.purchase.providerTransactionId);
+      if (notification.purchase && !notification.purchase.active) revokeNativeFirehawk('apple', notification.purchase.providerTransactionId, notification.purchase.providerOriginalId);
       nativePurchaseLedger.recordNotification('apple', notification.notificationId);
       jsonResponse(response, 200, { received: true });
     } catch {
@@ -1972,11 +1990,11 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       if (voidedToken) {
         const transactionId = createHash('sha256').update(voidedToken).digest('base64url');
         const quantity = profileStore.skyTokenPurchaseQuantity('google', transactionId) ?? 0;
-        profileStore.refundVerifiedSkyTokenPurchase('google', transactionId, quantity);
+        refundNativeTokens('google', transactionId, quantity);
         revokeNativeFirehawk('google', transactionId);
       } else if (tokenNotification) {
         const purchase = await nativePurchaseVerifier.verifySkyTokenGoogle(tokenNotification.purchaseToken, tokenNotification.productId);
-        if (purchase.revoked) profileStore.refundVerifiedSkyTokenPurchase('google', purchase.providerTransactionId, skyTokenPacks[purchase.packId].tokens);
+        if (purchase.revoked) refundNativeTokens('google', purchase.providerTransactionId, skyTokenPacks[purchase.packId].tokens);
       } else {
         const purchase = await nativePurchaseVerifier.verifyGoogle(purchaseToken!);
         const notificationId = createHash('sha256').update(purchaseToken!).digest('base64url');
@@ -2031,6 +2049,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         provider, transactionId: verified.providerTransactionId, packId: verified.packId, productId: verified.productId,
         amountCents: verified.amountCents, currency: verified.currency, environment: verified.environment,
         purchasedAt: verified.purchasedAt, contextId, accountBinding: verified.accountBinding });
+      if (grant.applied) syncWalletProfile(identity.pilotId);
       if (grant.applied) analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) },
         'sky_token_purchase_succeeded', { amount: skyTokenPacks[verified.packId].tokens, source: provider });
       jsonResponse(response, 200, { profile: grant.profile, reference: grant.reference, applied: grant.applied });
@@ -2088,14 +2107,19 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         : await nativePurchaseVerifier.verifyGoogle(purchaseToken);
       if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) { jsonResponse(response, 401, { error: 'Secure session required.' }); return; }
       const purchaseIntent = nativePurchaseLedger.contextIntent({ accountId: identity.session.accountId, pilotId: identity.pilotId }, contextId, provider);
-      const grant = nativePurchaseLedger.recordVerified({ accountId: identity.session.accountId, pilotId: identity.pilotId }, contextId, verified);
-      if (!grant.ok || !grant.source) {
+      const { grant, profile } = profileStore.purchaseTransaction(() => {
+        const grant = nativePurchaseLedger.recordVerified({ accountId: identity.session.accountId, pilotId: identity.pilotId }, contextId, verified);
+        if (!grant.ok || !grant.source) return { grant, profile: undefined };
+        const profile = profileStore.grantAircraftEntitlements(identity.pilotId, ['fighter'], grant.source);
+        if (!profile) throw new Error('PROFILE_NOT_FOUND');
+        return { grant, profile };
+      });
+      if (!profile) {
         const message = grant.reason === 'ACCOUNT_MISMATCH' ? 'This store purchase belongs to another Airport Chaos account.' :
           grant.reason === 'PURCHASE_INACTIVE' ? 'This purchase is not active.' : 'Unable to verify purchase. Try again.';
         jsonResponse(response, grant.reason === 'ACCOUNT_MISMATCH' ? 409 : 400, { error: message }); return;
       }
-      const profile = profileStore.grantAircraftEntitlements(identity.pilotId, ['fighter'], grant.source);
-      if (!profile) throw new Error('PROFILE_NOT_FOUND');
+      if (!grant.duplicate) syncWalletProfile(identity.pilotId);
       if (provider === 'google' && !verified.acknowledged) await nativePurchaseVerifier.acknowledgeGoogle(purchaseToken);
       if (!grant.duplicate && purchaseIntent === 'purchase') analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_completed', {
         amount: verified.amountCents, source: provider, metadata: { environment: verified.environment },
@@ -2116,44 +2140,62 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     try {
       if (!rawBody) throw new Error('INVALID_BODY');
       const event = firehawkPayments.verifyEvent(rawBody, request.headers['stripe-signature'] as string | undefined);
+      if (!['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded',
+          'refund.created', 'refund.updated', 'charge.refund.updated'].includes(event.type)) {
+        if (event.type.startsWith('charge.dispute.')) console.warn('[stripe] Unsupported dispute, manual reconciliation required.');
+        jsonResponse(response, 200, { received: true, ignored: true }); return;
+      }
       const tokenCheckout = await skyTokenPayments.paidCheckout(event);
       if (tokenCheckout) {
         const grant = profileStore.recordVerifiedSkyTokenPurchase({ ...tokenCheckout, provider: 'stripe' });
+        if (grant.applied) syncWalletProfile(tokenCheckout.pilotId);
         if (grant.applied && tokenCheckout.initialRefundedQuantity < skyTokenPacks[tokenCheckout.packId].tokens)
           analyticsStore.recordEvent({ pilotId: tokenCheckout.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_succeeded',
             { amount: skyTokenPacks[tokenCheckout.packId].tokens - tokenCheckout.initialRefundedQuantity, source: 'stripe' });
       }
-      if (event.type === 'charge.refunded') {
-        const charge = event.data.object;
-        const paymentIntentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
-        const tokenPurchase = paymentIntentId ? profileStore.skyTokenPurchaseForPaymentIntent(paymentIntentId) : undefined;
-        if (!tokenPurchase && paymentIntentId && await skyTokenPayments.isSkyTokenPaymentIntent(paymentIntentId))
-          throw new Error('TOKEN_REFUND_PURCHASE_PENDING');
-        if (tokenPurchase && charge.currency === 'usd' && charge.amount === tokenPurchase.amountCents && charge.amount > 0) {
-          const refundedQuantity = Math.floor(tokenPurchase.quantity * charge.amount_refunded / charge.amount);
+      const evidence = await firehawkPayments.verifiedRefund(event);
+      if (evidence) {
+        const tokenPurchase = profileStore.skyTokenPurchaseForPaymentIntent(evidence.paymentIntentId);
+        if (tokenPurchase) {
+          const metadata = evidence.metadata;
+          if (evidence.amount !== tokenPurchase.amountCents || tokenPurchase.environment !== firehawkPayments.mode ||
+              metadata.purchaseType !== 'sky_tokens' || metadata.packId !== tokenPurchase.packId ||
+              metadata.pilotId !== tokenPurchase.pilotId || metadata.accountId !== tokenPurchase.accountId)
+            throw new Error('TOKEN_REFUND_MISMATCH');
+          const refundedQuantity = Math.floor(tokenPurchase.quantity * evidence.refundedAmount / evidence.amount);
           const reversal = profileStore.refundVerifiedSkyTokenPurchase('stripe', tokenPurchase.transactionId, refundedQuantity);
-          if (reversal.applied) analyticsStore.recordEvent({ pilotId: reversal.profile!.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_refunded',
-            { amount: refundedQuantity, source: 'stripe' });
+          if (reversal.applied) {
+            syncWalletProfile(tokenPurchase.pilotId);
+            analyticsStore.recordEvent({ pilotId: tokenPurchase.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_refunded',
+              { amount: reversal.delta, source: 'stripe' });
+          }
+        } else {
+          if (evidence.metadata.purchaseType === 'sky_tokens') throw new Error('TOKEN_REFUND_PURCHASE_PENDING');
+          const { refund, updatedProfile } = profileStore.purchaseTransaction(() => {
+            const refund = firehawkPayments.recordRefund(evidence);
+            if (refund?.fullRefund) nativePurchaseLedger.recordStripeRefund(refund.sessionId);
+            const updatedProfile = refund?.fullRefund && !firehawkPayments.completedForPilot(refund.pilotId)
+              ? profileStore.revokeAircraftEntitlementSource(refund.pilotId, 'fighter', `stripe:${refund.stripeMode}`) : undefined;
+            return { refund, updatedProfile };
+          });
+          if (refund) {
+            if (updatedProfile) syncRefundedFirehawkProfile(refund.pilotId, updatedProfile);
+            analyticsStore.recordEvent({ pilotId: refund.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_refunded', {
+              amount: refund.refundDelta, source: 'stripe', metadata: { stripeMode: refund.stripeMode, fullRefund: refund.fullRefund },
+            });
+          }
         }
       }
-      const purchase = await firehawkPayments.recordPaidCheckout(event);
-      if (purchase) {
-        nativePurchaseLedger.recordStripePurchase({ transactionId: purchase.sessionId, originalId: purchase.paymentIntentId, accountId: purchase.accountId, pilotId: purchase.pilotId, mode: purchase.stripeMode });
-        const entitled = profileStore.grantAircraftEntitlements(purchase.pilotId, ['fighter'], `stripe:${purchase.stripeMode}`);
-        const host = analyticsHost(request.headers.host);
-        if (entitled?.aircraftEntitlements.includes(firehawkProduct.entitlement)) analyticsStore.recordEvent({ pilotId: purchase.pilotId, ...host, aircraftType: 'fighter' }, 'fighter_purchase_completed', { amount: firehawkProduct.amountCents, source: 'stripe', metadata: { stripeMode: purchase.stripeMode } });
-      }
-      const refund = firehawkPayments.recordRefund(event);
-      if (refund) {
-        if (refund.fullRefund) nativePurchaseLedger.recordStripeRefund(refund.sessionId);
-        if (refund.fullRefund && !firehawkPayments.completedForPilot(refund.pilotId)) {
-          const updatedProfile = profileStore.revokeAircraftEntitlementSource(refund.pilotId, 'fighter', `stripe:${refund.stripeMode}`);
-          if (updatedProfile) syncRefundedFirehawkProfile(refund.pilotId, updatedProfile);
-        }
-        const host = analyticsHost(request.headers.host);
-        analyticsStore.recordEvent({ pilotId: refund.pilotId, ...host, aircraftType: 'fighter' }, 'fighter_purchase_refunded', {
-          amount: refund.refundDelta, source: 'stripe', metadata: { stripeMode: refund.stripeMode, fullRefund: refund.fullRefund },
-        });
+      const purchase = await firehawkPayments.recordPaidCheckout(event, paid => {
+        nativePurchaseLedger.recordStripePurchase({ transactionId: paid.sessionId, originalId: paid.paymentIntentId, accountId: paid.accountId, pilotId: paid.pilotId, mode: paid.stripeMode });
+        if (paid.refundedAmount === firehawkProduct.amountCents) return nativePurchaseLedger.recordStripeRefund(paid.sessionId);
+        const entitled = profileStore.grantAircraftEntitlements(paid.pilotId, ['fighter'], `stripe:${paid.stripeMode}`);
+        if (!entitled?.aircraftEntitlements.includes(firehawkProduct.entitlement)) throw new Error('ENTITLEMENT_FAILED');
+      });
+      if (purchase && purchase.refundedAmount < firehawkProduct.amountCents) {
+        syncWalletProfile(purchase.pilotId);
+        analyticsStore.recordEvent({ pilotId: purchase.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_completed',
+          { amount: firehawkProduct.amountCents - purchase.refundedAmount, source: 'stripe', metadata: { stripeMode: purchase.stripeMode } });
       }
       response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"received":true}');
     } catch {
@@ -2191,6 +2233,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const payload = await readJson(request);
     const packId = typeof payload?.packId === 'string' ? payload.packId : '';
     if (!skyTokenPack(packId)) { jsonResponse(response, 400, { error: 'Unknown Token pack.' }); return; }
+    if (!profileStore.canStartTokenPurchase(identity.pilotId, identity.session.accountId, packId)) {
+      jsonResponse(response, 409, { error: 'This pack would exceed your Sky Token balance limit.' }); return;
+    }
     try {
       const checkout = await skyTokenPayments.createCheckout(identity.pilotId, identity.session.accountId, packId as SkyTokenPackId, configuredWebOrigin);
       analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_started', { source: 'stripe' });
@@ -2238,16 +2283,26 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const ipLimit = limitedBy('recovery-ip', identity.clientIp, securityLimits.recoveryIp);
     if (pilotLimit.limited || ipLimit.limited) { rateLimited(response, Math.max(pilotLimit.retryAfterMs, ipLimit.retryAfterMs)); return; }
     const payload = await readJson(request); const code = typeof payload?.recoveryCode === 'string' ? payload.recoveryCode : '';
-    const restored = firehawkPayments.restore(code, identity.pilotId);
-    if (!restored.ok) { response.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end('{"error":"Invalid recovery code"}'); return; }
-    if (restored.previousPilotId && restored.previousPilotId !== identity.pilotId && restored.stripeMode && !firehawkPayments.completedForPilot(restored.previousPilotId)) {
-      profileStore.revokeAircraftEntitlementSource(restored.previousPilotId, 'fighter', `stripe:${restored.stripeMode}`);
-    }
-    const profile = profileStore.grantAircraftEntitlements(identity.pilotId, ['fighter'], `stripe:${restored.stripeMode ?? firehawkPayments.mode}`);
+    const accountId = identity.session.accountId;
+    const recovery = profileStore.purchaseTransaction(() => {
+      const restored = firehawkPayments.restore(code, identity.pilotId);
+      if (!restored.ok || !restored.sessionId || !restored.stripeMode) return;
+      nativePurchaseLedger.transferStripePurchase(restored.sessionId, restored.stripeMode, identity.pilotId, accountId);
+      const source = `stripe:${restored.stripeMode}`;
+      const previous = restored.previousPilotId && restored.previousPilotId !== identity.pilotId && !firehawkPayments.completedForPilot(restored.previousPilotId)
+        ? profileStore.revokeAircraftEntitlementSource(restored.previousPilotId, 'fighter', source) : undefined;
+      const profile = profileStore.grantAircraftEntitlements(identity.pilotId, ['fighter'], source);
+      if (!profile) throw new Error('PROFILE_NOT_FOUND');
+      return { restored, previous, profile };
+    });
+    if (!recovery) { response.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end('{"error":"Invalid recovery code"}'); return; }
+    const { restored, previous, profile } = recovery;
+    if (previous) syncRefundedFirehawkProfile(previous.pilotId, previous);
+    syncWalletProfile(identity.pilotId);
     securityLimiter.clear('recovery-pilot', identity.pilotId);
     analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'purchase_recovery_succeeded', { source: restored.reference });
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    response.end(JSON.stringify({ profile: profile ? reconcilePaidFirehawk(profile) : undefined, recoveryCode: restored.recoveryCode, reference: restored.reference })); return;
+    response.end(JSON.stringify({ profile: reconcilePaidFirehawk(profile), recoveryCode: restored.recoveryCode, reference: restored.reference })); return;
   }
   if (requestUrl.pathname === '/admin/analytics') {
     if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { Allow: 'GET, HEAD' }); response.end(); return; }
@@ -2310,6 +2365,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method !== 'GET' && request.method !== 'POST') { response.writeHead(405, { Allow: 'GET, POST' }); response.end(); return; }
     const session = pilotSessions.resolveSession(request.headers.cookie);
     if (!session) { jsonResponse(response, 401, { error: 'Play as Guest or sign in to claim rewards.' }); return; }
+    if (stalePilot(request, response, session.pilotId)) return;
     profileStore.getOrCreate(session.pilotId, 'Pilot');
     if (request.method === 'GET') {
       const dailyReward = profileStore.dailyRewardState(session.pilotId);
@@ -2329,7 +2385,12 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const before = profileStore.dailyRewardState(session.pilotId);
       const result = profileStore.claimDailyReward(session.pilotId);
       if (!result) { jsonResponse(response, 404, { error: 'Player profile unavailable.' }); return; }
-      if (!result.claimed) { jsonResponse(response, 409, { error: "Your next reward isn't ready yet.", dailyReward: result.state, serverNow: Date.now() }); return; }
+      if (!result.claimed) {
+        jsonResponse(response, 409, { error: result.state.claimable ? 'Not enough room in your Credit balance.' : "Your next reward isn't ready yet.",
+          profile: result.profile, dailyReward: result.state, serverNow: Date.now() });
+        return;
+      }
+      syncWalletProfile(session.pilotId);
       analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, 'daily_reward_claimed',
         { amount: result.credits, metadata: { day: result.day, delaySeconds: before?.nextEligibleAt ? Math.max(0, Math.round((Date.now() - before.nextEligibleAt) / 1_000)) : 0 } });
       jsonResponse(response, 200, { ...result, serverNow: Date.now() });
@@ -2343,6 +2404,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const session = pilotSessions.resolveSession(request.headers.cookie);
     const platform = nativeAuthPlatform(request);
     if (!session || !platform) { jsonResponse(response, 401, { error: 'Rewarded videos require a mobile player session.' }); return; }
+    if (stalePilot(request, response, session.pilotId)) return;
     profileStore.getOrCreate(session.pilotId, 'Pilot');
     const clientIp = trustedClientIp(request);
     const statusRequest = request.method === 'GET';
@@ -2450,6 +2512,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         const message = created.code === 'CLAIM_REQUIRED' ? 'Claim your free hourly reward to unlock videos.'
           : created.code === 'LIMIT_REACHED' ? 'All video rewards are claimed for this reward window.'
           : created.code === 'ACTIVE_ATTEMPT' ? 'Another rewarded video is already active.'
+          : created.code === 'BALANCE_LIMIT' ? 'Spend some Credits before earning this reward.'
             : 'Rewarded videos are unavailable.';
         jsonResponse(response, created.code === 'UNSUPPORTED' ? 404 : 409, { error: message, rewardedAds: created.status }); return;
       }
@@ -2769,6 +2832,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       } else if (payload.progress && typeof payload.progress === 'object' && !Array.isArray(payload.progress)) {
         profile = profileStore.updateProgress(identity.pilotId, payload.progress);
       }
+      if (storeUnlockChanged) syncWalletProfile(identity.pilotId);
       if (payload?.storeSource === true) {
         const itemId = typeof payload.purchaseCosmetic === 'string' ? payload.purchaseCosmetic
           : typeof payload.purchaseAircraft === 'string' ? payload.purchaseAircraft
@@ -4097,7 +4161,13 @@ function reportPilotXp(playerId: string, source: string, result: XpAwardResult, 
 function qualifyReferralFromFlight(playerId: string, now = Date.now()): void {
   const player = players.get(playerId);
   if (!isHumanPilot(player) || !player.accountId || !progressionEnabled(player)) return;
-  const result = profileStore.qualifyReferral(player.pilotId, now);
+  let result: ReturnType<PlayerProfileStore['qualifyReferral']>;
+  try { result = profileStore.qualifyReferral(player.pilotId, now); }
+  catch {
+    // Both payouts roll back together. Leave the relationship pending for another eligible flight.
+    console.warn('[referral] Settlement deferred. Check wallet capacity and storage.');
+    return;
+  }
   if (!result.rewarded) return;
   const referredProfile = result.profile ?? profileStore.getOrCreate(player.pilotId, player.displayName);
   sendProfile(playerId, referredProfile, undefined, undefined, 'Referral Welcome Reward');
@@ -4314,35 +4384,40 @@ function awardMastery(playerId: string, source: ObjectiveActivity, amount?: numb
 }
 
 function startSkyChallenge(playerId: string, player: PlayerState, challengeId: unknown): void {
-  if (player.tutorialMode) return;
-  const journeyId = playerJourneyAttempts.get(playerId);
-  const missionId = journeyId ? journeyStore.activeSnapshot(player.pilotId, journeyId)?.missionId : undefined;
-  if (journeyId && (missionId === journeyDallas05.id || missionId === journeyDallas06.id || missionId === journeyDallas07.id || missionId === journeyDallas08.id || missionId === journeyDallas09.id || missionId === journeyDallas10.id || missionId === journeyDallas11.id || missionId === journeyDallas12.id || missionId === journeyDallasMostWantedSurvival01.id || missionId === journeyDallasTerritoryDefense01.id || missionId === journeyDallas13.id || missionId === journeyDallas14.id || missionId === journeyDallas20.id)) return;
-  if (typeof challengeId !== 'string' || player.lifeState !== 'alive' || activeChallenges.has(playerId)) return;
+  if (typeof challengeId !== 'string' || player.lifeState !== 'alive' || !progressionEnabled(player) || playerJourneyAttempts.has(playerId)) return;
   const challenge = challengeForCity(player.cityId, challengeId);
   if (!challenge) return;
   const now = Date.now();
+  // Starting again discards any incomplete route. Every gate must be crossed in order.
   activeChallenges.set(playerId, { challengeId, cityId: player.cityId, startedAt: now, lastGateAt: now, gateIndex: 0, rewarded: false });
 }
 
-function passSkyChallengeGate(playerId: string, player: PlayerState, challengeId: unknown, gateIndex: unknown): void {
-  const journeyId = playerJourneyAttempts.get(playerId);
-  const missionId = journeyId ? journeyStore.activeSnapshot(player.pilotId, journeyId)?.missionId : undefined;
-  if (journeyId && (missionId === journeyDallas05.id || missionId === journeyDallas06.id || missionId === journeyDallas07.id || missionId === journeyDallas08.id || missionId === journeyDallas09.id || missionId === journeyDallas10.id || missionId === journeyDallas11.id || missionId === journeyDallas12.id || missionId === journeyDallasMostWantedSurvival01.id || missionId === journeyDallasTerritoryDefense01.id || missionId === journeyDallas13.id || missionId === journeyDallas14.id || missionId === journeyDallas20.id)) return;
+function requestSkyChallengeGate(playerId: string, player: PlayerState, challengeId: unknown, gateIndex: unknown): void {
   const active = activeChallenges.get(playerId);
-  const challenge = active ? challengeForCity(player.cityId, active.challengeId) : undefined;
+  if (!active || active.cityId !== player.cityId || active.challengeId !== challengeId || gateIndex !== active.gateIndex ||
+      player.lifeState !== 'alive' || !player.hasRespawnTransform || active.rewarded || !progressionEnabled(player)) return;
   const now = Date.now();
-  if (!active || !challenge || active.cityId !== player.cityId || active.challengeId !== challengeId || gateIndex !== active.gateIndex || player.lifeState !== 'alive' || active.rewarded || now - active.startedAt > challenge.timeLimit * 1000 || now - active.lastGateAt < 350) {
-    if (active && now - active.startedAt > (challenge?.timeLimit ?? 0) * 1000) activeChallenges.delete(playerId);
-    return;
-  }
-  // Validate the standalone sky challenge against the gates the client draws.
-  const gate = challenge.gates?.[active.gateIndex];
-  if (gate) {
-    const gateY = (dallasAirportElevations.get(`${challenge.id}:${active.gateIndex}`) ?? 0) + gate.altitude;
-    const distance = Math.hypot(player.position.x - gate.x, player.position.y - gateY, player.position.z - gate.z);
-    if (!player.hasRespawnTransform || now - player.lastStateAt > 1_500 || distance > gate.radius + Math.max(24, Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 0.12)) return;
-  }
+  // Flying into gate zero starts the challenge and can trigger a pass on the very next frame.
+  if (now - player.lastStateAt > 1_500 || (active.gateIndex > 0 && now - active.lastGateAt < 350)) return;
+  active.gateRequestedAt = now;
+}
+
+function passSkyChallengeGate(playerId: string, player: PlayerState, active: ActiveChallenge,
+  previous: Vector3, previousRotation: Vector3, now: number): void {
+  // The client sends its crossing before the next state. Require the accepted
+  // movement segment to intersect this gate, including on low-frame-rate devices.
+  const requestedAt = active.gateRequestedAt;
+  active.gateRequestedAt = undefined;
+  const challenge = challengeForCity(player.cityId, active.challengeId);
+  const gate = challenge?.gates[active.gateIndex];
+  if (!challenge || !gate || requestedAt === undefined || now - requestedAt > 1_500 ||
+      requestedAt - active.startedAt > challenge.timeLimit * 1000 || active.cityId !== player.cityId ||
+      player.lifeState !== 'alive' || !progressionEnabled(player) || playerJourneyAttempts.has(playerId)) return;
+  const center = { x: gate.x, y: botTerrainHeight(player.cityId, gate.x, gate.z) + gate.altitude, z: gate.z };
+  if (distanceToSegmentSquared(center, previous.x, previous.y, previous.z, player.position) > (gate.radius + 24) ** 2) return;
+  if (gate.maxAltitude !== undefined && player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z) > gate.maxAltitude) return;
+  if (gate.inverted && Math.cos(player.rotation.z) > -Math.cos(0.72) && Math.cos(previousRotation.z) > -Math.cos(0.72)) return;
+  if (gate.minDescentRate !== undefined && player.velocity.y > gate.minDescentRate) return;
   active.lastGateAt = now;
   active.gateIndex += 1;
   if (active.gateIndex < challenge.gateCount) return;
@@ -4374,7 +4449,8 @@ function validLandingTelemetry(value: unknown, minimumSpeed = 12): LandingTeleme
   return telemetry as LandingTelemetry;
 }
 
-function validateAndRecordLanding(playerId: string, player: PlayerState, airportId: unknown, telemetryValue: unknown): void {
+function validateAndRecordLanding(playerId: string, player: PlayerState, airportId: unknown, telemetryValue: unknown,
+  previous?: Vector3, previousRotation?: Vector3): void {
   if (typeof airportId !== 'string' || player.lifeState !== 'alive' || !player.hasRespawnTransform || Date.now() - player.lastStateAt > 1_500) return;
   const airport = airportForCity(player.cityId, airportId);
   const telemetry = validLandingTelemetry(telemetryValue, player.tutorialMode ? 0 : 12);
@@ -4404,13 +4480,25 @@ function validateAndRecordLanding(playerId: string, player: PlayerState, airport
   const scoredJourneyLanding = legendaryEncounter || airportHop;
   const championshipActive = scoredJourneyLanding &&
     (championship?.status === 'APPROACH' || championship?.status === 'RACING');
-  // Ordinary landing rules stay intact; the championship uses a tighter real
-  // runway contact check and scores only the server-accepted transform.
-  const touchdown = championshipActive ? championshipTouchdowns.get(playerId) : undefined;
-  const serverLandingTelemetry = championshipActive
-    ? touchdown && touchdown.attemptId === journeyAttemptId && touchdown.approachCycle === championship?.approachCycle && touchdown.airportId === airport.id && now - touchdown.at < 3_000
-      ? touchdown.telemetry : null
-    : telemetry;
+  // Ordinary clients report touchdown immediately before the next state.
+  // Wait for that accepted segment and grade its actual runway contact.
+  let serverLandingTelemetry: LandingTelemetry | null;
+  if (championshipActive) {
+    const touchdown = championshipTouchdowns.get(playerId);
+    serverLandingTelemetry = touchdown && touchdown.attemptId === journeyAttemptId && touchdown.approachCycle === championship?.approachCycle &&
+      touchdown.airportId === airport.id && now - touchdown.at < 3_000 ? touchdown.telemetry : null;
+  } else if (player.tutorialMode) {
+    serverLandingTelemetry = telemetry;
+  } else {
+    if (!previous || !previousRotation) {
+      flight.pendingLanding = { airportId, telemetry, at: now };
+      return;
+    }
+    const elevation = player.cityId === 'dallas' ? dallasAirportElevations.get(airport.id) : 0;
+    if (elevation === undefined) return;
+    serverLandingTelemetry = observedChampionshipTouchdown(previous, player.position, player.velocity, previousRotation,
+      airport, elevation + aircraftGroundOffset, envelope);
+  }
   if (!serverLandingTelemetry) return;
   // Taxi/parked contacts cannot satisfy the runway, speed, fresh-transform,
   // and telemetry-consistency requirements together.
@@ -4421,6 +4509,8 @@ function validateAndRecordLanding(playerId: string, player: PlayerState, airport
   airborneMilestones.reset(playerId);
   const flightMetrics = flightAnalytics.get(playerId);
   if (flightMetrics) { flightMetrics.landings += 1; recordAnalytics(playerId, 'flight_landed', { source: airport.id }, now); }
+  if (player.stuntEvidence && isPrecisionLanding(serverLandingTelemetry, envelope.speed, envelope.descent) && player.stuntEvidence.preciseTouchdown(now))
+    registerChaosAction(playerId, 'stunt', now);
   const quality = landingPrecisionScore(serverLandingTelemetry, envelope);
   const grade = landingGradeForScore(quality);
   if (airportHop && championship && journeyAttemptId) {
@@ -8859,9 +8949,19 @@ function requestedPilotName(request: IncomingMessage): string {
   return (url.searchParams.get('pilotName') ?? '').slice(0, 20);
 }
 
+// A tab may still show the previous account after another tab switches.
+// This optional precondition can only reject an already authenticated request.
+function stalePilot(request: IncomingMessage, response: ServerResponse, pilotId: string): boolean {
+  const expected = request.headers['x-expected-pilot'];
+  if (request.method !== 'POST' || expected === undefined || expected === pilotId) return false;
+  jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' });
+  return true;
+}
+
 function authenticatedIdentity(request: IncomingMessage, response: ServerResponse): { pilotId: string; pilotName: string; clientIp: string; session: SessionIdentity } | undefined {
   const clientIp = trustedClientIp(request);
   const resolved = pilotSessions.resolveSession(request.headers.cookie);
+  if (resolved && stalePilot(request, response, resolved.pilotId)) return;
   if (resolved) return { pilotId: resolved.pilotId, pilotName: requestedPilotName(request), clientIp, session: resolved };
   const url = new URL(request.url ?? '/', 'http://localhost');
   if (request.method !== 'GET' || (url.pathname !== '/api/profile' && url.pathname !== '/api/auth/status')) {
@@ -9831,20 +9931,16 @@ server.on('connection', (socket, request) => {
           sendToPlayer(playerId, { type: 'skyDuelError', reason: 'PRACTICE_UNAVAILABLE' });
           return;
         }
-        if (message.type === 'skyDuelCancel') {
-          skyDuelQueue.delete(playerId);
-          skyDuelFairWaitNotified.delete(playerId);
-          // A reservation may have completed just before a queued pilot cancelled.
+        if (message.type === 'skyDuelCancel' || message.type === 'skyDuelSurrender') {
+          if (message.type === 'skyDuelCancel') {
+            skyDuelQueue.delete(playerId);
+            skyDuelFairWaitNotified.delete(playerId);
+          }
+          // The runway intro is still a reservation. Only active play can be surrendered.
           const session = player.skyDuelMatchId && skyDuelSessions.get(player.skyDuelMatchId);
-          if (session) skyDuelFinish(session, session.phase === 'loading' || session.phase === 'countdown' ? 'CANCELLED' :
+          if (session) skyDuelFinish(session, session.phase !== 'active' ? 'CANCELLED' :
             session.playerA === playerId ? 'WIN_B' : 'WIN_A', Date.now(), 'forfeit');
-          else sendToPlayer(playerId, { type: 'skyDuelCancelled' });
-          return;
-        }
-        if (message.type === 'skyDuelSurrender') {
-          const session = player.skyDuelMatchId && skyDuelSessions.get(player.skyDuelMatchId);
-          if (session) skyDuelFinish(session, session.phase === 'loading' || session.phase === 'countdown' ? 'CANCELLED' :
-            session.playerA === playerId ? 'WIN_B' : 'WIN_A', Date.now(), 'forfeit');
+          else if (message.type === 'skyDuelCancel') sendToPlayer(playerId, { type: 'skyDuelCancelled' });
           return;
         }
         if (message.type === 'skyDuelGroundCrash') {
@@ -10245,10 +10341,11 @@ server.on('connection', (socket, request) => {
       }
 
       if (message.type === 'chaosAction') {
-        const action = message.action;
-        if (action === 'stunt' || action === 'nearMiss') {
-          registerChaosAction(playerId, action, Date.now());
-        }
+        const now = Date.now();
+        if (!progressionEnabled(player) || player.lifeState !== 'alive' || !player.hasRespawnTransform ||
+            now - player.lastAcceptedTransformAt > combatTransformFreshMs) return;
+        if (message.action === 'stunt' && player.stuntEvidence?.request(now)) registerChaosAction(playerId, 'stunt', now);
+        if (message.action === 'nearMiss') player.nearMissRequestAt = now;
         return;
       }
 
@@ -10258,7 +10355,7 @@ server.on('connection', (socket, request) => {
       }
 
       if (message.type === 'challengeStart') { if (!playerJourneyAttempts.has(playerId)) startSkyChallenge(playerId, player, message.challengeId); return; }
-      if (message.type === 'challengeGate') { if (!playerJourneyAttempts.has(playerId)) passSkyChallengeGate(playerId, player, message.challengeId, message.gateIndex); return; }
+      if (message.type === 'challengeGate') { if (!playerJourneyAttempts.has(playerId)) requestSkyChallengeGate(playerId, player, message.challengeId, message.gateIndex); return; }
       if (message.type === 'transportReady') {
         const id=playerJourneyAttempts.get(playerId);
         const a=id?journeyStore.activeSnapshot(player.pilotId,id):undefined;
@@ -10435,6 +10532,11 @@ server.on('connection', (socket, request) => {
         (message.stateSequence as number) <= (player.acceptedStateSequence ?? -1))) return;
 
       const stateNow = Date.now();
+      const journeyAttemptId = playerJourneyAttempts.get(playerId);
+      // The intro can establish the spawn pose once. Travel and rewards must
+      // wait until the server has handled GO, even if a client withholds it.
+      if (journeyAttemptId && player.hasRespawnTransform && !journeyCountdownComplete.has(journeyAttemptId) &&
+          journeyStore.activeSnapshot(player.pilotId, journeyAttemptId)?.status === 'APPROACH') return;
       if (!Number.isFinite(message.position.x) || !Number.isFinite(message.position.y) || !Number.isFinite(message.position.z) ||
           !Number.isFinite(message.rotation.x) || !Number.isFinite(message.rotation.y) || !Number.isFinite(message.rotation.z)) {
         logTransformReject(playerId, player, 'MALFORMED', Infinity, 0, stateNow);
@@ -10460,7 +10562,7 @@ server.on('connection', (socket, request) => {
       );
       // A discontinuity is trusted only while the server has put this player
       // into its spawn lifecycle, at the server-selected runway or tutorial approach.
-      if ((!validation.accepted && !(firstValidTransform && traveled <= 250)) || (firstValidTransform && traveled > 250)) {
+      if ((!validation.accepted && (!firstValidTransform || validation.reason === 'WORLD_BOUNDS')) || (firstValidTransform && traveled > 250)) {
         const reason = validation.accepted ? 'SPAWN_MISMATCH' : validation.reason;
         logTransformReject(playerId, player, reason, traveled, validation.accepted ? 250 : validation.allowedDistance, stateNow);
         return;
@@ -10485,6 +10587,7 @@ server.on('connection', (socket, request) => {
         logTransformReject(playerId, player, 'BOOST_BUDGET', traveled, envelope.maxSpeed * validation.elapsedSeconds, stateNow);
         return;
       }
+      const flightMs = acceptedFlightMs(elapsedMs, firstValidTransform);
       const stateSeconds = validation.accepted ? validation.elapsedSeconds : Math.max(0.05, (stateNow - player.lastAcceptedTransformAt) / 1000);
       const nextVelocity = firstValidTransform || !validation.accepted ? { x: 0, y: 0, z: 0 } : validation.velocity;
       const velocityLength = Math.hypot(nextVelocity.x, nextVelocity.y, nextVelocity.z);
@@ -10519,9 +10622,8 @@ server.on('connection', (socket, request) => {
       if (player.skyDuelMatchId && velocityLength >= 10 && player.lifeState === 'alive') {
         const session = skyDuelSessions.get(player.skyDuelMatchId);
         if (session?.phase === 'active') {
-          const elapsed = Math.min(2_000, Math.max(0, stateSeconds * 1_000));
-          if (session.playerA === playerId) session.activeMsA += elapsed;
-          else if (session.playerB === playerId) session.activeMsB += elapsed;
+          if (session.playerA === playerId) session.activeMsA += flightMs;
+          else if (session.playerB === playerId) session.activeMsB += flightMs;
         }
       }
       if (isHumanPilot(player) && progressionEnabled(player) && !player.skyDuelMode && !player.tutorialMode &&
@@ -10546,11 +10648,47 @@ server.on('connection', (socket, request) => {
       const wasAirborne = Boolean(flight?.airborne);
       if (!flight) landingFlightState.set(playerId, { baselineY: player.position.y, airborne: false });
       else if (player.position.y >= flight.baselineY + 8) flight.airborne = true;
-      const journeyAttemptId = playerJourneyAttempts.get(playerId);
+      if (firstValidTransform || !progressionEnabled(player) || player.lifeState !== 'alive' || elapsedMs > 1500) {
+        player.stuntEvidence = undefined;
+        player.nearMissRequestAt = undefined;
+      } else if (flight?.airborne) {
+        const evidence = player.stuntEvidence ??= new StuntEvidence();
+        const altitude = player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z);
+        const delta = Math.max(0, elapsedMs / 1000);
+        const speed = Math.min(velocityLength, velocityCap);
+        if (evidence.update(stateNow, { position: player.position, delta, altitude, airborne: altitude > 0,
+          maxSpeed: envelope.maxSpeed, stallSpeed: envelope.stallSpeed, speed, roll: player.rotation.z,
+          verticalSpeed: player.velocity.y, aircraftType: gameplayAircraftType(player) }))
+          registerChaosAction(playerId, 'stunt', stateNow);
+
+        // Evaluate a claimed close pass once against the next accepted segment.
+        if (player.nearMissRequestAt !== undefined && stateNow - player.nearMissRequestAt <= combatTransformFreshMs &&
+            speed >= envelope.stallSpeed && !runwayOrTaxiSpawnArea(player)) {
+          for (const [id, peer] of players) {
+            if (id === playerId || peer.cityId !== player.cityId || peer.lifeState !== 'alive' || peer.tutorialMode ||
+                !peer.hasRespawnTransform || peer.entityType !== 'player' || stateNow - peer.lastStateAt > combatTransformFreshMs ||
+                !sameCombatContext(player, peer) || focusedBotInteractionExcluded(playerId, player, id, peer) || runwayOrTaxiSpawnArea(peer)) continue;
+            if (nearMissCrossing(previousAcceptedPosition, player.position, peer.position, peer.velocity, delta, gameplayAircraftType(peer))) {
+              registerChaosAction(playerId, 'nearMiss', stateNow);
+              break;
+            }
+          }
+        }
+        player.nearMissRequestAt = undefined;
+      }
       const currentJourney = journeyAttemptId ? journeyStore.activeSnapshot(player.pilotId, journeyAttemptId) : undefined;
       if (firstValidTransform && journeyAttemptId && currentJourney?.status === 'APPROACH' &&
           journeyCountdownComplete.has(journeyAttemptId) && !pausedJourneyAttempts.has(journeyAttemptId)) {
         startReadyJourneyEncounter(playerId, player, journeyAttemptId, currentJourney, stateNow);
+      }
+      const challenge = activeChallenges.get(playerId);
+      if (challenge?.gateRequestedAt !== undefined && !firstValidTransform && flight?.airborne && elapsedMs <= 1_500)
+        passSkyChallengeGate(playerId, player, challenge, previousAcceptedPosition, previousAcceptedRotation, stateNow);
+      if (flight?.pendingLanding) {
+        const intent = flight.pendingLanding;
+        flight.pendingLanding = undefined;
+        if (!firstValidTransform && wasAirborne && elapsedMs <= 1_500 && stateNow - intent.at <= 1_500)
+          validateAndRecordLanding(playerId, player, intent.airportId, intent.telemetry, previousAcceptedPosition, previousAcceptedRotation);
       }
       if (journeyAttemptId && wasAirborne) {
         const active = currentJourney;
@@ -10671,17 +10809,17 @@ server.on('connection', (socket, request) => {
         const aboveTerrain = player.position.y >= botTerrainHeight(player.cityId, player.position.x, player.position.z) + 8;
         if (wasAirborne && aboveTerrain && velocityLength >= 10) {
           const metrics = flightAnalytics.get(playerId);
-          if (metrics) metrics.airborneMs += Math.min(2_000, Math.max(0, stateSeconds * 1_000));
+          if (metrics) metrics.airborneMs += flightMs;
         }
         if (wasAirborne && airborneMilestones.has(playerId) && player.accountId && progressionEnabled(player)) {
-          if (aboveTerrain && velocityLength >= 10 && airborneMilestones.advance(playerId, stateSeconds * 1_000)) {
+          if (aboveTerrain && velocityLength >= 10 && airborneMilestones.advance(playerId, flightMs)) {
             const context = analyticsContexts.get(playerId);
             if (context) analyticsStore.recordActivation({ ...context, cityId: player.cityId, aircraftType: player.aircraftType }, stateNow);
             if (profileStore.hasPendingReferral(player.pilotId)) qualifyReferralFromFlight(playerId, stateNow);
             airborneMilestones.reset(playerId);
           }
         }
-        const acceptedTravel = Math.min(traveled, velocityCap * stateSeconds * 1.15);
+        const acceptedTravel = firstValidTransform ? 0 : Math.min(traveled, velocityCap * stateSeconds * 1.15);
         const metrics = flightAnalytics.get(playerId);
         if (metrics) metrics.distanceMeters += acceptedTravel;
         player.missionDistanceMeters = (player.missionDistanceMeters ?? 0) + acceptedTravel;

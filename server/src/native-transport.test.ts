@@ -169,8 +169,10 @@ test('staging Token preview cannot start a native purchase', () => {
   assert.match(bootstrap, /skyTokenSpendingEnabled = signedIn && result\.spendingEnabled === true/);
   assert.match(bootstrap, /skyTokenRecoveryEnabled = signedIn && result\.recoveryEnabled === true/);
   const purchaseHandler = bootstrap.slice(bootstrap.indexOf('new SkyTokenStore(async packId =>'), bootstrap.indexOf('async function refreshSkyTokenCatalog'));
-  assert.ok(purchaseHandler.indexOf("if (hubAccount.state !== 'account')") < purchaseHandler.indexOf('purchaseNativeSkyTokenPack(packId)'),
+  const signInGuard = purchaseHandler.indexOf("if (hubAccount.state !== 'account')");
+  assert.ok(signInGuard >= 0 && signInGuard < purchaseHandler.indexOf('purchaseNativeSkyTokenPack(packId, pilotId)'),
     'guest purchase clicks must require sign-in before native checkout');
+  assert.match(purchaseHandler, /headers: pilotHeaders\(pilotId\), body: JSON.stringify\(\{ packId \}\)/);
   assert.match(purchaseHandler, /if \(!skyTokenCheckoutEnabled \|\| stagingTokenStorePreview\) return/);
   assert.match(garage, /buy\.hidden = owned \|\| !this\.canPayTokens\(tokenPrice\)/);
   assert.match(store, /button\.disabled = previewOnly/);

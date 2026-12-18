@@ -8,7 +8,7 @@ import { rootCertificates } from 'node:tls';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import { skyTokenPacks } from '../../shared/sky-token-economy.mjs';
-import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googlePurchaseStatus, type VerifiedNativePurchase } from './native-purchases.js';
+import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googlePurchaseStatus, type VerifiedNativePurchase } from './native-purchases.js';
 import { PlayerProfileStore } from './player-profiles.js';
 
 function databasePath(): string {
@@ -161,6 +161,46 @@ test('restore is idempotent for a known owner and can recover only a purchase-bo
     { ok: false, reason: 'INVALID_CONTEXT' });
 });
 
+test('StoreKit original transaction binds recovery, early revocations and later refunds across transaction IDs', () => {
+  const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
+  const original = ledger.createContext(identity, 'apple')!;
+  const purchase = applePurchase(original.contextId);
+  const grant = ledger.recordVerified(identity, original.contextId, purchase);
+  assert.ok(grant.ok);
+  const recovery = ledger.createContext(identity, 'apple', 'restore')!;
+  const proof = { ...purchase, providerTransactionId: 'apple-restore' };
+  assert.equal(ledger.recordVerified(identity, recovery.contextId, proof).duplicate, true);
+  assert.equal(ledger.activeEntitlementOwners().length, 1);
+  assert.equal(ledger.revoke('apple', proof.providerTransactionId, Date.now(), proof.providerOriginalId)?.pilotId, identity.pilotId);
+  assert.equal(ledger.recordVerified(identity, recovery.contextId, purchase).reason, 'PURCHASE_INACTIVE');
+  assert.deepEqual(ledger.activeEntitlementOwners(), []);
+  const early = ledger.createContext(identity, 'apple')!;
+  ledger.revoke('apple', 'early-refund', Date.now(), 'original-early');
+  assert.equal(ledger.recordVerified(identity, early.contextId, { ...applePurchase(early.contextId, 'another-id'),
+    providerOriginalId: 'original-early' }).reason, 'PURCHASE_INACTIVE');
+});
+
+test('StoreKit Token proofs require verification, exact application, product, environment and quantity', async () => {
+  const verifier = new NativePurchaseVerifier({ NODE_ENV: 'test' });
+  const signed = 'x'.repeat(150);
+  await assert.rejects(verifier.verifySkyTokenApple(signed), /UNAVAILABLE/);
+  const transaction = { transactionId: 'apple-verified', bundleId: 'com.vadensoftware.airportchaos', quantity: 1,
+    productId: skyTokenPacks.SKY_TOKENS_100.appleProductId, environment: 'Sandbox', inAppOwnershipType: 'PURCHASED',
+    type: 'Consumable', purchaseDate: Date.now(), storefront: 'USA', currency: 'USD', price: 1000 };
+  let proof = { ...transaction };
+  Object.assign(verifier, { appleEnvironment: 'Sandbox', appleVerifier: { verifyAndDecodeTransaction: async () => proof } });
+  assert.equal((await verifier.verifySkyTokenApple(signed)).packId, 'SKY_TOKENS_100');
+  for (const bad of [{ productId: 'other' }, { bundleId: 'wrong' }, { environment: 'Production' }, { quantity: 2 }, { price: 500 }]) {
+    proof = { ...transaction, ...bad };
+    await assert.rejects(verifier.verifySkyTokenApple(signed), /APPLE_TOKEN/);
+  }
+  proof = { ...transaction, currency: 'EUR', storefront: 'FRA', price: 1190 };
+  assert.equal((await verifier.verifySkyTokenApple(signed)).amountCents, 119);
+  Object.assign(proof, { revocationDate: Date.now() });
+  assert.equal((await verifier.verifySkyTokenApple(signed)).active, false);
+});
+
 test('inactive, wrong-product, expired, and already-consumed purchase contexts do not grant', () => {
   const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
@@ -251,6 +291,37 @@ test('Google purchase uses obfuscated account binding and revocation removes onl
   assert.equal(ledger.revoke('google', 'purchase-token-digest-0001'), undefined);
 });
 
+test('Firehawk receipt, purchase context and entitlement roll back together on a failed grant or revocation', () => {
+  const path = databasePath();
+  const profiles = new PlayerProfileStore(path);
+  const db = profiles.purchaseDatabase;
+  const ledger = new NativePurchaseLedger(path, { NODE_ENV: 'test' }, db);
+  const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
+  profiles.getOrCreate(identity.pilotId, 'Pilot A');
+  const context = ledger.createContext(identity, 'google')!;
+  const purchase = googlePurchase(context.storeAccountId);
+  const grant = () => profiles.purchaseTransaction(() => {
+    const result = ledger.recordVerified(identity, context.contextId, purchase);
+    assert.ok(result.ok && result.source);
+    return profiles.grantAircraftEntitlements(identity.pilotId, ['fighter'], result.source);
+  });
+  db.exec("CREATE TEMP TRIGGER reject_grant BEFORE INSERT ON aircraft_entitlement_sources BEGIN SELECT RAISE(ABORT,'grant interrupted'); END");
+  assert.throws(grant, /grant interrupted/);
+  assert.equal(db.prepare('SELECT consumed_at FROM firehawk_purchase_contexts').get()?.consumed_at, null);
+  assert.deepEqual(ledger.activeNativeSourcesForPilot(identity.pilotId), []);
+  db.exec('DROP TRIGGER reject_grant');
+  assert.ok(grant()?.unlockedAircraft.includes('fighter'));
+  assert.ok(grant()?.unlockedAircraft.includes('fighter'));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM firehawk_purchase_ledger').get()?.n, 1);
+  assert.throws(() => profiles.purchaseTransaction(() => {
+    const revoked = ledger.revoke('google', purchase.providerTransactionId)!;
+    profiles.revokeAircraftEntitlementSource(revoked.pilotId, 'fighter', revoked.source);
+    throw new Error('interrupted revoke');
+  }), /interrupted revoke/);
+  assert.equal(ledger.activeNativeSourcesForPilot(identity.pilotId).length, 1);
+  assert.ok(new PlayerProfileStore(path).getOrCreate(identity.pilotId, 'Pilot A').unlockedAircraft.includes('fighter'));
+});
+
 test('existing Stripe and legacy entitlement sources remain authoritative', () => {
   const path = databasePath();
   const profiles = new PlayerProfileStore(path);
@@ -267,11 +338,15 @@ test('store notifications are idempotent and Google Pub/Sub payload accepts only
   assert.equal(ledger.recordNotification('apple', 'notification-1'), true);
   assert.equal(ledger.recordNotification('apple', 'notification-1'), false);
   assert.equal(ledger.recordNotification('apple', ''), false);
-  const body = (sku: string) => ({ message: { data: Buffer.from(JSON.stringify({
-    oneTimeProductNotification: { sku, purchaseToken: 'play-token-12345678901234567890' },
+  const body = (sku: string, packageName = 'com.vadensoftware.airportchaos') => ({ message: { data: Buffer.from(JSON.stringify({
+    packageName, oneTimeProductNotification: { sku, purchaseToken: 'play-token-12345678901234567890' },
   })).toString('base64') } });
   assert.equal(googleNotificationToken(body('firehawk')), 'play-token-12345678901234567890');
   assert.equal(googleNotificationToken(body('other-product')), undefined);
+  assert.equal(googleNotificationToken(body('firehawk', 'another.app')), undefined);
+  const tokens = skyTokenPacks.SKY_TOKENS_100.googleProductId;
+  assert.equal(googleSkyTokenNotification(body(tokens))?.productId, tokens);
+  assert.equal(googleSkyTokenNotification(body(tokens, 'another.app')), undefined);
   assert.equal(googleNotificationToken({ message: { data: 'not-base64-json' } }), undefined);
 });
 
@@ -281,8 +356,9 @@ test('native adapters keep proof server-bound and handle localized price, pendin
   const ios = readFileSync(join(root, 'native-auth/ios/Sources/NativeAuthPlugin/NativePurchasePlugin.swift'), 'utf8');
   const android = readFileSync(join(root, 'native-auth/android/src/main/java/com/vadensoftware/airportchaos/nativeauth/NativePurchasePlugin.java'), 'utf8');
   assert.match(client, /\/api\/firehawk\/native\/verify/);
-  assert.match(client, /purchaseContext\('purchase'\)/);
-  assert.match(client, /purchaseContext\('restore'\)/);
+  assert.match(client, /purchaseContext\('purchase', pilotId\)/);
+  assert.match(client, /purchaseContext\('restore', pilotId\)/);
+  assert.match(client, /headers\.set\('X-Expected-Pilot', pilotId\)/);
   assert.doesNotMatch(client, /localStorage|sessionStorage/);
   assert.match(ios, /Transaction\.currentEntitlements/);
   assert.match(ios, /AppStore\.sync\(\)/);

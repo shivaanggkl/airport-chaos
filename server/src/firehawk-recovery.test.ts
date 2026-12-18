@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,14 +8,14 @@ import type Stripe from 'stripe';
 import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { AnalyticsStore } from './analytics.js';
+import { NativePurchaseLedger } from './native-purchases.js';
 import { FirehawkPayments, stripeModeAcceptsEvent } from './firehawk-payments.js';
+import { PilotSessionStore } from './session-auth.js';
 import { PlayerProfileStore } from './player-profiles.js';
 
-function refundEvent(id: string, livemode: boolean, amountRefunded: number): Stripe.Event {
-  return { id, type: 'charge.refunded', livemode, created: 1_800_000_000, data: { object: {
-    id: 'ch_refund', object: 'charge', livemode, paid: true, amount: firehawkProduct.amountCents,
-    amount_refunded: amountRefunded, currency: firehawkProduct.currency, payment_intent: 'pi_refund',
-  } } } as unknown as Stripe.Event;
+function refundEvent(id: string, livemode: boolean, refundedAmount: number) {
+  return { id, livemode, created: 1_800_000_000, paymentIntentId: 'pi_refund', amount: firehawkProduct.amountCents,
+    currency: firehawkProduct.currency, refundedAmount, metadata: { product: firehawkProduct.productId } };
 }
 
 test('paid purchase emits one recovery code and successful restore rotates it', () => {
@@ -35,6 +35,45 @@ test('paid purchase emits one recovery code and successful restore rotates it', 
   const stored = database.prepare('SELECT recovery_hash FROM firehawk_purchases').get() as { recovery_hash: string };
   assert.match(stored.recovery_hash, /^[a-f0-9]{64}$/);
   assert.equal(stored.recovery_hash.includes(status.recoveryCode!), false);
+});
+
+test('interrupted recovery preserves the original owner and recovery code until both ledgers commit', t => {
+  const root = mkdtempSync(join(tmpdir(), 'airport-chaos-recovery-transfer-'));
+  const path = join(root, 'profiles.sqlite');
+  const profiles = new PlayerProfileStore(path);
+  const db = profiles.purchaseDatabase;
+  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+  const env = { NODE_ENV: 'test' };
+  const payments = new FirehawkPayments(path, 'test', env, db);
+  const owner = 'original-owner', recipient = 'restored-owner';
+  profiles.getOrCreate(owner, 'Original');
+  profiles.getOrCreate(recipient, 'Restored');
+  db.prepare(`INSERT INTO firehawk_purchases
+    (stripe_event_id,checkout_session_id,pilot_id,entitlement,product,amount,currency,status,created_at,paid_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run('evt_paid', 'cs_paid', owner, firehawkProduct.entitlement, firehawkProduct.productId,
+      firehawkProduct.amountCents, firehawkProduct.currency, 'paid', 1, 1);
+  const ledger = new NativePurchaseLedger(path, env, db);
+  profiles.grantAircraftEntitlements(owner, ['fighter'], 'stripe:test');
+  const code = payments.status(owner, 'cs_paid').recoveryCode!;
+  const transfer = () => profiles.purchaseTransaction(() => {
+    const result = payments.restore(code, recipient);
+    assert.ok(result.ok && result.sessionId && result.stripeMode);
+    ledger.transferStripePurchase(result.sessionId, result.stripeMode, recipient, 'recipient-account');
+    profiles.revokeAircraftEntitlementSource(owner, 'fighter', 'stripe:test');
+    profiles.grantAircraftEntitlements(recipient, ['fighter'], 'stripe:test');
+  });
+  db.exec("CREATE TEMP TRIGGER reject_transfer BEFORE INSERT ON aircraft_entitlement_sources BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  assert.throws(transfer, /interrupted/);
+  assert.equal(ledger.activeEntitlementOwners()[0].pilotId, owner);
+  assert.equal(payments.completedForPilot(owner), true);
+  assert.equal(profiles.getOrCreate(owner, 'Original').unlockedAircraft.includes('fighter'), true);
+  db.exec('DROP TRIGGER reject_transfer');
+  transfer();
+  assert.equal(ledger.activeEntitlementOwners()[0].pilotId, recipient);
+  assert.equal(payments.restore(code, owner).ok, false);
+  assert.equal(payments.completedForPilot(owner), false);
+  assert.equal(profiles.getOrCreate(owner, 'Original').unlockedAircraft.includes('fighter'), false);
+  assert.equal(profiles.getOrCreate(recipient, 'Restored').unlockedAircraft.includes('fighter'), true);
 });
 
 test('legacy sandbox rows migrate to TEST and never reconcile or restore in LIVE mode', () => {
@@ -104,6 +143,53 @@ test('admin purchase reporting separates LIVE revenue from TEST sandbox value', 
   assert.match(html, /Gross sales/);
   assert.match(html, /Sandbox gross/);
   assert.match(html, /Checkout starts<\/span><b>1<\/b>/);
+});
+
+test('historical delayed checkout skips pending and failed refunds and preserves successful reversals before settlement', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'airport-chaos-direct-purchase-'));
+  const path = join(root, 'profiles.sqlite');
+  const profiles = new PlayerProfileStore(path);
+  const db = profiles.purchaseDatabase;
+  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+  const env = { NODE_ENV: 'test', STRIPE_FIREHAWK_PRICE_ID: 'price_retired', STRIPE_MODE: 'test' };
+  const payments = new FirehawkPayments(path, 'test', env, db);
+  assert.equal(payments.enabled, false);
+  const metadata = { pilotId: 'firehawk-owner-test', accountId: '11111111-1111-1111-1111-111111111111',
+    entitlement: firehawkProduct.entitlement, product: firehawkProduct.productId };
+  new PilotSessionStore(path, db);
+  profiles.getOrCreate(metadata.pilotId, 'Pilot');
+  db.prepare('INSERT INTO accounts VALUES(?,1,1)').run(metadata.accountId);
+  db.prepare('INSERT INTO account_profile_links VALUES(?,?,1)').run(metadata.accountId, metadata.pilotId);
+  const amount = firehawkProduct.amountCents;
+  const session = { id: 'cs_direct', metadata, mode: 'payment', status: 'complete', amount_total: amount, payment_status: 'paid',
+    payment_intent: 'pi_direct', currency: 'usd', livemode: false };
+  const charge = { id: 'ch_direct', payment_intent: session.payment_intent, paid: true, captured: true, livemode: false,
+    amount, amount_refunded: amount, currency: 'usd' };
+  const refund = { id: 're_direct', charge: charge.id, payment_intent: session.payment_intent, currency: 'usd', amount, status: 'pending' };
+  Object.assign(payments, { stripe: {
+    checkout: { sessions: { retrieve: async () => session, listLineItems: async () => ({ data: [{ price: { id: env.STRIPE_FIREHAWK_PRICE_ID }, quantity: 1 }] }) } },
+    paymentIntents: { retrieve: async () => ({ id: session.payment_intent, livemode: false, metadata, status: 'succeeded',
+      amount, amount_received: amount, currency: 'usd', latest_charge: charge }) },
+    refunds: { list: async () => ({ data: [refund], has_more: false }) },
+  } });
+  const notification = { id: 'evt_refund', created: 1, livemode: false, type: 'charge.refunded', data: { object: charge } } as unknown as Stripe.Event;
+  assert.equal(await payments.verifiedRefund(notification), undefined);
+  refund.status = 'failed';
+  assert.equal(await payments.verifiedRefund(notification), undefined);
+  refund.status = 'succeeded';
+  const evidence = await payments.verifiedRefund(notification);
+  assert.ok(evidence);
+  assert.throws(() => payments.recordRefund(evidence), /PURCHASE_PENDING/);
+  const completed = { id: 'evt_legacy', created: 1, livemode: false, type: 'checkout.session.async_payment_succeeded', data: { object: session } } as unknown as Stripe.Event;
+  await assert.rejects(payments.recordPaidCheckout(completed, () => { throw new Error('interrupted'); }), /interrupted/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM firehawk_purchases').get()?.n, 0);
+  const result = await payments.recordPaidCheckout(completed, purchase => { assert.equal(purchase.refundedAmount, amount); });
+  assert.equal(result?.refundedAmount, amount);
+  assert.equal(payments.completedForPilot(metadata.pilotId), false);
+  assert.equal(payments.metrics().test.netRevenue, 0);
+  assert.equal(payments.recordRefund(evidence), undefined);
+  assert.equal(await payments.recordPaidCheckout(completed, () => assert.fail('replay')), undefined);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM firehawk_purchases').get()?.n, 1);
 });
 
 test('partial then full refund is cumulative, idempotent, and invalidates recovery', () => {

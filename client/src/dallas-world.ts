@@ -9,7 +9,6 @@ import { addSceneryAsset } from './assets';
 import { resolveAdPlacement, type AdPlacement, type AdPlacementSpec } from './ad-placement';
 import type { AmbientTrafficConfig } from './ambient-traffic';
 import type { SkyChallengeDefinition } from './sky-challenges';
-import type { StuntZone } from './stunt-combo';
 import type { DiscoveryDefinition } from './discoveries';
 import { DallasChunkStreamer } from './dallas-streamer';
 import type { ImportedObstacle, ImportedRoadSegment, ImportedWater } from './osm-city';
@@ -17,7 +16,8 @@ import type { WorldMapLayer } from './world-map';
 import type { NavigationDestination } from './navigation-beacons';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
-import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFlybyGates, addisonClimbGates } from '../../shared/city-challenges.mjs';
+import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFlybyGates, addisonClimbGates,
+  trinityInvertedGates, trinityDiveGates, downtownCorkscrewGates } from '../../shared/city-challenges.mjs';
 import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
 import { CityVisualLayer, type CityVisualConfig, type CityVisualQuality, type CityTimeOfDay } from './city-visuals';
 import { DallasScenery } from './dallas-scenery';
@@ -148,11 +148,7 @@ export const navigationDestinations: readonly NavigationDestination[] = [
   { id: 'reunion', label: place.reunion, ...dallasLocations.reunionTower, kind: 'landmark' },
   { id: 'metro-arena', label: 'METRO ARENA', ...dallasLocations.metroArena, kind: 'landmark' },
 ];
-export const stuntZones: ReadonlyArray<StuntZone> = [
-  { id: 'trinity-crossing', kind: 'bridge', ...dallasLocations.trinity, radius: 165, minAltitude: 16, maxAltitude: 92 },
-  { id: 'downtown-dallas', kind: 'landmark', ...dallasLocations.downtown, radius: 900, minAltitude: 0, maxAltitude: 360 },
-  { id: 'las-colinas', kind: 'landmark', ...dallasLocations.lasColinas, radius: 760, minAltitude: 0, maxAltitude: 300 },
-];
+export { dallasStuntZones as stuntZones } from '../../shared/stunt-rules.mjs';
 export const discoveries: ReadonlyArray<DiscoveryDefinition> = cityDiscoveries.dallas;
 // Ambient-only routes stay deliberately clear of runway surfaces. They use the
 // same city coordinates as the flight world and can later be promoted into
@@ -528,11 +524,7 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
   },
   {
     id: 'trinity-inverted', name: `${place.riverBend} INVERTED`, type: 'inverted', reward: 340, timeLimit: 54,
-    gates: [
-      { x: -4_100, z: 2_300, altitude: 460, radius: 56, inverted: true },
-      { x: -2_250, z: 1_050, altitude: 510, radius: 52, inverted: true },
-      { x: -420, z: 1_600, altitude: 470, radius: 56, inverted: true },
-    ],
+    gates: trinityInvertedGates,
   },
   {
     id: 'white-rock-low', name: `${place.eastLake} LOW RUN`, type: 'lowAltitude', reward: 240, timeLimit: 64,
@@ -540,11 +532,7 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
   },
   {
     id: 'trinity-dive', name: `${place.riverBend} DIVE RECOVERY`, type: 'dive', reward: 310, timeLimit: 58,
-    gates: [
-      { x: -5_000, z: 2_900, altitude: 1_050, radius: 78, minDescentRate: -3 },
-      { x: dallasLocations.trinityNorth.x, z: dallasLocations.trinityNorth.z, altitude: 690, radius: 72, minDescentRate: -3 },
-      { x: dallasLocations.trinity.x, z: dallasLocations.trinity.z, altitude: 360, radius: 76, minDescentRate: -2 },
-    ],
+    gates: trinityDiveGates,
   },
   {
     id: 'addison-climb', name: `${place.addison} DEPARTURE CLIMB`, type: 'climb', reward: 280, timeLimit: 66,
@@ -552,13 +540,7 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
   },
   {
     id: 'downtown-corkscrew', name: 'SKYLINE CORKSCREW', type: 'corkscrew', reward: 360, timeLimit: 70,
-    gates: [
-      { x: -1_850, z: -1_500, altitude: 430, radius: 52 },
-      { x: -420, z: -1_900, altitude: 620, radius: 48 },
-      { x: 740, z: -650, altitude: 790, radius: 46 },
-      { x: -310, z: 810, altitude: 960, radius: 48 },
-      { x: -1_700, z: 140, altitude: 1_110, radius: 52 },
-    ],
+    gates: downtownCorkscrewGates,
   },
   {
     id: 'las-colinas-flyby', name: `${place.lasColinas} FLYBY`, type: 'flyby', reward: 230, timeLimit: 64,

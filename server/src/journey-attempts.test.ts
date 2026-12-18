@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas20, journeyGateCrossing, crossesJourneyGate } from '../../shared/journey-mission.mjs';
+import { createSharpshooterTargets } from './sharpshooter-target.js';
+import { journeyDallasCoinHunt01, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas20, journeyGateCrossing, crossesJourneyGate } from '../../shared/journey-mission.mjs';
 import { addisonClimbGates } from '../../shared/city-challenges.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
@@ -200,7 +201,7 @@ test('a paused mission fails after two minutes, including after a server restart
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('Downtown Slalom requires Mission 3 and rewards ten ordered race gates once', () => {
+test('Downtown Slalom requires the first Coin Hunt and rewards ten ordered race gates once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-slalom-journey-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -212,6 +213,8 @@ test('Downtown Slalom requires Mission 3 and rewards ten ordered race gates once
     const fixture = new DatabaseSync(path);
     fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
       .run('slalom-pilot', journeyDallas03.id, 'qa-prerequisite', 500, 60_000);
+    assert.equal(store.canAccessMission('slalom-pilot', journeyDallas04.id), false, 'a previous ring clear cannot skip the route');
+    seedJourneyPrerequisites(fixture, 'slalom-pilot', journeyDallas04.id);
     fixture.close();
     const first = store.launch('slalom-pilot', 'trainer', 1_000, journeyDallas04.id);
     assert.equal(first.gateIndex, 0);
@@ -257,9 +260,16 @@ test('Giant Incoming owns its deadline, damage, first-clear ledger and historica
     assert.equal(store.hitMonster('pilot',a.attemptId,2200),undefined);assert.equal(store.hitTransport('other',a.attemptId,2200),undefined);assert.equal(store.hitTransport('pilot',a.attemptId,2000+journeyDallas07.timeLimitMs),undefined);
     for(let i=0;i<80;i++)store.hitTransport('pilot',a.attemptId,3000+i*1000);
     const result=store.get('pilot',a.attemptId)!;assert.equal(result.status,'COMPLETED');assert.equal(result.firstClearCredits,850);assert.equal(result.finishTimeMs,80000);assert.equal(store.hitTransport('pilot',a.attemptId,90000),undefined);
-    assert.equal(store.launch('pilot','trainer',100000,'journey-dallas-08').missionId,'journey-dallas-08');
+    assert.throws(() => store.launch('pilot', 'trainer', 100_000, 'journey-dallas-08'), /locked/);
+    const bonus = store.launch('pilot', 'trainer', 100_000, journeyDallasCoinHunt01.id);
+    assert.equal(bonus.missionId, journeyDallasCoinHunt01.id);
+    assert.equal(store.settleCoinHunt('pilot', bonus.attemptId, 101_000)?.firstClearCredits, 0);
+    assert.equal(store.chapterOneComplete('pilot'), true);
     const replay=store.launch('pilot','trainer',110000,journeyDallas07.id);store.approach('pilot',replay.attemptId,110100);store.startGiantIncoming('pilot',replay.attemptId,111000);for(let i=0;i<80;i++)store.hitTransport('pilot',replay.attemptId,112000+i*1000);assert.equal(store.get('pilot',replay.attemptId)?.firstClearCredits,0);
-    const expired=store.launch('pilot','trainer',300000,journeyDallas07.id);store.approach('pilot',expired.attemptId,300100);store.startGiantIncoming('pilot',expired.attemptId,301000);assert.equal(store.fail('pilot',expired.attemptId,'TIME_UP',451000)?.status,'FAILED');assert.equal(store.hitTransport('pilot',expired.attemptId,451001),undefined);
+    const expired=store.launch('pilot','trainer',300000,journeyDallas07.id);store.approach('pilot',expired.attemptId,300100);store.startGiantIncoming('pilot',expired.attemptId,301000);
+    const deadline = 301_000 + journeyDallas07.timeLimitMs;
+    assert.equal(store.fail('pilot', expired.attemptId, 'TIME_UP', deadline)?.status, 'FAILED');
+    assert.equal(store.hitTransport('pilot', expired.attemptId, deadline + 1), undefined);
     const check=new DatabaseSync(path);assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id='pilot'").get() as {credits:number}).credits,850);assert.equal((check.prepare("SELECT count(*) n FROM wallet_transactions WHERE reference_id='journey-dallas-07'").get() as {n:number}).n,1);check.close();
   }finally{rmSync(directory,{recursive:true,force:true});}
 });
@@ -269,7 +279,8 @@ test('Giant Incoming preserves historical clears and wallet caps',()=>{
   db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('legacy',850,0),('capped',999950,0)");db.close();
   try{const store=new JourneyAttemptStore(path);const fixture=new DatabaseSync(path);for(const id of ['legacy','capped'])seedJourneyPrerequisites(fixture,id,journeyDallas07.id);fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run('legacy',journeyDallas07.id,'historical-elevator',500,52000);fixture.close();
     for(const id of ['legacy','capped']){const a=store.launch(id,'trainer',1000,journeyDallas07.id);store.approach(id,a.attemptId,1100);store.startGiantIncoming(id,a.attemptId,2000);for(let i=0;i<80;i++)store.hitTransport(id,a.attemptId,3000+i*1000);assert.equal(store.get(id,a.attemptId)?.firstClearCredits,id==='legacy'?0:50);}
-    assert.equal(store.launch('legacy','trainer',100000,'journey-dallas-08').missionId,'journey-dallas-08');
+    assert.throws(() => store.launch('legacy', 'trainer', 100_000, 'journey-dallas-08'), /locked/);
+    assert.equal(store.launch('legacy', 'trainer', 100_000, journeyDallasCoinHunt01.id).missionId, journeyDallasCoinHunt01.id);
     const check=new DatabaseSync(path);const history=check.prepare("SELECT first_attempt_id,best_time_ms FROM journey_completions WHERE pilot_id='legacy' AND mission_id='journey-dallas-07'").get() as {first_attempt_id:string;best_time_ms:number};assert.equal(history.first_attempt_id,'historical-elevator');assert.equal(history.best_time_ms,52000);assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id='capped'").get() as {credits:number}).credits,1000000);check.close();
   }finally{rmSync(directory,{recursive:true,force:true});}
 });
@@ -413,7 +424,18 @@ test('first-clear receipt reports only Credits actually added at the wallet cap'
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('Lake Racer is a distinct ten-gate race with protected historical rewards', () => {
+function clearSharpshooter(store: JourneyAttemptStore, pilot: string) {
+  const { id, airborneSpawn: spawn } = journeyDallasSharpshooter01;
+  const { attemptId } = store.launch(pilot, 'trainer', 12_000, id);
+  store.approach(pilot, attemptId, 12_100);
+  const targets = createSharpshooterTargets(id, { ...spawn, y: spawn.altitude }, spawn.heading, () => 0);
+  store.prepareSharpshooter(pilot, attemptId, targets);
+  store.startSharpshooter(pilot, attemptId, 12_200);
+  targets.forEach(({ stage }, i) => store.hitSharpshooter(pilot, attemptId, stage, 13_000 + i * 1_000));
+  assert.equal(store.get(pilot, attemptId)?.firstClearCredits, 800);
+}
+
+test('Retired Lake Racer stays locked and the next active ten-gate race pays only once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-lake-racer-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -427,56 +449,60 @@ test('Lake Racer is a distinct ten-gate race with protected historical rewards',
     store.startRookieRush('lake-pilot', rookie.attemptId, 1_500);
     for (let gate = 0; gate < journeyDallas01.gates.length; gate += 1)
       store.acceptGate('lake-pilot', rookie.attemptId, gate, 2_000 + gate * 1_000);
-    const race = store.launch('lake-pilot', 'trainer', 20_000, journeyDallas02.id);
+    assert.throws(() => store.launch('lake-pilot', 'trainer', 12_000, journeyDallas02.id), /locked/);
+    clearSharpshooter(store, 'lake-pilot');
+    const race = store.launch('lake-pilot', 'trainer', 20_000, journeyDallas03.id);
     assert.equal(race.status, 'READY');
-    assert.equal(race.lakeGateIndex, 0);
+    assert.equal(race.ascentGateIndex, 0);
     assert.equal(store.assignFirstContact('lake-pilot', race.attemptId, 'bot:one'), undefined);
     store.approach('lake-pilot', race.attemptId);
     assert.equal(store.acceptGate('lake-pilot', race.attemptId, 0, 20_100), undefined);
     const started = store.startRookieRush('lake-pilot', race.attemptId, 20_200);
-    assert.equal(started?.deadlineAt, 20_200 + journeyDallas02.timeLimitMs);
+    assert.equal(started?.deadlineAt, 20_200 + journeyDallas03.timeLimitMs);
     assert.equal(store.startRookieRush('lake-pilot', race.attemptId, 21_000), undefined);
     assert.equal(store.acceptGate('other-pilot', race.attemptId, 0, 21_000), undefined);
     assert.equal(store.acceptGate('lake-pilot', race.attemptId, 1, 21_000), undefined);
     assert.equal(store.completeHunter('lake-pilot', race.attemptId, 'bot:one'), undefined);
-    for (let gate = 0; gate < journeyDallas02.gates.length; gate += 1) {
+    for (let gate = 0; gate < journeyDallas03.gates.length; gate += 1) {
       const result = store.acceptGate('lake-pilot', race.attemptId, gate, 21_000 + gate * 1_000);
       assert.equal(result?.gateIndex, gate + 1);
     }
-    assert.equal(store.get('lake-pilot', race.attemptId)?.firstClearCredits, 350);
-    assert.equal(store.lakeRacerBestTime('lake-pilot'), 9_800);
-    assert.equal(store.progress('lake-pilot', journeyDallas02.id).firstAttemptId, race.attemptId);
-    const replay = store.launch('lake-pilot', 'trainer', 40_000, journeyDallas02.id);
+    assert.equal(store.get('lake-pilot', race.attemptId)?.firstClearCredits, 450);
+    assert.equal(store.goldenAscentBestTime('lake-pilot'), 9_800);
+    assert.equal(store.progress('lake-pilot', journeyDallas03.id).firstAttemptId, race.attemptId);
+    const replay = store.launch('lake-pilot', 'trainer', 40_000, journeyDallas03.id);
     store.approach('lake-pilot', replay.attemptId);
     store.startRookieRush('lake-pilot', replay.attemptId, 40_200);
-    for (let gate = 0; gate < journeyDallas02.gates.length; gate += 1)
+    for (let gate = 0; gate < journeyDallas03.gates.length; gate += 1)
       store.acceptGate('lake-pilot', replay.attemptId, gate, 41_000 + gate * 1_000);
     assert.equal(store.get('lake-pilot', replay.attemptId)?.firstClearCredits, 0);
-    const expired = store.launch('lake-pilot', 'trainer', 60_000, journeyDallas02.id);
+    const expired = store.launch('lake-pilot', 'trainer', 60_000, journeyDallas03.id);
     store.approach('lake-pilot', expired.attemptId);
     store.startRookieRush('lake-pilot', expired.attemptId, 60_100);
-    const expiredAt = 60_100 + journeyDallas02.timeLimitMs;
+    const expiredAt = 60_100 + journeyDallas03.timeLimitMs;
     assert.equal(store.acceptGate('lake-pilot', expired.attemptId, 0, expiredAt), undefined);
     assert.equal(store.fail('lake-pilot', expired.attemptId, 'TIME_UP', expiredAt)?.status, 'FAILED');
     assert.equal(store.acceptGate('lake-pilot', expired.attemptId, 0, expiredAt + 1), undefined);
-    const retry = store.launch('lake-pilot', 'trainer', 211_000, journeyDallas02.id);
-    assert.equal(retry.lakeGateIndex, 0);
+    const retry = store.launch('lake-pilot', 'trainer', 211_000, journeyDallas03.id);
+    assert.equal(retry.ascentGateIndex, 0);
     assert.equal(retry.deadlineAt, null);
     assert.equal(store.get('lake-pilot', expired.attemptId)?.status, 'FAILED');
     store.approach('lake-pilot', retry.attemptId);
     store.startRookieRush('lake-pilot', retry.attemptId, 211_100);
     assert.equal(store.fail('lake-pilot', retry.attemptId, 'CRASHED', 212_000)?.status, 'FAILED');
-    const afterCrash = store.launch('lake-pilot', 'trainer', 213_000, journeyDallas02.id);
+    const afterCrash = store.launch('lake-pilot', 'trainer', 213_000, journeyDallas03.id);
     assert.equal(afterCrash.gateIndex, 0);
     assert.equal(afterCrash.deadlineAt, null);
     const check = new DatabaseSync(path);
-    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'lake-pilot'").get() as { credits: number }).credits, 600);
-    assert.equal((check.prepare("SELECT COUNT(*) AS count FROM wallet_transactions WHERE reason = 'MISSION_REWARD'").get() as { count: number }).count, 2);
+    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'lake-pilot'").get() as { credits: number }).credits, 1_500);
+    assert.equal((check.prepare("SELECT COUNT(*) AS count FROM wallet_transactions WHERE reason = 'MISSION_REWARD'").get() as { count: number }).count, 3);
+    assert.deepEqual(check.prepare("SELECT reference_id, amount FROM wallet_transactions WHERE reason = 'MISSION_REWARD' ORDER BY rowid")
+      .all().map(row => [row.reference_id, row.amount]), [[journeyDallas01.id, 250], [journeyDallasSharpshooter01.id, 800], [journeyDallas03.id, 450]]);
     check.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('historical Hunter Showdown clears retain unlocks but never pay Lake Racer again', () => {
+test('historical Hunter Showdown and Lake Racer clears retain their records without granting new rewards', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-lake-history-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -504,13 +530,22 @@ test('historical Hunter Showdown clears retain unlocks but never pay Lake Racer 
     assert.equal(store.progress('veteran', journeyDallas02.id).completed, true);
     assert.equal(store.progress('veteran', journeyDallas02.id).bestTimeMs, undefined);
     assert.equal(store.lakeRacerBestTime('veteran'), undefined);
-    const race = store.launch('veteran', 'trainer', 10_000, journeyDallas02.id);
-    store.approach('veteran', race.attemptId);
-    store.startRookieRush('veteran', race.attemptId, 10_100);
-    for (let gate = 0; gate < journeyDallas02.gates.length; gate += 1)
-      store.acceptGate('veteran', race.attemptId, gate, 11_000 + gate * 1_000);
-    assert.equal(store.get('veteran', race.attemptId)?.firstClearCredits, 0);
-    assert.equal(store.lakeRacerBestTime('veteran'), 9_900);
+    assert.throws(() => store.launch('veteran', 'trainer', 10_000, journeyDallas02.id), /locked/);
+    assert.equal(store.canAccessMission('veteran', journeyDallasSharpshooter01.id), true);
+    assert.equal(store.canAccessMission('veteran', journeyDallas03.id), false);
+    // Simulate an already completed pre-retirement replay alongside the old Hunter receipt.
+    const archive = new DatabaseSync(path);
+    archive.prepare(`INSERT INTO journey_attempts
+      (attempt_id,pilot_id,mission_id,city_id,aircraft_type,status,lake_gate_index,definition_revision,
+       created_at,started_at,finished_at,finish_time_ms,first_clear_credits)
+      VALUES ('old-lake','veteran',?,'dallas','trainer','COMPLETED',10,?,10000,10100,20000,9900,0)`)
+      .run(journeyDallas02.id, journeyDallas02.courseRevision);
+    archive.close();
+    const reopened = new JourneyAttemptStore(path);
+    assert.equal(reopened.get('veteran', 'old-lake')?.firstClearCredits, 0);
+    assert.equal(reopened.acceptGate('veteran', 'old-lake', 9, 21_000), undefined);
+    assert.throws(() => reopened.launch('veteran', 'trainer', 22_000, journeyDallas02.id), /locked/);
+    assert.equal(reopened.lakeRacerBestTime('veteran'), 9_900);
     assert.equal(store.progress('veteran', journeyDallas02.id).bestTimeMs, 9_900);
     const check = new DatabaseSync(path);
     assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'veteran'").get() as { credits: number }).credits, 600);
@@ -555,7 +590,7 @@ test('Golden Ascent is a ten-gate rising course with valid swept openings', () =
   }
 });
 
-test('Golden Ascent unlocks after Lake Racer, starts its timer with control, and pays 450 Credits once', () => {
+test('Golden Ascent unlocks after Sky Sharpshooter, starts its timer with control, and pays 450 Credits once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-golden-ascent-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -569,11 +604,8 @@ test('Golden Ascent unlocks after Lake Racer, starts its timer with control, and
     store.approach(pilot, first.attemptId);
     store.startRookieRush(pilot, first.attemptId, 1_500);
     for (let gate = 0; gate < 10; gate += 1) store.acceptGate(pilot, first.attemptId, gate, 2_000 + gate * 1_000);
-    assert.throws(() => store.launch(pilot, 'trainer', 7_000, journeyDallas03.id), /locked/);
-    const lake = store.launch(pilot, 'trainer', 8_000, journeyDallas02.id);
-    store.approach(pilot, lake.attemptId);
-    store.startRookieRush(pilot, lake.attemptId, 8_100);
-    for (let gate = 0; gate < 10; gate += 1) store.acceptGate(pilot, lake.attemptId, gate, 8_200 + gate * 1_000);
+    assert.throws(() => store.launch(pilot, 'trainer', 11_500, journeyDallas03.id), /locked/);
+    clearSharpshooter(store, pilot);
 
     const expired = store.launch(pilot, 'trainer', 20_000, journeyDallas03.id);
     store.approach(pilot, expired.attemptId);
@@ -608,7 +640,7 @@ test('Golden Ascent unlocks after Lake Racer, starts its timer with control, and
       if (gate === 9) assert.equal(receipt?.firstClearCredits, 0);
     }
     const check = new DatabaseSync(path);
-    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'ascent-pilot'").get() as { credits: number }).credits, 1050);
+    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'ascent-pilot'").get() as { credits: number }).credits, 1_500);
     assert.equal((check.prepare("SELECT COUNT(*) AS count FROM wallet_transactions WHERE reason = 'MISSION_REWARD'").get() as { count: number }).count, 3);
     check.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -645,7 +677,11 @@ test('historical White Rock Skimmer completion keeps rewards and unlocks without
     assert.equal(store.progress('veteran', journeyDallas03.id).completed, true);
     assert.equal(store.progress('veteran', journeyDallas03.id).bestTimeMs, undefined);
     assert.equal(store.goldenAscentBestTime('veteran'), undefined);
-    assert.equal(store.launch('veteran', 'trainer', 100_000, journeyDallas04.id).missionId, journeyDallas04.id);
+    assert.throws(() => store.launch('veteran', 'trainer', 100_000, journeyDallas04.id), /locked/);
+    const route = new DatabaseSync(path);
+    seedJourneyPrerequisites(route, 'veteran', journeyDallas03.id);
+    route.close();
+    assert.equal(store.launch('veteran', 'trainer', 101_000, journeyDallasSharpshooter02.id).missionId, journeyDallasSharpshooter02.id);
     const race = store.launch('veteran', 'trainer', 200_000, journeyDallas03.id);
     store.approach('veteran', race.attemptId);
     store.startRookieRush('veteran', race.attemptId, 201_000);
@@ -684,7 +720,7 @@ test('Needle Rush has ten progressively smaller golden openings and bidirectiona
   }
 });
 
-test('Needle Rush requires Mission 4, a running timer and all ten gates; reward is once', () => {
+test('Needle Rush requires the preceding Journey clears, a running timer and all ten gates; reward is once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-needle-journey-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -696,6 +732,8 @@ test('Needle Rush requires Mission 4, a running timer and all ten gates; reward 
     const fixture = new DatabaseSync(path);
     fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
       .run('needle-pilot', journeyDallas04.id, 'qa-prerequisite', 500, 30_000);
+    assert.equal(store.canAccessMission('needle-pilot', journeyDallas05.id), false, 'a previous ring clear cannot skip the route');
+    seedJourneyPrerequisites(fixture, 'needle-pilot', journeyDallas05.id);
     fixture.close();
     const expired = store.launch('needle-pilot', 'trainer', 2_000, journeyDallas05.id);
     assert.equal(expired.status, 'READY');
@@ -788,7 +826,11 @@ test('historical four-gate Mission 5 clears retain progress and Credits without 
     assert.equal(store.progress('veteran', journeyDallas05.id).completed, true);
     assert.equal(store.progress('veteran', journeyDallas05.id).bestTimeMs, undefined);
     assert.equal(store.needleRushBestTime('veteran'), undefined);
-    assert.equal(store.launch('veteran', 'trainer', 100_000, journeyDallas06.id).missionId, journeyDallas06.id);
+    assert.throws(() => store.launch('veteran', 'trainer', 100_000, journeyDallas06.id), /locked/);
+    const route = new DatabaseSync(path);
+    seedJourneyPrerequisites(route, 'veteran', journeyDallas05.id);
+    route.close();
+    assert.equal(store.launch('veteran', 'trainer', 101_000, journeyDallas10.id).missionId, journeyDallas10.id);
     const race = store.launch('veteran', 'trainer', 200_000, journeyDallas05.id);
     store.approach('veteran', race.attemptId);
     store.startRookieRush('veteran', race.attemptId, 201_000);
@@ -823,7 +865,7 @@ test('Golden Championship has ten gates and a safe course entry', () => {
   }
 });
 
-test('Golden Championship requires Mission 5, starts its timer with control, and awards Gate 10 once', () => {
+test('Golden Championship requires the preceding Journey clears, starts its timer with control, and awards Gate 10 once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-championship-journey-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -835,6 +877,8 @@ test('Golden Championship requires Mission 5, starts its timer with control, and
     const fixture = new DatabaseSync(path);
     fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
       .run('champion', journeyDallas05.id, 'qa-prerequisite', 500, 60_000);
+    assert.equal(store.canAccessMission('champion', journeyDallas06.id), false, 'a previous ring clear cannot skip the route');
+    seedJourneyPrerequisites(fixture, 'champion', journeyDallas06.id);
     fixture.close();
     const expired = store.launch('champion', 'trainer', 600, journeyDallas06.id);
     store.approach('champion', expired.attemptId);
@@ -863,10 +907,11 @@ test('Golden Championship requires Mission 5, starts its timer with control, and
     assert.equal(store.get('champion', first.attemptId)?.status, 'COMPLETED');
     assert.equal(store.get('champion', first.attemptId)?.firstClearCredits, 750);
     assert.equal(store.get('champion', first.attemptId)?.finishTimeMs, 91_000);
-    assert.equal(store.chapterOneComplete('champion'), false, 'a Mission 6 clear alone is not chapter completion');
+    assert.equal(store.chapterOneComplete('champion'), true, 'the route includes all Rookie Pilot clears');
     assert.equal(store.acceptGate('champion', first.attemptId, 9, 104_000), undefined);
     assert.equal(store.progress('champion', journeyDallas06.id).completed, true);
-    assert.equal(store.launch('champion', 'trainer', 110_000, journeyDallas13.id).missionId, journeyDallas13.id);
+    assert.throws(() => store.launch('champion', 'trainer', 110_000, journeyDallas13.id), /locked/);
+    assert.equal(store.launch('champion', 'trainer', 110_000, journeyDallas12.id).missionId, journeyDallas12.id);
     const replay = store.launch('champion', 'trainer', 200_000, journeyDallas06.id);
     store.approach('champion', replay.attemptId);
     store.startRookieRush('champion', replay.attemptId, 201_000);
@@ -906,6 +951,10 @@ test('historical championship clears preserve rewards while new race records sta
     historicalClear.run('veteran', journeyDallas06.id, 'old-championship', 500, 90_000);
     fixture.close();
     assert.equal(store.progress('veteran', journeyDallas06.id).completed, true);
+    assert.equal(store.chapterOneComplete('veteran'), false, 'historical ring wins alone do not finish Rookie Pilot');
+    const route = new DatabaseSync(path);
+    seedJourneyPrerequisites(route, 'veteran', journeyDallas04.id);
+    route.close();
     assert.equal(store.chapterOneComplete('veteran'), true);
     assert.equal(store.progress('veteran', journeyDallas06.id).bestTimeMs, undefined);
     const race = store.launch('veteran', 'trainer', 1_000, journeyDallas06.id);

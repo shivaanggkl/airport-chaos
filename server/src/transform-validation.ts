@@ -23,6 +23,12 @@ const maximumCatchupSeconds = 1.5;
 const baseNetworkSlackMeters = 18;
 const baseAngularSlackRadians = 0.22;
 
+// Packet tolerance is for motion validation only. A burst of short frames
+// cannot count as extra time toward referral payouts or competitive XP.
+export function acceptedFlightMs(elapsedMs: number, firstTransform: boolean): number {
+  return firstTransform || !Number.isFinite(elapsedMs) ? 0 : Math.min(maximumCatchupSeconds * 1000, Math.max(0, elapsedMs));
+}
+
 function yxzQuaternion(rotation: AcceptedRotation): readonly [number, number, number, number] {
   const c1 = Math.cos(rotation.x * 0.5), c2 = Math.cos(rotation.y * 0.5), c3 = Math.cos(rotation.z * 0.5);
   const s1 = Math.sin(rotation.x * 0.5), s2 = Math.sin(rotation.y * 0.5), s3 = Math.sin(rotation.z * 0.5);

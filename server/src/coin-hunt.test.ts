@@ -106,6 +106,41 @@ test('server settlement: exact partial/zero/full awards, persistence, ownership 
   }finally{f.close();}
  }
 });
+test('Coin Hunt rolls back an interrupted payout and records only the amount credited to each slot', () => {
+  const f = fixture();
+  try {
+    const balance = () => f.db.prepare("SELECT credits FROM player_profiles WHERE pilot_id='pilot'").get()!.credits;
+    f.db.exec("UPDATE player_profiles SET credits=999998 WHERE pilot_id='pilot'");
+    const slots = ['journey-dallas-coin-hunt-02', 'journey-dallas-coin-hunt-03'];
+    for (const [index, slot] of slots.entries()) {
+      const { attemptId } = f.start(slot);
+      const collected = f.store.collectCoins('pilot', attemptId, p(0), p(3), f.now + 16000)!.coinHunt!.collected;
+      assert.ok(collected > 2);
+      if (index === 0) {
+        f.db.exec(`CREATE TRIGGER interrupt_clear BEFORE UPDATE OF first_clear_credits ON journey_attempts
+          BEGIN SELECT RAISE(ABORT, 'interrupted settlement'); END`);
+        assert.throws(() => f.store.settleCoinHunt('pilot', attemptId, f.now + 17000), /interrupted settlement/);
+        f.db.exec('DROP TRIGGER interrupt_clear');
+        assert.equal(balance(), 999998);
+        assert.equal(f.store.progress('pilot', slot).completed, false);
+        assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM wallet_idempotency_receipts').get()!.n, 0);
+        assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM wallet_transactions').get()!.n, 0);
+      }
+      const reopened = new JourneyAttemptStore(f.path, true);
+      const expected = index === 0 ? 2 : 0;
+      assert.equal(reopened.settleCoinHunt('pilot', attemptId, f.now + 18000)!.firstClearCredits, expected);
+      assert.equal(reopened.progress('pilot', slot).coinsCollected, collected);
+      assert.equal(balance(), 1_000_000);
+      const receipt = f.db.prepare("SELECT requested_amount,result FROM wallet_idempotency_receipts WHERE pilot_id='pilot' AND idempotency_key=?")
+        .get(`journey:${slot}`)!;
+      assert.equal(receipt.requested_amount, collected);
+      assert.equal(receipt.result, expected ? 'APPLIED' : 'NO_CHANGE');
+    }
+    assert.deepEqual(f.db.prepare("SELECT amount,reference_id FROM wallet_transactions WHERE pilot_id='pilot'").all()
+      .map(row => ({ ...row })), [{ amount: 2, reference_id: slots[0] }]);
+  } finally { f.close(); }
+});
+
 test('crash preserves attempt, pause shifts deadline, offline expiry settles once and active launch cannot reset',()=>{
  const f=fixture();try{
   const a=f.start(),id=a.attemptId,at=f.now+16000;f.store.collectCoins('pilot',id,p(0),p(3),at);

@@ -51,14 +51,19 @@ export type WalletMutationResult = Readonly<{
   ok: boolean;
   applied: boolean;
   duplicate: boolean;
+  committedAmount?: number;
   balance?: number;
   transactionId?: string;
-  code?: 'PROFILE_NOT_FOUND' | 'INVALID_MUTATION' | 'INSUFFICIENT_FUNDS';
+  code?: 'PROFILE_NOT_FOUND' | 'INVALID_MUTATION' | 'INSUFFICIENT_FUNDS' | 'BALANCE_LIMIT';
 }>;
 
+export const CREDIT_CAP = 1_000_000;
+export const SKY_TOKEN_CAP = 1_000_000_000;
+export const SKY_DUEL_ENTRY = 500;
+export const SKY_DUEL_POOL = 2 * SKY_DUEL_ENTRY;
 const maximumBalance: Readonly<Record<WalletCurrency, number>> = {
-  CREDITS: 1_000_000,
-  SKY_TOKENS: 1_000_000_000,
+  CREDITS: CREDIT_CAP,
+  SKY_TOKENS: SKY_TOKEN_CAP,
 };
 const maximumMutationAmount = 1_000_000;
 const reasonSet = new Set<string>(walletTransactionReasons);
@@ -73,8 +78,8 @@ function validRequest(request: WalletMutationRequest): boolean {
   return typeof request.pilotId === 'string' && request.pilotId.length > 0 && request.pilotId.length <= 160 &&
     currencySet.has(request.currency) && reasonSet.has(request.reason) && Number.isSafeInteger(request.amount) &&
     request.amount > 0 && request.amount <= maximumMutationAmount &&
-    (request.idempotencyKey === undefined || safeReferencePattern.test(request.idempotencyKey)) &&
-    (request.referenceId === undefined || safeReferencePattern.test(request.referenceId)) &&
+    (request.idempotencyKey === undefined || typeof request.idempotencyKey === 'string' && safeReferencePattern.test(request.idempotencyKey)) &&
+    (request.referenceId === undefined || typeof request.referenceId === 'string' && safeReferencePattern.test(request.referenceId)) &&
     (request.createdAt === undefined || (Number.isSafeInteger(request.createdAt) && request.createdAt >= 0));
 }
 
@@ -96,29 +101,48 @@ class WalletTransaction {
   }
 
   credit(request: WalletMutationRequest): WalletMutationResult {
-    if (request.currency === 'CREDITS' && !approvedCreditReason(request.reason))
+    if (request.currency === 'CREDITS' ? !approvedCreditReason(request.reason) :
+        !['SKY_TOKEN_PURCHASE', 'ADMIN_ADJUSTMENT', 'MIGRATION'].includes(request.reason))
       return { ok: false, applied: false, duplicate: false, code: 'INVALID_MUTATION' };
     return this.mutate('CREDIT', request);
   }
 
   debit(request: WalletMutationRequest): WalletMutationResult {
+    const allowed = request.currency === 'CREDITS'
+      ? ['AIRCRAFT_PURCHASE', 'COSMETIC_PURCHASE', 'SKY_DUEL_ENTRY', 'ADMIN_ADJUSTMENT', 'MIGRATION']
+      : ['SKY_TOKEN_SPEND', 'SKY_TOKEN_REFUND', 'ADMIN_ADJUSTMENT', 'MIGRATION'];
+    if (!allowed.includes(request.reason)) return { ok: false, applied: false, duplicate: false, code: 'INVALID_MUTATION' };
     return this.mutate('DEBIT', request);
+  }
+
+  // Reserve room for either player to win. Only near-cap accounts need the
+  // indexed match lookup. Standalone profile stores may predate Sky Duel.
+  creditLimit(pilotId: string, requestedBalance: number): number {
+    if (requestedBalance <= CREDIT_CAP - SKY_DUEL_POOL ||
+        !this.database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sky_duel_matches'").get()) return CREDIT_CAP;
+    const paid = this.database.prepare(`SELECT 1 FROM sky_duel_matches WHERE status <> 'SETTLED'
+      AND (pilot_a=? OR pilot_b=?) AND pilot_b <> 'sky-duel-ai:' || pilot_a LIMIT 1`).get(pilotId, pilotId);
+    return paid ? CREDIT_CAP - SKY_DUEL_POOL : CREDIT_CAP;
   }
 
   private mutate(direction: 'CREDIT' | 'DEBIT', request: WalletMutationRequest): WalletMutationResult {
     if (!validRequest(request)) return { ok: false, applied: false, duplicate: false, code: 'INVALID_MUTATION' };
     if (request.idempotencyKey) {
-      const prior = this.database.prepare(`SELECT currency, direction, requested_amount, result, balance_after, transaction_id FROM wallet_idempotency_receipts
-        WHERE pilot_id = ? AND idempotency_key = ?`).get(request.pilotId, request.idempotencyKey) as
-        { currency: string; direction: string; requested_amount: number; result: string; balance_after: number; transaction_id?: string } | undefined;
+      const prior = this.database.prepare(`SELECT r.*, t.reason, t.reference_id FROM wallet_idempotency_receipts r
+        LEFT JOIN wallet_transactions t ON t.transaction_id=r.transaction_id AND t.pilot_id=r.pilot_id
+        WHERE r.pilot_id = ? AND r.idempotency_key = ?`).get(request.pilotId, request.idempotencyKey) as
+        { currency: string; direction: string; requested_amount: number; result: string; balance_after: number;
+          transaction_id?: string; reason: string | null; reference_id: string | null } | undefined;
       if (prior) {
-        if (prior.currency !== request.currency || prior.direction !== direction || prior.requested_amount !== request.amount) {
+        if (prior.currency !== request.currency || prior.direction !== direction || prior.requested_amount !== request.amount ||
+            (prior.result === 'APPLIED' && (prior.reason !== request.reason || prior.reference_id !== (request.referenceId ?? null)))) {
           return { ok: false, applied: false, duplicate: true, code: 'INVALID_MUTATION' };
         }
         return {
           ok: true,
           applied: prior.result === 'APPLIED',
           duplicate: true,
+          committedAmount: 0,
           balance: prior.balance_after,
           transactionId: prior.transaction_id ?? undefined,
         };
@@ -132,9 +156,17 @@ class WalletTransaction {
     if (direction === 'DEBIT' && before < request.amount) {
       return { ok: false, applied: false, duplicate: false, balance: before, code: 'INSUFFICIENT_FUNDS' };
     }
-    const after = direction === 'CREDIT'
-      ? Math.min(maximumBalance[request.currency], before + request.amount)
-      : before - request.amount;
+    let after = before - request.amount;
+    if (direction === 'CREDIT') {
+      const settlement = request.reason === 'SKY_DUEL_REFUND' || request.reason === 'SKY_DUEL_PAYOUT';
+      const limit = request.currency === 'CREDITS' && !settlement
+        ? this.creditLimit(request.pilotId, before + request.amount) : maximumBalance[request.currency];
+      // Automatic mission and challenge rewards have established capped payouts.
+      // Other claims must remain retryable until the full amount can be delivered.
+      if (before + request.amount > limit && !['MISSION_REWARD', 'CHALLENGE_REWARD'].includes(request.reason))
+        return { ok: false, applied: false, duplicate: false, balance: before, code: 'BALANCE_LIMIT' };
+      after = Math.max(before, Math.min(limit, before + request.amount));
+    }
     const committedAmount = Math.abs(after - before);
     const createdAt = request.createdAt ?? Date.now();
     if (!Number.isSafeInteger(after) || after < 0) return { ok: false, applied: false, duplicate: false, code: 'INVALID_MUTATION' };
@@ -146,10 +178,13 @@ class WalletTransaction {
           VALUES (?,?,?,?,?,'NO_CHANGE',?,?)`)
           .run(request.pilotId, request.idempotencyKey, request.currency, direction, request.amount, after, createdAt);
       }
-      return { ok: true, applied: false, duplicate: false, balance: after };
+      return { ok: true, applied: false, duplicate: false, committedAmount: 0, balance: after };
     }
 
-    const updated = this.database.prepare(`UPDATE player_profiles SET ${column} = ? WHERE pilot_id = ? AND ${column} = ?`)
+    // Token-only changes also order profile snapshots. Credit updates already
+    // increment this revision through the existing profile trigger.
+    const revision = request.currency === 'SKY_TOKENS' ? ', credit_revision = credit_revision + 1' : '';
+    const updated = this.database.prepare(`UPDATE player_profiles SET ${column} = ?${revision} WHERE pilot_id = ? AND ${column} = ?`)
       .run(after, request.pilotId, before);
     if (updated.changes !== 1) throw new Error('Concurrent wallet mutation was not serialized');
     const transactionId = randomUUID();
@@ -166,7 +201,7 @@ class WalletTransaction {
         VALUES (?,?,?,?,?,'APPLIED',?,?,?)`)
         .run(request.pilotId, request.idempotencyKey, request.currency, direction, request.amount, after, transactionId, createdAt);
     }
-    return { ok: true, applied: true, duplicate: false, balance: after, transactionId };
+    return { ok: true, applied: true, duplicate: false, committedAmount, balance: after, transactionId };
   }
 }
 

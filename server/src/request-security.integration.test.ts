@@ -138,6 +138,27 @@ test('production enforces session, request and QA boundaries even with tester fl
   socket.send(JSON.stringify({ type: 'unknown', credits: 999_999 }));
   socket.send(JSON.stringify({ type: 'profileProgress', progress: {} }));
   assert.equal((await receivePacket(socket, 'profile')).profile.credits, profile.credits);
+  const preflight = await fetch(url, { method: 'OPTIONS', headers: {
+    Origin: 'capacitor://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'X-Expected-Pilot',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers')!, /X-Expected-Pilot/i);
+  const expectedPilot = (path: string, pilotId: string, body = '{}') => fetch(endpoint + path, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': pilotId }, body,
+  });
+  assert.equal((await expectedPilot('/api/profile', 'previous-pilot', '{"purchaseAircraft":"privateJet"}')).status, 409);
+  assert.equal((await expectedPilot('/api/daily-reward', 'previous-pilot')).status, 409);
+  assert.equal((await expectedPilot('/api/sky-tokens/checkout', 'previous-pilot')).status, 409);
+  const claim = () => expectedPilot('/api/daily-reward', profile.pilotId);
+  const responses = await Promise.all([claim(), claim()]);
+  assert.deepEqual(responses.map(item => item.status).sort(), [200, 409]);
+  for (const response of responses) {
+    const result = await response.json() as { profile: { credits: number }; dailyReward?: { claimCount: number }; credits?: number };
+    assert.equal(result.profile.credits, profile.credits + 25);
+    if (response.ok) assert.equal(result.credits, 25);
+    else assert.equal(result.dailyReward?.claimCount, 1);
+  }
+  assert.equal(new PlayerProfileStore(database).walletBalances(profile.pilotId)?.credits, profile.credits + 25);
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) });
   socket.send('x'.repeat(maxRealtimePayload + 1));
   assert.equal((await closed)[0], 1009);

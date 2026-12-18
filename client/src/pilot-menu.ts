@@ -136,6 +136,7 @@ export type PilotMenuData = {
   };
   rewards?: {
     canClaim: boolean;
+    serverTime: () => number;
     notice?: string;
     state: { schedule: readonly number[]; nextDay: number; nextAmount: number; claimable: boolean; claimedDays: readonly number[]; claimCount: number; lastClaimedAt?: number; nextEligibleAt: number; serverNow: number };
     claim: (source: DOMRect) => Promise<PilotMenuAccountResult>;
@@ -1179,7 +1180,7 @@ export class PilotMenu {
       const rewards = rewardSection('HOURLY REWARD', 'Claim free Credits every hour.', '/media/hub/rewards.png');
       rewards.classList.add('pilot-rewards');
       const state = data.rewards.state;
-      const remaining = Math.max(0, state.nextEligibleAt - state.serverNow - Math.max(0, Date.now() - state.serverNow));
+      const remaining = Math.max(0, state.nextEligibleAt - data.rewards.serverTime());
       const available = state.claimable || remaining === 0;
       const claimArea = document.createElement('div'); claimArea.className = 'pilot-reward-claim';
       claimArea.append(rewardImage('/media/hub/credits.avif', 'pilot-reward-claim-art'));
@@ -1218,9 +1219,9 @@ export class PilotMenu {
       claimDetails.append(status);
       rewards.append(claimArea, claim);
       if (!available) {
-        const deadline = Date.now() + remaining;
+        const deadline = performance.now() + remaining;
         this.rewardCountdownTimer = window.setInterval(() => {
-          const left = Math.max(0, deadline - Date.now());
+          const left = Math.max(0, deadline - performance.now());
           status.textContent = left > 0 ? countdown(left) : 'READY NOW';
           status.classList.toggle('is-countdown', left > 0);
           if (left === 0) {
@@ -1240,7 +1241,7 @@ export class PilotMenu {
         watch.classList.add('pilot-watch-earn');
         const state = watchData.state;
         watchRemaining = state.windowEndsAt === undefined ? Number.POSITIVE_INFINITY
-          : Math.max(0, state.windowEndsAt - state.serverNow - Math.max(0, Date.now() - state.serverNow));
+          : Math.max(0, state.windowEndsAt - data.rewards.serverTime());
         const hasCycle = state.windowStartedAt !== undefined && watchRemaining > 0;
         const completed = hasCycle ? state.maxRewards - state.remaining : 0;
         const capped = hasCycle && state.remaining <= 0;

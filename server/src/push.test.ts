@@ -121,6 +121,12 @@ test('N03 begins at activation, skips participation and expires',async()=>{
 test('N04 and N05 use settled wallet amounts, aggregate referrals and respect quiet hours',async()=>{
   const start = noon+10*hour;
   const f = fixture(start);
+  const link = (pilot: string) => {
+    const account = randomUUID();
+    f.db.prepare('INSERT INTO accounts VALUES(?,?,?)').run(account, start, start);
+    f.db.prepare('INSERT INTO account_profile_links VALUES(?,?,?)').run(account, pilot, start);
+  };
+  link(f.pilot);
   const prior = weekId(new Date(start-7*day));
   f.db.prepare("INSERT INTO weekly_leaderboard VALUES('dallas',?,'kills',?,'Pilot',10,?)").run(prior,f.pilot,start-7*day);
   const award = f.profiles.finalizePreviousWeeklyReward(f.pilot,start)!;
@@ -130,7 +136,9 @@ test('N04 and N05 use settled wallet amounts, aggregate referrals and respect qu
     f.profiles.getOrCreate(friend,'Friend');
     f.db.prepare("INSERT INTO pilot_referrals(referred_pilot_id,referrer_pilot_id,status,created_at,attribution_version) VALUES(?,?,'pending',?,1)")
       .run(friend,f.pilot,start);
+    assert.equal(f.profiles.qualifyReferral(friend,start).rewarded, false, 'a guest cannot settle a referral');
     if (i!==2) {
+      link(friend);
       assert.ok(f.profiles.qualifyReferral(friend,start).inviterRewarded);
       assert.ok(!f.profiles.qualifyReferral(friend,start).inviterRewarded);
     }

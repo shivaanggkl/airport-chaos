@@ -10,6 +10,7 @@ import { aircraftSkyTokenPrices, skyTokenPacks, type SkyTokenPackId } from '../.
 import { googleVoidedPurchaseNotification } from './native-purchases.js';
 import { FirehawkPayments } from './firehawk-payments.js';
 import { stagingWebOrigin } from './release-config.js';
+import { PilotSessionStore } from './session-auth.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { SkyTokenPayments, productionWebOrigin, skyTokenStripeCatalog, skyTokenStripePrices } from './sky-token-payments.js';
 
@@ -20,6 +21,9 @@ function fixture(): { store: PlayerProfileStore; db: DatabaseSync; path: string;
   store.getOrCreate('token-pilot', 'Token Pilot');
   store.getOrCreate('other-pilot', 'Other Pilot');
   const db = new DatabaseSync(path);
+  new PilotSessionStore(path, db);
+  db.exec(`INSERT INTO accounts VALUES('account-one',1,1),('account-two',1,1);
+    INSERT INTO account_profile_links VALUES('account-one','token-pilot',1),('account-two','other-pilot',1);`);
   return { store, db, path, cleanup: () => { db.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
@@ -40,6 +44,23 @@ test('verified Token packs are durable, once-only wallet grants with a purchase 
       transactionId: longReference, packId: 'SKY_TOKENS_500', productId: 'price_other', environment: 'test' }), /ACCOUNT_MISMATCH/);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='SKY_TOKEN_PURCHASE'").get() as { n: number }).n, 1);
     assert.equal((db.prepare("SELECT quantity FROM sky_token_purchases WHERE provider='stripe'").get() as { quantity: number }).quantity, 500);
+  } finally { cleanup(); }
+});
+
+test('a payment cannot move between pilots or fund another checkout', () => {
+  const { store, db, cleanup } = fixture();
+  try {
+    const purchase = { pilotId: 'token-pilot', accountId: 'account-two', provider: 'stripe' as const, transactionId: 'cs_wrong_owner',
+      paymentIntentId: 'pi_one_charge', packId: 'SKY_TOKENS_100' as const, productId: 'price_100', amountCents: 100, currency: 'usd', environment: 'test' };
+    assert.throws(() => store.recordVerifiedSkyTokenPurchase(purchase), /ACCOUNT_MISMATCH/);
+    assert.equal(store.walletBalances('token-pilot')?.skyTokens, 0);
+    purchase.accountId = 'account-one';
+    assert.equal(store.recordVerifiedSkyTokenPurchase(purchase).profile.skyTokens, 100);
+    assert.throws(() => store.recordVerifiedSkyTokenPurchase({ ...purchase, transactionId: 'cs_another_id' }), /PAYMENT_REUSED/);
+    assert.equal(store.walletBalances('token-pilot')?.skyTokens, 100);
+    assert.equal(store.walletBalances('other-pilot')?.skyTokens, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM sky_token_purchases').get()?.n, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM wallet_transactions WHERE currency='SKY_TOKENS'").get()?.n, 1);
   } finally { cleanup(); }
 });
 
@@ -112,26 +133,37 @@ test('checkout validates the provider Price and uses only the selected environme
 test('Stripe delayed-payment success verifies the same checkout and a partial refund reverses exact integer Tokens', async () => {
   const payments = new SkyTokenPayments('test', { ...stripeEnvironment('test'), AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'false' });
   assert.equal(payments.enabled, false);
+  const metadata = { purchaseType: 'sky_tokens', pilotId: 'token-pilot-12345', accountId: '12345678-1234-1234-1234-123456789abc', packId: 'SKY_TOKENS_100' };
+  const session = { id: 'cs_paid_100', metadata, payment_status: 'paid', mode: 'payment', status: 'complete',
+    currency: 'usd', amount_total: 100, payment_intent: 'pi_paid_100', livemode: false };
+  const charge = { id: 'ch_paid_100', payment_intent: session.payment_intent, amount_refunded: 1, amount: 100, currency: 'usd', paid: true, captured: true, livemode: false };
+  const intent = { id: session.payment_intent, metadata: { ...metadata }, livemode: false, status: 'succeeded', amount: 100, amount_received: 100, currency: 'usd', latest_charge: charge };
+  const line = { price: { id: 'price_100' }, quantity: 1 };
   Object.assign(payments, {
     prices: { SKY_TOKENS_100: 'price_100' },
     stripe: {
-      checkout: { sessions: {
-        retrieve: async () => ({ id: 'cs_paid_100', metadata: { purchaseType: 'sky_tokens', pilotId: 'token-pilot-12345',
-          accountId: '12345678-1234-1234-1234-123456789abc', packId: 'SKY_TOKENS_100' }, payment_status: 'paid',
-          currency: 'usd', amount_total: 100, payment_intent: 'pi_paid_100', livemode: false }),
-        listLineItems: async () => ({ data: [{ price: { id: 'price_100' }, quantity: 1 }] }),
-      } },
-      paymentIntents: { retrieve: async () => ({ livemode: false, status: 'succeeded', amount: 100, currency: 'usd',
-        latest_charge: { amount_refunded: 1 } }) },
+      checkout: { sessions: { retrieve: async () => session, listLineItems: async () => ({ data: [line], has_more: false }) } },
+      paymentIntents: { retrieve: async () => intent },
+      refunds: { list: async () => ({ data: [{ id: 're_1', status: 'succeeded', charge: charge.id, payment_intent: intent.id, amount: 1, currency: 'usd' }], has_more: false }) },
     },
   });
   const event = { livemode: false, type: 'checkout.session.async_payment_succeeded', created: 1000,
-    data: { object: { id: 'cs_paid_100', metadata: { purchaseType: 'sky_tokens' } } } } as unknown as Parameters<SkyTokenPayments['paidCheckout']>[0];
+    data: { object: session } } as unknown as Parameters<SkyTokenPayments['paidCheckout']>[0];
   await assert.rejects(payments.paidCheckout({ ...event, livemode: true }), /TOKEN_CHECKOUT_MODE_MISMATCH/);
   const purchase = await payments.paidCheckout(event);
   assert.equal(purchase?.packId, 'SKY_TOKENS_100');
   assert.equal(purchase?.initialRefundedQuantity, 1);
   assert.equal(await payments.paidCheckout({ ...event, type: 'checkout.session.async_payment_failed' } as Parameters<SkyTokenPayments['paidCheckout']>[0]), undefined);
+  intent.metadata.accountId = 'other';
+  await assert.rejects(payments.paidCheckout(event), /PAYMENT_INVALID/);
+  intent.metadata.accountId = metadata.accountId;
+  charge.captured = false;
+  await assert.rejects(payments.paidCheckout(event), /PAYMENT_INVALID/);
+  charge.captured = true;
+  line.quantity = 2;
+  await assert.rejects(payments.paidCheckout(event), /PRICE_MISMATCH/);
+  session.payment_status = 'unpaid';
+  assert.equal(await payments.paidCheckout(event), undefined);
 });
 
 test('Stripe Token checkout fails closed for missing and mismatched environment configuration', () => {
@@ -192,7 +224,7 @@ test('verified packs fund fixed aircraft plus appearance combinations', () => {
   const { store, db, cleanup } = fixture();
   try {
     assert.equal(store.recordVerifiedSkyTokenPurchase({ pilotId: 'other-pilot', accountId: 'account-two', provider: 'stripe',
-      transactionId: 'cs_pack_100', packId: 'SKY_TOKENS_100', productId: 'price_100', environment: 'test' }).profile.skyTokens, 100);
+      transactionId: 'cs_pack_100', paymentIntentId: 'pi_pack_100', amountCents: 100, currency: 'usd', packId: 'SKY_TOKENS_100', productId: 'price_100', environment: 'test' }).profile.skyTokens, 100);
     assert.equal(stripePurchase(store, 'cs_pack_500', 'SKY_TOKENS_500').profile.skyTokens, 500);
     assert.equal(stripePurchase(store, 'cs_pack_1200', 'SKY_TOKENS_1200').profile.skyTokens, 1700);
     assert.equal(stripePurchase(store, 'cs_pack_2400', 'SKY_TOKENS_2400').profile.skyTokens, 4100);
@@ -352,4 +384,20 @@ test('only a voided one-time purchase for this app reaches the Google refund pat
   assert.equal(googleVoidedPurchaseNotification(notification('com.vadensoftware.airportchaos', 2)), 'purchase-token-from-play-123456');
   assert.equal(googleVoidedPurchaseNotification(notification('another.app', 2)), undefined);
   assert.equal(googleVoidedPurchaseNotification(notification('com.vadensoftware.airportchaos', 1)), undefined);
+});
+
+test('new sales require the linked owner and room for the whole pack, even if a second payment arrives first', () => {
+  const { store, db, cleanup } = fixture();
+  try {
+    db.exec("UPDATE player_profiles SET sky_tokens=999999900 WHERE pilot_id='token-pilot'");
+    assert.equal(store.canStartTokenPurchase('token-pilot', 'account-two', 'SKY_TOKENS_100'), false);
+    assert.equal(store.canStartTokenPurchase('token-pilot', 'account-one', 'SKY_TOKENS_100'), true);
+    assert.equal(store.createSkyTokenPurchaseContext('token-pilot', 'account-one', 'apple', 'SKY_TOKENS_500'), undefined);
+    assert.equal(stripePurchase(store, 'payment_a', 'SKY_TOKENS_100').profile.skyTokens, 1_000_000_000);
+    assert.equal(store.canStartTokenPurchase('token-pilot', 'account-one', 'SKY_TOKENS_100'), false);
+    assert.throws(() => stripePurchase(store, 'payment_b', 'SKY_TOKENS_100'), /TOKEN_WALLET_GRANT_FAILED/);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM sky_token_purchases').get()!.n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM wallet_transactions').get()!.n, 1);
+    assert.deepEqual(store.walletBalances('token-pilot'), { credits: 0, skyTokens: 1_000_000_000 });
+  } finally { cleanup(); }
 });

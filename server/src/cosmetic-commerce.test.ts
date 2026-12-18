@@ -33,7 +33,16 @@ const firehawkPaintIds = cosmeticCatalog.filter(item => item.aircraftRestriction
 
 test('every aircraft and appearance combination has one fixed catalog price', () => {
   assert.equal(cosmeticCatalog.filter(item => !item.retired).length, 9);
+  const catalog = publicStoreCatalog();
+  assert.deepEqual(catalog.filter(item => item.kind === 'aircraft').map(item => [item.id, item.credits, item.tokens]),
+    [['trainer', undefined, undefined], ['privateJet', 15_000, 600], ['fighter', undefined, 2_400]]);
   for (const item of cosmeticCatalog) {
+    const offer = catalog.find(offer => offer.id === item.id);
+    if (item.retired || item.aircraftRestriction === 'cargo') assert.equal(offer, undefined);
+    else {
+      assert.ok(offer);
+      assert.deepEqual([offer.credits, offer.tokens], prices[item.id]);
+    }
     if (item.retired) {
       assert.equal(cosmeticUnlockPrice(item), undefined);
       assert.equal(cosmeticUnlockPrice(item, 'SKY_TOKENS'), undefined);
@@ -41,6 +50,38 @@ test('every aircraft and appearance combination has one fixed catalog price', ()
     }
     assert.deepEqual([cosmeticUnlockPrice(item), cosmeticUnlockPrice(item, 'SKY_TOKENS')], prices[item.id]);
   }
+});
+
+test('existing Firehawk paint alone never grants a trial pilot permanent ownership or a second charge', () => {
+  const { store, database, path, wallet, cleanup } = fixture();
+  try {
+    const other = new PlayerProfileStore(path);
+    for (const route of ['aircraft', 'paint']) {
+      const id = 'returning-' + route;
+      store.getOrCreate(id, 'Pilot');
+      database.prepare('INSERT INTO pilot_cosmetics VALUES(?,?,?)').run(id, 'firehawk-stealth-gray', 1);
+      wallet.credit({ pilotId: id, currency: 'SKY_TOKENS', amount: 4_800, reason: 'ADMIN_ADJUSTMENT' });
+      assert.equal(store.walletBalances(id)?.skyTokens, 4_800);
+      store.requestFighterTrial(id);
+      store.activateFighterTrial(id, 1000);
+      assert.equal(other.equipCosmetic(id, 'firehawk-stealth-gray').ok, false);
+      const aircraft = () => store.purchaseAircraftWithSkyTokens(id, 'fighter');
+      const paint = () => other.purchaseCosmetic(id, 'firehawk-stealth-gray', 'SKY_TOKENS');
+      const [buy, retry] = route === 'aircraft' ? [aircraft, paint] : [paint, aircraft];
+      assert.equal(buy().ok, true);
+      assert.equal(retry().ok, false);
+      const reopened = new PlayerProfileStore(path);
+      const profile = reopened.consumeExpiredFighterTrial(id, 400_000)!;
+      assert.equal(profile.fighterTrial.status, 'consumed');
+      assert.ok(profile.unlockedAircraft.includes('fighter'));
+      assert.equal(profile.cosmetics.equipped['livery:fighter'], 'firehawk-stealth-gray');
+      assert.deepEqual(reopened.walletBalances(id), { credits: 0, skyTokens: 2_400 });
+      const debits = database.prepare(`SELECT t.currency, t.amount, t.balance_after FROM wallet_transactions t
+        JOIN wallet_idempotency_receipts r ON r.transaction_id=t.transaction_id
+        WHERE t.pilot_id=? AND t.direction='DEBIT'`).all(id);
+      assert.deepEqual(debits.map(row => [row.currency, row.amount, row.balance_after]), [['SKY_TOKENS', 2_400, 2_400]]);
+    }
+  } finally { cleanup(); }
 });
 
 for (const id of ['nightowl-sunset-red', nightowlChampagneLuxuryId]) {

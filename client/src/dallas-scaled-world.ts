@@ -1,3 +1,4 @@
+import { scaledDallasStuntZones } from '../../shared/stunt-rules.mjs';
 import * as THREE from 'three';
 import * as world from './dallas-world';
 import type { CityWorldModule } from './cities';
@@ -38,14 +39,11 @@ export const scaledDallasWorld: CityWorldModule = {
   regionBounds: world.regionBounds.map(scaleDallasBounds),
   navigationDestinations: world.navigationDestinations.map(scaleDallasPoint),
   discoveries: world.discoveries,
-  stuntZones: world.stuntZones.map(zone => ({ ...scaleDallasPoint(zone), radius: zone.radius * scale,
-    minAltitude: zone.minAltitude * scale, maxAltitude: zone.maxAltitude * scale })),
+  stuntZones: scaledDallasStuntZones,
   ambientTrafficConfig: { ...world.ambientTrafficConfig,
     routes: world.ambientTrafficConfig.routes.map(route => ({ ...route,
       points: route.points.map(point => ({ ...scaleDallasPoint(point), altitude: point.altitude * scale })) })) },
-  skyChallenges: world.skyChallenges.map(challenge => ({ ...challenge, timeLimit: challenge.timeLimit * scale,
-    gates: ['dfw-speed', 'downtown-precision', 'white-rock-low', 'addison-climb', 'las-colinas-flyby'].includes(challenge.id)
-      ? challenge.gates : challenge.gates.map(gate => ({ ...scaleDallasPoint(gate), altitude: gate.altitude * scale, radius: gate.radius * scale })) })),
+  skyChallenges: world.skyChallenges.map(challenge => ({ ...challenge, timeLimit: challenge.timeLimit * scale })),
   visualQaPresets: world.visualQaPresets.map(preset => ({ ...scaleDallasPoint(preset), altitude: preset.altitude * scale })),
   adPlacements: world.adPlacements.map(ad => ({ ...ad,
     visibilityScale: ad.type === 'AIRCRAFT_LIVERY' ? undefined : scale,

@@ -300,8 +300,11 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     assert.equal(rematchA.matchId, rematchB.matchId);
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4000);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5000);
+    await a.waitFor('skyDuelState', message => message.phase === 'launch' && message.matchId === rematchA.matchId, 18_000);
     a.send('skyDuelCancel');
     await a.waitFor('skyDuelResult', message => message.matchId === rematchA.matchId && message.outcome === 'CANCELLED');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reference_id=? AND reason='SKY_DUEL_REFUND' AND amount=500")
+      .get(String(rematchA.matchId))?.n, 2, 'both stakes return on cancellation before active play');
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4500);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5500);
 

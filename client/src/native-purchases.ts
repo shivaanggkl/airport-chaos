@@ -30,10 +30,12 @@ function productId(): string {
   return nativePurchaseProvider === 'apple' ? firehawkProduct.appleProductId : firehawkProduct.googleProductId;
 }
 
-async function purchaseContext(action: 'purchase' | 'restore'): Promise<PurchaseContext> {
+async function purchaseContext(action: 'purchase' | 'restore', pilotId?: string): Promise<PurchaseContext> {
   if (!nativePurchaseProvider) throw new Error('Native store is unavailable.');
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (pilotId) headers.set('X-Expected-Pilot', pilotId);
   const response = await apiFetch(apiUrl('/api/firehawk/native/context'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: nativePurchaseProvider, action }),
+    method: 'POST', headers, body: JSON.stringify({ provider: nativePurchaseProvider, action }),
   });
   const result = await response.json() as Partial<PurchaseContext> & { error?: string };
   if (!response.ok || !result.contextId || !result.storeAccountId || result.productId !== productId()) {
@@ -67,9 +69,9 @@ export async function loadNativeFirehawkOffer(): Promise<NativeStoreOffer | unde
   return offer;
 }
 
-export async function purchaseNativeFirehawk(): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown }> {
+export async function purchaseNativeFirehawk(pilotId?: string): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown }> {
   if (!nativePurchaseProvider) throw new Error('Native store is unavailable.');
-  const context = await purchaseContext('purchase');
+  const context = await purchaseContext('purchase', pilotId);
   const result = await NativePurchase.purchase({ productId: context.productId, accountToken: context.contextId, storeAccountId: context.storeAccountId });
   if (result.state === 'cancelled') return { state: 'cancelled' };
   if (result.state === 'pending') return { state: 'pending' };
@@ -77,9 +79,9 @@ export async function purchaseNativeFirehawk(): Promise<{ state: 'cancelled' | '
   return { state: 'completed', profile: verified.profile };
 }
 
-export async function restoreNativeFirehawk(): Promise<{ state: 'notFound' | 'completed'; profile?: unknown }> {
+export async function restoreNativeFirehawk(pilotId?: string): Promise<{ state: 'notFound' | 'completed'; profile?: unknown }> {
   if (!nativePurchaseProvider) throw new Error('Native store is unavailable.');
-  const context = await purchaseContext('restore');
+  const context = await purchaseContext('restore', pilotId);
   const result = await NativePurchase.restore({ productId: context.productId });
   if (result.state === 'notFound') return { state: 'notFound' };
   const verified = await verify(result, context);
@@ -120,10 +122,10 @@ async function verifySkyTokenPurchase(result: NativeStoreResult, contextId?: str
   return { profile: payload.profile, reference: payload.reference, applied: payload.applied === true };
 }
 
-export async function purchaseNativeSkyTokenPack(packId: SkyTokenPackId): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown; reference?: string; applied?: boolean }> {
+export async function purchaseNativeSkyTokenPack(packId: SkyTokenPackId, pilotId: string): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown; reference?: string; applied?: boolean }> {
   if (!nativePurchaseProvider) throw new Error('Native store is unavailable.');
   const response = await apiFetch(apiUrl('/api/sky-tokens/native/context'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packId }),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Expected-Pilot': pilotId }, body: JSON.stringify({ packId }),
   });
   const context = await response.json() as Partial<PurchaseContext> & { error?: string };
   if (!response.ok || !context.contextId || !context.storeAccountId || context.productId !== skyTokenProductId(packId))

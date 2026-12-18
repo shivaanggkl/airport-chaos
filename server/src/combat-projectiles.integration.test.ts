@@ -105,7 +105,10 @@ test('restored lock gives one authoritative assisted hit; unlocked shots remain 
   const shooter=a,target=b;shooter.goal={...shooter.pose!,y:shooter.pose!.y+400};target.goal={x:shooter.goal.x,y:shooter.goal.y,z:shooter.goal.z-800};
   timer=setInterval(()=>{shooter.step();target.step()},80);
   await wait(()=>Math.hypot(shooter.pose!.y-shooter.goal!.y,target.pose!.z-target.goal!.z,target.pose!.y-target.goal!.y)<.01,'legal airborne combat setup',20000);
+  for (const action of ['stunt', 'nearMiss', 'stunt']) shooter.send({ type: 'chaosAction', action });
   for(let i=0;i<8;i++){shooter.send({type:'lock',targetId:target.id,aimHorizontal:0,aimVertical:0});await delay(100)}
+  assert.equal(shooter.messages.some(m => m.type === 'chaosState' && (m.action === 'stunt' || m.action === 'nearMiss')), false,
+    'flight reports alone cannot grant stunt or close-pass score');
   const aim=shooter.messages.filter(m=>m.type==='lockState').at(-1)!;
   assert.equal(aim.targetId,target.id,'old angular acquisition locks the airborne target');
   const fire={type:'fire',targetId:target.id,clientShotId:'restored-assisted',aimSample:{from:aim.aimId,to:aim.aimId,blend:1},transform:{position:{x:999999,y:999999,z:999999},rotation:{x:0,y:Math.PI,z:0},aircraftType:'fighter'},damage:999999};
@@ -224,7 +227,10 @@ for(const mission of [journeyDallas17,journeyDallas18])test(`${mission.name}: re
   const attempt=journeys.launch(identity.pilotId,'trainer',Date.now(),mission.id);
   a=new Client(p,identity.cookie,'dallas',attempt.attemptId);
   await wait(()=>!!a?.pose,'M11 welcome');
-  a.send({type:'state',position:a.pose,rotation:{x:0,y:a.yaw,z:0},boostActive:false});
+  // Plane battles start on the reverse runway. Use the server's position and heading just as the client does.
+  const runway = a.messages.find(m => m.type === 'welcome')?.runwaySpawn;
+  assert.ok(runway, 'mission welcome includes the assigned runway');
+  a.send({type:'state',position:runway.position,rotation:{x:0,y:runway.heading,z:0},boostActive:false});
   const assigned=()=>journeys.get(identity.pilotId,attempt.attemptId)!;
   await wait(()=>!!(mission===journeyDallas18?assigned().rearGuardFourthId:assigned().rearGuardThirdId),'all authoritative target assignments');
   const targetIds=()=>[assigned().targetId,assigned().secondaryTargetId,assigned().rearGuardThirdId,assigned().rearGuardFourthId].slice(0,mission.enemies.length) as string[];

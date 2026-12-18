@@ -9,6 +9,7 @@ import test from 'node:test';
 import { DAILY_REWARD_COOLDOWN_MS } from '../../shared/daily-rewards.mjs';
 import { REWARDED_AD_MAX_REWARDS, REWARDED_AD_WINDOW_MS, rewardedAdCredits } from '../../shared/rewarded-ads.mjs';
 import { PlayerProfileStore } from './player-profiles.js';
+import { CREDIT_CAP } from './player-wallet.js';
 import { AdMobSsvVerifier, RewardedAdStore, rewardedAdConfiguration, type RewardedAdConfiguration, type VerifiedAdMobReward } from './rewarded-ads.js';
 
 const adUnitId = 'ca-app-pub-3940256099942544/5224354917';
@@ -67,6 +68,8 @@ test('free claim unlocks ads; verified first ad grants 50 Credits once', () => {
 
     const replay = secondDevice.grantVerifiedReward(verified(created.attempt.attemptId, 'provider-transaction-1', now + 1), now + 2);
     assert.deepEqual({ ok: replay.ok, duplicate: replay.duplicate, rewarded: replay.rewarded }, { ok: true, duplicate: true, rewarded: true });
+    assert.deepEqual(secondDevice.grantVerifiedReward(verified('another-attempt', 'provider-transaction-1', now + 1), now + 2),
+      { ok: false, duplicate: true, rewarded: false, code: 'TRANSACTION_MISMATCH' });
     assert.equal(fixture.profiles.getOrCreate('rewarded-pilot', 'Rewarded Pilot').credits, 75);
 
     const database = new DatabaseSync(fixture.path);
@@ -114,16 +117,53 @@ test('invalid, expired, mismatched, and cross-account reward events grant no ad 
     fixture.profiles.getOrCreate('other-pilot', 'Other Pilot');
     const now = Date.UTC(2026, 2, 1);
     fixture.profiles.claimDailyReward('rewarded-pilot', now);
+    for (const event of ['failed', 'closed'] as const) {
+      const attempt = fixture.store.createAttempt('rewarded-pilot', 'android', now);
+      if (!attempt.ok) assert.fail(attempt.code);
+      fixture.store.recordClientEvent('rewarded-pilot', attempt.attempt.attemptId, event, now);
+      assert.equal(fixture.store.grantVerifiedReward(verified(attempt.attempt.attemptId, event, now), now).rewarded, false);
+    }
     const created = fixture.store.createAttempt('rewarded-pilot', 'android', now);
     assert.equal(created.ok, true);
     if (!created.ok) return;
     assert.equal(fixture.store.attemptStatus('other-pilot', created.attempt.attemptId, now), undefined);
     assert.equal(fixture.store.recordClientEvent('other-pilot', created.attempt.attemptId, 'qualified', now), undefined);
     assert.equal(fixture.store.grantVerifiedReward({ ...verified(created.attempt.attemptId, 'wrong-unit', now + 1), adUnit: 'unexpected' }, now + 1).rewarded, false);
+    assert.equal(fixture.store.grantVerifiedReward(verified(created.attempt.attemptId, 'exact-expiry', created.attempt.expiresAt), created.attempt.expiresAt).rewarded, false);
     assert.equal(fixture.store.grantVerifiedReward(verified(created.attempt.attemptId, 'expired-event', created.attempt.expiresAt + 1), created.attempt.expiresAt + 1).rewarded, false);
     assert.equal(fixture.profiles.getOrCreate('rewarded-pilot', 'Rewarded Pilot').credits, 25);
     assert.equal(fixture.store.status('rewarded-pilot', 'android', created.attempt.expiresAt + 1).remaining, 4);
   } finally { rmSync(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('video reward requires full wallet room and a delayed retry settles once after restart', () => {
+  const f = databaseFixture('airport-chaos-rewarded-cap-');
+  const db = new DatabaseSync(f.path);
+  try {
+    const now = Date.UTC(2026, 3, 1), pilot = 'rewarded-pilot';
+    f.profiles.claimDailyReward(pilot, now);
+    const setBalance = db.prepare('UPDATE player_profiles SET credits=? WHERE pilot_id=?');
+    setBalance.run(CREDIT_CAP - 49, pilot);
+    const blocked = f.store.createAttempt(pilot, 'android', now);
+    assert.ok(!blocked.ok && blocked.code === 'BALANCE_LIMIT');
+    setBalance.run(CREDIT_CAP - 50, pilot);
+    const created = f.store.createAttempt(pilot, 'android', now);
+    if (!created.ok) assert.fail(created.code);
+    const reward = verified(created.attempt.attemptId, 'provider-at-cap', now + 1);
+    setBalance.run(CREDIT_CAP - 10, pilot);
+    assert.equal(f.store.grantVerifiedReward(reward, now + 1).code, 'BALANCE_LIMIT');
+    assert.equal(f.profiles.getOrCreate(pilot, 'Rewarded Pilot').credits, CREDIT_CAP - 10);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM rewarded_ad_provider_transactions').get()?.count, 0);
+    assert.equal(f.store.status(pilot, 'android', now + 1).remaining, 4);
+    setBalance.run(CREDIT_CAP - 50, pilot);
+    const restarted = new RewardedAdStore(f.path, configuration);
+    assert.equal(restarted.grantVerifiedReward(reward, now + 2).rewardCredits, 50);
+    assert.equal(f.store.grantVerifiedReward(reward, now + 3).duplicate, true);
+    assert.equal(f.profiles.getOrCreate(pilot, 'Rewarded Pilot').credits, CREDIT_CAP);
+    assert.equal(restarted.status(pilot, 'android', now + 3).remaining, 3);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM rewarded_ad_provider_transactions').get()?.count, 1);
+    assert.deepEqual(db.prepare("SELECT amount FROM wallet_transactions WHERE reason='REWARDED_AD'").all().map(row => row.amount), [50]);
+  } finally { db.close(); rmSync(f.directory, { recursive: true, force: true }); }
 });
 
 test('a video completed after the Daily Reward hour cannot grant Credits', () => {
@@ -288,7 +328,7 @@ test('native privacy entry, test-only serving, cleanup and advisory completion f
   const menu = readFileSync(new URL('../../client/src/pilot-menu.ts', import.meta.url),'utf8');
   assert.match(ios, /#if DEBUG/); assert.match(ios, /canRequestAds/); assert.match(ios, /presentPrivacyOptionsForm/);
   assert.match(android, /FLAG_DEBUGGABLE/); assert.match(android, /showPrivacyOptionsForm/); assert.match(android, /handleOnDestroy/);
-  assert.match(bootstrap, /recordRewardedAdEvent\(attempt.attemptId, 'qualified'\)\.catch\(\(\) => undefined\)/);
+  assert.match(bootstrap, /recordRewardedAdEvent\(pilotId, attempt\.attemptId, 'qualified'\)\.catch\(\(\) => undefined\)/);
   assert.match(bootstrap, /rewardedAdProvider\.discard/);
   assert.match(bootstrap, /!result.rewardedAds.activeAttempt && hubRewardedAdPhase === 'verifying'/);
   const manifest = readFileSync(new URL('../../android/app/src/main/AndroidManifest.xml', import.meta.url),'utf8');

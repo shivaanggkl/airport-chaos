@@ -46,7 +46,10 @@ test('live bonus round: validated pickups, airborne recovery, reconnect, cash-ou
   const position={...welcome.airborneSpawn.position};let heading=welcome.airborneSpawn.heading,sequence=0;
   const send=(message:any)=>socket!.send(JSON.stringify(message));
   const state=()=>send({type:'state',position:{...position},rotation:{x:0,y:heading,z:0},aircraftType:'trainer',stateSequence:++sequence,velocity:{x:0,y:0,z:0}});
-  state();await sleep(100);send({type:'journeyCountdownComplete',attemptId:attempt.attemptId});
+  state();await sleep(100);
+  // Pre-GO motion must not move the spawn or advance the input sequence.
+  send({type:'state',position:{...position,x:position.x+100},rotation:{x:0,y:heading,z:0},stateSequence:1_000_000});
+  send({type:'journeyCountdownComplete',attemptId:attempt.attemptId});
   const racing=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='RACING');assert.equal(racing.attempt.deadlineAt-racing.attempt.startedAt,mission.timeLimitMs);
   const launch=async(id:string)=>fetch(`http://127.0.0.1:${port}/api/journey/dallas/${id}/launch`,{method:'POST',headers:{'Content-Type':'application/json',Origin:`http://127.0.0.1:${port}`,Cookie:`airport_chaos_session=${identity.cookie}`},body:'{}'});
   const same=await launch('mission-coin-hunt-01');assert.equal(same.status,201);assert.equal((await same.json() as any).attempt.attemptId,attempt.attemptId);

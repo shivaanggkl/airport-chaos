@@ -36,9 +36,11 @@ export async function verifyCheckoutReturn(identity: CheckoutIdentity): Promise<
   return { state: 'pending' };
 }
 
-export async function restoreFirehawkPurchase(recoveryCode: string): Promise<{ profile?: unknown; recoveryCode?: string; reference?: string }> {
+export async function restoreFirehawkPurchase(recoveryCode: string, pilotId?: string): Promise<{ profile?: unknown; recoveryCode?: string; reference?: string }> {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (pilotId) headers.set('X-Expected-Pilot', pilotId);
   const response = await apiFetch(endpoint('/api/firehawk/restore'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recoveryCode }),
+    method: 'POST', headers, body: JSON.stringify({ recoveryCode }),
   });
   const result = await response.json() as { profile?: unknown; recoveryCode?: string; reference?: string; error?: string };
   if (!response.ok) throw new Error(result.error ?? 'Purchase restore failed');

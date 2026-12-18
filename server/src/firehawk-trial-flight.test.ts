@@ -14,6 +14,56 @@ import { launchAircraft, ownsFirehawk, trialExpired, trialMissionGrace } from '.
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PilotSessionStore } from './session-auth.js';
+import { TrialNetworkGuard } from './trial-network-guard.js';
+
+test('a failed reservation rolls back its network claim and a retry cannot consume a second allowance', t => {
+  const profiles = new PlayerProfileStore(':memory:');
+  const db = profiles.purchaseDatabase;
+  t.after(() => db.close());
+  const guard = new TrialNetworkGuard(':memory:', 'test-only-trial-network-reservation', db);
+  const network = { guard, id: guard.identify('192.0.2.5') };
+  profiles.getOrCreate('p1', 'Pilot');
+  profiles.getOrCreate('p2', 'Pilot');
+  db.exec(`CREATE TRIGGER reject_trial BEFORE UPDATE OF fighter_trial ON player_profiles
+    BEGIN SELECT RAISE(ABORT, 'trial fault'); END`);
+  assert.throws(() => profiles.requestFighterTrial('p1', network), /trial fault/);
+  assert.equal(profiles.getOrCreate('p1', 'Pilot').fighterTrial.status, 'available');
+  assert.equal(db.prepare('SELECT 1 FROM firehawk_trial_network_usage').get(), undefined);
+  db.exec('DROP TRIGGER reject_trial');
+  assert.equal(profiles.requestFighterTrial('p1', network).profile?.fighterTrial.status, 'pending');
+  assert.equal(profiles.requestFighterTrial('p1', { guard, id: guard.identify('192.0.2.6') }).ok, true);
+  assert.equal(profiles.requestFighterTrial('p2', network).ok, false);
+  assert.equal(profiles.getOrCreate('p2', 'Pilot').fighterTrial.status, 'available');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM firehawk_trial_network_usage').get()?.n, 1);
+});
+
+test('grant and revocation roll back entitlement sources, paint and selection together', t => {
+  const profiles = new PlayerProfileStore(':memory:');
+  const db = profiles.purchaseDatabase;
+  t.after(() => db.close());
+  const initial = profiles.getOrCreate('pilot', 'Pilot');
+  const failWrite = () => db.exec(`CREATE TRIGGER reject_owner BEFORE UPDATE OF aircraft_entitlements ON player_profiles
+    BEGIN SELECT RAISE(ABORT, 'ownership fault'); END`);
+  const grant = () => profiles.grantAircraftEntitlements('pilot', ['fighter'], 'stripe:test');
+  const revoke = () => profiles.revokeAircraftEntitlementSource('pilot', 'fighter', 'stripe:test');
+  failWrite();
+  assert.throws(grant, /ownership fault/);
+  assert.equal(db.prepare('SELECT 1 FROM aircraft_entitlement_sources').get(), undefined);
+  assert.deepEqual(profiles.getOrCreate('pilot', 'Pilot').cosmetics, initial.cosmetics);
+  db.exec('DROP TRIGGER reject_owner');
+  assert.ok(ownsFirehawk(grant()!));
+  const equipped = profiles.equipAircraft('pilot', 'fighter')!;
+  failWrite();
+  assert.throws(revoke, /ownership fault/);
+  assert.equal(db.prepare('SELECT source FROM aircraft_entitlement_sources').get()?.source, 'stripe:test');
+  const after = profiles.getOrCreate('pilot', 'Pilot');
+  assert.ok(ownsFirehawk(after));
+  assert.equal(after.selectedAircraft, 'fighter');
+  assert.deepEqual(after.cosmetics, equipped.cosmetics);
+  db.exec('DROP TRIGGER reject_owner');
+  assert.equal(ownsFirehawk(revoke()!), false);
+  assert.equal(db.prepare('SELECT 1 FROM wallet_transactions').get(), undefined);
+});
 
 test('buying during pending or active access immediately supersedes the clock without changing selection', t => {
   const dir = mkdtempSync(join(tmpdir(), 'firehawk-owner-'));
@@ -142,6 +192,26 @@ test('real reservation, rejected join, competitive session, Journey GO and recon
   };
   const trial = () => profiles.getOrCreate(pilot.pilotId, 'Pilot').fighterTrial;
   await wait(() => logs.includes('healthy and listening'));
+  await t.test('simultaneous Store requests bill the session owner once and preserve hidden Mammoth ownership', async () => {
+    db.prepare(`UPDATE player_profiles SET credits=30000, owned_aircraft='["trainer","cargo"]' WHERE pilot_id=?`).run(other.pilotId);
+    const buy = () => post('/api/profile', {
+      purchaseCosmetic: 'nightowl-sunset-red', cosmeticCurrency: 'CREDITS', price: 1, pilotId: pilot.pilotId,
+    }, other.cookie);
+    const responses = await Promise.all([buy(), buy()]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 400]);
+    const result = await responses.find(r => r.ok)!.json();
+    assert.equal(result.credits, 15_000);
+    assert.equal(result.cosmetics.equipped['livery:privateJet'], 'nightowl-sunset-red');
+    assert.equal(result.unlockedAircraft.includes('cargo'), false);
+    assert.deepEqual(profiles.walletBalances(other.pilotId), { credits: 15_000, skyTokens: 0 });
+    assert.deepEqual(profiles.walletBalances(pilot.pilotId), { credits: 0, skyTokens: 0 });
+    const owned = db.prepare('SELECT owned_aircraft FROM player_profiles WHERE pilot_id=?').get(other.pilotId);
+    assert.deepEqual(JSON.parse(String(owned?.owned_aircraft)).sort(), ['cargo', 'privateJet', 'trainer']);
+    const debits = db.prepare(`SELECT pilot_id, amount, balance_after FROM wallet_transactions
+      WHERE reference_id='cosmetic:nightowl-sunset-red'`).all();
+    assert.deepEqual(debits.map(row => [row.pilot_id, row.amount, row.balance_after]), [[other.pilotId, 15_000, 15_000]]);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM wallet_idempotency_receipts WHERE idempotency_key='cosmetic:nightowl-sunset-red'").get()?.n, 1);
+  });
   const reserve = { startFighterTrial: true };
   assert.equal((await post('/api/profile', reserve)).status, 200);
   assert.equal((await post('/api/profile', reserve)).status, 200);

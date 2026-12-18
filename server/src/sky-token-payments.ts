@@ -1,6 +1,6 @@
 import Stripe from 'stripe';
 import { skyTokenPack, skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
-import { stripeConfiguration } from './firehawk-payments.js';
+import { stripeConfiguration, verifiedStripePayment } from './firehawk-payments.js';
 
 const packIds = Object.keys(skyTokenPacks) as SkyTokenPackId[];
 export const skyTokenStripeCatalog: Readonly<Record<SkyTokenPackId, Readonly<{ tokens: number; test: string; live: string }>>> = Object.freeze({
@@ -71,31 +71,29 @@ export class SkyTokenPayments {
     if (supplied.metadata?.purchaseType !== 'sky_tokens') return undefined;
     if (event.livemode !== (this.mode === 'live')) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
     const session = await this.stripe.checkout.sessions.retrieve(supplied.id);
-    if (session.livemode !== event.livemode) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
+    if (session.livemode !== event.livemode || session.id !== supplied.id) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
     const packId = session.metadata?.packId as SkyTokenPackId;
     const pack = skyTokenPack(packId);
     const priceId = this.prices[packId];
-    if (!pack || !priceId || session.payment_status !== 'paid' || session.currency !== 'usd' || session.amount_total !== pack.usdCents ||
+    if (session.payment_status !== 'paid') return undefined;
+    if (!pack || !priceId || session.status !== 'complete' || session.mode !== 'payment' ||
+        session.metadata?.purchaseType !== 'sky_tokens' || supplied.metadata.packId !== packId ||
+        supplied.metadata.pilotId !== session.metadata.pilotId || supplied.metadata.accountId !== session.metadata.accountId ||
+        session.currency !== 'usd' || session.amount_total !== pack.usdCents ||
         !/^[a-zA-Z0-9-]{16,80}$/.test(session.metadata?.pilotId ?? '') ||
         !/^[a-f0-9-]{36}$/i.test(session.metadata?.accountId ?? '')) throw new Error('TOKEN_CHECKOUT_INVALID');
     const lines = await this.stripe.checkout.sessions.listLineItems(session.id, { limit: 2 });
-    if (lines.data.length !== 1 || lines.data[0]?.price?.id !== priceId || lines.data[0]?.quantity !== 1) throw new Error('TOKEN_CHECKOUT_PRICE_MISMATCH');
+    if (lines.has_more || lines.data.length !== 1 || lines.data[0]?.price?.id !== priceId || lines.data[0]?.quantity !== 1) throw new Error('TOKEN_CHECKOUT_PRICE_MISMATCH');
     const paymentIntentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
     if (!paymentIntentId) throw new Error('TOKEN_CHECKOUT_PAYMENT_MISSING');
-    const intent = await this.stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
-    if (intent.livemode !== event.livemode || intent.status !== 'succeeded' || intent.amount !== pack.usdCents || intent.currency !== 'usd') throw new Error('TOKEN_CHECKOUT_PAYMENT_INVALID');
-    const charge = typeof intent.latest_charge === 'string' ? undefined : intent.latest_charge;
-    const refundedCents = charge?.amount_refunded ?? 0;
-    const initialRefundedQuantity = Math.floor(pack.tokens * refundedCents / pack.usdCents);
+    const { intent, refundedAmount } = await verifiedStripePayment(this.stripe, paymentIntentId, event.livemode);
+    if (intent.amount !== pack.usdCents || intent.metadata.purchaseType !== 'sky_tokens' || intent.metadata.packId !== packId ||
+        intent.metadata.pilotId !== session.metadata.pilotId || intent.metadata.accountId !== session.metadata.accountId)
+      throw new Error('TOKEN_CHECKOUT_PAYMENT_INVALID');
+    const initialRefundedQuantity = Math.floor(pack.tokens * refundedAmount / pack.usdCents);
     return { pilotId: session.metadata!.pilotId!, accountId: session.metadata!.accountId!, packId,
       productId: priceId, transactionId: session.id, paymentIntentId,
       amountCents: pack.usdCents, currency: 'usd', environment: session.livemode ? 'live' : 'test', purchasedAt: event.created * 1000,
       initialRefundedQuantity };
-  }
-
-  async isSkyTokenPaymentIntent(paymentIntentId: string): Promise<boolean> {
-    if (!this.stripe) return false;
-    const intent = await this.stripe.paymentIntents.retrieve(paymentIntentId);
-    return intent.livemode === (this.mode === 'live') && intent.metadata.purchaseType === 'sky_tokens';
   }
 }

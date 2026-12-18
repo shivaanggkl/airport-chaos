@@ -22,6 +22,11 @@ test('allows one new trial per network for 24 hours and persists across restart'
 
   const restartedGuard = new TrialNetworkGuard(databasePath, secret);
   assert.equal(restartedGuard.claim(networkId, startedAt + 60_000).allowed, false);
+  const secondNetwork = restartedGuard.identify('203.0.113.9')!;
+  assert.ok(restartedGuard.claim(secondNetwork, startedAt + 1).allowed);
+  assert.equal(restartedGuard.prune(startedAt + FIREHAWK_TRIAL_NETWORK_WINDOW_MS), 1);
+  assert.deepEqual(restartedGuard.claim(secondNetwork, startedAt + FIREHAWK_TRIAL_NETWORK_WINDOW_MS),
+    { allowed: false, retryAfterMs: 1 });
   assert.equal(restartedGuard.claim(networkId, startedAt + FIREHAWK_TRIAL_NETWORK_WINDOW_MS).allowed, true);
 });
 

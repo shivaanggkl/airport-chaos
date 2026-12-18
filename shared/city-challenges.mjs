@@ -34,11 +34,30 @@ export const addisonClimbGates = scaleGates([
   { x: -3_580, z: -16_500, altitude: 1_080, radius: 70 },
   { x: -3_440, z: -15_000, altitude: 1_460, radius: 72 },
 ]);
+export const trinityInvertedGates = scaleGates([
+  { x: -4_100, z: 2_300, altitude: 460, radius: 56, inverted: true },
+  { x: -2_250, z: 1_050, altitude: 510, radius: 52, inverted: true },
+  { x: -420, z: 1_600, altitude: 470, radius: 56, inverted: true },
+]);
+export const trinityDiveGates = scaleGates([
+  { x: -5_000, z: 2_900, altitude: 1_050, radius: 78, minDescentRate: -3 },
+  { x: -4_100, z: 2_300, altitude: 690, radius: 72, minDescentRate: -3 },
+  { x: -2_380, z: 720, altitude: 360, radius: 76, minDescentRate: -2 },
+]);
+export const downtownCorkscrewGates = scaleGates([
+  { x: -1_850, z: -1_500, altitude: 430, radius: 52 },
+  { x: -420, z: -1_900, altitude: 620, radius: 48 },
+  { x: 740, z: -650, altitude: 790, radius: 46 },
+  { x: -310, z: 810, altitude: 960, radius: 48 },
+  { x: -1_700, z: 140, altitude: 1_110, radius: 52 },
+]);
 export const cityChallenges = {
   dallas: [
-    ['dfw-speed', 4, 62, 180], ['downtown-precision', 4, 72, 280], ['trinity-inverted', 3, 54, 340], ['white-rock-low', 4, 64, 240],
-    ['trinity-dive', 3, 58, 310], ['addison-climb', 4, 66, 280], ['downtown-corkscrew', 5, 70, 360], ['las-colinas-flyby', 3, 64, 230],
-  ].map(([id, gateCount, timeLimit, reward]) => ({ id, gateCount, timeLimit: timeLimit * DALLAS_WORLD_SCALE, reward, gates: id === 'dfw-speed' ? dfwSpeedGates : id === 'white-rock-low' ? whiteRockLowGates : undefined })),
+    ['dfw-speed', dfwSpeedGates, 62, 180], ['downtown-precision', downtownPrecisionGates, 72, 280],
+    ['trinity-inverted', trinityInvertedGates, 54, 340], ['white-rock-low', whiteRockLowGates, 64, 240],
+    ['trinity-dive', trinityDiveGates, 58, 310], ['addison-climb', addisonClimbGates, 66, 280],
+    ['downtown-corkscrew', downtownCorkscrewGates, 70, 360], ['las-colinas-flyby', lasColinasFlybyGates, 64, 230],
+  ].map(([id, gates, timeLimit, reward]) => ({ id, gates, gateCount: gates.length, timeLimit: timeLimit * DALLAS_WORLD_SCALE, reward })),
   milwaukee: [],
 };
 export function challengeForCity(cityId, challengeId) { return cityChallenges[cityId]?.find((challenge) => challenge.id === challengeId); }
