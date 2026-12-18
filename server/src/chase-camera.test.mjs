@@ -35,7 +35,8 @@ async function fixture(type, aspect=844/390) {
   CAMERA_CHASE_FOV:58,innerWidth:844,innerHeight:844/aspect,
   flightGameRoot:{},getComputedStyle:()=>({getPropertyValue:()=> '0px'}),performance:{now:()=>1000},
   cameraFramingAirframeY:0,cameraFramingKey:'',cameraFramingAssetStatus:'',cameraFramingAspect:0,cameraFramePoints:[],cameraFrameVertex:new THREE.Vector3(),cameraFramingWidth:0,cameraFramingHeight:0,defaultChaseDistance:0,defaultChaseHeight:0,
-  cameraFocusAhead:0,smoothedChaseDistance:0,cameraDistanceMultiplier:1,cameraOrbitRadiusTarget:0,
+  cameraFocusAhead:0,smoothedChaseDistance:0,cameraDistanceMultiplier:1,minCameraDistanceMultiplier:1,maxCameraDistanceMultiplier:1,
+  cameraOrbitRadius:0,cameraOrbitRadiusTarget:0,
   cameraOrbitDragging:false,cameraOrbitRecenterAt:null,cameraOrbitBlend:0,cameraOrbitYaw:0,cameraOrbitPitch:0,
   cameraWorldUp:new THREE.Vector3(0,1,0),cameraPitchAxis:new THREE.Vector3(1,0,0),
   cameraFrameLocalBounds:new THREE.Box3(),cameraFrameMeshBounds:new THREE.Box3(),
@@ -73,10 +74,41 @@ for(const type of Object.keys(aircraftDefinitions))test(`${type}: actual GLB bou
     ordinaryDistance=offset.length();
    }
   }
-  const old=s.defaultChaseDistance;s.cameraDistanceMultiplier=1.4;camera.aspect=aspect*.8;s.innerWidth=700;s.updateCamera(1/60);
-  assert.equal(s.cameraDistanceMultiplier,1.4,'resize preserves manual zoom');
+  const old=s.defaultChaseDistance;s.setGameplayCameraDistance(1.1);camera.aspect=aspect*.8;s.innerWidth=700;s.updateCamera(1/60);
+  assert.equal(s.cameraDistanceMultiplier,1.1,'resize preserves manual zoom');
   assert.notEqual(s.defaultChaseDistance,old);
-  assert.ok(Math.abs(s.smoothedChaseDistance-old)<Math.abs(s.defaultChaseDistance*1.4-old),'resize eases into framing');
+  assert.ok(Math.abs(s.smoothedChaseDistance-old)<Math.abs(s.defaultChaseDistance*1.1-old),'resize eases into framing');
+ }
+});
+
+test('flight zoom limits projected wingspan to 85–115% and shares the limits with orbit', async () => {
+ for (const type of ['trainer', 'privateJet', 'fighter']) {
+  const s = await fixture(type, 1280/589);
+  const { airplane, camera } = s;
+  const point = new THREE.Vector3();
+  const projectedWidth = () => {
+   s.updateCamera(6);
+   camera.position.copy(s.chaseCameraPosition);
+   camera.lookAt(s.chaseLookTarget);
+   camera.updateMatrixWorld();
+   let left = Infinity, right = -Infinity;
+   for (let i = 0; i < s.cameraFramePoints.length; i += 3) {
+    point.fromArray(s.cameraFramePoints, i).add(s.cameraFrameCenter).applyMatrix4(airplane.matrixWorld).project(camera);
+    left = Math.min(left, point.x);
+    right = Math.max(right, point.x);
+   }
+   return right - left;
+  };
+  const original = projectedWidth();
+  for (const [input, scale] of [[.01, 1.15], [100, .85]]) {
+   s.setGameplayCameraDistance(input);
+   assert.ok(Math.abs(projectedWidth() / original - scale) < 1e-5, type);
+   const distance = s.cameraDistanceMultiplier;
+   s.cameraOrbitBlend = 1;
+   s.setGameplayCameraDistance(input);
+   assert.equal(s.cameraOrbitRadiusTarget, Math.hypot(s.defaultChaseDistance, s.defaultChaseHeight) * distance);
+   s.cameraOrbitBlend = 0;
+  }
  }
 });
 
@@ -184,6 +216,7 @@ test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its
  send('pointermove',3,205,100);assert.equal(s.cameraDistanceMultiplier,zoom,'pinch jitter must not zoom');
  send('pointermove',3,220,100);send('pointermove',3,240,100);
  assert.ok(s.cameraDistanceMultiplier<zoom);
+ assert.equal(s.cameraDistanceMultiplier,s.minCameraDistanceMultiplier,'pinching in orbit respects the flight limit');
  const zoomedIn=s.cameraDistanceMultiplier;
  send('pointermove',3,212,100);
  assert.ok(s.cameraDistanceMultiplier>zoomedIn,'drawing the two canvas fingers together zooms out');
@@ -200,11 +233,11 @@ test('canvas holds are inert, drag has a 12px threshold, and pinch owns only its
 test('model load rebuilds geometry once; resize reuses the cache and preserves zoom',async()=>{
  const s=await fixture('fighter');const original=s.defaultChaseDistance;
  s.airplane.children[0].scale.multiplyScalar(1.2);s.airplane.userData.assetStatus='reloaded';
- s.cameraDistanceMultiplier=1.3;s.updateCamera(1/60);
- assert.ok(s.defaultChaseDistance>original*1.19);assert.equal(s.cameraDistanceMultiplier,1.3);
+ s.setGameplayCameraDistance(1.1);s.updateCamera(1/60);
+ assert.ok(s.defaultChaseDistance>original*1.19);assert.equal(s.cameraDistanceMultiplier,1.1);
  s.airplane.traverse=()=>{throw Error('resize must not traverse unchanged geometry');};
  s.camera.aspect*=.9;s.innerWidth-=80;s.updateCamera(1/60);
- assert.equal(s.cameraDistanceMultiplier,1.3);
+ assert.equal(s.cameraDistanceMultiplier,1.1);
 });
 
 

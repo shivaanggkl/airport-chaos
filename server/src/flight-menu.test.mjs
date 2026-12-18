@@ -27,7 +27,7 @@ test('single-player menu uses authoritative pause and live mission data; multipl
   assert.match(menu, /if \(notify && this\.openState && this\.options\.beforeClose\?\.\(\) === false\) return;/);
   assert.match(main, /socket\.send\(JSON\.stringify\(\{ type: 'journeyPause', attemptId: journeyAttemptId \}\)\)/);
   assert.match(main, /socket\.send\(JSON\.stringify\(\{ type: 'journeyResume', attemptId: journeyAttemptId \}\)\)/);
-  assert.match(main, /flightMission: journeyMode && journeyAttempt \? \{[\s\S]*journeyHudObjective\?\.textContent[\s\S]*journeyAttempt\.gateIndex[\s\S]*journeyHudTimer\?\.textContent/);
+  assert.match(main, /flightMission: journeyMode && journeyAttempt \? \{[\s\S]*journeyHudObjective\?\.textContent[\s\S]*pausedMissionProgress\(journeyAttempt, flightMissionDefinition\)[\s\S]*journeyHudHeaderTimer\?\.textContent/);
   assert.match(menu, /this\.options\.flightMode === 'multiplayer' \|\| this\.options\.flightMode === 'training'/);
   assert.match(menu, /'⚠ TRAINING CONTINUES WHILE THIS MENU IS OPEN' : '⚠ FLIGHT CONTINUES WHILE THIS MENU IS OPEN'/);
   assert.doesNotMatch(html, /id="journey-pause-overlay"/);
@@ -45,7 +45,7 @@ test('background pause uses the flight menu and preserves a valid resume pose', 
 test('restart and leave are confirmed, while normal close resumes without resetting', () => {
   assert.match(menu, /const closeAction = this\.options\.flightMode \? \(\) => this\.close\(\) : closeTopUiLayer/);
   assert.match(menu, /createContextBackButton\(closeLabel, closeAction\)/);
-  assert.match(main, /restartFlight: \(\) => \{[\s\S]*showFlightDialog\('Restart mission\?'[\s\S]*pilotMenu\.close\(false\); void retryJourneyMission\(\)/);
+  assert.match(main, /restartFlight: journeyAttempt\?\.missionId===journeyDallasCoinHunt01\.id \? undefined : \(\) => \{[\s\S]*showFlightDialog\('Restart mission\?'[\s\S]*pilotMenu\.close\(false\); void retryJourneyMission\(\)/);
   assert.match(main, /function requestFlightExit[\s\S]*showFlightDialog\('Exit mission\?'[\s\S]*showFlightDialog\('Exit flight\?'/);
   assert.match(main, /if \(pilotMenu\.isOpen\(\)\) pilotMenu\.close\(false\);\s*realtimeStopped = true/);
   assert.match(main, /journeyPauseRequestPendingUntil = Date\.now\(\) \+ 2_000/);

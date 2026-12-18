@@ -19,7 +19,7 @@ export function botFireIntervalMs(aircraftType) {
 export const FIRE_RATE_PER_SECOND = Object.freeze({
   trainer: 3.6,
   cargo: 4.2,
-  privateJet: 5,
+  privateJet: 4.2,
   fighter: 6.6,
 });
 export function fireIntervalMs(aircraftType) {

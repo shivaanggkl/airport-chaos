@@ -14,7 +14,7 @@ const compile=(text:string)=>ts.transpileModule(text,{compilerOptions:{target:ts
 const fn=(name:string)=>ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name)!.getText(ast);
 test('all implemented Ch5 territory missions start on DFW runway and use numbers 21–25 in gameplay and pause',()=>{
  const ctx=vm.createContext({...missions,journeyCategorySlots,journeyCategorySlot,missionJourneyDetails});
- vm.runInContext(compile(fn('journeyMissionHeading')),ctx);
+ vm.runInContext(compile(fn('journeyMissionHeading') + '\n' + fn('pausedMissionProgress')),ctx);
  for(const [i,mission] of definitions.entries()){
   assert.equal(mission.runwayStart,true);assert.equal(mission.startAirportId,'dfw');
   assert.equal(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,()=>100),undefined);
@@ -30,10 +30,11 @@ test('all implemented Ch5 territory missions start on DFW runway and use numbers
  const visit=(node:ts.Node)=>{if(ts.isPropertyAssignment(node)&&node.name.getText(ast)==='flightMission')missionProperty=node;ts.forEachChild(node,visit);};visit(pause);
  assert.ok(missionProperty);
  for(const mission of definitions){
-  Object.assign(ctx,{journeyMode:true,journeyAttempt:{missionId:mission.id,gateIndex:0},flightBonusDetail:undefined,flightGateCount:0,journeyHudProgress:{textContent:''},journeyHudTimer:{textContent:''},journeyPaused:false});
+  Object.assign(ctx,{journeyMode:true,journeyAttempt:{missionId:mission.id,gateIndex:0,captureStage:1},flightMissionDefinition:mission,flightBonusDetail:undefined,journeyHudHeaderTimer:{textContent:'2:05'},journeyPaused:false});
   const actual=vm.runInContext(compile(`(${missionProperty!.initializer.getText(ast)})`),ctx);
   const detail=missionJourneyDetails.find(d=>d.id===mission.id)!;
   assert.equal(actual.name,ctx.journeyMissionHeading(mission.id));assert.equal(actual.objective,detail.description.split('\n').map(line=>`• ${line}`).join('\n'));
+  assert.equal(actual.progressFraction,1/mission.territoryIds.length);assert.equal(actual.time,'2:05');
  }
 });
 test('cleared and failed result cards share Ch5 journey numbers and Journey detail names',()=>{

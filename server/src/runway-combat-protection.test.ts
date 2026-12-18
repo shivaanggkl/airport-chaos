@@ -11,7 +11,7 @@ test('aircraft fire rates use the same cadence on client and server', () => {
   for (const [aircraftType, shotsPerSecond] of [
     ['trainer', 3.6],
     ['cargo', 4.2],
-    ['privateJet', 5],
+    ['privateJet', 4.2],
     ['fighter', 6.6],
   ] as const) {
     assert.equal(FIRE_RATE_PER_SECOND[aircraftType], shotsPerSecond);
@@ -35,7 +35,7 @@ test('competitive flight preserves each model with equal movement, health, caden
       assert.equal(ctx.gameplayAircraftType(pilot), 'privateJet');
       assert.equal(ctx.gameplayFlightEnvelope(pilot), playerFlightEnvelope.privateJet);
       assert.equal(maxHealthForAircraft(aircraftType, pilot), 100);
-      assert.equal(fireIntervalMs(ctx.gameplayAircraftType(pilot)), 200);
+      assert.equal(fireIntervalMs(ctx.gameplayAircraftType(pilot)), 1_000 / 4.2);
       assert.equal(pilot.aircraftType, aircraftType);
       assert.equal(ctx.gameplayFlightEnvelope({ aircraftType }), playerFlightEnvelope[aircraftType]);
       assert.equal(ctx.gameplayFlightEnvelope({ ...pilot, isBot: true }), aircraftFlightEnvelope[aircraftType]);

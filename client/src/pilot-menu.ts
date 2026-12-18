@@ -102,7 +102,7 @@ export type PilotMenuData = {
     openSettings?: () => void;
     rows: {label:string; on:boolean; disabled:boolean; change:(value:boolean)=>void}[];
   };
-  flightMission?: { bonus?: boolean; name: string; objective: string; progress: string; time: string; gatesCleared: number; gateCount: number; pauseRemaining?: string };
+  flightMission?: { bonus?: boolean; name: string; objective: string; progress: string; progressFraction?: number; time: string; pauseRemaining?: string };
   resumeFlight?: () => void;
   restartFlight?: () => void;
   profileSummary?: PilotProfileSummary;
@@ -248,18 +248,60 @@ function actionButton(action: PilotMenuAction): HTMLButtonElement {
   return button;
 }
 
-function settingsChoice(label: string, current: string, choices: readonly { label: string; value: string }[], change: (value: string) => void, showHeading = true): HTMLElement {
-  const group = document.createElement('div'); group.className = 'pilot-settings-choice';
-  if (showHeading) group.append(textElement('h3', label));
-  const options = document.createElement('div'); options.className = 'pilot-settings-choice-options';
-  options.setAttribute('role', 'group'); options.setAttribute('aria-label', label);
-  for (const choice of choices) {
-    const button = actionButton({ label: choice.label, run: () => change(choice.value) });
-    button.setAttribute('aria-pressed', String(current === choice.value));
-    options.append(button);
+const settingsIcons = {
+  MISSION: 'M5 21V3m0 1c5-5 9 5 15 0v10c-6 5-10-5-15 0',
+  CONTROLS: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z',
+  AUDIO: 'M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14',
+  NOTIFICATIONS: 'M5 10a7 7 0 0 1 14 0c0 4 1 5 2 7H3c1-2 2-3 2-7M10 20q2 3 4 0',
+  HELP: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 2.8q-1 .4-1 2M12 17h.01',
+  ACCOUNT: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2c0-7 16-7 16 0v2Z',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+  play: 'M6 4v16l13-8z',
+  restart: 'M4 5v6h6M4 11a8 8 0 1 1 2 7',
+  exit: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+};
+
+function settingsIcon(name: keyof typeof settingsIcons): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('pilot-setting-icon');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', settingsIcons[name]);
+  svg.append(path);
+  return svg;
+}
+
+function settingsSwitch(label: string, on: boolean, change: (value: boolean) => void, disabled = false): HTMLButtonElement {
+  const button = actionButton({ label, disabled, run: () => change(!on) });
+  button.className = 'pilot-setting-switch';
+  button.setAttribute('role', 'switch');
+  button.setAttribute('aria-checked', String(on));
+  const state = textElement('span', on ? 'ON' : 'OFF');
+  state.setAttribute('aria-hidden', 'true');
+  button.append(state);
+  return button;
+}
+
+function updateFlightMission(panel: Element, mission: NonNullable<PilotMenuData['flightMission']>): void {
+  const text = (selector: string, value: string) => {
+    const element = panel.querySelector<HTMLElement>(selector)!;
+    if (element.textContent !== value) element.textContent = value;
+    element.hidden = !value;
+  };
+  const number = /^M(\d+):\s*/.exec(mission.name);
+  text('.pilot-flight-number', number ? `Mission ${number[1].padStart(2, '0')}` : '');
+  text('h2', mission.name.slice(number?.[0].length ?? 0));
+  setMissionInstructions(panel.querySelector<HTMLElement>('.pilot-flight-mission-objective')!, mission.objective);
+  text('.pilot-flight-progress-value', mission.progress);
+  text('.pilot-flight-time', mission.time ? `Time left  ${mission.time}` : '');
+  const meter = panel.querySelector<HTMLProgressElement>('progress')!;
+  meter.hidden = mission.progressFraction == null;
+  if (!meter.hidden) {
+    meter.value = mission.progressFraction ?? 0;
+    meter.setAttribute('aria-label', mission.progress || 'Mission progress');
   }
-  group.append(options);
-  return group;
+  panel.querySelector<HTMLElement>('.pilot-flight-mission-progress')!.hidden = !mission.progress && !mission.time && meter.hidden;
 }
 
 function providerIcon(provider: 'google' | 'apple'): SVGSVGElement {
@@ -389,7 +431,7 @@ export class PilotMenu {
       data.preferences.mobileLayout=layout;
       this.render(data,true);
     })});
-    button.classList.add('context-action', 'context-action--blue');
+    button.classList.add('pilot-menu-primary');
     return button;
   }
 
@@ -402,7 +444,7 @@ export class PilotMenu {
       externalLink('Refund Policy', legalPolicyHref(legalConfig.policyRoutes.refund)),
       externalLink('Support', legalPolicyHref(legalConfig.policyRoutes.support)),
     );
-    legal.append(textElement('p', 'Policies and help for Airport Chaos.', 'pilot-menu-muted'), links);
+    legal.append(links);
     const moreSupport = document.createElement('details'); moreSupport.className = 'pilot-settings-support-details';
     const moreSupportLabel = textElement('summary', 'MORE SUPPORT'); moreSupport.append(moreSupportLabel);
     const supportContent = this.options.appShell ? moreSupport : legal;
@@ -478,28 +520,19 @@ export class PilotMenu {
     if (!this.openState || (!force && (this.pointerActive || this.isActivelyScrolling()))) return;
     if (!force && this.activeSection === 'PROFILE' && this.profileNameEditing) { this.lastData = data; return; }
     const snapshot = this.snapshot(data);
-    if (this.options.flightMode === 'single' && this.activeSection === 'MISSION' && this.content?.querySelector('.pilot-flight-mission-layout')) {
-      this.lastData = data;
-      this.lastSnapshot = snapshot;
+    if (this.options.flightMode === 'single') {
+      const previous = this.lastData?.flightMission;
       const mission = data.flightMission;
-      const details = this.content.querySelector('.pilot-flight-mission-details');
-      if (mission && details) {
-        const update = (selector: string, value: string) => {
-          const element = details.querySelector<HTMLElement>(selector);
-          if (element && element.textContent !== value) element.textContent = value;
-        };
-        update('h2', mission.name);
-        const objective = details.querySelector<HTMLElement>('.pilot-flight-mission-objective');
-        if (objective) setMissionInstructions(objective, mission.objective);
-        update('.pilot-flight-progress-value', mission.progress);
-        update('.pilot-flight-time', mission.time);
-        const segments = details.querySelector('.pilot-flight-gate-segments');
-        if (segments) {
-          segments.setAttribute('aria-label', `${mission.gatesCleared} of ${mission.gateCount} gates cleared`);
-          segments.querySelectorAll('i').forEach((item, index) => item.classList.toggle('is-cleared', index < mission.gatesCleared));
-        }
+      this.lastData = data;
+      if (Boolean(previous?.pauseRemaining) !== Boolean(mission?.pauseRemaining) || previous?.bonus !== mission?.bonus) {
+        this.render(data);
+        return;
       }
-      return;
+      if (this.activeSection === 'MISSION' && mission && this.content) {
+        if (snapshot !== this.lastSnapshot) updateFlightMission(this.content, mission);
+        this.lastSnapshot = snapshot;
+        return;
+      }
     }
     if (snapshot === this.lastSnapshot) {
       if (this.activeSection === 'MISSIONS') this.updateActiveMission(data);
@@ -515,7 +548,7 @@ export class PilotMenu {
       case 'NOTIFICATIONS': return JSON.stringify([this.activeSection, data.notifications]);
       case 'MISSION': return JSON.stringify([this.activeSection, data.flightMission]);
       case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.xp, data.profileSummary, data.account.notice]);
-      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.email, data.account.providers, data.account.notice]);
+      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.notice]);
       case 'MISSIONS': return JSON.stringify([this.activeSection, data.missions.activeId,
         data.missions.activeCity, data.missions.entries.map(({ id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds }) =>
           [id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds]),
@@ -641,6 +674,9 @@ export class PilotMenu {
     for (const name of this.sections) {
       const button = actionButton({ label: name === 'GARAGE' ? 'AIRCRAFTS' : name, run: () => this.switchTo(name) });
       if (settingsLayout) button.classList.add('store-tab');
+      if (settingsLayout && (name === 'MISSION' || name === 'CONTROLS' || name === 'AUDIO' || name === 'NOTIFICATIONS' || name === 'HELP' || name === 'ACCOUNT')) {
+        button.prepend(settingsIcon(name));
+      }
       button.dataset.section = name;
       navigation.append(button);
     }
@@ -679,7 +715,9 @@ export class PilotMenu {
       label: this.options.forfeitMatch ? 'FORFEIT MATCH' : this.options.flightMode === 'single' ? 'EXIT TO JOURNEY' : this.options.flightMode === 'training' ? 'EXIT TRAINING' : this.options.flightMode === 'explore' ? 'BACK TO HUB' : 'LEAVE SESSION',
       run: () => this.options.forfeitMatch ? this.options.forfeitMatch() : data.exitFlight?.(), intent: 'danger',
     }));
-    if (this.options.flightMode === 'single') actions.append(textElement('small', 'Progress from this attempt will be lost.', 'pilot-flight-exit-note'));
+    for (const button of actions.querySelectorAll('button')) {
+      button.prepend(settingsIcon(button === resume ? 'play' : button.classList.contains('pilot-menu-danger') ? 'exit' : 'restart'));
+    }
     return actions;
   }
 
@@ -696,14 +734,15 @@ export class PilotMenu {
     const hubRewards = this.options.appShell === true && this.activeSection === 'REWARDS';
     const hubSettings = this.isHubSettingsOpen();
     const flightMenu = this.options.flightMode !== undefined;
-    card?.querySelector('.pilot-flight-pause-limit')?.remove();
-    if(this.options.flightMode==='single'&&data.flightMission?.pauseRemaining){
-      const pauseLimit=textElement('p','Return within ','pilot-flight-pause-limit');
-      const countdown=document.createElement('span');
-      countdown.textContent=data.flightMission.pauseRemaining;
-      countdown.dataset.journeyPauseCountdown='';
-      pauseLimit.append(countdown,document.createTextNode(' OR Restart Mission'));
-      card?.append(pauseLimit);
+    // The live countdown is updated separately, so switching tabs must not reset it.
+    const existingLimit = card?.querySelector('.pilot-flight-pause-limit');
+    if (!data.flightMission?.pauseRemaining) existingLimit?.remove();
+    else if (this.options.flightMode === 'single' && !existingLimit) {
+      const pauseLimit = textElement('p', '', 'pilot-flight-pause-limit');
+      const countdown = textElement('strong', data.flightMission.pauseRemaining);
+      countdown.dataset.journeyPauseCountdown = '';
+      pauseLimit.append(settingsIcon('clock'), textElement('span', 'Resume within'), countdown);
+      card?.querySelector('header')?.append(pauseLimit);
     }
 
     this.element.classList.toggle('is-rewards-overlay', hubRewards);
@@ -713,8 +752,6 @@ export class PilotMenu {
     this.element.classList.toggle('is-flight-menu-overlay', flightMenu);
     card?.classList.toggle('is-settings', hubSettings || flightMenu);
     card?.classList.toggle('is-flight-menu', flightMenu);
-    card?.classList.toggle('is-flight-help', flightMenu && this.activeSection === 'HELP');
-    card?.classList.toggle('is-settings-help', hubSettings && this.activeSection === 'HELP');
     if (this.backButton && (this.options.appShell || flightMenu)) {
       this.backButton.textContent = typeof this.options.closeLabel === 'function' ? this.options.closeLabel() : this.options.closeLabel ?? 'BACK TO GAME';
       this.backButton.setAttribute('aria-label', this.backButton.textContent);
@@ -752,28 +789,18 @@ export class PilotMenu {
       const layout = document.createElement('section'); layout.className = 'pilot-flight-mission-layout';
       const details = document.createElement('div'); details.className = 'pilot-flight-mission-details';
       const objective = textElement('p', '', 'pilot-flight-mission-objective');
-      setMissionInstructions(objective, mission?.objective ?? 'Connecting to mission');
       if (mission?.bonus) {
         const label = document.createElement('div'); label.className = 'bonus-round-label';
         label.innerHTML = bonusRoundLabelMarkup;
         details.append(label);
       }
-      details.append(textElement('h2', mission?.name ?? 'CONNECTING TO MISSION'), objective);
+      details.append(textElement('span', '', 'pilot-flight-number'), textElement('h2', 'CONNECTING TO MISSION'), objective);
       const progress = document.createElement('div'); progress.className = 'pilot-flight-mission-progress';
-      progress.append(textElement('strong', mission?.progress ?? '', 'pilot-flight-progress-value'),
-        textElement('span', mission?.time ?? '', 'pilot-flight-time'));
-      details.append(progress);
-      if (mission?.gateCount) {
-        const segments = document.createElement('div'); segments.className = 'pilot-flight-gate-segments';
-        segments.setAttribute('role', 'img');
-        segments.setAttribute('aria-label', `${mission.gatesCleared} of ${mission.gateCount} gates cleared`);
-        for (let gate = 0; gate < mission.gateCount; gate++) {
-          const segment = document.createElement('i'); segment.classList.toggle('is-cleared', gate < mission.gatesCleared);
-          segments.append(segment);
-        }
-        details.append(segments);
-      }
-      layout.append(details);
+      progress.hidden = !mission;
+      progress.append(textElement('strong', '', 'pilot-flight-progress-value'), document.createElement('progress'),
+        textElement('span', '', 'pilot-flight-time'));
+      layout.append(details, progress);
+      if (mission) updateFlightMission(layout, mission);
       observeMissionCopyFit(details,'h2','.pilot-flight-mission-objective');
       content.append(layout, this.flightActions(data));
     }
@@ -971,13 +998,17 @@ export class PilotMenu {
     }
 
     if (this.activeSection === 'ACCOUNT') {
-      const account = section('ACCOUNT'); account.classList.add('pilot-settings-account');
       const state = data.account;
+      const account = document.createElement('div'); account.className = 'pilot-settings-account';
+      const identity = section('');
+      identity.querySelector('h2')!.textContent = state.pilotName || 'Guest pilot';
+      identity.prepend(createRankHelmet(rankHelmetForLevel(state.level), 'medium'));
+      const actions = document.createElement('div'); actions.className = 'pilot-account-actions';
       if (state.state === 'account') {
         const methods = [state.providers.password && 'Email', state.providers.google && 'Google', state.providers.apple && 'Apple'].filter(Boolean).join(', ');
-        account.append(textElement('span', 'SIGNED IN', 'pilot-settings-account-status'),
-          textElement('span', 'SIGNED-IN EMAIL', 'pilot-profile-field-label'), textElement('strong', state.email ?? 'Email unavailable'),
-          textElement('span', 'SIGN-IN METHOD', 'pilot-profile-field-label'), textElement('strong', methods || 'Unavailable'));
+        const email = document.createElement('p');
+        email.textContent = state.email ?? 'Email unavailable';
+        identity.append(textElement('span', methods ? `Signed in with ${methods}` : 'Signed in', 'pilot-settings-account-status'), email);
         const notice = textElement('p', '', 'pilot-account-message'); notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite'); notice.hidden = true;
         const logout = actionButton({ label: 'LOG OUT', intent: 'danger', run: () => {
           if (logout.disabled) return;
@@ -988,12 +1019,12 @@ export class PilotMenu {
           })
             .finally(() => { if (logout.isConnected) logout.disabled = false; });
         } });
-        account.append(notice, logout);
-      } else account.append(textElement('p', 'Playing as Guest — progress is saved on this device. Sign in to protect it.'));
+        actions.append(logout, notice);
+      } else identity.append(textElement('p', 'Your progress is saved on this device. Sign in to protect it.'));
       if (this.options.appShell) {
-        const profileAction = actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'LOGIN', run: () => this.switchTo('PROFILE') });
-        profileAction.classList.add('context-action'); account.append(profileAction);
+        actions.prepend(actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'SIGN IN', intent: 'primary', run: () => this.switchTo('PROFILE') }));
       }
+      account.append(identity, actions);
       content.append(account);
     }
 
@@ -1381,23 +1412,26 @@ export class PilotMenu {
     if (this.activeSection === 'CONTROLS' && (this.options.appShell || flightMenu)) {
       const settings = document.createElement('div'); settings.className = 'pilot-settings-controls';
       const columns = document.createElement('div'); columns.className = 'pilot-settings-columns';
-      const flight = section('FLIGHT CONTROLS'); flight.classList.add('pilot-settings-flight');
-      flight.append(
-        settingsChoice('FLIGHT PITCH', data.flightPitch.inverted ? 'inverted' : 'normal', [
-          { label: 'NORMAL', value: 'normal' }, { label: 'INVERTED', value: 'inverted' },
-        ], value => { data.flightPitch.setInverted(value === 'inverted'); hapticsManager.emit('selection'); }),
-        textElement('p', data.flightPitch.touch
-          ? 'Normal: stick up climbs. Inverted: stick down climbs.'
-          : 'Normal: Up climbs. Inverted: Down climbs.', 'pilot-menu-muted'),
-      );
-      const position = section('CONTROL POSITION'); position.classList.add('pilot-settings-position');
-      position.append(textElement('p','Drag the joystick, speed lever, Fire and radar to your preferred positions.','pilot-menu-muted'),this.customizeControls(data));
+      const flight = section('Flight pitch');
+      const pitch = document.createElement('div'); pitch.className = 'pilot-settings-choice-options';
+      pitch.setAttribute('role', 'group'); pitch.setAttribute('aria-label', 'Flight pitch');
+      for (const inverted of [false, true]) {
+        const button = actionButton({ label: inverted ? 'INVERTED' : 'NORMAL', run: () => {
+          data.flightPitch.setInverted(inverted);
+          hapticsManager.emit('selection');
+        } });
+        button.setAttribute('aria-pressed', String(inverted === data.flightPitch.inverted));
+        pitch.append(button);
+      }
+      const direction = data.flightPitch.inverted ? 'down' : 'up';
+      flight.append(textElement('p', data.flightPitch.touch ? `Move the joystick ${direction} to climb.` : `Press the ${direction} arrow to climb.`), pitch);
+      const position = section('Control layout');
+      position.append(textElement('p', 'Move the joystick, speed lever, Fire button and radar.'), this.customizeControls(data));
       columns.append(flight, position);
-      const note = textElement('p', 'Save your layout in Customize.', 'pilot-settings-note');
       const other = document.createElement('div'); other.className = 'pilot-settings-more-content';
-      const touchOptions = section('TOUCH CONTROLS');
+      const touchOptions = section(data.preferences.touchLayout ? 'TOUCH CONTROLS' : 'KEYBOARD & MOUSE');
       if (data.preferences.touchLayout) touchOptions.append(textElement('p',
-        'The left stick controls turning and altitude. The right speed lever holds your selected setting. Hold the separate BOOST button for extra speed.', 'pilot-menu-muted'));
+        'Steer with the joystick. Choose a speed with the lever. Hold Boost for extra speed.', 'pilot-menu-muted'));
       else {
         touchOptions.append(textElement('p', 'Keyboard and mouse reference for desktop flight.', 'pilot-menu-muted'));
         for (const group of controlGroups) {
@@ -1419,9 +1453,9 @@ export class PilotMenu {
       }
       other.prepend(touchOptions);
       const nav = section('NAVIGATION');
-      nav.append(actionButton({ label: data.navigation.enabled ? 'Nav Markers On' : 'Nav Markers Off', run: () => {
+      nav.append(settingsSwitch('Nav markers', data.navigation.enabled, () => {
         data.navigation.toggle(); hapticsManager.emit('selection');
-      } }));
+      }));
       const graphics = section('GRAPHICS');
       const quality = document.createElement('select'); quality.setAttribute('aria-label', 'Graphics quality');
       for (const value of ['auto', 'high', 'balanced', 'low'] as const) {
@@ -1439,8 +1473,7 @@ export class PilotMenu {
       } });
       moreButton.classList.add('pilot-settings-more-toggle');
       moreButton.setAttribute('aria-pressed', String(this.settingsMoreOpen));
-      settings.classList.toggle('is-more', this.settingsMoreOpen);
-      footer.append(note, moreButton);
+      footer.append(moreButton);
       if (flightMenu) settings.append(columns);
       else settings.append(this.settingsMoreOpen ? other : columns, footer);
       content.append(settings);
@@ -1487,74 +1520,73 @@ export class PilotMenu {
     }
 
     if (this.activeSection === 'NOTIFICATIONS') {
-      const panel = section('NOTIFICATIONS');
       const settings = data.notifications;
-      if (!settings) panel.append(textElement('p', 'Connecting to notification settings…'));
-      if (settings?.notice) panel.append(textElement('p', settings.notice));
-      if (settings?.openSettings) panel.append(actionButton({ label:'OPEN SETTINGS', run:settings.openSettings }));
-      const switches = document.createElement('div');
-      switches.className = 'pilot-settings-switches pilot-push-switches';
-      for (const row of settings?.rows ?? []) {
-        const choice = settingsChoice(row.label, row.on ? 'on' : 'off', [
-          {label:'ON', value:'on'}, {label:'OFF', value:'off'},
-        ], value => row.change(value === 'on'));
-        for (const button of choice.querySelectorAll('button')) button.disabled = row.disabled;
-        switches.append(choice);
+      const panel = document.createElement('div'); panel.className = 'pilot-settings-notifications';
+      const notice = settings?.notice ?? 'Loading notification settings…';
+      if (notice || settings?.openSettings) {
+        const status = textElement('div', '', 'pilot-notification-status');
+        status.setAttribute('role', 'status');
+        status.append(settingsIcon('NOTIFICATIONS'), textElement('p', notice));
+        if (settings?.openSettings) status.append(actionButton({ label: 'OPEN SETTINGS', intent: 'primary', run: settings.openSettings }));
+        panel.append(status);
       }
-      panel.append(switches);
+      if (settings && (!notice || settings.rows.some(row => !row.disabled))) {
+        const switches = document.createElement('div'); switches.className = 'pilot-push-switches';
+        for (const row of settings.rows) switches.append(settingsSwitch(row.label, row.on, row.change, row.disabled));
+        panel.append(switches);
+      }
       content.append(panel);
     }
 
     if (this.activeSection === 'AUDIO') {
-    const audio = section('Audio');
-    if (this.options.appShell || flightMenu) {
-      audio.classList.add('pilot-settings-audio');
-      const switches = document.createElement('div'); switches.className = 'pilot-settings-switches';
-      switches.append(settingsChoice('SOUND', data.audio.muted ? 'off' : 'on', [
-        { label: 'ON', value: 'on' }, { label: 'OFF', value: 'off' },
-      ], value => { if ((value === 'off') !== data.audio.muted) { data.audio.toggle(); hapticsManager.emit('selection'); } }));
-      if (data.haptics.available) switches.append(settingsChoice('HAPTICS', data.haptics.enabled ? 'on' : 'off', [
-        { label: 'ON', value: 'on' }, { label: 'OFF', value: 'off' },
-      ], value => { if ((value === 'on') !== data.haptics.enabled) data.haptics.toggle(); }));
-      else switches.append(textElement('p', 'Haptics are unavailable on this platform.', 'pilot-menu-muted'));
-      audio.append(switches);
-    } else {
-      audio.append(actionButton({ label: data.audio.muted ? 'Sound Off · Turn On' : 'Sound On · Turn Off', run: () => { data.audio.toggle(); hapticsManager.emit('selection'); } }));
-      audio.append(actionButton({ label: data.haptics.available ? `HAPTICS: ${data.haptics.enabled ? 'ON' : 'OFF'}` : 'HAPTICS: UNAVAILABLE ON WEB', run: data.haptics.toggle, disabled: !data.haptics.available }));
-    }
-    for (const category of ['master', 'music', 'engine', 'combat', 'ui'] as const) {
-      const row = document.createElement('label');
-      row.className = 'pilot-menu-audio-row';
-      const title = textElement('span', category.toUpperCase());
-      const value = textElement('output', `${data.audio.levels[category]}%`);
-      const slider = document.createElement('input');
-      slider.type = 'range'; slider.min = '0'; slider.max = '100'; slider.step = '1';
-      slider.value = String(data.audio.levels[category]);
-      slider.setAttribute('aria-label', `${category} volume`);
-      slider.addEventListener('input', () => {
-        const level = Number(slider.value);
-        value.textContent = `${level}%`;
-        data.audio.setLevel(category, level);
-      });
-      slider.addEventListener('change', () => hapticsManager.emit('selection'));
-      row.append(title, slider, value);
-      audio.append(row);
-    }
-    content.append(audio);
+      const audio = section('Audio');
+      const volume = section('Volume');
+      if (this.options.appShell || flightMenu) {
+        audio.classList.add('pilot-settings-audio');
+        const switches = section('Feedback');
+        switches.append(settingsSwitch('Sound', !data.audio.muted, () => { data.audio.toggle(); hapticsManager.emit('selection'); }));
+        if (data.haptics.available) switches.append(settingsSwitch('Haptics', data.haptics.enabled, () => data.haptics.toggle()));
+        else switches.append(textElement('p', 'Haptics unavailable on this device.'));
+        volume.classList.add('pilot-settings-volume');
+        audio.replaceChildren(switches, volume);
+      } else {
+        audio.append(actionButton({ label: data.audio.muted ? 'Sound Off · Turn On' : 'Sound On · Turn Off', run: () => { data.audio.toggle(); hapticsManager.emit('selection'); } }));
+        audio.append(actionButton({ label: data.haptics.available ? `HAPTICS: ${data.haptics.enabled ? 'ON' : 'OFF'}` : 'HAPTICS: UNAVAILABLE ON WEB', run: data.haptics.toggle, disabled: !data.haptics.available }));
+      }
+      for (const category of ['master', 'music', 'engine', 'combat', 'ui'] as const) {
+        const row = document.createElement('label');
+        row.className = 'pilot-menu-audio-row';
+        const title = textElement('span', category.toUpperCase());
+        const value = textElement('output', `${data.audio.levels[category]}%`);
+        const slider = document.createElement('input');
+        slider.type = 'range'; slider.min = '0'; slider.max = '100'; slider.step = '1';
+        slider.value = String(data.audio.levels[category]);
+        slider.style.setProperty('--level', value.textContent);
+        slider.setAttribute('aria-label', `${category} volume`);
+        slider.addEventListener('input', () => {
+          const level = Number(slider.value);
+          value.textContent = `${level}%`;
+          slider.style.setProperty('--level', value.textContent);
+          if (this.lastData) this.lastData.audio.levels[category] = level;
+          data.audio.setLevel(category, level);
+        });
+        slider.addEventListener('change', () => hapticsManager.emit('selection'));
+        row.append(title, slider, value);
+        (this.options.appShell || flightMenu ? volume : audio).append(row);
+      }
+      content.append(audio);
     }
 
     if (this.activeSection === 'HELP') {
       const help = section(this.options.appShell || flightMenu ? 'FLIGHT GUIDE' : 'HELP');
-      if (flightMenu && this.options.flightMode === 'explore') help.append(textElement('p',data.preferences.touchLayout ? 'Use the stick to turn and climb. Choose a speed with the lever; hold BOOST for extra speed. Open the map to explore the city.' : 'Use Controls for keyboard and mouse flight input. Open the map to explore the city.','pilot-menu-muted'));
-      else if (flightMenu) help.append(textElement('p', data.preferences.touchLayout
-        ? 'Left stick turns and changes altitude. The right lever selects speed; the separate BOOST button works while held. Fire and aim are separate.'
-        : 'Open Controls for keyboard and mouse flight input.', 'pilot-menu-muted'));
+      if (flightMenu || this.options.appShell) help.append(textElement('p', data.preferences.touchLayout
+        ? 'Steer with the joystick. Set speed with the lever or hold Boost.'
+        : 'Use the arrow keys to steer and W or S to adjust speed.', 'pilot-menu-muted'));
       else {
         help.append(textElement('p', 'See the visual guide or open Controls for the current input reference.', 'pilot-menu-muted'));
         help.append(textElement('p', 'Day and Dusk change the view, not the pilots in your city.', 'pilot-menu-muted'));
       }
-      const controlGuide = actionButton({ label: this.options.appShell || flightMenu ? 'OPEN CONTROL GUIDE' : 'OPEN CONTROLS', run: () => this.switchTo('CONTROLS') });
-      if (this.options.appShell || flightMenu) controlGuide.classList.add('context-action');
+      const controlGuide = actionButton({ label: 'OPEN CONTROLS', run: () => this.switchTo('CONTROLS') });
       help.append(controlGuide);
       if(data.guide.enabled && !flightMenu){
         help.append(actionButton({ label: 'OPEN VISUAL GUIDE', run: data.guide.open }));
@@ -1564,14 +1596,18 @@ export class PilotMenu {
         if(data.preferences.touchLayout){const touchHelp=textElement('p','', 'pilot-menu-controls');touchHelp.textContent='TOUCH: Left stick turns and changes altitude. The right lever holds IDLE, SLOW, CRUISE or FAST. Hold the separate BOOST button; release to return to your selected speed. Fire and the aim circle remain independent.';help.append(touchHelp);}
         else help.append(textElement('p','Open Controls for the full keyboard and mouse reference.','pilot-menu-controls'));
       }
-      const hints = section('HINTS');
-      hints.append(textElement('p', this.options.flightMode === 'explore' ? 'Optional one-time flight and navigation reminders.' : 'Short one-time reminders appear when a system first becomes relevant. They never pause multiplayer flight.', 'pilot-menu-muted'));
-      if (this.options.appShell || flightMenu) hints.append(settingsChoice('GAMEPLAY HINTS', data.hints.enabled ? 'on' : 'off', [
-        { label: 'ON', value: 'on' }, { label: 'OFF', value: 'off' },
-      ], value => { if ((value === 'on') !== data.hints.enabled) { data.hints.toggle(); hapticsManager.emit('selection'); } }));
+      const hints = section('Gameplay hints');
+      hints.append(textElement('p', 'Show a tip when you first use a feature. Tips never pause your flight.', 'pilot-menu-muted'));
+      if (this.options.appShell || flightMenu) hints.append(settingsSwitch('Show hints', data.hints.enabled, () => {
+        data.hints.toggle(); hapticsManager.emit('selection');
+      }));
       else hints.append(actionButton({ label: data.hints.enabled ? 'Hints On' : 'Hints Off', run: () => { data.hints.toggle(); hapticsManager.emit('selection'); } }));
-      content.append(help, hints);
-      if (this.options.appShell) content.append(...this.legalSupportSections());
+      if (this.options.appShell || flightMenu) {
+        const columns = document.createElement('div'); columns.className = 'pilot-settings-columns pilot-settings-help';
+        columns.append(help, hints);
+        if (this.options.appShell) columns.append(...this.legalSupportSections());
+        content.append(columns);
+      } else content.append(help, hints);
     }
 
     if (this.activeSection === 'WORLD / CITIES') {
@@ -1631,6 +1667,7 @@ export class PilotMenu {
     this.rewardCountdownTimer = undefined;
     this.openState = false;
     this.pointerActive = false;
+    this.element.querySelector('.pilot-flight-pause-limit')?.remove();
     this.element.hidden = true;
     this.sectionHistory.length = 0;
     this.rewardsBackground.forEach(element => { element.inert = false; });
