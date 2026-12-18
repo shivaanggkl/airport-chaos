@@ -726,6 +726,35 @@ test('the playlist follows cinematic score cleanup and reclaims its voice after 
   assert.equal(internals.voices.size, 16);
 });
 
+test('a flight without music releases the playlist and keeps it off until returning to the menu', async t => {
+  const { manager, internals } = fixture(t);
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { hidden: false } });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'document'); });
+  internals.unlocked = true;
+  internals.musicMix = internals.context.createGain();
+  const playback: string[] = [];
+  internals.hubMusic = {
+    play() { playback.push('play'); },
+    pause() { playback.push('pause'); },
+    setMuted() {},
+  };
+  manager.setMenuMusicDesired(true);
+  manager.setFlightMusicEnabled(false);
+  assert.deepEqual(playback, ['play', 'pause']);
+  assert.equal(internals.hubMusicVoice, undefined);
+  assert.equal(manager.isMuted(), false);
+  assert.equal(manager.isPlaylistMuted(), false);
+  manager.resetGameplayAudio();
+  manager.setScenePaused(true);
+  manager.setScenePaused(false);
+  manager.setAdActive(true);
+  manager.setAdActive(false);
+  await Promise.resolve();
+  assert.deepEqual(playback, ['play', 'pause']);
+  manager.setMenuMusicDesired(true);
+  assert.deepEqual(playback, ['play', 'pause', 'play']);
+});
+
 test('the background music toggle preserves settings, other audio buses and one running playlist', (t) => {
   const {manager, internals} = fixture(t);
   const preferences = new Map<string, string>();
@@ -745,25 +774,26 @@ test('the background music toggle preserves settings, other audio buses and one 
   const buttonStates: boolean[] = [];
   manager.onPlaylistMuteChange(muted => buttonStates.push(muted));
   assert.equal(manager.isPlaylistMuted(), false, 'use the existing hub default before entering gameplay');
-  manager.setPlaylistInGameplay(true);
-  assert.equal(manager.isPlaylistMuted(), true, 'new pilots start gameplay muted');
+  manager.setFlightMusicEnabled(true);
+  assert.equal(manager.isPlaylistMuted(), false, 'new pilots hear music in Free Fly');
   assert.equal(preferences.size, 0, 'the default is not stored as an explicit choice');
   manager.setMenuMusicDesired(true);
-  assert.deepEqual(buttonStates, [false, true, false], 'buttons follow the default on both screens');
+  assert.deepEqual(buttonStates, [false], 'switching screens does not toggle the saved preference');
   manager.togglePlaylistMuted();
-  assert.equal(manager.isPlaylistMuted(), true, 'muting from the hub carries into gameplay');
-  manager.setPlaylistInGameplay(true);
+  assert.equal(manager.isPlaylistMuted(), true, 'muting from the hub carries into Free Fly');
+  manager.setFlightMusicEnabled(true);
   assert.equal(buttonStates.at(-1), true);
   manager.togglePlaylistMuted();
   assert.equal(manager.isPlaylistMuted(), false);
   manager.setMenuMusicDesired(true);
   assert.equal(buttonStates.at(-1), false, 'the hub reflects the saved gameplay choice');
-  manager.setPlaylistInGameplay(true);
+  manager.setFlightMusicEnabled(false);
   manager.resetGameplayAudio();
   assert.equal(manager.isPlaylistMuted(), false);
   const reloaded = new AudioManager();
-  reloaded.setPlaylistInGameplay(true);
+  reloaded.setFlightMusicEnabled(true);
   assert.equal(reloaded.isPlaylistMuted(), false, 'the choice survives navigation to a new game');
+  manager.setMenuMusicDesired(true);
   manager.togglePlaylistMuted();
   assert.equal(manager.isPlaylistMuted(), true);
   assert.equal(new AudioManager().isPlaylistMuted(), true);

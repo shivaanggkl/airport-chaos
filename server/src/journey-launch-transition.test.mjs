@@ -1,9 +1,11 @@
 import { journeyMissionSlot } from '../../shared/journey-mission.mjs';
+import { cityPublicSlugs } from '../../shared/city-registry.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { isFreeFlyLaunchMode } from '../../client/src/launch-mode.js';
 import { missionJourneyStages } from '../../client/src/mission-journey-model.js';
 
 const source = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
@@ -46,10 +48,12 @@ function setup(missionNumber, failLoading = false) {
     entryState: 'MISSION_JOURNEY', gameRoot: root, appHeader: header,
     resolveCityTimePreset: () => 'evening', authoritativeHomeProfile: undefined,
     setFlightLaunchAircraft() {}, missionJourneyReturnPending: true,
-    audioManager: { setMenuMusicDesired() {} }, garage: { close() {}, hideShowcase() {} },
+    isFreeFlyLaunchMode, flightMusicToggle: { hidden: false },
+    audioManager: { setFlightMusicEnabled(enabled) { this.enabled = enabled; } },
+    garage: { close() {}, hideShowcase() {} },
     homeHangar: { hide() {} }, citySelectionError: { hidden: true },
     window: { location: { href: 'http://localhost/' }, history: { replaceState() {} } }, URL,
-    CITY_QUERY_PARAM: 'city', LAUNCH_MODE_PARAM: 'mode',
+    cityPublicSlugs, CITY_QUERY_PARAM: 'city', LAUNCH_MODE_PARAM: 'mode',
     loadMain: async () => {
       assert.equal(journey.hidden, false, 'Journey must cover game initialization');
       assert.equal(citySelector.hidden, true);
@@ -76,11 +80,27 @@ test('every playable Journey launch stays on Journey until the game is ready, wi
     state.release();
     await launch;
     assert.equal(state.loads, 1);
+    assert.equal(state.context.audioManager.enabled, false);
+    assert.equal(state.context.flightMusicToggle.hidden, true);
     assert.equal(state.root.hidden, false);
     assert.equal(state.journey.hidden, true);
     assert.equal(state.header.hidden, true);
     assert.equal(state.selectorRevealed, false);
     assert.equal(state.context.journeyLaunchPending, false);
+  }
+});
+
+test('only Free Fly enables the flight playlist and its toggle', async () => {
+  for (const [mode, training, enabled] of [
+    ['solo-free-fly', false, true], ['free-fly', false, true], ['free-fly', true, false],
+    ['missions', true, false], ['sky-duel', false, false], ['air-assault', false, false],
+  ]) {
+    const { context, release } = setup(1);
+    context.flightMusicToggle.hidden = enabled;
+    release();
+    await context.enterCity(context.cities[0], 'day', training, mode);
+    assert.equal(context.audioManager.enabled, enabled, mode);
+    assert.equal(context.flightMusicToggle.hidden, !enabled, mode);
   }
 });
 

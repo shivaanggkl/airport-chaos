@@ -127,12 +127,9 @@ export class AudioManager {
   })();
   private unlocked = false;
   private playlistMutePreference = (() => {
-    try {
-      const stored = typeof window !== 'undefined' ? window.localStorage.getItem(PLAYLIST_MUTE_KEY) : null;
-      return stored === 'true' ? true : stored === 'false' ? false : undefined;
-    } catch { return undefined; }
+    try { return typeof window !== 'undefined' && window.localStorage.getItem(PLAYLIST_MUTE_KEY) === 'true'; }
+    catch { return false; }
   })();
-  private playlistInGameplay = false;
   private readonly playlistMuteListeners = new Set<(muted: boolean) => void>();
   private playlistMusicDesired = true;
   private hubMusic?: HubMusicStream;
@@ -846,7 +843,7 @@ export class AudioManager {
   }
 
   isPlaylistMuted(): boolean {
-    return this.playlistMutePreference ?? this.playlistInGameplay;
+    return this.playlistMutePreference;
   }
 
   onPlaylistMuteChange(listener: (muted: boolean) => void): void {
@@ -854,20 +851,20 @@ export class AudioManager {
     listener(this.isPlaylistMuted());
   }
 
-  setPlaylistInGameplay(inGameplay: boolean): void {
-    if (this.playlistInGameplay === inGameplay) return;
-    this.playlistInGameplay = inGameplay;
-    this.updatePlaylistMute();
+  setFlightMusicEnabled(enabled: boolean): void {
+    if (enabled) {
+      this.setPlaylistMusicDesired(true);
+      return;
+    }
+    // Stop the stream before flight starts, without changing the pilot's saved mute choice.
+    this.playlistMusicDesired = false;
+    if (this.hubMusicVoice) this.stopVoice(this.hubMusicVoice);
   }
 
   togglePlaylistMuted(): void {
     this.playlistMutePreference = !this.isPlaylistMuted();
     try { if (typeof window !== 'undefined') window.localStorage.setItem(PLAYLIST_MUTE_KEY, String(this.playlistMutePreference)); }
     catch { /* the live toggle still works */ }
-    this.updatePlaylistMute();
-  }
-
-  private updatePlaylistMute(): void {
     this.applyLevels();
     const muted = this.isPlaylistMuted();
     for (const listener of this.playlistMuteListeners) listener(muted);
@@ -951,14 +948,13 @@ export class AudioManager {
 
   setMenuMusicDesired(desired: boolean): void {
     if (desired) {
-      this.setPlaylistInGameplay(false);
       this.setGameplayAudio(false);
       this.resetGameplayAudio();
     }
     this.setPlaylistMusicDesired(desired);
   }
 
-  setPlaylistMusicDesired(desired: boolean): void {
+  private setPlaylistMusicDesired(desired: boolean): void {
     if (this.playlistMusicDesired === desired) return;
     this.playlistMusicDesired = desired;
     if (!this.context || !this.musicMix) return;
