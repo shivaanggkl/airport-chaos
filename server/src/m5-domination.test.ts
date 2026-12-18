@@ -107,7 +107,7 @@ test('all nine roles wait their full role delay and return to the DFW runway wit
 });
 test('all six guardians defend and recapture their assigned district; all three pursuers follow anywhere in Dallas',()=>{
  const {ctx,players}=setup(),state=ctx.ensureCaptureCompetition('pilot',{attemptId:'a',missionId:mission.id});
- ctx.insideAceInterceptAirspace=()=>true;ctx.safeBotWaypoint=(_c:any,_f:any,to:any)=>to;ctx.botFireSolution=()=>({});ctx.COMBAT_RANGE=9000;
+ ctx.insideDallasEscortAirspace=()=>true;ctx.safeBotWaypoint=(_c:any,_f:any,to:any)=>to;ctx.botFireSolution=()=>({});ctx.COMBAT_RANGE=9000;
  let plan:any;ctx.planOpponentTactics=(_o:any,input:any)=>{plan=input;return {waypoint:input.objective??input.target.position,tactic:'attackPass',turnSign:1};};
  const pilot=players.get('pilot');pilot.lifeState='alive';pilot.health=100;
  for(let slot=0;slot<9;slot++){

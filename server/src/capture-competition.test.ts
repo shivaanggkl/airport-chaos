@@ -240,7 +240,7 @@ test('AI navigates to capture and immediately attacks when the player invades it
  const state=newCaptureCompetition([saved],0),calls:any[]=[];
  const context=vm.createContext({journeyDallasTerritoryHold01,journeyCompetitiveCaptureMission,players:new Map([['pilot',pilot]]),captureCompetitions:new Map([['attempt',state]]),journeyDallasCaptureThree01:mission,
   territoriesForCity,territoryContains:(t:any,p:any)=>p.x>=t.bounds.minX&&p.x<=t.bounds.maxX&&p.z>=t.bounds.minZ&&p.z<=t.bounds.maxZ,
-  COMBAT_RANGE:3000,aircraftFlightEnvelope,journeyAceClearance:300,insideAceInterceptAirspace:()=>true,
+  COMBAT_RANGE:3000,aircraftFlightEnvelope,journeyAceClearance:300,insideDallasEscortAirspace:()=>true,
   botSafeFloor:()=>1000,botFireSolution:()=>({reason:undefined}),safeBotWaypoint:(_city:unknown,_from:unknown,to:unknown)=>to,
   planOpponentTactics(_opponent:unknown,args:any){calls.push(args);return {waypoint:args.objective??pilot.position,tactic:'attackPass',turnSign:1};},
  });

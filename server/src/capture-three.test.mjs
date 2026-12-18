@@ -37,7 +37,7 @@ function fixture(unlocked=true, definition=mission){
  return store.advanceTerritoryCapture('pilot',a.attemptId,eligible,clock,reset,competition);},start(){competition=newCaptureCompetition([],clock,definition.territoryIds);const a=store.launch('pilot','trainer',clock,definition.id);store.approach('pilot',a.attemptId);return store.startTerritoryCapture('pilot',a.attemptId,clock);},close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
 test('Capture 3 Territories keeps its gameplay slot and spawn and unlocks after Double Threat',()=>{
- assert.equal(catalog.journeyCatalog.filter(item=>item.id===mission.id).length,1);assert.equal(catalog.journeyMissionSlot(mission.id),21);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasAceIntercept01.id),20);
+ assert.equal(catalog.journeyCatalog.filter(item=>item.id===mission.id).length,1);assert.equal(catalog.journeyMissionSlot(mission.id),21);assert.equal(catalog.journeyMissionSlot('journey-dallas-ace-intercept-01'),0);
  assert.equal(mission.timeLimitMs,270000);assert.equal(mission.firstClearCredits,2250);assert.equal(mission.captureDurationMs,15000);
  assert.deepEqual(mission.owners.map(({name,territoryId})=>[name,territoryId]),
   [['Noodle','las-colinas'],['Patty','love-field'],['Goop','downtown']]);

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import {worldMapMissionContext} from '../../client/src/world-map-mission.js';
-import {journeyCategorySlots,journeyPursuitSlots} from '../../shared/journey-categories.mjs';
+import {journeyCategorySlots} from '../../shared/journey-categories.mjs';
 import {journeyCompetitiveCaptureMission,journeyDallasCapture01,journeyDallasTerritoryDefense01,journeyDallasCoinHunt01,journeyDallas01} from '../../shared/journey-mission.mjs';
 
 const source=readFileSync('client/src/main.ts','utf8'),ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
@@ -31,7 +31,7 @@ const remote=(extra={})=>({isBot:true,cityId:'dallas',entityType:'player',lifeSt
   plane:{visible:false,position:{x:20,z:30},rotation:{y:1},userData:{}},...extra});
 
 test('every Journey slot keeps only its territory objectives, including results and bonus slots',()=>{
-  for(const slot of [...journeyCategorySlots,...journeyPursuitSlots]) {
+  for(const slot of journeyCategorySlots) {
     const expected=journeyCompetitiveCaptureMission(slot.missionId)?.territoryIds??
       (slot.missionId===journeyDallasCapture01.id?[journeyDallasCapture01.territoryId]:slot.missionId===journeyDallasTerritoryDefense01.id?[journeyDallasTerritoryDefense01.territoryId]:[]);
     for(const status of ['READY','APPROACH','RACING','COMPLETED','FAILED']) {

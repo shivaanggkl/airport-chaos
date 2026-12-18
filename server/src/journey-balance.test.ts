@@ -5,20 +5,20 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import * as catalog from '../../shared/journey-mission.mjs';
-import { journeyCategorySlots, journeyPursuitSlots, type JourneyCategorySlot } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots, type JourneyCategorySlot } from '../../shared/journey-categories.mjs';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { authorizedJourneyAirborneSpawn } from './journey-airborne-spawn.js';
 import { createSharpshooterTargets } from './sharpshooter-target.js';
 
-// Independent acceptance table in player-visible order, including each bonus and pursuit.
+// Independent acceptance table in player-visible order, including all five bonuses.
 const limits = [
   '2:00', '2:30', '2:15', '4:15', '3:30', '2:00',
   '2:00', '3:00', '4:30', '4:00', '2:30', '2:00',
   '4:15', '7:30', '3:45', '4:00', '4:00', '2:00',
   '3:30', '4:30', '2:00', '4:00', '4:00', '2:00',
   '5:30', '2:00', '4:20', '7:30', '4:30', '2:00',
-  '4:30', '6:00', '3:00', '4:00',
+  '4:30', '6:00',
 ];
 const difficulty = [
   'EASY', 'EASY', 'EASY', 'EASY', 'MEDIUM', 'BONUS',
@@ -26,9 +26,8 @@ const difficulty = [
   'MEDIUM', 'MEDIUM', 'HARD', 'HARD', 'HARD', 'BONUS',
   'HARD', 'HARD', 'MEDIUM', 'VERY HARD', 'VERY HARD', 'BONUS',
   'VERY HARD', 'HARD', 'VERY HARD', 'VERY HARD', 'LEGENDARY', 'BONUS',
-  'HARD', 'LEGENDARY', 'MEDIUM', 'HARD',
+  'HARD', 'LEGENDARY',
 ];
-const slots = [...journeyCategorySlots, ...journeyPursuitSlots];
 
 function start(store: JourneyAttemptStore, slot: JourneyCategorySlot, pilot: string, id: string, go: number) {
   if (slot.kind === 'bonus') {
@@ -50,10 +49,6 @@ function start(store: JourneyAttemptStore, slot: JourneyCategorySlot, pilot: str
     store.assignCrossfireHunter(pilot, id, 'two', 2);
     return store.startDoubleThreat(pilot, id, go);
   }
-  if (slot.missionId === catalog.journeyDallas15.id) {
-    store.assignHunter(pilot, id, 'pursuit');
-    return store.startPursuit(pilot, id, go);
-  }
   const count = slot.missionNumber === 25 ? 4 : slot.missionNumber === 20 ? 3 : 1;
   for (const n of [1, 2, 3, 4] as const)
     if (n <= count) store.assignFirstContact(pilot, id, 'bot-' + n, n);
@@ -61,16 +56,16 @@ function start(store: JourneyAttemptStore, slot: JourneyCategorySlot, pilot: str
 }
 
 for (const aircraft of ['trainer', 'privateJet', 'fighter']) {
-  test(aircraft + ' gets all 34 approved Journey clocks at GO, independent of loading', () => {
+  test(aircraft + ' gets all 32 approved Journey clocks at GO, independent of loading', () => {
     const dir = mkdtempSync(join(tmpdir(), 'journey-balance-'));
     const path = join(dir, 'profiles.sqlite');
     const db = new DatabaseSync(path);
     try {
       db.exec('CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY, credits INTEGER NOT NULL, sky_tokens INTEGER NOT NULL)');
       const store = new JourneyAttemptStore(path, true);
-      assert.equal(slots.length, 34);
+      assert.equal(journeyCategorySlots.length, 32);
       let credits = 0;
-      for (const [i, slot] of slots.entries()) {
+      for (const [i, slot] of journeyCategorySlots.entries()) {
         const mission = Object.values(catalog).find(entry => typeof entry === 'object' && 'id' in entry && entry.id === slot.missionId) as
           { difficulty: string; timeLimitMs: number; firstClearCredits: number };
         const detail = missionJourneyDetails.find(m => m.id === slot.missionId)!;

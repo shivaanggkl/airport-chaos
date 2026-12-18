@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { categoryMissionAccess, journeyCategories, journeyDisplayGroups, journeyCategorySlots, journeyPursuitSlots, journeyMainMissionIds, journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategories, journeyDisplayGroups, journeyCategorySlots, journeyMainMissionIds, journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
 import { journeyMissionOrder, journeyDallas01 } from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 
@@ -22,7 +22,7 @@ function clear(db: DatabaseSync, id: string, pilot = 'pilot'): void {
     .run(pilot, id, `receipt-${id}`, 1000, 1234);
 }
 
-test('the six chapters follow the approved route, with separate unnumbered special missions', () => {
+test('the six chapters contain only the 27 numbered missions and five Coin Hunts', () => {
   assert.deepEqual(journeyDisplayGroups.map(group => group.label), [
     'ROOKIE PILOT', 'RISING STAR', 'SKILLED PILOT', 'SKY COMMANDER', 'LEGENDARY PILOT', 'DR. BOSS',
   ]);
@@ -38,10 +38,7 @@ test('the six chapters follow the approved route, with separate unnumbered speci
     ['Capture 4 Territories', 'Golden Championship', 'Armored Giant & Two Escorts', 'Capture 6 Territories', 'Final Showdown', 'Coin Hunt'],
     ['Monster Pursuit', 'Final Monster Battle'],
   ]);
-  assert.deepEqual(journeyPursuitSlots.map(slot => slot.title), ['Hot Pursuit', 'Ace Intercept']);
-  assert.ok(journeyPursuitSlots.every(slot => slot.missionNumber === null && slot.chapterNumber === null));
   assert.equal(journeyCategorySlots.length, 32);
-  assert.equal(journeyPursuitSlots.length, 2);
   assert.deepEqual(journeyCategorySlots.map(slot => slot.missionNumber), [
     1, 2, 3, 4, 5, null, 6, 7, 8, 9, 10, null, 11, 12, 13, 14, 15, null,
     16, 17, 18, 19, 20, null, 21, 22, 23, 24, 25, null, 26, 27,
@@ -49,8 +46,8 @@ test('the six chapters follow the approved route, with separate unnumbered speci
   assert.equal(journeyMainMissionIds.length, 27);
   assert.equal(journeyPlayableMainIds.length, 27);
   assert.deepEqual(journeyCategories.map(group => group.missionIds.length), [6,6,6,6,6]);
-  const all = [...journeyCategorySlots, ...journeyPursuitSlots];
-  assert.equal(new Set(all.map(slot => slot.id)).size, 34);
+  const all = journeyCategorySlots;
+  assert.equal(new Set(all.map(slot => slot.id)).size, 32);
   assert.deepEqual([...new Set(all.filter(slot => slot.implementation === 'playable').map(slot => slot.missionId))].sort(), [...journeyMissionOrder].sort());
   assert.ok(!all.some(slot => slot.id.includes('survival')));
   assert.equal(journeyCategorySlots[5]!.id, 'journey-dallas-coin-hunt-01');
@@ -72,7 +69,7 @@ test('Rising Star ends with a separately tracked Coin Hunt', () => {
 });
 
 test('retired missions cannot launch even with historical clears or QA access', () => fixture((store, db, path) => {
-  const removed = ['journey-dallas-09', 'journey-dallas-13', 'journey-dallas-02', 'journey-dallas-airport-hop-01', ...Array.from({length:5}, (_, i) => `placeholder-dallas-airport-cargo-${i + 2}`)];
+  const removed = ['journey-dallas-15', 'journey-dallas-ace-intercept-01', 'journey-dallas-09', 'journey-dallas-13', 'journey-dallas-02', 'journey-dallas-airport-hop-01', ...Array.from({length:5}, (_, i) => `placeholder-dallas-airport-cargo-${i + 2}`)];
   for (const id of removed) clear(db, id);
   db.prepare('INSERT INTO journey_access_grants(pilot_id,mission_id) VALUES(?,?)').run('pilot', removed[0]!);
   const qaStore = new JourneyAttemptStore(path, true);
@@ -81,8 +78,30 @@ test('retired missions cannot launch even with historical clears or QA access', 
     assert.equal(store.canAccessMission('pilot', id), false);
     assert.equal(qaStore.canAccessMission('pilot', id), false);
     assert.throws(() => store.launch('pilot', 'trainer', 2000, id));
+    assert.throws(() => qaStore.launch('pilot', 'trainer', 2000, id));
   }
   assert.ok(!journeyCategories.some(group => group.id === 'airport-cargo'));
+}));
+
+test('retiring the two pursuits closes old sessions without deleting earned rewards', () => fixture((_store, db, path) => {
+  const records = [['pilot', 'journey-dallas-15'], ['other', 'journey-dallas-ace-intercept-01']] as const;
+  for (const [pilot, id] of records) {
+    clear(db, id, pilot);
+    db.prepare(`INSERT INTO journey_attempts(attempt_id,pilot_id,mission_id,city_id,aircraft_type,status,created_at,paused_at)
+      VALUES(?,?,?,'dallas','trainer','RACING',1000,2000)`).run(id, pilot, id);
+    db.prepare('INSERT INTO journey_continuations(attempt_id,pilot_id,failed_at,expires_at,payload) VALUES(?,?,1000,?,?)')
+      .run(id, pilot, Date.now() + 60_000, '{}');
+  }
+  const reopened = new JourneyAttemptStore(path, true);
+  for (const [pilot, id] of records) {
+    assert.equal(reopened.get(pilot, id)?.status, 'ABANDONED');
+    assert.equal(reopened.resume(pilot, id), undefined);
+    assert.equal(reopened.continuation(pilot, id), undefined);
+    assert.equal(reopened.progress(pilot, id).firstAttemptId, 'receipt-' + id);
+    assert.equal(reopened.launch(pilot, 'trainer', 3000, journeyDallas01.id).missionId, journeyDallas01.id);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM journey_continuations').get()?.n, 0);
+  assert.equal(db.prepare('SELECT SUM(credits) AS n FROM player_profiles').get()?.n, 700);
 }));
 
 test('Golden Ascent follows Sky Sharpshooter while Golden Rings keeps its gameplay indices', () => fixture((store, db) => {
@@ -136,7 +155,7 @@ test('out-of-order historical clears remain replayable without unlocking later s
   assert.equal(store.canAccessMission('pilot', seven!), true);
 }));
 
-test('optional pursuits are separate and the boss pair follows the last bonus', () => {
+test('the boss pair follows the last bonus', () => {
   const completed = new Set(journeyMainMissionIds.slice(0, 25));
   const access = (id: string) => categoryMissionAccess(id, completed);
   assert.equal(access('journey-dallas-23'), false);
@@ -145,10 +164,6 @@ test('optional pursuits are separate and the boss pair follows the last bonus', 
     assert.equal(access(bonus), true);
     completed.add(bonus);
   }
-  assert.equal(categoryMissionAccess('journey-dallas-15', new Set()), false);
-  assert.equal(categoryMissionAccess('journey-dallas-15', new Set(['journey-dallas-twin-hunters-01'])), true);
-  assert.equal(categoryMissionAccess('journey-dallas-ace-intercept-01', new Set(['journey-dallas-15'])), true);
-  assert.equal(categoryMissionAccess('journey-dallas-ace-intercept-01', new Set(['journey-dallas-twin-hunters-01'])), false);
   assert.equal(access('journey-dallas-23'), true);
   assert.equal(access('journey-dallas-19'), false);
   completed.add('journey-dallas-23');

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import * as catalog from '../../shared/journey-mission.mjs';
 import { PlayerProfileStore } from './player-profiles.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
@@ -23,7 +23,7 @@ test('all retained missions continue only after a bound verified ad, preserving 
     const journeys = new JourneyAttemptStore(path, true);
     const db = new DatabaseSync(path);
     const credits = profiles.getOrCreate('pilot', 'Pilot').credits;
-    for (const [index, slot] of [...journeyCategorySlots, ...journeyPursuitSlots].entries()) {
+    for (const [index, slot] of journeyCategorySlots.entries()) {
       const { missionId } = slot;
       const definition = Object.values(catalog).find((entry: any) => entry?.id === missionId) as { timeLimitMs: number };
       const start = 1_000_000 + index * 1_000_000;
@@ -43,7 +43,7 @@ test('all retained missions continue only after a bound verified ad, preserving 
       }
       const elapsed = index % 3 === 0 ? 1_000 : index % 3 === 1 ? 90_000 : definition.timeLimitMs;
       const failedAt = start + elapsed;
-      const failure = journeys.fail('pilot', ready.attemptId, missionId===catalog.journeyDallas15.id ? 'ENEMY_ESCAPED' : elapsed === definition.timeLimitMs ? 'TIME_UP' : slot.kind === 'boss' ? 'MONSTER_KILLED' : 'CRASHED', failedAt)!;
+      const failure = journeys.fail('pilot', ready.attemptId, elapsed === definition.timeLimitMs ? 'TIME_UP' : slot.kind === 'boss' ? 'MONSTER_KILLED' : 'CRASHED', failedAt)!;
       assert.equal(journeys.saveContinuation('pilot',ready.attemptId,failedAt,{position:{x:0,y:1000,z:0},heading:0,bots:[]}),true);
       const reopened = new JourneyAttemptStore(path,true);
       assert.ok(reopened.continuation('pilot',ready.attemptId,failedAt+1),'checkpoint survives restart');

@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
-import { categoryMissionAccess, journeyCategorySlots, journeyDisplayGroups, journeySpecialPursuits } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategorySlots, journeyDisplayGroups } from '../../shared/journey-categories.mjs';
 import { missionJourneyStages, missionJourneyStatuses, journeyCompletionSummary } from '../../client/src/mission-journey-model.js';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 
@@ -68,7 +68,7 @@ function fixture(timers = {setTimeout, clearTimeout}) {
   const document = {createElement:tag => new Element(tag), createElementNS:(_, tag) => new Element(tag)};
   const root = new Element(); let launches = 0; let panelOpens = 0;
   const context = vm.createContext({document, ResizeObserver:class { observe() {} }, window:timers, cityDisplayNames, journeyCategorySlots, audioManager:{playUiClick() {}}, matchMedia:() => ({matches:true}),
-    bonusRibbonMarkup: '<span class="bonus-badge">BONUS</span>', journeyDisplayGroups, journeySpecialPursuits, missionJourneyStages, missionJourneyStatuses, journeyCompletionSummary, missionJourneyDetails,
+    bonusRibbonMarkup: '<span class="bonus-badge">BONUS</span>', journeyDisplayGroups, missionJourneyStages, missionJourneyStatuses, journeyCompletionSummary, missionJourneyDetails,
     observeMissionCopyFit() {}, hapticsManager:{emit() {}}, createLockIcon:() => new Element('svg')});
   vm.runInContext(`${code}\nglobalThis.Component = MissionJourney;`, context);
   const journey = new context.Component(root, () => launches++, () => panelOpens++, () => {});
@@ -80,7 +80,7 @@ function fixture(timers = {setTimeout, clearTimeout}) {
 test('chapter rendering, node selection and launch guards use live stable identities', () => {
   const f = fixture();
   f.journey.show(); assert.equal(f.panelOpens, 0, 'show does not add an obsolete detail-panel history entry');
-  assert.equal(f.root.querySelectorAll('.mission-journey-node').length, 34);
+  assert.equal(f.root.querySelectorAll('.mission-journey-node').length, 32);
   assert.equal(f.root.querySelectorAll('.mission-journey-category').filter(group => !group.hidden).length, 6);
   const groups = f.root.querySelectorAll('.mission-journey-category');
   const chapters = groups.filter(group => !group.hidden);
@@ -114,13 +114,11 @@ test('chapter rendering, node selection and launch guards use live stable identi
 
   for (const stage of missionJourneyStages.filter(stage => stage.implementation === 'playable')) {
     f.journey.setProgress({[stage.id]:{eligible:true}});
-    if (stage.kind === 'special' && !f.root.querySelector('[data-journey-special]').hidden)
-      f.root.querySelector('[data-journey-special]').emit('click');
     f.button(stage.id).emit('click');
     const card = missionJourneyDetails.find(card => card.id === stage.missionId);
     assert.equal(f.root.querySelector('[data-mission-bonus]').hidden, stage.kind !== 'bonus');
     assert.equal(f.journey.selectedMissionId, stage.id);
-    assert.equal(f.root.querySelector('[data-mission-index]').textContent, stage.kind === 'bonus' ? 'BONUS ROUND' : stage.kind === 'special' ? 'SPECIAL MISSION' : `MISSION ${String(stage.missionNumber).padStart(2, '0')}`);
+    assert.equal(f.root.querySelector('[data-mission-index]').textContent, stage.kind === 'bonus' ? 'BONUS ROUND' : `MISSION ${String(stage.missionNumber).padStart(2, '0')}`);
     assert.equal(f.root.querySelector('[data-mission-title]').textContent, card.title);
     assert.equal(card.title, stage.title.toUpperCase());
     assert.equal(f.root.querySelector('[data-mission-time-value]').textContent, card.timeLimit);
@@ -128,7 +126,6 @@ test('chapter rendering, node selection and launch guards use live stable identi
     assert.equal(f.play.disabled, false);
   }
   f.play.emit('click'); assert.equal(f.launches, 1);
-  f.root.querySelector('[data-journey-back]').emit('click');
   f.journey.setProgress({});f.button('journey-dallas-territory-domination-01').emit('click');
   assert.equal(f.play.disabled, true);
   assert.equal(f.root.querySelector('[data-mission-title]').textContent, 'CAPTURE 6 TERRITORIES');
@@ -177,33 +174,15 @@ test('the visible path requires the first bonus before mission 6 and resumes at 
   assert.ok(f.button('journey-dallas-twin-hunters-01').classList.contains('is-locked'));
 });
 
-test('Special Missions reuse the detail box; Back restores selection and scroll; keyboard and wheel work', () => {
+test('the six chapters share one track with keyboard and wheel navigation', () => {
   const f = fixture(); f.journey.show();
+  const viewport = f.root.querySelector('.mission-journey-viewport');
+  assert.equal(f.root.querySelector('[data-journey-special]'), null);
+  assert.equal(f.root.querySelector('[data-journey-back]'), null);
+  assert.equal(f.root.querySelectorAll('.mission-journey-category').length, 6);
   f.button('journey-dallas-twin-hunters-01').emit('click');
-  const detail = f.root.querySelector('.mission-journey-detail');
-  const viewport = f.root.querySelector('.mission-journey-viewport'); viewport.scrollLeft = 920;
-  const open = f.root.querySelector('[data-journey-special]');
-  assert.equal(open.hidden, false);
-  assert.match(open.textContent, /SPECIAL MISSIONS/);
-  open.emit('click');
-  assert.equal(open.hidden, true);
-  assert.equal(f.root.querySelector('[data-journey-back]').hidden, false);
-  assert.equal(f.journey.selectedMissionNumber, null);
-  assert.equal(f.journey.selectedMissionId, 'journey-dallas-15');
-  assert.equal(f.play.disabled, true);
-  assert.match(detail.textContent, /Complete MISSION 09 to unlock/);
-  const special = f.root.querySelectorAll('.mission-journey-category').filter(group => !group.hidden);
-  assert.equal(special.length, 1);
-  assert.equal(special[0].querySelector('strong').textContent, 'SPECIAL MISSIONS');
-  assert.deepEqual(special[0].querySelectorAll('.mission-journey-number').map(item => item.textContent), ['Hot Pursuit', 'Ace Intercept']);
-  f.button('journey-dallas-15').emit('keydown', {key:'ArrowRight'});
-  assert.equal(f.journey.selectedMissionId, 'journey-dallas-ace-intercept-01');
-  assert.equal(f.play.disabled, true);
-  assert.match(detail.textContent, /Complete Hot Pursuit to unlock/);
-  f.root.querySelector('[data-journey-back]').emit('click');
-  assert.equal(f.journey.selectedMissionId, 'journey-dallas-twin-hunters-01');
-  assert.equal(viewport.scrollLeft, 920);
-  assert.equal(f.root.querySelector('.mission-journey-detail'), detail);
+  f.button('journey-dallas-twin-hunters-01').emit('keydown', {key:'ArrowRight'});
+  assert.equal(f.journey.selectedMissionNumber, 10);
   const category = f.root.querySelector('.mission-journey-category');
   assert.equal(category.children[0].className, 'mission-journey-category-label');
   viewport.emit('keydown', {key:'End'}); assert.equal(f.journey.selectedMissionId, 'journey-dallas-19');
@@ -217,15 +196,18 @@ test('Special Missions reuse the detail box; Back restores selection and scroll;
   assert.equal(f.journey.headerContent.textContent, 'SKY PLAINS·MISSION');
 });
 
-test('Mission 09 continues to 10, while optional clears lead to Ace Intercept then return to 10', () => {
+test('Mission 09 advances directly to 10 even with historical completions', () => {
   let advance;
   const f = fixture({ setTimeout(fn) { advance = fn; return 1; }, clearTimeout() {} });
   const ninth = missionJourneyStages.find(stage => stage.missionNumber === 9);
-  const [hot, ace] = missionJourneyStages.filter(stage => stage.kind === 'special');
   const completed = new Set(missionJourneyStages.slice(0, ninth.number - 1).map(stage => stage.id));
-  const refresh = () => f.journey.setProgress(Object.fromEntries(missionJourneyStages.map(stage => [
-    stage.id, {completed: completed.has(stage.id), eligible: categoryMissionAccess(stage.id, completed)},
-  ])));
+  const refresh = () => f.journey.setProgress({
+    'journey-dallas-15': { completed:true, eligible:true },
+    'journey-dallas-ace-intercept-01': { completed:true, eligible:true },
+    ...Object.fromEntries(missionJourneyStages.map(stage => [
+      stage.id, {completed: completed.has(stage.id), eligible: categoryMissionAccess(stage.id, completed)},
+    ])),
+  });
   const finish = stage => {
     assert.equal(f.journey.selectedMissionId, stage.id);
     assert.equal(f.play.disabled, false);
@@ -238,22 +220,10 @@ test('Mission 09 continues to 10, while optional clears lead to Ace Intercept th
   refresh();
   finish(ninth);
   assert.equal(f.journey.selectedMissionNumber, 10);
-  const open = f.root.querySelector('[data-journey-special]');
-  open.emit('click');
-  assert.ok(f.button(ace.id).classList.contains('is-locked'));
-  finish(hot);
-  assert.equal(f.journey.selectedMissionId, ace.id);
-  f.root.querySelector('[data-journey-back]').emit('click');
-  assert.equal(f.journey.selectedMissionNumber, 10);
-  open.emit('click');
-  finish(ace);
-  assert.equal(f.journey.selectedMissionNumber, 10);
-  assert.equal(open.hidden, false);
-  open.emit('click');
-  for (const stage of [hot, ace]) {
-    f.button(stage.id).emit('click');
-    assert.equal(f.play.textContent, 'REPLAY MISSION ▶');
-  }
+  assert.equal(f.play.disabled, false);
+  assert.equal(f.root.querySelector('[data-journey-special]'), null);
+  f.button(ninth.id).emit('click');
+  assert.equal(f.play.textContent, 'REPLAY MISSION ▶');
 });
 
 test('the shared header keeps the Dallas mission title when progress changes', () => {
@@ -279,7 +249,7 @@ test('all five bonus entries share gameplay while retaining individual completio
     assert.equal(f.button(stage.id).classList.contains('is-completed'),stage.id===bonuses[0].id);
     assert.equal(f.root.querySelector('[data-mission-title]').textContent, 'COIN HUNT');
   }
-  assert.deepEqual(journeyCompletionSummary({'journey-dallas-coin-hunt-01':{completed:true}}),{completed:1,total:34});
+  assert.deepEqual(journeyCompletionSummary({'journey-dallas-coin-hunt-01':{completed:true}}),{completed:1,total:32});
   const source = readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');
   const ast = ts.createSourceFile('bootstrap.ts',source,ts.ScriptTarget.Latest,true);
   const launch = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'playJourneyMission').getText(ast);

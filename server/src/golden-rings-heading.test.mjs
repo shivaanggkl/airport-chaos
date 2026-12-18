@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import { journeyCategorySlot, journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlot, journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.ts';
 
 test('Golden Rings gameplay and pause headings use mixed chapter numbers and names', () => {
@@ -18,9 +18,6 @@ test('Golden Rings gameplay and pause headings use mixed chapter numbers and nam
   assert.match(source, /journeyHudHeading\.textContent = journeyMissionHeading\(journeyAttempt.missionId\)/);
   for (const slot of journeyCategorySlots.filter(slot => slot.kind === 'bonus')) {
     assert.equal(context.journeyMissionHeading(slot.id), 'BONUS ROUND');
-  }
-  for (const slot of journeyPursuitSlots) {
-    assert.equal(context.journeyMissionHeading(slot.id), slot.title.toUpperCase());
   }
 });
 

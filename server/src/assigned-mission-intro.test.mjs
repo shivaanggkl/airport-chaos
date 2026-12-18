@@ -7,13 +7,13 @@ import * as THREE from 'three';
 import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.ts';
 import {MissionCaptureIntroPath} from '../../client/src/mission-capture-intro.ts';
-import {journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01} from '../../shared/journey-mission.mjs';
+import {journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01} from '../../shared/journey-mission.mjs';
 import {territoriesForCity} from '../../shared/city-territories.mjs';
 const source=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
 function introFixture(mission=journeyDallasTwinHunters01){
  const actor=()=>{const group=new THREE.Group();group.add(new THREE.Mesh(new THREE.BoxGeometry(30,8,25)));return group;};
- let starts=0;const context=vm.createContext({journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,CombatMissionIntroPath,MissionCaptureIntroPath,
+ let starts=0;const context=vm.createContext({journeyDallasTwinHunters01,journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyDallasMostWantedSurvival01,CombatMissionIntroPath,MissionCaptureIntroPath,
   journeyAttempt:{attemptId:'attempt',missionId:mission.id,status:'APPROACH',targetId:null,secondaryTargetId:null},flightLaunchState:'pending',missionCombatIntroPath:undefined,missionCaptureIntroPath:undefined,
   airplane:actor(),remotePlayers:new Map(),territoryDefinitions:territoriesForCity('dallas'),getTerrainHeight:()=>0,flightGameRoot:{classList:{add(){}}},beginFlightLaunchCinematic(){starts++;context.flightLaunchState='active';}});
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['prepareAssignedMissionIntro','prepareMissionCombatIntro'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');

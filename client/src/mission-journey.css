@@ -2,11 +2,6 @@
 .mission-journey[hidden], .mission-journey [hidden] { display: none !important; }
 .mission-journey button { font-family: var(--font-display); cursor: pointer; }
 .mission-journey button:focus-visible { outline: 3px solid var(--ui-bright-gold); outline-offset: 3px; }
-.mission-journey-heading { z-index: 1; right: max(18px, var(--safe-area-right), (100% - 1120px) / 2); transform: translateY(calc(7px - 50%)); }
-.mission-journey-heading button {
-  display: block; min-height: 36px; padding: 0 14px; border: 2px solid var(--ui-bright-gold); border-radius: 24px;
-  background: #07345e; color: #fff; box-shadow: 0 2px 3px #030c2299; font-size: clamp(11px, 1.2vw, 16px); font-weight: 900;
-}
 .mission-journey-category-label strong { color: #fff7e5; text-shadow: 0 1px 1px #02091c, 0 -1px #ffffff33; -webkit-font-smoothing: antialiased; }
 .mission-journey-viewport { position: absolute; top: calc(var(--hub-header-total, 104px) + 12px); right: max(0px, var(--safe-area-right)); bottom: calc(max(24px, var(--safe-area-bottom)) + var(--journey-detail-height) + 48px); left: max(0px, var(--safe-area-left)); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x; cursor: grab; overscroll-behavior-x: contain; }
 .mission-journey-viewport::-webkit-scrollbar { display: none; }
@@ -38,8 +33,6 @@
   background: linear-gradient(to bottom right, transparent calc(50% - 1.5px), #65ebff calc(50% - .7px), #65ebff calc(50% + .7px), transparent calc(50% + 1.5px));
   pointer-events: none;
 }
-.is-special-view .mission-journey-track { --journey-step: clamp(138px, 22vw, 240px); }
-.is-special-view .mission-journey-track::before { top: calc(var(--journey-center) - 1px); height: 2px; background: #65ebff; }
 .mission-journey-category { position: relative; flex: none; height: 100%; }
 .mission-journey-category-label {
   display: flex; align-items: center; justify-content: center;
@@ -63,8 +56,6 @@
 .mission-journey-lock { --lock-icon-size: 16px; position: absolute; bottom: -9px; display: grid; place-items: center; box-sizing: border-box; width: 25px; height: 25px; border: 1px solid #9ba6b1; border-radius: 50%; color: #fff; background: linear-gradient(#788693, #46505d); box-shadow: 0 1px 3px #061126; }
 .mission-journey-node:not(.is-locked) .mission-journey-lock, .mission-journey-node:not(.is-completed) .mission-journey-check { display: none; }
 .mission-journey-node.is-completed .mission-journey-check { position: absolute; right: -7px; bottom: -7px; display: grid; place-items: center; width: 43%; aspect-ratio: 1; border: 2px solid #bcff9e; border-radius: 50%; color: #fff; background: linear-gradient(#21c734, #078c1f); box-shadow: 0 0 6px #64f442; }
-.mission-journey.is-special-view .mission-journey-node { width: calc(var(--journey-step) - 18px); border-radius: var(--journey-node-size); font-size: clamp(11px, 1.7vw, 19px); text-transform: uppercase; }
-.is-special-view .mission-journey-node.is-completed .mission-journey-check { width: calc(var(--journey-node-size) * .43); }
 .mission-journey-check svg { width: 80%; height: 80%; }
 .mission-journey-node.is-newly-completed { animation: mission-completed-flash 650ms ease-in-out; }
 @keyframes mission-completed-flash { 50% { filter: brightness(1.65) drop-shadow(0 0 12px #77ffc2); } }
@@ -74,7 +65,7 @@
 .mission-journey-node.is-bonus.is-locked .mission-journey-credit-coin { filter: grayscale(.8); }
 .is-bonus-group .mission-journey-category-icon { display: none; }
 .is-boss-group .mission-journey-category-label { padding-inline: 8px; gap: 6px; }
-.mission-journey-heading, .mission-journey-scroll-position { position: absolute; top: min(calc(var(--hub-header-total, 104px) + 236px), calc(100dvh - max(24px, var(--safe-area-bottom)) - var(--journey-detail-height) - 28px)); }
+.mission-journey-scroll-position { position: absolute; top: min(calc(var(--hub-header-total, 104px) + 236px), calc(100dvh - max(24px, var(--safe-area-bottom)) - var(--journey-detail-height) - 28px)); }
 .mission-journey-scroll-position { left: 50%; width: min(32vw, 400px); height: 14px; margin: 0; padding: 0; border: 0; transform: translateX(-50%); appearance: none; -webkit-appearance: none; background: transparent; cursor: ew-resize; }
 .mission-journey-scroll-position::-webkit-slider-runnable-track { box-sizing: border-box; height: 3px; border: 0; border-radius: 3px; background: #bbd8ec55; }
 .mission-journey-scroll-position::-webkit-slider-thumb { width: var(--journey-scroll-thumb, 28%); height: 3px; border: 0; border-radius: 3px; appearance: none; -webkit-appearance: none; background: var(--ui-bright-gold); box-shadow: 0 0 3px rgb(var(--ui-bright-gold-rgb) / 0.533); }
@@ -83,8 +74,6 @@
 .mission-journey-scroll-position:focus-visible { outline: 2px solid var(--ui-bright-gold); outline-offset: 6px; }
 .mission-journey-scroll-position:disabled { opacity: .45; cursor: default; }
 @media (max-height: 600px) and (orientation: landscape) {
-  .mission-journey-heading { transform: translateY(calc(50% - 7px)); }
-  .mission-journey-heading button { min-height: 28px; padding: 0 10px; font-size: clamp(10px, 1.5vw, 14px); }
   .mission-journey-viewport { top: calc(var(--hub-header-total, 78px) + 8px); bottom: calc(max(24px, var(--safe-area-bottom)) + var(--journey-detail-height) + 32px); }
   .mission-journey-track { --journey-headroom: 40px; }
   .mission-journey-category-label { min-height: 24px; padding: 2px 10px; gap: 7px; }
@@ -94,11 +83,11 @@
   .mission-journey-node { font-size: 24px; }
   .mission-journey-node.is-selected { outline-width: 2px; outline-offset: 2px; }
   .mission-journey-lock { --lock-icon-size: 13px; width: 20px; height: 20px; bottom: -7px; }
-  .mission-journey-heading, .mission-journey-scroll-position { top: auto; bottom: calc(max(24px, var(--safe-area-bottom)) + var(--journey-detail-height) + 12px); }
+  .mission-journey-scroll-position { top: auto; bottom: calc(max(24px, var(--safe-area-bottom)) + var(--journey-detail-height) + 12px); }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   .mission-journey-viewport { bottom: calc(max(8px, var(--safe-area-bottom)) + var(--journey-detail-height) + 26px); }
-  .mission-journey-heading, .mission-journey-scroll-position { bottom: calc(max(8px, var(--safe-area-bottom)) + var(--journey-detail-height) + 12px); }
+  .mission-journey-scroll-position { bottom: calc(max(8px, var(--safe-area-bottom)) + var(--journey-detail-height) + 12px); }
 }
 @media (max-height: 405px) and (orientation: landscape) {
   .mission-journey { --journey-node-size: 48px; }
@@ -112,8 +101,6 @@
 }
 @media (max-height: 360px) and (orientation: landscape) {
   .mission-journey { --journey-node-size: 40px; }
-  .mission-journey-heading { transform: translateY(calc(50% - 2px)); }
-  .mission-journey-heading button { min-height: 23px; }
   .mission-journey-viewport { top: calc(var(--hub-header-total, 78px) + 4px); bottom: calc(max(8px, var(--safe-area-bottom)) + var(--journey-detail-height) + 20px); }
   .mission-journey-track { --journey-headroom: 26px; }
   .mission-journey-category-label { min-height: 18px; padding: 0 6px; }

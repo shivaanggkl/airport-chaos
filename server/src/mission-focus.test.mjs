@@ -17,7 +17,10 @@ test('only supported active Journey attempts have focus rules', () => {
   for (const status of ['READY', 'COMPLETED', 'FAILED', 'ABANDONED']) {
     assert.equal(missionFocusForAttempt({ missionId: 'journey-dallas-01', status }), null);
   }
-  for (const missionId of ['journey-dallas-02', 'journey-dallas-03', 'journey-dallas-04', 'journey-dallas-05', 'journey-dallas-06', 'journey-dallas-07', 'journey-dallas-08', 'journey-dallas-09', 'journey-dallas-10', 'journey-dallas-11', 'journey-dallas-12', 'journey-dallas-13', 'journey-dallas-14', 'journey-dallas-15', 'journey-dallas-16', 'journey-dallas-17', 'journey-dallas-18', 'journey-dallas-19', 'journey-dallas-20', 'journey-dallas-21', 'journey-dallas-22', 'journey-dallas-23', 'journey-dallas-24', 'journey-dallas-25']) {
+  for (const missionId of ['journey-dallas-15', 'journey-dallas-ace-intercept-01']) {
+    assert.equal(missionFocusForAttempt({ missionId, status: 'RACING' }), null);
+  }
+  for (const missionId of ['journey-dallas-02', 'journey-dallas-03', 'journey-dallas-04', 'journey-dallas-05', 'journey-dallas-06', 'journey-dallas-07', 'journey-dallas-08', 'journey-dallas-09', 'journey-dallas-10', 'journey-dallas-11', 'journey-dallas-12', 'journey-dallas-13', 'journey-dallas-14', 'journey-dallas-16', 'journey-dallas-17', 'journey-dallas-18', 'journey-dallas-19', 'journey-dallas-20', 'journey-dallas-21', 'journey-dallas-22', 'journey-dallas-23', 'journey-dallas-24', 'journey-dallas-25']) {
     for (const status of ['APPROACH', 'RACING']) {
       assert.deepEqual(missionFocusForAttempt({ missionId, status }),
         missionFocusForAttempt({ missionId: 'journey-dallas-01', status }));

@@ -1,6 +1,5 @@
 import * as missions from '../../shared/journey-mission.mjs';
 import * as cityAirspace from './journey-hunter-airspace.js';
-import { insideAceInterceptAirspace } from './ace-intercept.js';
 import {journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25} from '../../shared/journey-mission.mjs';
 import {hunterBallisticSolution,hunterObservedPosition} from './hunter-flight.js';
 import {aircraftPresentationMuzzleSockets} from '../../shared/aircraft-presentation-scale.mjs';
@@ -20,7 +19,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import ts from 'typescript';
 import vm from 'node:vm';
-import { journeyDallas17 as mission, journeyDallas14, journeyDallas13, journeyDallas15, journeyDallas16, journeyDallas23, journeyDallas10, journeyMissionSlot } from '../../shared/journey-mission.mjs';
+import { journeyDallas17 as mission, journeyDallas14, journeyDallas13, journeyDallas16, journeyDallas23, journeyDallas10, journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
@@ -34,7 +33,7 @@ const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true
 function runtime(names, context) {
   const code = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map(node => node.getText(ast)).join('\n');
-  const sandbox = vm.createContext({...missions,...cityAirspace,insideAceInterceptAirspace,hunterObservedPosition,journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,journeyDallas17:mission,journeyDallas14,journeyDallas15,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
+  const sandbox = vm.createContext({...missions,...cityAirspace,hunterObservedPosition,journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,journeyDallas17:mission,journeyDallas14,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
   vm.runInContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, sandbox);
   return sandbox;
 }
@@ -135,7 +134,7 @@ test('eight hits per aircraft destroy only owned targets and pay after the third
     const enemies=[enemy,{...enemy,aircraftType:'privateJet',bot:{...enemy.bot}},{...enemy,aircraftType:'trainer',bot:{...enemy.bot}}];
     const players = new Map([['owner', pilot], ...enemies.map((e,index)=>[`enemy${index+1}`,e]), ['outsider', { ...pilot, pilotId: 'other' }]]);
     const packets = [];
-    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas13, journeyDallas17: mission, ambushCanFire, journeyDallas15: { id: 'journey-dallas-15' }, players, journeyStore: f.store,
+    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas13, journeyDallas17: mission, ambushCanFire, players, journeyStore: f.store,
       playerJourneyAttempts: new Map([['owner', a.attemptId]]), playerJourneyRunwayPrep: new Set(),
       focusedBotInteractionExcluded: () => false, tutorialCombatPairAllowed: () => true, sameCombatContext: () => true,
       insideJourneyHunterArena: () => true, stabilityDiagnosticsEnabled: false, airportRepairStays: new Map(),
@@ -253,7 +252,7 @@ test('exit removes only the owned Mammoth, shots and targeting; armored enemy ca
  const player={assistedAim:{},aimSamples:[]},enemy={isBot:true,bot:{journeyAttemptId:'attempt',journeyTargetPlayerId:'owner',journeyIronHunter:true}},unrelated={isBot:true,bot:{journeyAttemptId:'another'}};
  const players=new Map([['owner',player],['enemy',enemy],['second',{...enemy}],['third',{...enemy}],['other',unrelated]]),removedShots=[],sent=[];
  const ctx=runtime(['removeJourneyHunter','removeBot','updateRepairStations'],{
-  captureCompetitions:new Map(),journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),pursuitRecoveryPoses:new Map(),
+  captureCompetitions:new Map(),journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),
   journeyDallas07:{id:'7'},journeyDallas08:{id:'8'},journeyDallas09:{id:'9'},journeyDallas10:{id:'10'},journeyDallas11:{id:'11'},journeyDallas12:{id:'12'},journeyDallas18:{id:'18'},journeyDallas19:{id:'19'},
   players,playerJourneyAttempts:new Map([['owner','attempt']]),setServerLock:()=>{},removePlayerProjectiles:id=>removedShots.push(id),clearPlayerRuntimeState:()=>{},portalFlights:new Map(),sendToPlayer:(_id,p)=>sent.push(p),broadcastToCity:()=>assert.fail('private removal leaked'),doubleHunterMotion:new Map(),crossfireFireCoordinators:new Map(),crossfireDefeatedHunters:new Map(),crossfireHunterMotion:new Map(),
   pausedJourneyPlayers:new Set(['owner','other']),pausedTrainingPlayers:new Set(),

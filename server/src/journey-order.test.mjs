@@ -14,9 +14,15 @@ import { missionJourneyStages, missionJourneyStatuses } from '../../client/src/m
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 
 test('continuous display numbers do not change legacy mission identities or gameplay slots', () => {
-  assert.equal(journeyCatalog.length, 32);
-  assert.equal(journeyMissionOrder.length, 30);
+  assert.equal(journeyCatalog.length, 30);
+  assert.equal(journeyMissionOrder.length, 28);
   for (const slot of journeyCatalog) assert.equal(journeyMissionSlot(slot.id), slot.number);
+  for (const retired of ['journey-dallas-15', 'journey-dallas-ace-intercept-01']) {
+    assert.equal(journeyMissionSlot(retired), 0);
+    assert.ok(!missionJourneyDetails.some(card => card.id === retired));
+  }
+  assert.equal(journeyMissionSlot('journey-dallas-coin-hunt-01'), 12);
+  assert.equal(journeyMissionSlot('journey-dallas-capture-three-01'), 21);
   assert.equal(journeyMissionSlot('journey-dallas-23'), 29);
   assert.equal(journeyMissionSlot('journey-dallas-19'), 30);
   assert.deepEqual(journeyMissionOrder.filter(isMonsterJourneyMission), ['journey-dallas-23','journey-dallas-19']);
@@ -73,7 +79,7 @@ test('remaining monster encounters display as missions 26 and 27 and all complet
   const summary=summaries.summary('qa',now);
   assert.equal(summary.singlePlayer.missionsCompleted,27);
   assert.equal(summary.singlePlayer.bonusRoundsCompleted,5);
-  assert.equal(summary.singlePlayer.specialMissionsCompleted,0);
+  assert.ok(!('specialMissionsCompleted' in summary.singlePlayer) && !('specialMissionsTotal' in summary.singlePlayer));
   assert.equal(summary.singlePlayer.chaptersCompleted,6);
   assert.equal(summary.singlePlayer.citiesCompleted,1);
   assert.equal(store.chapterOneComplete('qa'),true);

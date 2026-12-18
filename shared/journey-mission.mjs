@@ -245,20 +245,6 @@ const baseJourneyDallas14 = Object.freeze({
   enemySpawn: Object.freeze({ x: -5_140 - 600, z: -7_780 + Math.sqrt((16_000 / 3) ** 2 - 600 ** 2) }),
 });
 
-const baseJourneyDallas15 = Object.freeze({
-  id: 'journey-dallas-15', cityId: 'dallas', name: 'HOT PURSUIT',
-  chapter: 'SKY HUNTERS', firstClearCredits: 1_950, timeLimitMs: 180_000, difficulty: 'MEDIUM',
-  startAirportId: 'addison', bossName: 'ESCAPING MAMMOTH', bossHealth: 300,
-  enemyAircraft: 'cargo', enemyLivery: 'mammoth-sand', enemyAltitude: 800,
-  enemySpawn: Object.freeze({x:-23_000 / DALLAS_WORLD_SCALE,z:-74_000 / DALLAS_WORLD_SCALE}), cruiseSpeed: 420, threatDistance: 10_000, arrivalRadius: 650,
-  // A continuous North Dallas escape corridor, kept inside the scaled world and Hunter turning margin.
-  escapeRoute: Object.freeze([
-    Object.freeze({x:-45_000 / DALLAS_WORLD_SCALE,z:-68_000 / DALLAS_WORLD_SCALE}),
-    Object.freeze({x:-58_000 / DALLAS_WORLD_SCALE,z:-50_000 / DALLAS_WORLD_SCALE}),
-    Object.freeze({x:-59_000 / DALLAS_WORLD_SCALE,z:-40_000 / DALLAS_WORLD_SCALE}),
-  ]),
-});
-
 // Two independently flying opponents share permission to initiate shots.
 const baseJourneyDallas16 = Object.freeze({
   id:'journey-dallas-16',cityId:'dallas',name:'DOUBLE THREAT',chapter:'SKY HUNTERS',
@@ -367,11 +353,10 @@ const scaleDallasJourney = mission => Object.freeze({
   ...(mission.airborneSpawn ? { airborneSpawn: Object.freeze({ ...scaleDallasPoint(mission.airborneSpawn), altitude: mission.airborneSpawn.altitude * DALLAS_WORLD_SCALE }) } : {}),
   ...(mission.gates ? { gates: Object.freeze(mission.gates.map(gate => Object.freeze({ ...scaleDallasPoint(gate), altitude: gate.altitude * DALLAS_WORLD_SCALE, radius: gate.radius * DALLAS_WORLD_SCALE }))) } : {}),
   ...(mission.leaderRoute ? { leaderRoute: Object.freeze(mission.leaderRoute.map(scaleDallasPoint)) } : {}),
-  ...(mission.escapeRoute ? { escapeRoute: Object.freeze(mission.escapeRoute.map(scaleDallasPoint)) } : {}),
   ...(mission.enemySpawn ? { enemySpawn: Object.freeze(scaleDallasPoint(mission.enemySpawn)) } : {}),
   ...(mission.enemies ? { enemies: Object.freeze(mission.enemies.map(enemy => Object.freeze({ ...scaleDallasPoint(enemy), altitude: enemy.altitude * DALLAS_WORLD_SCALE }))) } : {}),
   ...(mission.monster ? { monster: Object.freeze(scaleDallasPoint(mission.monster)) } : {}),
-  ...Object.fromEntries(['enemyAltitude', 'aggressionDistance', 'patrolRadius', 'threatDistance', 'arrivalRadius', 'approachRestartZ'].filter(key => mission[key] !== undefined).map(key => [key, key === 'aggressionDistance' ? Math.max(COMBAT_RANGE, mission[key] * DALLAS_WORLD_SCALE) : mission[key] * DALLAS_WORLD_SCALE])),
+  ...Object.fromEntries(['enemyAltitude', 'aggressionDistance', 'patrolRadius', 'approachRestartZ'].filter(key => mission[key] !== undefined).map(key => [key, key === 'aggressionDistance' ? Math.max(COMBAT_RANGE, mission[key] * DALLAS_WORLD_SCALE) : mission[key] * DALLAS_WORLD_SCALE])),
 });
 // Project back from the scaled first ring along the original course bearing.
 // Gate heights are terrain-relative. The server resolves absolute Y at the ring.
@@ -399,7 +384,6 @@ export const journeyDallas11 = scaleDallasJourney(baseJourneyDallas11);
 export const journeyDallas12 = scaleDallasJourney(baseJourneyDallas12);
 export const journeyDallas13 = scaleDallasJourney(baseJourneyDallas13);
 export const journeyDallas14 = scaleDallasJourney(baseJourneyDallas14);
-export const journeyDallas15 = scaleDallasJourney(baseJourneyDallas15);
 export const journeyDallas16 = scaleDallasJourney(baseJourneyDallas16);
 export const journeyDallas17 = scaleDallasJourney(baseJourneyDallas17);
 export const journeyDallas18 = scaleDallasJourney(baseJourneyDallas18);
@@ -574,22 +558,6 @@ export const journeyDallasCapture01 = Object.freeze({
     altitude: 800, heading: -Math.PI / 2, speed: 650}),
 });
 
-// M20 coordinates are authoritative Dallas world coordinates, already scaled.
-export const journeyDallasAceIntercept01 = Object.freeze({
-  id: 'journey-dallas-ace-intercept-01', cityId: 'dallas', name: 'ACE INTERCEPT',
-  runwayStart: true, startAirportId: 'dfw',
-  chapter: 'SKY COMMANDER', timeLimitMs: 240_000, difficulty: 'HARD', firstClearCredits: 2_150,
-  objective: 'Destroy the enemy Firehawk!', enemyAircraft: 'fighter', enemyLivery: 'firehawk-stealth-gray',
-  enemyHealth: 350, escapeHealth: 175, fireDelayMs: 6_000, aggressionDistance: COMBAT_RANGE,
-  dogfightRadius: 10_000, cruiseSpeed: 650, escapeCruiseSpeed: 750, escapeMaxSpeed: 850, arrivalRadius: 650,
-  airborneSpawn: Object.freeze({x: -20_000, z: -25_000, altitude: 1_100, heading: -.432, speed: 650}),
-  enemySpawn: Object.freeze({x: -17_000, z: -18_500, altitude: 1_200, heading: 2.709}),
-  escapeRoute: Object.freeze([
-    Object.freeze({x: -6_000, z: -12_000}), Object.freeze({x: 10_000, z: -2_000}),
-    Object.freeze({x: 25_000, z: 16_000}), Object.freeze({x: 38_000, z: 43_000}),
-  ]),
-});
-
 const dallasMultiTerritoryDefaults = Object.freeze({
   cityId: 'dallas',
   runwayStart: true, startAirportId: 'dfw',
@@ -687,7 +655,7 @@ export const journeyCatalog = Object.freeze([
   [journeyDallasSharpshooter01.id, 'Sky Sharpshooter'],
   [7, 'Giant Plane'],
   [4, 'Downtown Slalom'],
-  [15, 'Hot Pursuit'],
+  undefined, // Retired slot 11. Keep later flight presets stable.
   [journeyDallasCoinHunt01.id, `${cityDisplayNames.dallas} Coin Hunt`],
   [8, 'Giant Plane & Two Escorts'],
   [5, 'Needle Rush'],
@@ -696,7 +664,7 @@ export const journeyCatalog = Object.freeze([
   [16, 'Double Threat'],
   [9, 'Giant Plane & Three Escorts'],
   [6, 'Golden Championship'],
-  [journeyDallasAceIntercept01.id, 'Ace Intercept'],
+  undefined, // Retired slot 20.
   [journeyDallasCaptureThree01.id, 'Capture 3 Territories'],
   [10, 'Giant Plane & Four Escorts'],
   [17, 'Iron Hunter'],
@@ -713,11 +681,15 @@ export const journeyCatalog = Object.freeze([
   [journeyDallasSharpshooter05.id, 'Target Master'],
   [journeyDallasTerritoryHold01.id, 'Capture 4 Territories'],
   [journeyDallasTerritoryDomination01.id, 'Capture 6 Territories'],
-].map(([identity, title], index) => Object.freeze({
-  id: identity === null ? `placeholder-dallas-${String(index + 1).padStart(2, '0')}` : typeof identity === 'string' ? identity : `journey-dallas-${String(identity).padStart(2, '0')}`,
-  number: index + 1, title,
-  implementation: identity === null || identity === journeyDallasMostWantedSurvival01.id ? 'placeholder' : 'playable',
-})).filter(slot => slot.id !== journeyDallasAirportHop01.id && slot.id !== journeyDallas02.id && slot.id !== journeyDallas13.id && slot.id !== journeyDallas09.id));
+].flatMap((entry, index) => {
+  if (!entry) return [];
+  const [identity, title] = entry;
+  return Object.freeze({
+    id: identity === null ? `placeholder-dallas-${String(index + 1).padStart(2, '0')}` : typeof identity === 'string' ? identity : `journey-dallas-${String(identity).padStart(2, '0')}`,
+    number: index + 1, title,
+    implementation: identity === null || identity === journeyDallasMostWantedSurvival01.id ? 'placeholder' : 'playable',
+  });
+}).filter(slot => slot.id !== journeyDallasAirportHop01.id && slot.id !== journeyDallas02.id && slot.id !== journeyDallas13.id && slot.id !== journeyDallas09.id));
 export const journeyMissionOrder = Object.freeze(journeyCatalog.filter(slot => slot.implementation === 'playable').map(slot => slot.id));
 export function journeyMissionSlot(missionId) { return journeyCatalog.find(slot => slot.id === missionId)?.number ?? 0; }
 export function isMonsterJourneyMission(id) { return id === 'journey-dallas-23' || id === 'journey-dallas-19'; }

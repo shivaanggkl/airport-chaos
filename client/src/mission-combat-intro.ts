@@ -26,7 +26,7 @@ export class CombatMissionIntroPath {
   private readonly opponentOrigin: THREE.Vector3;
   private readonly downtown=new THREE.Vector3(M19_DOWNTOWN.x,0,M19_DOWNTOWN.z);
   private readonly departureDirection = new THREE.Vector3();
-  constructor(readonly opponent: THREE.Group, private readonly player: THREE.Group, readonly missionNumber: 7 | 8 | 9 | 10 | 11 | 12 | 15 | 19 | 20 | 26 = 7,readonly arrivalIntro=false,readonly strikingIntro=false,private readonly introFist?:THREE.Vector3,private readonly introShot?:THREE.Vector3,readonly huntingIntro=false,readonly showdownIntro=false,readonly pursuitIntro=false,private readonly introFootstep?:()=>number,readonly finalIntro=false,private readonly secondOpponent?:THREE.Group) {
+  constructor(readonly opponent: THREE.Group, private readonly player: THREE.Group, readonly missionNumber: 7 | 8 | 10 | 11 | 12 | 15 | 19 | 26 = 7,readonly arrivalIntro=false,readonly strikingIntro=false,private readonly introFist?:THREE.Vector3,private readonly introShot?:THREE.Vector3,readonly huntingIntro=false,readonly showdownIntro=false,readonly pursuitIntro=false,private readonly introFootstep?:()=>number,readonly finalIntro=false,private readonly secondOpponent?:THREE.Group) {
     if(finalIntro)this.downtown.set(M2_TIMEOUT.downtown.x,0,M2_TIMEOUT.downtown.z);
     this.opponentOrigin = opponent.position.clone();
     this.strikingCameraYaw=opponent.rotation.y+(strikingIntro?1.5*3.1997298216058336/3.875:0);
@@ -40,10 +40,10 @@ export class CombatMissionIntroPath {
     if (secondOpponent) new THREE.Box3().setFromObject(secondOpponent).getSize(size);
     this.secondOpponentRadius = secondOpponent ? Math.max(18, size.x * 1.7, size.z * 1.5) : this.opponentRadius;
   }
-  get sweepMs():number{if(this.missionNumber===26)return 11500;if(this.missionNumber===20)return 9500;if(this.missionNumber===15)return 9500;if(this.finalIntro)return M24_INTRO.handoff*1000;if(this.huntingIntro)return M21_INTRO.handoff*1000;if(this.strikingIntro)return M20_INTRO.handoff*1000;if(this.arrivalIntro)return M19_INTRO.handoff*1000;return this.missionNumber===19?11000:MISSION_COMBAT_INTRO_SWEEP_MS;}
-  get durationMs():number{if(this.missionNumber===26)return 12000;if(this.missionNumber===20)return 10000;if(this.missionNumber===15)return 10000;if(this.finalIntro)return M24_INTRO.duration*1000;if(this.huntingIntro)return M21_INTRO.duration*1000;if(this.strikingIntro)return M20_INTRO.duration*1000;if(this.arrivalIntro)return M19_INTRO.duration*1000;return this.missionNumber===19?12000:MISSION_COMBAT_INTRO_DURATION_MS;}
+  get sweepMs():number{if(this.missionNumber===26)return 11500;if(this.missionNumber===15)return 9500;if(this.finalIntro)return M24_INTRO.handoff*1000;if(this.huntingIntro)return M21_INTRO.handoff*1000;if(this.strikingIntro)return M20_INTRO.handoff*1000;if(this.arrivalIntro)return M19_INTRO.handoff*1000;return this.missionNumber===19?11000:MISSION_COMBAT_INTRO_SWEEP_MS;}
+  get durationMs():number{if(this.missionNumber===26)return 12000;if(this.missionNumber===15)return 10000;if(this.finalIntro)return M24_INTRO.duration*1000;if(this.huntingIntro)return M21_INTRO.duration*1000;if(this.strikingIntro)return M20_INTRO.duration*1000;if(this.arrivalIntro)return M19_INTRO.duration*1000;return this.missionNumber===19?12000:MISSION_COMBAT_INTRO_DURATION_MS;}
   wipe(elapsed: number): number {
-    if(this.missionNumber===26||this.missionNumber===15||this.missionNumber===20)return 0;
+    if(this.missionNumber===26||this.missionNumber===15)return 0;
     if(this.pursuitIntro)return 0;
     if(this.huntingIntro){if(this.showdownIntro&&Math.abs(elapsed-20000)<150)return 1-Math.abs(elapsed-20000)/150;return Math.max(0,1-Math.abs(elapsed-24000)/250);}
     if(this.strikingIntro)return Math.max(0,1-Math.abs(elapsed-23000)/250);
@@ -62,16 +62,6 @@ export class CombatMissionIntroPath {
       const radius=actor===this.player?this.playerRadius:this.opponentRadius,angle=actor.rotation.y+.7;
       position.set(actor.position.x+Math.sin(angle)*radius,actor.position.y+radius*.25,actor.position.z+Math.cos(angle)*radius);target.copy(actor.position);return;
     }
-    if(this.missionNumber===20){
-      // Orbit the assigned live aircraft; presentation never moves either actor.
-      const actor=elapsed<3000||elapsed>=5000&&elapsed<8000?this.opponent:this.player;
-      const radius=actor===this.opponent?this.opponentRadius:this.playerRadius;
-      const angle=actor.rotation.y+.6+elapsed*.00012;
-      position.set(actor.position.x+Math.sin(angle)*radius,actor.position.y+radius*.25,actor.position.z+Math.cos(angle)*radius);
-      target.copy(actor.position);
-      const handoff=THREE.MathUtils.smoothstep(elapsed,8000,10000);
-      position.lerp(chasePosition,handoff);target.lerp(chaseTarget,handoff);return;
-    }
     if(this.missionNumber===15){this.sampleTwinHunters(elapsed,position,target,chasePosition,chaseTarget);return;}
     if(this.huntingIntro){this.sampleHunting(elapsed,position,target,chasePosition,chaseTarget);return;}
     if(this.strikingIntro){this.sampleStriking(elapsed,position,target,chasePosition,chaseTarget);return;}
@@ -79,13 +69,13 @@ export class CombatMissionIntroPath {
     // Combat aircraft reveal in a short, level airborne pass.
     // Only the temporary visual group moves, never a live opponent or the player.
     if (this.missionNumber !== 19)
-      this.opponent.position.copy(this.opponentOrigin).addScaledVector(this.departureDirection, Math.min(Math.max(0, elapsed), 4_000) * (this.missionNumber === 12 ? .6 : this.missionNumber === 9 ? .42 : .16));
+      this.opponent.position.copy(this.opponentOrigin).addScaledVector(this.departureDirection, Math.min(Math.max(0, elapsed), 4_000) * (this.missionNumber === 12 ? .6 : .16));
     const boss=this.missionNumber===19,cut=boss?6000:4000;
     const enemyShot = elapsed < cut;
     const aircraft = enemyShot ? this.opponent : this.player;
     const t = THREE.MathUtils.smoothstep(elapsed, enemyShot ? 0 : cut+500, enemyShot ? cut-500 : this.sweepMs);
     const radius = enemyShot ? boss?this.opponentHeight*THREE.MathUtils.lerp(1.8,1.1,t):this.opponentRadius : this.playerRadius;
-    const angle = enemyShot ? THREE.MathUtils.lerp(boss ? .65 : this.missionNumber === 12 ? -2.6 : this.missionNumber === 11 ? -2.8 : this.missionNumber === 9 ? .3 : this.missionNumber === 8 ? .7 : -2.2, boss ? -.45 : this.missionNumber === 12 ? -.9 : this.missionNumber === 11 ? -1.8 : this.missionNumber === 9 ? .9 : this.missionNumber === 8 ? 1.7 : -1.1, t) : THREE.MathUtils.lerp(1.7, 0, t);
+    const angle = enemyShot ? THREE.MathUtils.lerp(boss ? .65 : this.missionNumber === 12 ? -2.6 : this.missionNumber === 11 ? -2.8 : this.missionNumber === 8 ? .7 : -2.2, boss ? -.45 : this.missionNumber === 12 ? -.9 : this.missionNumber === 11 ? -1.8 : this.missionNumber === 8 ? 1.7 : -1.1, t) : THREE.MathUtils.lerp(1.7, 0, t);
     this.offset.set(Math.sin(angle) * radius, (boss&&enemyShot?this.opponentHeight*THREE.MathUtils.lerp(.25,.65,t):radius*.22), Math.cos(angle) * radius)
       .applyAxisAngle(THREE.Object3D.DEFAULT_UP, aircraft.rotation.y);
     this.shotPosition.copy(aircraft.position).add(this.offset);
@@ -275,7 +265,7 @@ export class CombatMissionIntroPath {
   }
   fov(elapsed: number, chaseFov: number): number {
     if(this.missionNumber===26)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed,10000,12000));
-    if(this.missionNumber===15||this.missionNumber===20)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed,8000,10000));
+    if(this.missionNumber===15)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed,8000,10000));
     if(this.finalIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M24_INTRO.runwayGlide,M24_INTRO.duration));
     if(this.huntingIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M21_INTRO.handoff,M21_INTRO.duration));
     if(this.strikingIntro)return THREE.MathUtils.lerp(48,chaseFov,THREE.MathUtils.smoothstep(elapsed/1000,M20_INTRO.handoff,M20_INTRO.duration));
@@ -283,7 +273,6 @@ export class CombatMissionIntroPath {
     return THREE.MathUtils.lerp(48, chaseFov, THREE.MathUtils.smoothstep(elapsed, this.sweepMs-1500, this.sweepMs));
   }
   streamingPosition(elapsed: number): THREE.Vector3 {
-    if(this.missionNumber===20)return elapsed<3000||elapsed>=5000&&elapsed<8000?this.opponent.position:this.player.position;
     if(this.missionNumber===15)return elapsed<2500?this.opponent.position:elapsed<5500?this.secondOpponent!.position:this.player.position;
     if(this.pursuitIntro){
       const timing=this.finalIntro?M24_INTRO:M23_INTRO;

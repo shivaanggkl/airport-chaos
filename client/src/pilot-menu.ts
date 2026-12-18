@@ -89,7 +89,7 @@ export type PilotMenuAccountResult = { ok: boolean; message: string; pilotName?:
 export type PilotProfileSummary = {
   publicPilotId: string; lifetimeCreditsEarned: number;
   singlePlayer: { missionsCompleted: number; missionsTotal: number; chaptersCompleted: number; chaptersTotal: number;
-    bonusRoundsCompleted: number; bonusRoundsTotal: number; specialMissionsCompleted: number; specialMissionsTotal: number;
+    bonusRoundsCompleted: number; bonusRoundsTotal: number;
     citiesCompleted: number; citiesTotal: number; overallProgress: number; totalScore: number;
     aircraftOwned: number; aircraftTotal: number };
   latestAchievements: readonly { key: string; title: string; description: string; category: 'MISSION'; earnedAt: number }[];
@@ -960,7 +960,6 @@ export class PilotMenu {
             ['progress', 'OVERALL PROGRESS', `${values.overallProgress}%`],
             ['missions', 'MISSIONS COMPLETED', `${values.missionsCompleted} / ${values.missionsTotal}`],
             ['missions', 'BONUS ROUNDS', `${values.bonusRoundsCompleted} / ${values.bonusRoundsTotal}`],
-            ['missions', 'SPECIAL MISSIONS', `${values.specialMissionsCompleted} / ${values.specialMissionsTotal}`],
             ['chapters', 'CHAPTERS COMPLETED', `${values.chaptersCompleted} / ${values.chaptersTotal}`],
             ['cities', 'CITIES COMPLETED', `${values.citiesCompleted} / ${values.citiesTotal}`],
             ['score', 'TOTAL SCORE', values.totalScore.toLocaleString()],

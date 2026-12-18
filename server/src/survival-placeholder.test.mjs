@@ -6,7 +6,7 @@ import { JourneyAttemptStore } from './journey-attempts.ts';
 
 test('M26 retains its identity and preview copy but cannot launch, including local QA', () => {
   const id = journeyDallasMostWantedSurvival01.id;
-  const slot = journeyCatalog[25];
+  const slot = journeyCatalog.find(entry=>entry.number===26);
   assert.equal(journeyCatalog.length, 30);
   assert.equal(slot.id, id);
   assert.equal(slot.number, 26);
@@ -19,10 +19,11 @@ test('M26 retains its identity and preview copy but cannot launch, including loc
   for (const unlocked of [false, true]) {
     assert.equal(JourneyAttemptStore.prototype.canAccessMission.call({
       qaMissionAccess: () => unlocked,
-      progress: () => ({ completed: true }),
+      missionAccessSnapshot: JourneyAttemptStore.prototype.missionAccessSnapshot,
+      completedMissionIds: () => new Set([id]),
     }, 'pilot', id), false);
   }
-  assert.equal(journeyCatalog[24].id, 'journey-dallas-18');
-  assert.equal(journeyCatalog[26].implementation, 'placeholder');
-  assert.equal(journeyCatalog[27].id, 'journey-dallas-12');
+  assert.equal(journeyCatalog.find(entry=>entry.number===25).id, 'journey-dallas-18');
+  assert.equal(journeyCatalog.find(entry=>entry.number===27).implementation, 'placeholder');
+  assert.equal(journeyCatalog.find(entry=>entry.number===28).id, 'journey-dallas-12');
 });

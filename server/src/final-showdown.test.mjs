@@ -1,6 +1,5 @@
 import * as missions from '../../shared/journey-mission.mjs';
 import * as cityAirspace from './journey-hunter-airspace.js';
-import { insideAceInterceptAirspace } from './ace-intercept.js';
 import {journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25} from '../../shared/journey-mission.mjs';
 import {maxHealthForAircraft} from '../../shared/aircraft-health.mjs';
 import {finalShowdownFireReady,recordFinalShowdownShot} from './final-showdown.js';
@@ -22,7 +21,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import ts from 'typescript';
 import vm from 'node:vm';
-import { journeyDallas18 as mission, journeyDallas17, journeyDallas07, journeyDallas10, journeyDallas14, journeyDallas13, journeyDallas15, journeyDallas16, journeyDallas23, journeyMissionSlot } from '../../shared/journey-mission.mjs';
+import { journeyDallas18 as mission, journeyDallas17, journeyDallas07, journeyDallas10, journeyDallas14, journeyDallas13, journeyDallas16, journeyDallas23, journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { projectileDamageForAircraft } from '../../shared/protocol.mjs';
@@ -35,7 +34,7 @@ const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true
 function runtime(names, context) {
   const code = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map(node => node.getText(ast)).join('\n');
-  const sandbox = vm.createContext({...missions,...cityAirspace,insideAceInterceptAirspace,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,maxHealthForAircraft,journeyDallas18:mission,journeyDallas17,journeyDallas14,journeyDallas15,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
+  const sandbox = vm.createContext({...missions,...cityAirspace,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,maxHealthForAircraft,journeyDallas18:mission,journeyDallas17,journeyDallas14,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
   vm.runInContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, sandbox);
   return sandbox;
 }
@@ -140,7 +139,7 @@ test('12 / 12 / 8 / 8 hits destroy only owned targets and pay after all four', (
     const enemies=mission.enemies.map((config,index)=>({...enemy,health:config.health,aircraftType:config.aircraft,bot:{...enemy.bot,journeyContactOrdinal:index+1}}));
     const players = new Map([['owner', pilot], ...enemies.map((e,index)=>[`enemy${index+1}`,e]), ['outsider', { ...pilot, pilotId: 'other' }]]);
     const packets = [];
-    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas13, journeyDallas18: mission, ambushCanFire, journeyDallas15: { id: 'journey-dallas-15' }, players, journeyStore: f.store,
+    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas13, journeyDallas18: mission, ambushCanFire, players, journeyStore: f.store,
       playerJourneyAttempts: new Map([['owner', a.attemptId]]), playerJourneyRunwayPrep: new Set(),
       focusedBotInteractionExcluded: () => false, tutorialCombatPairAllowed: () => true, sameCombatContext: () => true,
       insideJourneyHunterArena: () => true, stabilityDiagnosticsEnabled: false, airportRepairStays: new Map(),
@@ -276,7 +275,7 @@ test('exit removes all four owned opponents, shots and targeting; squad cannot r
  const player={assistedAim:{},aimSamples:[]},enemy={isBot:true,bot:{journeyAttemptId:'attempt',journeyTargetPlayerId:'owner',journeyFinalShowdown:true}},unrelated={isBot:true,bot:{journeyAttemptId:'another'}};
  const players=new Map([['owner',player],...['enemy1','enemy2','enemy3','enemy4'].map(id=>[id,{...enemy,bot:{...enemy.bot}}]),['other',unrelated]]),removedShots=[],sent=[];
  const ctx=runtime(['removeJourneyHunter','removeBot','updateRepairStations'],{
-  captureCompetitions:new Map(),journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),pursuitRecoveryPoses:new Map(),
+  captureCompetitions:new Map(),journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),
   journeyDallas07:{id:'7'},journeyDallas08:{id:'8'},journeyDallas09:{id:'9'},journeyDallas10:{id:'10'},journeyDallas11:{id:'11'},journeyDallas12:{id:'12'},journeyDallas18:{id:'18'},journeyDallas19:{id:'19'},
   players,playerJourneyAttempts:new Map([['owner','attempt']]),setServerLock:()=>{},removePlayerProjectiles:id=>removedShots.push(id),clearPlayerRuntimeState:()=>{},portalFlights:new Map(),sendToPlayer:(_id,p)=>sent.push(p),broadcastToCity:()=>assert.fail('private removal leaked'),doubleHunterMotion:new Map(),crossfireFireCoordinators:new Map(),crossfireDefeatedHunters:new Map(),crossfireHunterMotion:new Map(),
   pausedJourneyPlayers:new Set(['owner','other']),pausedTrainingPlayers:new Set(),
@@ -321,7 +320,7 @@ test('five received Firehawk hits deal exactly 20 HP while ordinary Firehawk wea
       bot: { journeyFirstContact: true, journeyFinalShowdown: true, journeyAttemptId: a.attemptId, journeyTargetPlayerId: 'owner', journeyProvoked: true } };
     const players = new Map([['owner', pilot], ['enemy1', enemy], ['outsider', { ...pilot, pilotId: 'other' }]]);
     const packets = [];
-    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas18:mission, journeyDallas13, journeyDallas17, ambushCanFire, journeyDallas15: { id: 'journey-dallas-15' }, players, journeyStore: f.store,
+    const ctx = runtime(['applyCombatHit', 'transportEscortHealth'], { journeyDallas18:mission, journeyDallas13, journeyDallas17, ambushCanFire, players, journeyStore: f.store,
       playerJourneyAttempts: new Map([['owner', a.attemptId]]), playerJourneyRunwayPrep: new Set(),
       focusedBotInteractionExcluded: () => false, tutorialCombatPairAllowed: () => true, sameCombatContext: () => true,
       insideJourneyHunterArena: () => true, stabilityDiagnosticsEnabled: false, airportRepairStays: new Map(),

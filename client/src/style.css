@@ -5154,6 +5154,7 @@ body:has(.app-shell-header.is-page:not([hidden])) .pilot-menu-card.is-pilot-prof
 .pilot-profile-section h2 { margin: 0 0 8px; color: var(--menu-card-ink); font: 900 var(--menu-section-title-size)/1.1 var(--font-display); letter-spacing: .02em; }
 .pilot-profile-section p { color: var(--menu-panel-muted); }
 .pilot-profile-stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pilot-profile-stat-grid > .pilot-profile-stat-tile:first-child { grid-column: 1 / -1; }
 .pilot-profile-stat-tile { display: grid; grid-template-columns: clamp(42px, 5vw, 60px) minmax(0, 1fr); align-items: center; min-width: 0; min-height: 76px; gap: 9px; padding: 8px; border: 1px solid var(--menu-card-accent); border-radius: 7px; background: var(--menu-card-surface); box-shadow: inset 0 1px 0 #fff; }
 .pilot-profile-art { display: grid; place-items: center; width: clamp(42px, 5vw, 60px); height: clamp(44px, 5vw, 60px); flex: none; }
 .pilot-profile-art :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 1px rgb(19 42 77 / 24%)); }

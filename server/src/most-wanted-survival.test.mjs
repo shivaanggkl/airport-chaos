@@ -55,7 +55,7 @@ function fixture(){
  return {dir,path,store,profiles,db,now,a,pilot,players,packets,ctx,update,close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
 test('M26 identity, exact unscaled spawns, HARD/MEDIUM profiles and protected M20/M21 slots',()=>{
- assert.equal(catalog.journeyCatalog.length,30);assert.equal(catalog.journeyMissionSlot(mission.id),26);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasAceIntercept01.id),20);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasCaptureThree01.id),21);
+ assert.equal(catalog.journeyCatalog.length,30);assert.equal(catalog.journeyMissionSlot(mission.id),26);assert.equal(catalog.journeyMissionSlot('journey-dallas-ace-intercept-01'),0);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasCaptureThree01.id),21);
  assert.equal(mission.timeLimitMs,120000);assert.equal(mission.firstClearCredits,2600);assert.equal(mission.replacementDelayMs,15000);
  assert.deepEqual(mission.enemies.map(e=>[e.aircraft,e.livery,e.level,e.health,e.fireDelayMs]),[['fighter','firehawk-stealth-gray','HARD',300,8000],['privateJet','nightowl-sunset-red','MEDIUM',250,10000]]);
  assert.deepEqual(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,()=>100),{position:{x:-28000,y:1200,z:-22000},heading:Math.PI,speed:650});

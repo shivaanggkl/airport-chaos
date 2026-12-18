@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
 import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, defaultFirehawkAppearanceId, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
-import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { localJourneyQaUnlockEnabled, stagingJourneyQaPilotUnlockEnabled, stagingJourneyQaUnlockEnabled } from './staging-journey-qa.js';
@@ -80,8 +80,8 @@ test('QA unlock allows every Dallas mission without recording false completion o
     const normal = new JourneyAttemptStore(path);
     assert.throws(() => normal.launch('qa-pilot', 'trainer', 1_000, 'journey-dallas-19'), /locked/);
     const qa = new JourneyAttemptStore(path, true);
-    const slots = [...journeyCategorySlots, ...journeyPursuitSlots];
-    assert.equal(slots.length, 34);
+    const slots = journeyCategorySlots;
+    assert.equal(slots.length, 32);
     for (const [index, slot] of slots.entries()) {
       assert.equal(qa.canAccessMission('qa-pilot', slot.id), true);
       // Bonus rounds persist until settlement, which would count as a clear.

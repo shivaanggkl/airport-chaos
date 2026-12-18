@@ -8,8 +8,7 @@ import { cityRegistry } from '../../shared/city-registry.mjs';
 import { journeyCatalog, journeyDallas09, journeyDallas10, journeyDallas12, journeyDallas16 } from '../../shared/journey-mission.mjs';
 import * as missions from '../../shared/journey-mission.mjs';
 import { advanceHunterFlight } from './hunter-flight.ts';
-import { dallasEscortSteeringTarget, insideJourneyHunterArena, keepDallasEscortInside } from './journey-hunter-airspace.ts';
-import { insideAceInterceptAirspace } from './ace-intercept.ts';
+import { dallasEscortSteeringTarget, insideDallasEscortAirspace, insideJourneyHunterArena, keepDallasEscortInside } from './journey-hunter-airspace.ts';
 
 const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
@@ -31,21 +30,19 @@ const fighterMissions = [
   [21,missions.journeyDallasCaptureThree01,{journeyCaptureSlot:0},['trainer','fighter','privateJet','cargo']],
   [3,missions.journeyDallas13,{journeyFirstContact:true},[missions.journeyDallas13.enemyAircraft]],
   [6,missions.journeyDallas14,{journeyFirstContact:true,journeySurpriseAttack:true},[missions.journeyDallas14.enemyAircraft]],
-  [11,missions.journeyDallas15,{journeyAce:true,journeyPursuit:{}},[missions.journeyDallas15.enemyAircraft]],
   [15,missions.journeyDallasTwinHunters01,{journeyCrossfire:true},missions.journeyDallasTwinHunters01.enemies.map(e=>e.aircraft)],
   [17,missions.journeyDallas16,{journeyCrossfire:true},missions.journeyDallas16.enemies.map(e=>e.aircraft)],
-  [20,missions.journeyDallasAceIntercept01,{journeyFirstContact:true,journeyAceIntercept:{phase:'DOGFIGHT'}},['fighter']],
   [23,missions.journeyDallas17,{journeyFirstContact:true,journeyIronHunter:true},missions.journeyDallas17.enemies.map(e=>e.aircraft)],
   [25,missions.journeyDallas18,{journeyFirstContact:true,journeyFinalShowdown:true},missions.journeyDallas18.enemies.map(e=>e.aircraft)],
   ...[13,18,22,28].map(number=>{
-    const mission=missions.journeyCatalog.find(m=>m.number===number);
+    const mission=number===18 ? journeyDallas09 : journeyCatalog.find(m=>m.number===number);
     const definition=Object.values(missions).find(m=>m?.id===mission.id&&m.escortAircraft);
     return [number,definition,{journeyRearGuardEscort:1,journeyEscortMissionId:mission.id},definition.escortAircraft];
   }),
 ];
 for(const [number,mission,flags,aircraft] of fighterMissions)for(const [slot,type] of aircraft.entries()) {
   test(`M${number} opponent ${slot+1} (${type}) stays inside every Dallas edge and corner`,()=>{
-    assert.equal(journeyCatalog.find(m=>m.id===mission.id).number,number);
+    assert.equal(missions.journeyMissionSlot(mission.id),number===3||number===18 ? 0 : number);
     for(const [sx,sz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
       const f=fixture(type,sx*(half-21),sz*(half-21),Math.atan2(-sx,-sz));
       Object.assign(f.bot,{journeyCrossfire:false},flags);
@@ -80,14 +77,14 @@ test('city-edge combat stays legal inside Dallas and rejects an assigned pilot o
   const start=source.indexOf('  if ((owner.bot?.journeyTargetPlayerId');
   const end=source.indexOf('\n  if (victim.bot?.journeyFirstContact',start);
   assert.ok(start>=0&&end>start);
-  const allows=new Function('owner','victim','ownerId','victimId','insideAceInterceptAirspace','insideJourneyHunterArena',source.slice(start,end)+'\nreturn true;');
+  const allows=new Function('owner','victim','ownerId','victimId','insideDallasEscortAirspace','insideJourneyHunterArena',source.slice(start,end)+'\nreturn true;');
   const pilot={position:{x:half-2000,z:half-2000}};
   const enemy={position:{x:half-4000,z:half-4000},bot:{journeyTargetPlayerId:'pilot',journeyDallasEntered:true}};
   assert.equal(insideJourneyHunterArena(pilot.position),false,'use a city corner beyond the historical combat region');
-  assert.equal(allows(pilot,enemy,'pilot','enemy',insideAceInterceptAirspace,insideJourneyHunterArena),true);
-  assert.equal(allows(enemy,pilot,'enemy','pilot',insideAceInterceptAirspace,insideJourneyHunterArena),true);
+  assert.equal(allows(pilot,enemy,'pilot','enemy',insideDallasEscortAirspace,insideJourneyHunterArena),true);
+  assert.equal(allows(enemy,pilot,'enemy','pilot',insideDallasEscortAirspace,insideJourneyHunterArena),true);
   pilot.position.x=half+100;
-  assert.equal(allows(pilot,enemy,'pilot','enemy',insideAceInterceptAirspace,insideJourneyHunterArena),false);
+  assert.equal(allows(pilot,enemy,'pilot','enemy',insideDallasEscortAirspace,insideJourneyHunterArena),false);
 });
 
 test('ambient aircraft retain their existing movement without mission confinement',()=>{
@@ -100,8 +97,8 @@ test('ambient aircraft retain their existing movement without mission confinemen
 });
 
 for (const [ordinal, aircraft] of journeyDallas09.escortAircraft.entries()) {
-  test(`displayed M18 ${aircraft}: all three escorts stay inside Dallas during pursuit and after the giant is destroyed`, () => {
-    assert.equal(journeyCatalog.find(mission => mission.id === journeyDallas09.id).number, 18);
+  test(`legacy M18 ${aircraft}: all three escorts stay inside Dallas during pursuit and after the giant is destroyed`, () => {
+    assert.equal(missions.journeyMissionSlot(journeyDallas09.id), 0);
     for (const [sx, sz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
       const f = fixture(aircraft, sx * (half - 21), sz * (half - 21), Math.atan2(-sx, -sz));
       f.bot.journeyCrossfire = false;

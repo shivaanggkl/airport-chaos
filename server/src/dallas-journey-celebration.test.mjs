@@ -21,10 +21,10 @@ function fixture(){
  vm.runInContext(compile(uiSource),ctx);ctx.showDallasJourneyCelebration=()=>{events.push('celebration');return ctx.exports.showDallasJourneyCelebration();};
  vm.runInContext(compile(`class Journey{${methods}};globalThis.Journey=Journey;`),ctx);
  const journey=new ctx.Journey();Object.assign(journey,{progress:{},isOpen:true,element:new Element(),detail:{querySelector:()=>({getBoundingClientRect:()=>({})})},stageButtons:new Map(),renderProgress(){},revealMission(){},select(){}});
- for(const stage of missionJourneyStages){journey.progress[stage.id]={completed:stage.kind!=='special'};journey.stageButtons.set(stage.number,new Element());}
+ for(const stage of missionJourneyStages){journey.progress[stage.id]={completed:true};journey.stageButtons.set(stage.number,new Element());}
  return {journey,body,timers,events,run(id){const timer=timers.get(id);timers.delete(id);timer.fn();}};
 }
-test('final mission needs no optional clears, waits for the credit flight and cleans up automatically',()=>{
+test('final mission waits for the credit flight and cleans up automatically',()=>{
  const f=fixture(),stage=missionJourneyStages.find(s=>s.missionId===journeyDallas19.id);
  f.journey.celebrateCompletion(stage.number,()=>{f.events.push('credits');return 2200;});
  assert.deepEqual(f.events,['credits']);const delay=f.journey.celebrationTimer;assert.equal(f.timers.get(delay).ms,2200);
