@@ -1,3 +1,4 @@
+import * as missions from '../../shared/journey-mission.mjs';
 import * as cityAirspace from './journey-hunter-airspace.js';
 import { insideAceInterceptAirspace } from './ace-intercept.js';
 import {DALLAS_WORLD_SCALE} from '../../shared/dallas-world-scale.mjs';
@@ -28,7 +29,7 @@ const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true
 function runtime(names, context) {
   const code = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map(node => node.getText(ast)).join('\n');
-  const sandbox = vm.createContext({...cityAirspace,insideAceInterceptAirspace,journeyDallas18,journeyDallas17,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
+  const sandbox = vm.createContext({...missions,...cityAirspace,insideAceInterceptAirspace,journeyDallas18,journeyDallas17,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
   vm.runInContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, sandbox);
   return sandbox;
 }
@@ -157,7 +158,7 @@ test('actual Bluejay factory and flight integrator keep the airborne patrol insi
   const id = ctx.createBot('dallas', undefined, { attemptId: 'attempt', targetPlayerId: 'owner', target: {}, firstContact: true, surpriseAttack: true });
   const enemy = players.get(id), spawn = { ...enemy.position };
   assert.equal(enemy.aircraftType, 'trainer'); assert.equal(enemy.health, 300);
-  assert.equal(players.size,1);assert.equal(enemy.bot.opponent.definition.level,'MEDIUM');
+  assert.equal(players.size,1);assert.equal(enemy.bot.opponent.definition.level,'EASY');
   assert.equal(enemy.position.y, 120 + mission.enemyAltitude); assert.equal(Math.hypot(enemy.velocity.x, enemy.velocity.z), 460);
   assert.equal(sent[0].equippedCosmetics['livery:trainer'], mission.enemyLivery);
   let maxRadius = 0, minSpeed = Infinity;
@@ -177,9 +178,9 @@ test('actual Bluejay factory and flight integrator keep the airborne patrol insi
 });
 
 
-test('M8 keeps its Journey identity, exact Love Field distance, livery, clock and twelve-hit health', () => {
+test('M07 keeps its Journey identity, exact Love Field distance, livery, clock and twelve-hit health', () => {
  const love = cityAirports.dallas.find(a => a.id === 'love');
- assert.equal(journeyMissionSlot(mission.id), 8);
+ assert.equal(journeyMissionSlot(mission.id), 6);
  assert.equal(mission.name, 'SURPRISE ATTACK');
  assert.equal(mission.chapter, 'SKY HUNTERS');
  assert.equal(mission.startAirportId, 'love');
@@ -199,14 +200,14 @@ test('M8 keeps its Journey identity, exact Love Field distance, livery, clock an
  assert.doesNotMatch(source,/updateJourneyEscape|ensureJourneyEscapeHunter|updateEscapeHold/);
 });
 
-test('rear ambush gives three seconds of warning and cannot fire until warning completes', () => {
+test('rear ambush gives five seconds of warning and cannot fire until warning completes', () => {
  const state={activatedAt:1000};
  const pilot={position:{x:0,y:800,z:0},velocity:{x:0,y:0,z:-400},rotation:{x:0,y:0,z:0}};
  const intent=ambushApproach(state,{x:3500,y:800,z:-4000},460,pilot,2000);
  assert.ok(intent);assert.equal(state.warningAt,undefined);assert.equal(ambushCanFire(state,100_000),false);
  assert.equal(ambushApproach(state,{x:500,y:800,z:2000},460,pilot,3000),undefined);
  assert.equal(state.rearWarning,true);assert.equal(state.warningAt,3000);
- assert.equal(ambushCanFire(state,5999),false);assert.equal(ambushCanFire(state,6000),true);
+ assert.equal(ambushCanFire(state,7999),false);assert.equal(ambushCanFire(state,8000),true);
  ambushApproach(state,{x:0,y:800,z:-2000},460,pilot,7000);
  assert.equal(state.warningAt,3000);
 });
@@ -215,18 +216,19 @@ test('an unavailable rear position falls back to a truthful side warning without
  const state={activatedAt:1000};
  const pilot={position:{x:0,y:800,z:0},velocity:{x:0,y:0,z:-400},rotation:{x:0,y:0,z:0}};
  assert.equal(ambushApproach(state,{x:3000,y:800,z:0},460,pilot,19000),undefined);
- assert.equal(state.rearWarning,false);assert.equal(ambushCanFire(state,21999),false);assert.equal(ambushCanFire(state,22000),true);
+ assert.equal(state.rearWarning,false);assert.equal(ambushCanFire(state,23999),false);assert.equal(ambushCanFire(state,24000),true);
 });
 
-test('M8 can close on a moving Bluejay without exceeding the real aircraft speed cap',()=>{
+test('M07 can close on a moving Bluejay without exceeding the real aircraft speed cap',()=>{
  assert.equal(ambushCruiseSpeed({x:0,y:0,z:-200}),mission.cruiseSpeed);
  assert.equal(ambushCruiseSpeed({x:0,y:0,z:-600}),660);
  assert.equal(ambushCruiseSpeed({x:0,y:0,z:-1200}),1320);
- assert.equal(ambushCruiseSpeed({x:0,y:0,z:-2000}),aircraftFlightEnvelope.trainer.maxSpeed);
+ assert.equal(ambushCruiseSpeed({x:0,y:0,z:-2000}),2200);
+ assert.equal(ambushCruiseSpeed({x:0,y:0,z:-aircraftFlightEnvelope.trainer.maxSpeed}),aircraftFlightEnvelope.trainer.maxSpeed);
 });
 
  test('18-second warning still identifies a genuine rear attacker outside firing range',()=>{
  const state={activatedAt:1000},pilot={position:{x:0,y:800,z:0},velocity:{x:0,y:0,z:-400},rotation:{x:0,y:0,z:0}};
  assert.equal(ambushApproach(state,{x:500,y:800,z:7000},460,pilot,19000),undefined);
- assert.equal(state.rearWarning,true);assert.equal(ambushCanFire(state,21999),false);assert.equal(ambushCanFire(state,22000),true);
+ assert.equal(state.rearWarning,true);assert.equal(ambushCanFire(state,23999),false);assert.equal(ambushCanFire(state,24000),true);
  });

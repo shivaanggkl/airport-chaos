@@ -11,7 +11,7 @@ import {
 } from '../../shared/journey-mission.mjs';
 import { DALLAS_WORLD_SCALE as S, scaleDallasPoint } from '../../shared/dallas-world-scale.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
-import { stepCoordinatedBank, throttleSpeedTarget } from '../../shared/flight-control-rules.mjs';
+import { cruiseThrottleStops, stepCoordinatedBank, throttleSpeedTarget } from '../../shared/flight-control-rules.mjs';
 import { generateDallasSkyline } from '../../shared/dallas-skyline.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
@@ -19,7 +19,7 @@ import { JourneyGateSystem } from '../../client/src/journey-gates.ts';
 
 const missions = [journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06];
 const bluejay = aircraftFlightEnvelope.trainer;
-const fastSpeed = throttleSpeedTarget(.8, bluejay);
+const cruiseSpeed = throttleSpeedTarget(cruiseThrottleStops[2], bluejay);
 const terrain = JSON.parse(readFileSync(new URL('../../client/src/data/dallas-elevation.json', import.meta.url), 'utf8'));
 const heights = Buffer.from(terrain.elevations, 'base64');
 
@@ -44,12 +44,12 @@ test('the six Golden Gates routes grow in difficulty across Dallas districts', (
   for (const [missionIndex, mission] of missions.entries()) {
     assert.equal(mission.id, `journey-dallas-0${missionIndex + 1}`);
     assert.equal(mission.gates.length, 10);
-    assert.ok(mission.timeLimitMs >= 150_000);
+    assert.ok(mission.timeLimitMs === [120,180,135,120,120,120][missionIndex]*1000);
     const points = [mission.airborneSpawn, ...mission.gates];
     const legs = points.slice(1).map((point, index) => distance(point, points[index]));
     const length = legs.reduce((sum, leg) => sum + leg, 0);
-    assert.ok(missionIndex===0 ? length>=140000&&length<=141000 : missionIndex===1 ? length>=146000&&length<=147000 : missionIndex===2 ? length>=151000&&length<=153000 : missionIndex===3 ? length>=154000&&length<=156000 : missionIndex===4 ? length>=159000&&length<=161000 : length>=162000&&length<=164000, `${mission.name}: Bluejay route length`);
-    assert.ok(Math.abs(legs[0]-distance(journeyDallas01.airborneSpawn,journeyDallas01.gates[0]))<1e-6 && legs.slice(1).every(l=>missionIndex<=2?l>=5000&&l<=9000:missionIndex<=4?l>=6000&&l<=10000:l>=7000&&l<=11000), `${mission.name}: matching opening and readable gate spacing`);
+    assert.equal(Math.round(length), [70235,146400,81799,84497,89872,93057][missionIndex]);
+    assert.ok(Math.abs(legs[0]-(mission===journeyDallas02 ? 77_996.70639200094 : 8000))<1e-6 && legs.slice(1).every(l=>missionIndex<=2?l>=5000&&l<=9000:missionIndex<=4?l>=6000&&l<=10000:l>=7000&&l<=11000), `${mission.name}: matching opening and readable gate spacing`);
     assert.ok(points.every(point => point.x - (point.radius ?? 0) > terrain.bounds.minX * S && point.x + (point.radius ?? 0) < terrain.bounds.maxX * S &&
       point.z - (point.radius ?? 0) > terrain.bounds.minZ * S && point.z + (point.radius ?? 0) < terrain.bounds.maxZ * S), `${mission.name}: inside the Dallas terrain`);
     for (let index = 1; index < points.length - 1; index++) {
@@ -95,25 +95,25 @@ test('the six Golden Gates routes grow in difficulty across Dallas districts', (
     Math.min(...journeyDallas05.gates.map(gate => gate.radius)), 'the final race has the narrowest gate');
 });
 
-test('normal Bluejay bank steering reaches every gate in order from the authored spawn', () => {
+test('Bluejay at Cruise reaches every active gate in order from the authored spawn', () => {
   const dt = .05;
-  for (const mission of missions) {
+  for (const mission of missions.filter(m => m !== journeyDallas02)) {
     let { x, z, heading } = mission.airborneSpawn;
-    let y = elevationAt(x, z) + mission.airborneSpawn.altitude;
+    let y = elevationAt(mission.gates[0].x, mission.gates[0].z) + mission.airborneSpawn.altitude;
     let roll = 0, gateIndex = 0, elapsed = 0;
-    while (elapsed < 120 * S && gateIndex < mission.gates.length) {
+    while (elapsed < mission.timeLimitMs / 1000 && gateIndex < mission.gates.length) {
       const gate = mission.gates[gateIndex];
       const plane = journeyGatePlane(mission, gateIndex);
       const targetHeading = Math.atan2(-(gate.x - x), -(gate.z - z));
       const input = Math.max(-1, Math.min(1, angle(targetHeading, heading) * 2.5));
       roll = stepCoordinatedBank(roll, input, dt, bluejay);
-      heading += Math.sin(roll) * (fastSpeed / bluejay.maxSpeed) * bluejay.bankTurn * dt;
+      heading += Math.sin(roll) * (cruiseSpeed / bluejay.maxSpeed) * bluejay.bankTurn * dt;
       const from = { x, y, z };
-      x -= Math.sin(heading) * fastSpeed * dt;
-      z -= Math.cos(heading) * fastSpeed * dt;
+      x -= Math.sin(heading) * cruiseSpeed * dt;
+      z -= Math.cos(heading) * cruiseSpeed * dt;
       const verticalTarget = elevationAt(gate.x, gate.z) + gate.altitude - y;
-      y += Math.max(-fastSpeed * Math.tan(bluejay.maxDivePitch) * dt,
-        Math.min(fastSpeed * Math.tan(bluejay.maxClimbPitch) * dt, verticalTarget));
+      y += Math.max(-cruiseSpeed * Math.tan(bluejay.maxDivePitch) * dt,
+        Math.min(cruiseSpeed * Math.tan(bluejay.maxClimbPitch) * dt, verticalTarget));
       const to = { x, y, z };
       const signed = point => (point.x - gate.x) * plane.normalX + (point.z - gate.z) * plane.normalZ;
       if (signed(from) < 0 && signed(to) >= 0) {
@@ -126,11 +126,11 @@ test('normal Bluejay bank steering reaches every gate in order from the authored
       elapsed += dt;
     }
     assert.equal(gateIndex, 10, `${mission.name}: all gates reached`);
-    assert.ok(mission.id===journeyDallas01.id ? elapsed>=30&&elapsed<=160 : mission.id!==journeyDallas06.id ? elapsed<=mission.timeLimitMs/1000-20 : elapsed>=60&&elapsed<=mission.timeLimitMs/1000-20, `${mission.name}: ${elapsed.toFixed(1)}s Bluejay run`);
+    assert.ok(elapsed<=mission.timeLimitMs/1000-20, `${mission.name}: ${elapsed.toFixed(1)}s Bluejay run`);
   }
 });
 
-test('the authoritative mission store advances every M1-M6 gate from both sides', () => {
+test('the authoritative mission store advances every active ring from both sides', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-golden-gates-integration-'));
   const databasePath = join(directory, 'profiles.sqlite');
   const database = new DatabaseSync(databasePath);
@@ -141,6 +141,10 @@ test('the authoritative mission store advances every M1-M6 gate from both sides'
   try {
     const store = new JourneyAttemptStore(databasePath, true);
     for (const [missionIndex, mission] of missions.entries()) for (const direction of [-1, 1]) {
+      if (mission === journeyDallas02) {
+        assert.equal(store.canAccessMission('pilot-1-1',mission.id),false); // Retired Lake Racer
+        continue;
+      }
       const pilotId = `pilot-${missionIndex}-${direction}`;
       const attempt = store.launch(pilotId, 'trainer', 1_000, mission.id);
       assert.equal(store.approach(pilotId, attempt.attemptId, 1_100)?.status, 'APPROACH');

@@ -1,4 +1,4 @@
-import { journeyDallasCaptureThree01 as mission, journeyDallasTerritoryHold01 } from '../../shared/journey-mission.mjs';
+import { journeyCaptureBlockedPercent, journeyDallasCaptureThree01 as mission, type journeyCompetitiveCaptureMission } from '../../shared/journey-mission.mjs';
 
 export type CaptureActor = { id: string; alive: boolean; territoryId?: string; insideTerritoryId?: string };
 export type CaptureTerritory = { id: string; ownerId?: string; capturingId?: string; captureMs: number; contested: boolean };
@@ -40,6 +40,10 @@ export function enforceCaptureAssignments(state: CaptureCompetition): void {
       territory.ownerId = undefined;
       territory.contested = false;
     }
+    if (territory.ownerId && territory.capturingId === 'pilot') {
+      // Older checkpoints could hold 100% while a guardian still owned the territory.
+      territory.captureMs = Math.min(territory.captureMs, mission.captureDurationMs * journeyCaptureBlockedPercent / 100);
+    }
     if (territory.capturingId && !captureAssignmentAllows(state, territory.capturingId, territory.id)) {
       territory.capturingId = undefined;
       territory.captureMs = 0;
@@ -49,7 +53,7 @@ export function enforceCaptureAssignments(state: CaptureCompetition): void {
 }
 
 /** Eligibility and actor identity come exclusively from accepted server state. */
-export function advanceCaptureCompetition(state: CaptureCompetition, actors: readonly CaptureActor[], now: number, requireDefeatedOwner = false, assignedOwnersOnly = false, captureDurationMs: number = journeyDallasTerritoryHold01.captureDurationMs, defendedProgressLimit = .95): void {
+export function advanceCaptureCompetition(state: CaptureCompetition, actors: readonly CaptureActor[], now: number, requireDefeatedOwner = false, assignedOwnersOnly = false, captureDurationMs: number = mission.captureDurationMs): void {
   if (assignedOwnersOnly) enforceCaptureAssignments(state);
   const elapsed = now - state.updatedAt;
   const delta = elapsed > 0 && elapsed <= 800 ? Math.min(400, elapsed) : 0;
@@ -60,7 +64,7 @@ export function advanceCaptureCompetition(state: CaptureCompetition, actors: rea
     let contenders = actors.filter(actor => actor.alive && actor.territoryId === territory.id && actor.id !== territory.ownerId &&
       (!assignedOwnersOnly || captureAssignmentAllows(state, actor.id, territory.id)));
     if (assignedOwnersOnly) {
-      // M5: retain a first arrival's attempt until it actually leaves or dies.
+      // Retain a first arrival's attempt until it actually leaves or dies.
       // Temporary flight ineligibility pauses capture rather than transferring it.
       const current = actors.find(actor => actor.id === territory.capturingId && actor.alive &&
         (actor.insideTerritoryId ?? actor.territoryId) === territory.id);
@@ -87,7 +91,8 @@ export function advanceCaptureCompetition(state: CaptureCompetition, actors: rea
     // A present owner can defend; killing it releases the territory to white.
     const defending = actors.some(actor => actor.id === territory.ownerId && actor.alive && actor.territoryId === territory.id) ||
       requireDefeatedOwner && state.opponents.some((enemy,index)=>(enemy.role==='owner'||!enemy.role&&index<state.territories.length)&&enemy.id===territory.ownerId&&enemy.health>0);
-    territory.captureMs = Math.min(captureDurationMs * (defending ? defendedProgressLimit : 1), territory.captureMs + delta);
+    const limit = defending ? captureDurationMs * journeyCaptureBlockedPercent / 100 : captureDurationMs;
+    territory.captureMs = Math.min(limit, territory.captureMs + delta);
     if (!defending && territory.captureMs >= captureDurationMs) {
       territory.ownerId = contender.id; territory.capturingId = undefined; territory.captureMs = 0; territory.contested = false;
     }
@@ -98,12 +103,16 @@ export function captureCompetitionOwned(state: CaptureCompetition, actorId = 'pi
   return state.territories.filter(territory => territory.ownerId === actorId).length;
 }
 
+export function captureRespawnDelay(mission: NonNullable<ReturnType<typeof journeyCompetitiveCaptureMission>>, enemy: CaptureOpponent): number {
+  return enemy.role === 'owner' ? mission.guardianRespawnMs : mission.hunterRespawnMs;
+}
+
 /** Paused, disconnected and stalled time never shortens an opponent's respawn buffer. */
 export function advanceCaptureRespawn(enemy:CaptureOpponent,now:number,fresh:boolean,delayMs:number):boolean {
   if(enemy.health>0)return false;
   const elapsed=now-(enemy.respawnUpdatedAt??now);
   enemy.respawnUpdatedAt=now;
-  const delta=fresh&&elapsed>0&&elapsed<=800?Math.min(400,elapsed):0;
+  const delta=fresh&&elapsed>0&&elapsed<=800?elapsed:0;
   const remainingMs=Math.min(enemy.respawnRemainingMs??delayMs,delayMs);
   enemy.respawnRemainingMs=Math.max(0,remainingMs-delta);
   return enemy.respawnRemainingMs===0;

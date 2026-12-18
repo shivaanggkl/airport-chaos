@@ -1,4 +1,4 @@
-import { categoryMissionAccess, journeyCategorySlot } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategorySlot, journeyDisplayGroups } from '../../shared/journey-categories.mjs';
 import { captureCompetitionOwned, type CaptureCompetition } from './capture-competition.js';
 import { insideSurvivalArea, shiftSurvival, type SurvivalState } from './most-wanted-survival.js';
 import type { AceInterceptState } from './ace-intercept.js';
@@ -6,7 +6,7 @@ import type { BoostReserve } from './boost-validation.js';
 import { dallasCoinTrail, emptyCoinMask, coinTrailVersion, collectTrail, type CoinHuntState } from '../../shared/collectible-trail.mjs';
 import type { SharpshooterTarget } from '../../shared/sharpshooter-target.mjs';
 import { territoriesForCity } from '../../shared/city-territories.mjs';
-import { journeyMissionOrder, journeyCatalog } from '../../shared/journey-mission.mjs';
+import { journeyMissionOrder } from '../../shared/journey-mission.mjs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journeyDallasTerritoryHold01, journeyDallasTerritoryDomination01, journeyCompetitiveCaptureMission, journeyTerritoryCaptureMission, journeyCaptureTerritoryId, journeyDallasAceIntercept01, journeyDallasTerritoryDefense01, journeyDallasTwinHunters01, journeyCrossfireMission, journeyDallasCoinHunt01, journeySharpshooterMission, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallasSharpshooter03, journeyDallasSharpshooter04, journeyDallasSharpshooter05, journeyDallasAirportHop01, journeyDallasCapture01, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas25, journeyDallas19, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas24, journeyPauseLimitMs } from '../../shared/journey-mission.mjs';
@@ -442,6 +442,12 @@ export class JourneyAttemptStore {
       .run(journeyDallas11.id);
     this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING') AND final_phase IS NULL")
       .run(journeyDallas12.id);
+    // Existing M27 checkpoints can still have more HP than the new boss maximum.
+    // Leave completed runs and damage below the new maximum intact.
+    this.database.prepare(`UPDATE journey_attempts SET monster_health=?
+      WHERE mission_id=? AND monster_health>? AND (status IN ('READY','APPROACH','RACING')
+        OR (status='FAILED' AND attempt_id IN (SELECT attempt_id FROM journey_continuations WHERE consumed_at IS NULL)))`)
+      .run(journeyDallas19.bossHealth, journeyDallas19.id, journeyDallas19.bossHealth);
     // Old Mission 9 Heart attempts cannot resume under the transport rules.
     // Historical completions and rewards remain keyed to the same mission ID.
     this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING') AND monster_health IS NULL")
@@ -520,7 +526,8 @@ export class JourneyAttemptStore {
     const row = this.database.prepare('SELECT first_attempt_id, best_time_ms FROM journey_completions WHERE pilot_id = ? AND mission_id = ?')
       .get(pilotId, missionId) as { first_attempt_id: string; best_time_ms: number } | undefined;
     if (!row) return { completed: false };
-    const bestTimeMs = missionId === journeyDallas02.id ? this.lakeRacerBestTime(pilotId)
+    const bestTimeMs = missionId === journeyDallas01.id ? this.rookieRushBestTime(pilotId)
+      : missionId === journeyDallas02.id ? this.lakeRacerBestTime(pilotId)
       : missionId === journeyDallas03.id ? this.goldenAscentBestTime(pilotId)
       : missionId === journeyDallas04.id ? this.downtownSlalomBestTime(pilotId)
       : missionId === journeyDallas05.id ? this.needleRushBestTime(pilotId)
@@ -542,20 +549,20 @@ export class JourneyAttemptStore {
     return new Set((this.database.prepare('SELECT mission_id FROM journey_completions WHERE pilot_id=?').all(pilotId) as { mission_id: string }[]).map(row => row.mission_id));
   }
 
+  /** Read the pilot's clears once per Journey response. Legacy grants cannot bypass prerequisites. */
+  missionAccessSnapshot(pilotId: string): (missionId: string) => boolean {
+    if (this.qaMissionAccess(pilotId)) return id => journeyCategorySlot(id)?.implementation === 'playable';
+    const completed = this.completedMissionIds(pilotId);
+    return id => categoryMissionAccess(id, completed);
+  }
+
   canAccessMission(pilotId: string, missionId: string): boolean {
-    const slot = journeyCategorySlot(missionId);
-    if (slot?.implementation !== 'playable') return false;
-    if (this.qaMissionAccess(pilotId)) return true;
-    // Legacy chapter grants cannot skip steps on the main path. Optional
-    // pursuits remain separate and retain their previously granted access.
-    if (slot.kind === 'special' && this.database.prepare(
-      'SELECT 1 FROM journey_access_grants WHERE pilot_id=? AND mission_id=?').get(pilotId, missionId)) return true;
-    return categoryMissionAccess(missionId, this.completedMissionIds(pilotId));
+    return this.missionAccessSnapshot(pilotId)(missionId);
   }
 
   chapterOneComplete(pilotId: string): boolean {
-    return journeyCatalog.filter(slot => slot.chapter === 1 && slot.implementation === 'playable')
-      .every(slot => this.progress(pilotId, slot.id).completed);
+    const completed = this.completedMissionIds(pilotId);
+    return journeyDisplayGroups[0]!.missionIds.every(id => completed.has(id));
   }
 
   /** Preserve historical records while comparing only the current Rookie Rush course. */
@@ -617,7 +624,7 @@ export class JourneyAttemptStore {
 
   launch(pilotId: string, aircraftType: string, now = Date.now(), missionId: string = journeyDallas01.id, bonusSlotId?: string, trialBoundary = false): JourneyAttempt {
     if (missionId !== journeyDallasMostWantedSurvival01.id && !journeyCompetitiveCaptureMission(missionId) && missionId !== journeyDallasAceIntercept01.id && missionId !== journeyDallasTerritoryDefense01.id && missionId !== journeyDallasTwinHunters01.id && missionId !== journeyDallasCoinHunt01.id && !journeySharpshooterMission(missionId) && missionId !== journeyDallasAirportHop01.id && missionId !== journeyDallasCapture01.id && missionId !== journeyDallas01.id && missionId !== journeyDallas02.id && missionId !== journeyDallas03.id && missionId !== journeyDallas04.id && missionId !== journeyDallas05.id && missionId !== journeyDallas06.id && missionId !== journeyDallas07.id && missionId !== journeyDallas08.id && missionId !== journeyDallas09.id && missionId !== journeyDallas10.id && missionId !== journeyDallas11.id && missionId !== journeyDallas12.id && missionId !== journeyDallas13.id && missionId !== journeyDallas14.id && missionId !== journeyDallas15.id && missionId !== journeyDallas16.id && missionId !== journeyDallas17.id && missionId !== journeyDallas18.id && (missionId!==journeyDallas19.id&&missionId!==journeyDallas25.id) && missionId !== journeyDallas20.id && missionId !== journeyDallas21.id && missionId !== journeyDallas22.id && missionId !== journeyDallas23.id && missionId !== journeyDallas24.id) throw new Error('Unknown Journey mission');
-    if (bonusSlotId && (missionId !== journeyDallasCoinHunt01.id || journeyCategorySlot(bonusSlotId)?.kind !== 'bonus')) throw new Error('Invalid bonus round');
+    if (bonusSlotId !== undefined && (missionId !== journeyDallasCoinHunt01.id || journeyCategorySlot(bonusSlotId)?.kind !== 'bonus')) throw new Error('Invalid bonus round');
     const progressId=bonusSlotId??missionId;
     if (!this.canAccessMission(pilotId, progressId)) throw new Error('Journey mission is locked');
     const bonus=this.database.prepare(`SELECT * FROM journey_attempts WHERE pilot_id=? AND mission_id=? AND status IN ('READY','APPROACH','RACING')`).get(pilotId,journeyDallasCoinHunt01.id) as AttemptRow|undefined;

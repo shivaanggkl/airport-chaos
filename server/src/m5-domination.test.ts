@@ -14,7 +14,7 @@ import {aircraftFlightEnvelope} from '../../shared/aircraft-flight-envelope.mjs'
 import {maxHealthForAircraft} from '../../shared/aircraft-health.mjs';
 import {JourneyAttemptStore} from './journey-attempts.js';
 import {PlayerProfileStore} from './player-profiles.js';
-import {enforceCaptureAssignments,newCaptureCompetition,advanceCaptureCompetition,advanceCaptureRespawn,releaseCaptureActor} from './capture-competition.js';
+import {enforceCaptureAssignments,newCaptureCompetition,advanceCaptureCompetition,advanceCaptureRespawn,captureRespawnDelay,releaseCaptureActor} from './capture-competition.js';
 import {territoryDominationInstructions,missionJourneyDetails} from '../../client/src/mission-journey-content.ts';
 import {MissionCaptureIntroPath} from '../../client/src/mission-capture-intro.ts';
 import {journeyCategorySlot,journeyCategorySlots,categoryMissionAccess} from '../../shared/journey-categories.mjs';
@@ -39,7 +39,7 @@ test('M5 is playable after M4 with six exact territories, nine opponents and no 
  completed.delete(catalog.journeyDallasTerritoryHold01.id);
  assert.equal(categoryMissionAccess(mission.id,completed),false);
  assert.deepEqual(new Set(mission.territoryIds),new Set(['white-rock','downtown','las-colinas','love-field','trinity-corridor','addison']));
- assert.equal(mission.timeLimitMs,540000);assert.equal(mission.firstClearCredits,3000);assert.equal(mission.holdDurationMs,0);assert.equal(mission.opponentRespawnMs,84000);assert.equal(mission.opponentCount,9);
+ assert.equal(mission.timeLimitMs,450000);assert.equal(mission.firstClearCredits,3000);assert.equal(mission.holdDurationMs,0);assert.equal(mission.guardianRespawnMs,225000);assert.equal(mission.hunterRespawnMs,180000);assert.equal(mission.opponentCount,9);
  assert.equal(missionFocusForAttempt({missionId:mission.id,status:'RACING'}).showAmbientAIAircraft,false);
 });
 test('all six territories start neutral; six guardians seek their own districts and three hunt the pilot',()=>{
@@ -90,14 +90,16 @@ test('M5 wins on the final ownership tick, loses progress when a territory is st
   const timed=start();assert.equal(store.advanceTerritoryCapture('pilot',timed.attemptId,true,timed.deadlineAt!,false,state),undefined);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
-test('all nine roles wait a full 84 fresh seconds and return to the DFW runway with their original assignment',()=>{
+test('all nine roles wait their full role delay and return to the DFW runway with their original assignment',()=>{
  const {ctx}=setup(),state=ctx.ensureCaptureCompetition('pilot',{attemptId:'a',missionId:mission.id});
  for(const [slot,enemy]of state.opponents.entries()){
   enemy.health=0;let now=1000;enemy.respawnUpdatedAt=now;
-  for(let i=0;i<209;i++)assert.equal(advanceCaptureRespawn(enemy,now+=400,true,mission.opponentRespawnMs),false);
-  assert.equal(advanceCaptureRespawn(enemy,now+=20000,false,mission.opponentRespawnMs),false);
-  assert.equal(advanceCaptureRespawn(enemy,now+=399,true,mission.opponentRespawnMs),false);
-  assert.equal(advanceCaptureRespawn(enemy,now+=1,true,mission.opponentRespawnMs),true);
+  const delay=captureRespawnDelay(mission,enemy);
+  assert.equal(delay,slot<6?225_000:180_000);
+  for(let tick=0;tick<Math.floor((delay-1)/400);tick++)assert.equal(advanceCaptureRespawn(enemy,now+=400,true,delay),false);
+  assert.equal(advanceCaptureRespawn(enemy,now+=20000,false,delay),false);
+  assert.equal(advanceCaptureRespawn(enemy,now+=enemy.respawnRemainingMs-1,true,delay),false);
+  assert.equal(advanceCaptureRespawn(enemy,now+=1,true,delay),true);
   const identity={id:enemy.id,role:enemy.role,goal:enemy.goal};ctx.reviveTerritoryHoldOpponent('pilot',{}, {attemptId:'a'},enemy,slot);
   assert.deepEqual({id:enemy.id,role:enemy.role,goal:enemy.goal},identity);
   const airport=cityAirports.dallas.find(a=>a.id==='dfw')!;assert.equal(enemy.position.x,airport.x);assert.equal(enemy.position.z,airport.z+airport.runwayLength*.3);assert.equal(enemy.position.y,121.2);assert.equal(enemy.runwayStart,true);assert.equal(enemy.health,maxHealthForAircraft(enemy.aircraft, { isBot: true }));
@@ -115,7 +117,7 @@ test('all six guardians defend and recapture their assigned district; all three 
  }
 });
 test('M5 preview and mission card share the six-territory objective',()=>{
- const detail=missionJourneyDetails.find(m=>m.id===mission.id)!;assert.equal(detail.title,'CAPTURE 6 TERRITORIES');assert.equal(detail.timeLimit,'9:00');assert.equal(detail.rewardCredits,3000);assert.equal(detail.description,territoryDominationInstructions.join('\n'));assert.doesNotMatch(detail.description,/hold|respawn|aggressive|hunter/i);
+ const detail=missionJourneyDetails.find(m=>m.id===mission.id)!;assert.equal(detail.title,'CAPTURE 6 TERRITORIES');assert.equal(detail.timeLimit,'7:30');assert.equal(detail.rewardCredits,3000);assert.equal(detail.description,territoryDominationInstructions.join('\n'));assert.doesNotMatch(detail.description,/hold|respawn|aggressive|hunter/i);
  const territories=mission.territoryIds.map(id=>territoriesForCity('dallas').find(t=>t.id===id)!);
  const intro=new MissionCaptureIntroPath(territories[0]!,mission.captureDurationMs,()=>0,undefined,
   {player:new THREE.Group(),territories,instructions:territoryDominationInstructions,combinedOverview:true});

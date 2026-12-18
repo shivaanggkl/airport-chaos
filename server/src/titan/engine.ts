@@ -242,6 +242,9 @@ export class TitanEncounter {
     #comboUntil = 0;
     #comboDepth = 0;
     #disposed = false;
+    hasLiveAttack(serial: number): boolean {
+        return this.#active?.serial === serial || this.#shots.some(shot => shot.live && shot.attack === serial);
+    }
     /** Compact trusted recovery state; geometry, environment and projectiles are reconstructed. */
     checkpoint() {
         return { position: { ...this.#position }, yaw: this.#yaw, health: this.#health, time: this.#time,

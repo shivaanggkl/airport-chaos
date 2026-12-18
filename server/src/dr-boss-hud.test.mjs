@@ -21,7 +21,7 @@ const state=compile(findIf(ast,"message.type === 'monsterState'"));
 test('Dr. Boss health uses authoritative HP, including zero, and state updates keep mission instructions stable',()=>{
  for(const mission of [missions.journeyDallas23,missions.journeyDallas19]){
   const name={textContent:''},value={textContent:''},properties=new Map(),objective={textContent:''};
-  const context=vm.createContext({...missions,missionJourneyDetails,breakoutMission:true,
+  const context=vm.createContext({...missions,missionJourneyDetails,breakoutMission:true,journeyPreflightActive:()=>false,
    journeyAttempt:{attemptId:'current',missionId:mission.id,status:'RACING',monsterHealth:mission.bossHealth,targetHealth:mission.bossHealth},
    monsterBossHud:{querySelector:selector=>selector==='strong'?name:value,style:{setProperty:(key,val)=>properties.set(key,val)}},
    journeyHudObjective:objective,journeyHudProgress:{},journeyHudTarget:{},journeyHudTimer:{},

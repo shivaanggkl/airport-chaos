@@ -10,6 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {PlayerProfileStore} from './player-profiles.js';
 import {PilotSessionStore} from './session-auth.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import {seedJourneyPrerequisites} from '../test-support/journey.js';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
 import {journeyDallasCoinHunt01 as mission} from '../../shared/journey-mission.mjs';
 import {dallasCoinTrail as trail,coinCenterline} from '../../shared/collectible-trail.mjs';
@@ -20,11 +21,12 @@ test('live bonus round: validated pickups, airborne recovery, reconnect, cash-ou
  const sessions=new PilotSessionStore(path),identity=sessions.issue(undefined,false);
  const profiles=new PlayerProfileStore(path);const initial=profiles.getOrCreate(identity.pilotId,'Pilot').credits;
  const db=new DatabaseSync(path);db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?, 'tutorial_v1','completed',?,?,0)").run(identity.pilotId,Date.now(),Date.now());
- const store=new JourneyAttemptStore(path,true),attempt=store.launch(identity.pilotId,'trainer',Date.now(),mission.id);
- for(const id of [1,3,4,5,6].map(n=>`journey-dallas-${String(n).padStart(2,'0')}`))
-  db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,id,`${id}-clear`,Date.now(),1000);
+ const store=new JourneyAttemptStore(path);
+ seedJourneyPrerequisites(db,identity.pilotId,mission.id,Date.now());
+ const attempt=store.launch(identity.pilotId,'trainer',Date.now(),mission.id);
  // A second durable round expires without ever opening a socket.
  const offline=sessions.issue(undefined,false);profiles.getOrCreate(offline.pilotId,'Offline');
+ seedJourneyPrerequisites(db,offline.pilotId,mission.id,Date.now());
  const offlineAttempt=store.launch(offline.pilotId,'trainer',Date.now(),mission.id);
  store.approach(offline.pilotId,offlineAttempt.attemptId);store.prepareCoinHunt(offline.pilotId,offlineAttempt.attemptId,1691.3);
  store.startCoinHunt(offline.pilotId,offlineAttempt.attemptId,Date.now()-mission.timeLimitMs+1000);
@@ -91,7 +93,7 @@ test('live bonus round: validated pickups, airborne recovery, reconnect, cash-ou
   const launchBonus=(slot:string)=>fetch(base+'/api/journey/dallas/mission-coin-hunt-01/launch',{method:'POST',headers,body:JSON.stringify({bonusSlotId:slot})});
   assert.equal((await launchBonus('journey-dallas-01')).status,400,'non-bonus slot is rejected');
   assert.equal((await launchBonus('journey-dallas-coin-hunt-02')).status,403,'chapter one cannot unlock chapter two bonus');
-  for(let i=1;i<=5;i++)db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)').run(identity.pilotId,`journey-dallas-sharpshooter-0${i}`,`target-clear-${i}`,Date.now(),1000);
+  seedJourneyPrerequisites(db,identity.pilotId,'journey-dallas-coin-hunt-02',Date.now());
   const launched=await launchBonus('journey-dallas-coin-hunt-02');assert.equal(launched.status,201,await launched.clone().text());
   const second=(await launched.json() as any).attempt;assert.equal(second.missionId,mission.id);assert.equal(second.bonusSlotId,'journey-dallas-coin-hunt-02');
   const ended=await fetch(base+'/api/journey/dallas/mission-coin-hunt-01/abandon',{method:'POST',headers,body:JSON.stringify({attemptId:second.attemptId})});assert.equal(ended.status,200);

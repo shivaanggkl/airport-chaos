@@ -1,51 +1,81 @@
 import { journeyCatalog } from './journey-mission.mjs';
-const legacy = new Map(journeyCatalog.map(slot => [slot.id, slot]));
+
+const catalog = new Map(journeyCatalog.map(slot => [slot.id, slot]));
 const id = number => `journey-dallas-${String(number).padStart(2, '0')}`;
-const category = (key, label, color, icon, ids) => Object.freeze({ id: key, label, color, icon, missionIds: Object.freeze(ids) });
+const shooting = number => `journey-dallas-sharpshooter-0${number}`;
+const bonus = number => `journey-dallas-coin-hunt-0${number}`;
+const twinHunters = 'journey-dallas-twin-hunters-01';
+const group = (id, label, color, icon, missionIds) => Object.freeze({ id, label, color, icon, missionIds: Object.freeze(missionIds) });
+
+// Gameplay families retain their original indices for flight, combat and map logic.
 export const journeyCategories = Object.freeze([
-  category('golden-rings', 'GOLDEN RINGS', '#ffd239', 'ring', [...[1, 3, 4, 5, 6].map(id), 'journey-dallas-coin-hunt-01']),
-  category('shooting-targets', 'SHOOTING TARGETS', '#60ef45', 'target', ['journey-dallas-sharpshooter-01', 'journey-dallas-sharpshooter-02', 'journey-dallas-sharpshooter-03', 'journey-dallas-sharpshooter-04', 'journey-dallas-sharpshooter-05', 'journey-dallas-coin-hunt-02']),
-  category('plane-battles', 'PLANE BATTLES', '#ff683e', 'plane', [id(14), 'journey-dallas-twin-hunters-01', id(16), id(17), id(18), 'journey-dallas-coin-hunt-03']),
-  category('giant-battles', 'GIANT BATTLES', '#b76aff', 'giant', [...[7, 8, 10, 11, 12].map(id), 'journey-dallas-coin-hunt-04']),
-  category('territory-missions', 'TERRITORY MISSIONS', '#35f2e4', 'territory', ['journey-dallas-capture-01', 'journey-dallas-territory-defense-01', 'journey-dallas-capture-three-01', 'journey-dallas-territory-hold-01', 'journey-dallas-territory-domination-01', 'journey-dallas-coin-hunt-05']),
+  group('golden-rings', 'GOLDEN RINGS', '#ffd239', 'ring', [id(1), id(3), id(4), id(5), id(6), bonus(1)]),
+  group('shooting-targets', 'SHOOTING TARGETS', '#60ef45', 'target', [shooting(1), shooting(2), shooting(3), shooting(4), shooting(5), bonus(2)]),
+  group('plane-battles', 'PLANE BATTLES', '#ff683e', 'plane', [id(14), twinHunters, id(16), id(17), id(18), bonus(3)]),
+  group('giant-battles', 'GIANT BATTLES', '#b76aff', 'giant', [id(7), id(8), id(10), id(11), id(12), bonus(4)]),
+  group('territory-missions', 'TERRITORY MISSIONS', '#35f2e4', 'territory', ['journey-dallas-capture-01', 'journey-dallas-territory-defense-01', 'journey-dallas-capture-three-01', 'journey-dallas-territory-hold-01', 'journey-dallas-territory-domination-01', bonus(5)]),
 ]);
-const extras = [
-  { id: 'dr-boss', label: 'DR. BOSS', color: '#e05dff', icon: 'boss', missionIds: [id(23), id(19)] },
-];
-export const journeySpecialPursuits = Object.freeze({ id: 'special-pursuits', label: 'SPECIAL PURSUITS', color: '#ff683e', icon: 'plane', missionIds: Object.freeze([id(15), 'journey-dallas-ace-intercept-01']) });
-export const journeyDisplayGroups = Object.freeze([
-  ...journeyCategories, ...extras,
-].map(group => Object.freeze(group)));
-function slots(groups) {
+
+const skyPlains = buildJourney({
+  cityId: 'dallas',
+  categories: journeyCategories,
+  chapters: [
+    group('rookie-pilot', 'ROOKIE PILOT', '#ffd239', 'ring', [id(1), shooting(1), id(3), shooting(2), id(7), bonus(1)]),
+    group('rising-star', 'RISING STAR', '#60ef45', 'target', [id(4), id(14), shooting(3), twinHunters, 'journey-dallas-capture-01', bonus(2)]),
+    group('skilled-pilot', 'SKILLED PILOT', '#ff683e', 'plane', [id(8), shooting(5), 'journey-dallas-territory-defense-01', shooting(4), id(11), bonus(3)]),
+    group('sky-commander', 'SKY COMMANDER', '#b76aff', 'giant', [id(16), 'journey-dallas-capture-three-01', id(5), id(10), id(17), bonus(4)]),
+    group('legendary-pilot', 'LEGENDARY PILOT', '#35f2e4', 'territory', ['journey-dallas-territory-hold-01', id(6), id(12), 'journey-dallas-territory-domination-01', id(18), bonus(5)]),
+    group('dr-boss', 'DR. BOSS', '#e05dff', 'boss', [id(23), id(19)]),
+  ],
+  specials: group('special-pursuits', 'SPECIAL MISSIONS', '#ff683e', 'plane', [id(15), 'journey-dallas-ace-intercept-01']),
+  specialsAfter: twinHunters,
+  bonusIds: [1, 2, 3, 4, 5].map(bonus),
+});
+
+function buildJourney({ cityId, categories, chapters, specials, specialsAfter, bonusIds }) {
+  const gameplay = new Map(categories.flatMap(category => category.missionIds.map((id, index) =>
+    [id, { categoryId: category.id, categoryNumber: index + 1 }])));
   let missionNumber = 0;
-  return groups.flatMap(group => group.missionIds.map((id, index) => {
-    // Bonus slots reuse one gameplay definition but keep their own progression identity.
-    const missionId = id === 'journey-dallas-coin-hunt-02' || id === 'journey-dallas-coin-hunt-03' || id === 'journey-dallas-coin-hunt-04' || id === 'journey-dallas-coin-hunt-05' ? 'journey-dallas-coin-hunt-01' : id;
-    const bonus = missionId === 'journey-dallas-coin-hunt-01';
-    return Object.freeze({
-      id, missionId, categoryId: group.id, categoryNumber: index + 1,
-      missionNumber: bonus ? null : ++missionNumber,
-      kind: bonus ? 'bonus' : group.id === 'dr-boss' ? 'boss' : group.id === 'special-pursuits' ? 'special' : 'main',
-      title: legacy.get(missionId)?.title ?? 'COMING SOON',
-      implementation: legacy.get(missionId)?.implementation === 'playable' ? 'playable' : 'placeholder',
+  function slots(group, chapterNumber) {
+    return group.missionIds.map((id, index) => {
+      const special = group === specials;
+      const bonus = bonusIds.includes(id);
+      // Coin Hunts share one playable definition, but each has its own receipt.
+      const missionId = bonus ? bonusIds[0] : id;
+      const definition = catalog.get(missionId);
+      return Object.freeze({
+        id, missionId, groupId: group.id, chapterNumber,
+        ...(gameplay.get(id) ?? { categoryId: group.id, categoryNumber: index + 1 }),
+        missionNumber: bonus || special ? null : ++missionNumber,
+        kind: bonus ? 'bonus' : special ? 'special' : group.id === 'dr-boss' ? 'boss' : 'main',
+        unlockAfterId: special ? group.missionIds[index - 1] ?? specialsAfter : undefined,
+        title: bonus ? 'Coin Hunt' : definition.title,
+        implementation: definition.implementation,
+      });
     });
-  }));
+  }
+  return Object.freeze({
+    cityId, chapters: Object.freeze(chapters), specials,
+    required: Object.freeze(chapters.flatMap((group, index) => slots(group, index + 1))),
+    optional: Object.freeze(slots(specials, null)),
+  });
 }
-export const journeyCategorySlots = Object.freeze(slots(journeyDisplayGroups));
-export const journeyPursuitSlots = Object.freeze(slots([journeySpecialPursuits]));
-export const journeyMainMissionIds = Object.freeze(journeyCategorySlots.filter(slot => slot.kind === 'main').map(slot => slot.id));
-export const journeyPlayableMainIds = Object.freeze(journeyCategorySlots.filter(slot => slot.kind === 'main' && slot.implementation === 'playable').map(slot => slot.id));
+
+export const releasedJourneys = Object.freeze([skyPlains]);
+export const journeyDisplayGroups = skyPlains.chapters;
+export const journeySpecialPursuits = skyPlains.specials;
+export const journeyCategorySlots = skyPlains.required;
+export const journeyPursuitSlots = skyPlains.optional;
+const numbered = journeyCategorySlots.filter(slot => slot.missionNumber !== null);
+export const journeyMainMissionIds = Object.freeze(numbered.map(slot => slot.id));
+export const journeyPlayableMainIds = Object.freeze(numbered.filter(slot => slot.implementation === 'playable').map(slot => slot.id));
 const slotById = new Map([...journeyCategorySlots, ...journeyPursuitSlots].map(slot => [slot.id, slot]));
 export function journeyCategorySlot(missionId) { return slotById.get(missionId); }
 export function categoryMissionAccess(missionId, completed) {
   const slot = slotById.get(missionId);
-  if (!slot || slot.implementation !== 'playable')
-    return false;
-  if (completed.has(missionId))
-    return true;
-  if (slot.kind === 'special')
-    return completed.has(slot.categoryNumber === 1 ? 'journey-dallas-twin-hunters-01' : id(15));
-  // Older profiles can have clears in later chapters. Replays stay available,
-  // but only the first missing step (including each distinct bonus) can unlock.
+  if (!slot || slot.implementation !== 'playable') return false;
+  if (completed.has(missionId)) return true;
+  if (slot.kind === 'special') return completed.has(slot.unlockAfterId);
+  // A replay never unlocks a later step across a gap in the required route.
   return journeyCategorySlots.find(step => step.implementation === 'playable' && !completed.has(step.id)) === slot;
 }

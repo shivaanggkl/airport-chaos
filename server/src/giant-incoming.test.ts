@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { transportPose, transportSpawn, transportTuning, transportRouteLength, transportCourse, transportFootprintRadius, transportScaleForMission, transportFootprintForMission } from '../../shared/giant-incoming.mjs';
+import { transportPose, transportRouteForMission, transportHatchEntry, transportSpawn, transportTuning, transportRouteLength, transportCourse, transportFootprintRadius, transportScaleForMission, transportFootprintForMission } from '../../shared/giant-incoming.mjs';
 import { createTransportEncounter, transportAim, transportMuzzle, stepTransportEncounter, transportImpact, transportAircraftImpact, transportBodySweep, transportFortressImpact, stepCrossfireGunCycle, transportProjectileDisposition, loadTransportBuildings, transportAltitude, transportInterceptTime, transportHullImpact } from './giant-incoming.js';
 import { cityAirports } from '../../shared/city-airports.mjs';
 import { journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
@@ -125,7 +125,15 @@ test('Fortress projectile sweep separates wing turrets, armor, and exposed rear 
   }
   assert.equal(segmentedHit,'core');
   assert.equal(transportFortressImpact({x:1000,y:100,z:30*transportTuning.scale},{x:1000,y:100,z:-8*transportTuning.scale},pose,pose,true),undefined);
-  assert.equal(journeyDallas11.timeLimitMs,260_000);
+  assert.equal(journeyDallas11.timeLimitMs,240_000);
+  const {hatch,coreLocal}=journeyDallas11;
+  const center=[coreLocal.x,coreLocal.y,coreLocal.z];
+  for(const [x,y,z,blocked] of [[0,1.2,60,false],[0,1.2,-60,true],[80,1.2,30,true],[0,80,30,true]] as const){
+    assert.equal(transportHatchEntry([x,y,z],center,hatch)===undefined,blocked);
+    const source={x:x*transportTuning.scale,y:y*transportTuning.scale,z:z*transportTuning.scale};
+    const target={x:coreLocal.x*transportTuning.scale,y:coreLocal.y*transportTuning.scale,z:coreLocal.z*transportTuning.scale};
+    assert.equal(transportFortressImpact(source,target,pose,pose,true)?.component==='core',!blocked);
+  }
 });
 
 test('Fortress side guns alternate two-shot turns, warn first, and skip a dead gun',()=>{
@@ -234,14 +242,21 @@ test('mission giants retain their scale and stay inside Dallas at their existing
  assert.equal(before.scale,32);assert(before.x-footprint<transportCourse.exitX);
  assert(end.x+footprint<transportCourse.exitX);
  }
- assert.equal(journeyDallas07.timeLimitMs,260000);assert.equal(journeyDallas07.bossHealth,2000);
+ assert.equal(journeyDallas07.timeLimitMs,210000);assert.equal(journeyDallas07.bossHealth,2000);
+ assert.equal(transportTuning.burstIntervalMs,6000);assert.equal(transportTuning.shotDamage,10);
 });
 
 for(const mission of [journeyDallas07,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12]){
  test(`${mission.id}: arrival stays original, then the entire giant remains in Dallas through smooth return turns`,()=>{
   const half=cityRegistry.dallas.worldSize/2,footprint=transportFootprintForMission(mission.id);
   const first=transportPose(0,900,mission.timeLimitMs,mission.id),early=transportPose(1000,900,mission.timeLimitMs,mission.id);
-  const speed=Math.hypot(first.velocity.x,first.velocity.z);
+  const speed=transportRouteForMission(mission.id).length/260;
+  assert.equal(transportTuning.journeyRouteMs,260_000);
+  for(const elapsed of [1000,mission.timeLimitMs-1,mission.timeLimitMs+59_999]){
+   const pose=transportPose(elapsed,900,mission.timeLimitMs,mission.id);
+   assert.deepEqual(pose,transportPose(elapsed,900,180_000,mission.id),'deadline must not affect flight');
+   assert.deepEqual(pose,transportPose(elapsed,900,undefined,mission.id),'restore uses the same trajectory');
+  }
   assert.ok(Math.abs(early.x-first.x-first.velocity.x)<1e-6);
   assert.ok(Math.abs(early.z-first.z-first.velocity.z)<1e-6);
   let entered=false,turned=false,previous=first;
@@ -250,7 +265,9 @@ for(const mission of [journeyDallas07,journeyDallas08,journeyDallas09,journeyDal
    const inside=Math.abs(pose.x)+footprint<=half&&Math.abs(pose.z)+footprint<=half;
    if(inside)entered=true;
    if(entered)assert.ok(inside,'the complete airframe must remain inside after entry');
-   assert.ok(Math.hypot(pose.x-previous.x,pose.z-previous.z)<=speed*.2+1e-6,'no snapping or teleporting');
+   const step=Math.hypot(pose.x-previous.x,pose.z-previous.z);
+   assert.ok(step<=speed*.2+1e-6,'no snapping or teleporting');
+   if(ms<=mission.timeLimitMs+60_000)assert.ok(step>speed*.199,'move continuously through the full continuation');
    const turn=Math.abs(Math.atan2(Math.sin(pose.yaw-previous.yaw),Math.cos(pose.yaw-previous.yaw)));
    assert.ok(turn<.05,'return heading changes smoothly');
    assert.ok(Math.abs(Math.hypot(pose.velocity.x,pose.velocity.z)-speed)<1e-6,'retain encounter speed');

@@ -7,19 +7,20 @@ import { test } from 'node:test';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
 import { transportCourse, transportPose, transportRouteLength, transportTuning } from '../../shared/giant-incoming.mjs';
-import { journeyDallas09, journeyDallas10, journeyDallas12 } from '../../shared/journey-mission.mjs';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
+import { journeyDallas10, journeyDallas12 } from '../../shared/journey-mission.mjs';
 import { excludesFocusedBotInteraction, missionFocusForAttempt } from '../../shared/mission-focus.mjs';
 import { createTransportEncounter, stepCrossfireGunCycle, stepTransportEncounter, transportGunAim,
   transportGunMuzzle, transportHullImpact, transportImpact } from './giant-incoming.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { createRearGuardFireState, rearGuardShotResolved, rearGuardShooter, rearGuardTakeoff } from './rear-guard-fire.js';
 
-test('Crossfire uses the 4:20 Dallas transport course and four specified escorts', () => {
+test('Crossfire uses the 4:00 deadline and four specified escorts', () => {
   assert.equal(journeyDallas10.id, 'journey-dallas-10');
   assert.equal(journeyDallas10.name, 'GIANT PLANE & FOUR ESCORTS');
   assert.equal(journeyDallas10.firstClearCredits, 1_150);
   assert.equal(journeyDallas10.bossHealth, 2_000);
-  assert.equal(journeyDallas10.timeLimitMs, 260_000);
+  assert.equal(journeyDallas10.timeLimitMs, 240_000);
   assert.equal(journeyDallas10.escortCount, 4);
   assert.deepEqual(journeyDallas10.escortAircraft, ['privateJet', 'cargo', 'privateJet', 'cargo']);
   assert.deepEqual(journeyDallas10.escortHealth, [175, 225, 175, 225]);
@@ -31,9 +32,10 @@ test('Crossfire uses the 4:20 Dallas transport course and four specified escorts
   for (let index = 0; index < 2; index++)
     assert.equal(cosmeticCatalog.find(item => item.id === journeyDallas10.escortLiveries[index])?.aircraftRestriction,
       journeyDallas10.escortAircraft[index]);
-  const end = transportPose(journeyDallas10.timeLimitMs, 900, journeyDallas10.timeLimitMs);
-  assert.ok(Math.abs(end.x - transportCourse.end.x) < .001 && Math.abs(end.z - transportCourse.end.z) < .001);
-  assert.ok(transportRouteLength / (journeyDallas10.timeLimitMs / 1000) < aircraftFlightEnvelope.trainer.maxSpeed);
+  const end = transportPose(journeyDallas10.timeLimitMs, 900, journeyDallas10.timeLimitMs, journeyDallas10.id);
+  assert.ok(end.x < transportCourse.exitX);
+  assert.ok(Math.abs(Math.hypot(end.velocity.x,end.velocity.z) - transportRouteLength / 260) < 1e-6);
+  assert.ok(transportRouteLength / 260 < aircraftFlightEnvelope.trainer.maxSpeed);
 });
 
 test('three guns rotate one warning and two 250 ms shots every three seconds, forfeiting illegal turns', () => {
@@ -43,11 +45,11 @@ test('three guns rotate one warning and two 250 ms shots every three seconds, fo
   assert.equal(stepCrossfireGunCycle(cycle, 2_999, () => true), null);
   assert.equal(stepCrossfireGunCycle(cycle, 3_000, () => true), null);
   assert.equal(cycle.activeGun, 0);
-  assert.equal(cycle.guns[0].warningUntil, 4_000);
-  assert.equal(stepCrossfireGunCycle(cycle, 3_999, () => true), null);
-  assert.equal(stepCrossfireGunCycle(cycle, 4_000, () => true), 0);
+  assert.equal(cycle.guns[0].warningUntil, 4_250);
   assert.equal(stepCrossfireGunCycle(cycle, 4_249, () => true), null);
   assert.equal(stepCrossfireGunCycle(cycle, 4_250, () => true), 0);
+  assert.equal(stepCrossfireGunCycle(cycle, 4_499, () => true), null);
+  assert.equal(stepCrossfireGunCycle(cycle, 4_500, () => true), 0);
   assert.equal(cycle.activeGun, null);
   assert.equal(stepCrossfireGunCycle(cycle, 6_000, () => false), null);
   assert.equal(cycle.nextGun, 2);
@@ -55,8 +57,8 @@ test('three guns rotate one warning and two 250 ms shots every three seconds, fo
   assert.equal(stepCrossfireGunCycle(cycle, 8_999, () => true), null);
   assert.equal(stepCrossfireGunCycle(cycle, 9_000, () => true), null);
   assert.equal(cycle.activeGun, 2);
-  assert.equal(stepCrossfireGunCycle(cycle, 10_000, () => true), 2);
   assert.equal(stepCrossfireGunCycle(cycle, 10_250, () => true), 2);
+  assert.equal(stepCrossfireGunCycle(cycle, 10_500, () => true), 2);
   assert.equal(cycle.nextGun, 0);
 });
 
@@ -86,7 +88,7 @@ test('hits on either added gun reach the gunship shared airframe health', () => 
 test('integrated gunship combat warns and releases only the scheduled two ballistic shots', () => {
   const encounter = createTransportEncounter('attempt', 'pilot', 0, 900, journeyDallas10.timeLimitMs, true);
   let firstWarning = -1;
-  for (let ms = 0; ms <= 6_300; ms += 50) {
+  for (let ms = 0; ms <= 6_500; ms += 50) {
     const pose = transportPose(ms, 900, journeyDallas10.timeLimitMs);
     const muzzle = transportGunMuzzle(pose, 1);
     const target = { x: muzzle.x - Math.cos(pose.yaw) * 1_000, y: muzzle.y,
@@ -126,8 +128,7 @@ test('Crossfire unlock, result, replay and exactly-once reward remain server-own
     const store = new JourneyAttemptStore(path);
     assert.throws(() => store.launch('pilot', 'trainer', 1_000, journeyDallas10.id), /locked/);
     const fixture = new DatabaseSync(path);
-    for (const pilot of ['pilot', 'capped']) fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
-      .run(pilot, journeyDallas09.id, 'prior-clear', 500, 0);
+    for (const pilot of ['pilot', 'capped']) seedJourneyPrerequisites(fixture, pilot, journeyDallas10.id, 500);
     fixture.close();
     const first = store.launch('pilot', 'trainer', 1_000, journeyDallas10.id);
     assert.equal(first.monsterHealth, 2_000);
@@ -136,7 +137,7 @@ test('Crossfire unlock, result, replay and exactly-once reward remain server-own
     assert.ok(missionFocusForAttempt(store.get('pilot', first.attemptId)));
     assert.equal(store.acceptGate('pilot', first.attemptId, 0, 1_500), undefined);
     assert.equal(store.hitTransport('pilot', first.attemptId, 1_500, 25), undefined);
-    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 262_000);
+    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 242_000);
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'nightowl', 1)?.targetId, 'nightowl');
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'duplicate', 1), undefined);
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'firehawk', 2)?.secondaryTargetId, 'firehawk');

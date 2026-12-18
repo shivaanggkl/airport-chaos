@@ -20,7 +20,7 @@ test('timed gate missions start at GO, keep that deadline at gate one, and rejec
   setup.close();
   try {
     const store = new JourneyAttemptStore(path, true);
-    for (const mission of [journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06]) {
+    for (const mission of [journeyDallas01, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06]) {
       const attempt = store.launch('pilot', 'trainer', 1_000, mission.id);
       store.approach('pilot', attempt.attemptId, 1_000);
       assert.equal(store.get('pilot', attempt.attemptId)?.deadlineAt, null);
@@ -520,7 +520,7 @@ test('historical Hunter Showdown clears retain unlocks but never pay Lake Racer 
 });
 
 test('Golden Ascent is a ten-gate rising course with valid swept openings', () => {
-  assert.equal(journeyDallas03.timeLimitMs, 180_000);
+  assert.equal(journeyDallas03.timeLimitMs, 135_000);
   assert.equal(journeyDallas03.firstClearCredits, 450);
   assert.equal(journeyDallas03.gates.length, 10);
   assert.ok(journeyDallas03.gates[4]!.altitude > journeyDallas03.airborneSpawn.altitude + 350 * DALLAS_WORLD_SCALE);
@@ -536,7 +536,7 @@ test('Golden Ascent is a ten-gate rising course with valid swept openings', () =
     assert.ok(Math.abs(next.x) <= 23_000 * DALLAS_WORLD_SCALE && Math.abs(next.z) <= 23_000 * DALLAS_WORLD_SCALE, `gate ${index} stays inside playable Dallas`);
     distance += leg;
   }
-  assert.ok(distance >= 151_000 && distance <= 153_000);
+  assert.ok(distance >= 81_000 && distance <= 82_000);
   for (let index = 0; index < journeyDallas03.gates.length; index += 1) {
     const gate = journeyDallas03.gates[index]!;
     const before = journeyDallas03.gates[Math.max(0, index - 1)]!;
@@ -661,7 +661,7 @@ test('historical White Rock Skimmer completion keeps rewards and unlocks without
 
 test('Needle Rush has ten progressively smaller golden openings and bidirectional crossings', () => {
   assert.equal(journeyDallas05.name, 'NEEDLE RUSH');
-  assert.equal(journeyDallas05.timeLimitMs, 180_000);
+  assert.equal(journeyDallas05.timeLimitMs, 120_000);
   assert.ok(journeyDallas05.airborneSpawn);
   assert.deepEqual(journeyDallas05.gates.map(gate => gate.radius), [300, 290, 275, 260, 250, 245, 240, 235, 230, 225].map(radius => radius * DALLAS_WORLD_SCALE));
   for (let index = 0; index < 10; index += 1) {
@@ -805,7 +805,7 @@ test('historical four-gate Mission 5 clears retain progress and Credits without 
 test('Golden Championship has ten gates and a safe course entry', () => {
   assert.equal(journeyDallas06.name, 'GOLDEN CHAMPIONSHIP');
   assert.equal(journeyDallas06.gates.length, 10);
-  assert.equal(journeyDallas06.timeLimitMs, 180_000);
+  assert.equal(journeyDallas06.timeLimitMs, 120_000);
   assert.equal(journeyDallas06.firstClearCredits, 750);
   assert.ok(journeyDallas06.airborneSpawn.altitude > 700 * DALLAS_WORLD_SCALE);
   for (let index = 0; index < journeyDallas06.gates.length; index += 1) {
@@ -923,7 +923,7 @@ test('historical championship clears preserve rewards while new race records sta
 
 test('Downtown Slalom gates accept sequential crossings through either face of the solid ring', () => {
   assert.equal(journeyDallas04.gates.length, 10);
-  assert.equal(journeyDallas04.timeLimitMs, 180_000);
+  assert.equal(journeyDallas04.timeLimitMs, 120_000);
   assert.equal(journeyDallas04.firstClearCredits, 500);
   for (let index = 0; index < 10; index += 1) {
     const gate = journeyDallas04.gates[index]!;

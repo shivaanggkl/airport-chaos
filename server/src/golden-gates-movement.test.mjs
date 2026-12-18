@@ -46,7 +46,7 @@ for(const mission of [missions.journeyDallas04,missions.journeyDallas05,missions
    store.approach('pilot',launched.attemptId,1100);
    let now=2000,active=store.startRookieRush('pilot',launched.attemptId,now);
    const spawn=mission.airborneSpawn;
-   let position={x:spawn.x,y:dallasElevationAt(spawn.x,spawn.z)+spawn.altitude,z:spawn.z};
+   let position={x:spawn.x,y:dallasElevationAt(mission.gates[0].x,mission.gates[0].z)+spawn.altitude,z:spawn.z};
    assert.equal(validateClientTransform(position,position,100,envelope,0,bounds).accepted,true,'server must accept its own airborne launch');
    const updates=[];
    const ctx=vm.createContext({...missions,journeyStore:store,journeyAttemptId:active.attemptId,journeyCountdownComplete:new Set([active.attemptId]),
@@ -85,21 +85,22 @@ test('world correction retains out-of-bounds and teleport protection',()=>{
 });
 
 
-test('M1-M6 each display 3:00 and start an exact three-minute authoritative deadline',()=>{
+test('each live route starts its displayed duration at GO',()=>{
  const dir=mkdtempSync(join(tmpdir(),'golden-timers-')),path=join(dir,'profiles.sqlite');
  const db=new DatabaseSync(path);
  db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0)");
  try {
   const store=new JourneyAttemptStore(path,true);
-  for(let slot=1;slot<=6;slot++){
+  for(const slot of [1,3,4,5,6]){
+   const duration=slot===3?135000:120000;
    const mission=missions[`journeyDallas0${slot}`];
-   assert.equal(mission.timeLimitMs,180000);
-   assert.equal(missionJourneyDetails.find(detail=>detail.id===mission.id).timeLimit,'3:00');
+   assert.equal(mission.timeLimitMs,duration);
+   assert.equal(missionJourneyDetails.find(detail=>detail.id===mission.id).timeLimit,slot===3?'2:15':'2:00');
    const launched=store.launch('pilot','trainer',1000,mission.id);
    store.approach('pilot',launched.attemptId,1100);
    assert.equal(store.get('pilot',launched.attemptId).deadlineAt,null);
    const started=store.startRookieRush('pilot',launched.attemptId,2000);
-   assert.equal(started.deadlineAt-started.startedAt,180000);
+   assert.equal(started.deadlineAt-started.startedAt,duration);
    assert.equal(store.acceptGate('pilot',launched.attemptId,0,started.deadlineAt),undefined,'no gate credit at or after timeout');
   }
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}

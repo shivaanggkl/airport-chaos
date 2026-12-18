@@ -1,17 +1,28 @@
-import { journeyCatalog, journeyChapters } from '../../shared/journey-mission.mjs';
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
-import { journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas19, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas24 } from '../../shared/journey-mission.mjs';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
+import { releasedJourneys } from '../../shared/journey-categories.mjs';
+import { journeyDallas07, journeyDallas15, journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
 
-// Add released journeys here as cities go live. Counts are derived from this
-// catalog, never from a client-supplied progress value.
-const releasedJourneys = [{ cityId: 'dallas', chapters: journeyChapters.map((_, index) =>
-  journeyCatalog.filter(slot => slot.chapter === index + 1 && slot.implementation === 'playable')) }];
+const requiredSlots = releasedJourneys.flatMap(city => city.required);
+const numberedMissions = requiredSlots.filter(slot => slot.missionNumber !== null);
+const bonusRounds = requiredSlots.filter(slot => slot.kind === 'bonus');
+const specialMissions = releasedJourneys.flatMap(city => city.optional);
+const knownMissions = new Set([...requiredSlots, ...specialMissions].map(slot => slot.id));
+const combatMissions = new Set<string>([journeyDallas07.id, journeyDallas15.id, journeyDallas19.id, journeyDallas23.id]);
 
-const combatMissions = new Set<string>([journeyDallas07.id, journeyDallas15.id,
-  journeyDallas19.id, journeyDallas23.id, journeyDallas24.id]);
-const knownMissions = new Set<string>(releasedJourneys.flatMap(city => city.chapters.flatMap(chapter => chapter.map(mission => mission.id))));
+// Earlier achievements used different requirements. Retain that history without
+// displaying it as a clear of a new chapter or city.
+const chapterAchievements = releasedJourneys.flatMap(({ cityId, chapters }) =>
+  chapters.map((chapter, index) => ({
+    key: `chapter-v3:${cityId}:${index + 1}`, missionIds: chapter.missionIds,
+    title: `CHAPTER ${index + 1} COMPLETE`, description: `${cityDisplayNames[cityId]} · ${chapter.label}`,
+  })));
+const cityAchievements = releasedJourneys.map(({ cityId, required }) => ({
+  key: `city-v3:${cityId}`, missionIds: required.map(slot => slot.id),
+  title: 'CITY COMPLETE', description: `Finished all ${cityDisplayNames[cityId]} chapters.`,
+}));
 const eligibleCreditReasons = [
   'FLIGHT_REWARD', 'MISSION_REWARD', 'LANDING_REWARD', 'COMBAT_REWARD', 'CHALLENGE_REWARD',
   'EVENT_REWARD', 'TERRITORY_REWARD', 'OBJECTIVE_REWARD', 'DISCOVERY_REWARD', 'INTERCITY_REWARD',
@@ -25,6 +36,8 @@ export type PilotProfileSummary = {
   lifetimeCreditsEarned: number;
   singlePlayer: {
     missionsCompleted: number; missionsTotal: number;
+    bonusRoundsCompleted: number; bonusRoundsTotal: number;
+    specialMissionsCompleted: number; specialMissionsTotal: number;
     chaptersCompleted: number; chaptersTotal: number;
     citiesCompleted: number; citiesTotal: number;
     overallProgress: number; totalScore: number;
@@ -39,7 +52,9 @@ const achievementCopy: Record<string, Pick<ProfileAchievement, 'title' | 'descri
   first_mission: { title: 'FIRST MISSION', description: 'Completed your first mission.' },
   first_combat: { title: 'FIRST COMBAT WIN', description: 'Won your first combat mission.' },
   smooth_landing: { title: 'SMOOTH LANDING', description: 'Made a high-quality landing.' },
+  ...Object.fromEntries([...chapterAchievements, ...cityAchievements].map(({ key, title, description }) => [key, { title, description }])),
 };
+const achievementKeys = Object.keys(achievementCopy);
 
 export class PilotProfileSummaryStore {
   private readonly database: DatabaseSync;
@@ -112,37 +127,36 @@ export class PilotProfileSummaryStore {
       .all(pilotId) as Array<{ mission_id: string; completed_at: number }>;
     const completions = new Map(allCompletions.filter(item => knownMissions.has(item.mission_id))
       .map(item => [item.mission_id, item.completed_at]));
-    const chapters = releasedJourneys.flatMap(city => city.chapters);
-    const missionsTotal = chapters.reduce((count, chapter) => count + chapter.length, 0);
-    const missionsCompleted = completions.size;
-    const chaptersCompleted = chapters.filter(chapter => chapter.every(mission => completions.has(mission.id))).length;
-    const citiesCompleted = releasedJourneys.filter(city => city.chapters.every(chapter => chapter.every(mission => completions.has(mission.id)))).length;
+    const missionsCompleted = numberedMissions.filter(slot => completions.has(slot.id)).length;
+    const bonusRoundsCompleted = bonusRounds.filter(slot => completions.has(slot.id)).length;
+    const specialMissionsCompleted = specialMissions.filter(slot => completions.has(slot.id)).length;
     const trusted = (time: number): boolean => Number.isSafeInteger(time) && time >= minTrustedTime && time <= now + 300_000;
     const oldest = [...completions.values()].sort((a, b) => a - b)[0];
     if (oldest !== undefined && trusted(oldest)) this.grant(pilotId, 'first_mission', oldest, now);
     const combatAt = [...completions].filter(([id]) => combatMissions.has(id)).map(([, time]) => time)
       .sort((a, b) => a - b)[0];
     if (combatAt !== undefined && trusted(combatAt)) this.grant(pilotId, 'first_combat', combatAt, now);
-    for (const city of releasedJourneys) {
-      for (const [chapterIndex, chapter] of city.chapters.entries()) {
-        if (chapter.every(mission => trusted(completions.get(mission.id) ?? 0))) {
-          this.grant(pilotId, `chapter-v2:${city.cityId}:${chapterIndex + 1}`,
-            Math.max(...chapter.map(mission => completions.get(mission.id)!)), now);
-        }
+    const countAndGrant = (groups: readonly { key: string; missionIds: readonly string[] }[]): number => {
+      let completed = 0;
+      for (const { key, missionIds } of groups) {
+        if (!missionIds.every(id => completions.has(id))) continue;
+        completed++;
+        const times = missionIds.map(id => completions.get(id)!);
+        if (times.every(trusted)) this.grant(pilotId, key, Math.max(...times), now);
       }
-      if (city.chapters.every(chapter => chapter.every(mission => trusted(completions.get(mission.id) ?? 0)))) {
-        this.grant(pilotId, `city:${city.cityId}`,
-          Math.max(...city.chapters.flatMap(chapter => chapter.map(mission => completions.get(mission.id)!))), now);
-      }
-    }
+      return completed;
+    };
+    const chaptersCompleted = countAndGrant(chapterAchievements);
+    const citiesCompleted = countAndGrant(cityAchievements);
     const landing = this.database.prepare("SELECT value,achieved_at FROM pilot_records WHERE pilot_id=? AND record_type='best_landing'")
       .get(pilotId) as { value: number; achieved_at: number } | undefined;
     if (landing && landing.value >= 780) this.grant(pilotId, 'smooth_landing', landing.achieved_at, now);
     const earned = this.database.prepare(`SELECT COALESCE(SUM(amount),0) AS total FROM wallet_transactions
       WHERE pilot_id=? AND currency='CREDITS' AND direction='CREDIT' AND reason IN (${eligibleCreditReasons.map(() => '?').join(',')})`)
       .get(pilotId, ...eligibleCreditReasons) as { total: number };
-    const achievements = this.database.prepare('SELECT achievement_key,earned_at FROM pilot_achievements WHERE pilot_id=? ORDER BY earned_at DESC, achievement_key DESC LIMIT 3')
-      .all(pilotId) as Array<{ achievement_key: string; earned_at: number }>;
+    const achievements = this.database.prepare(`SELECT achievement_key,earned_at FROM pilot_achievements WHERE pilot_id=?
+      AND achievement_key IN (${achievementKeys.map(() => '?').join(',')}) ORDER BY earned_at DESC, achievement_key DESC LIMIT 3`)
+      .all(pilotId, ...achievementKeys) as Array<{ achievement_key: string; earned_at: number }>;
     let owned: unknown;
     try { owned = JSON.parse(row.owned_aircraft); } catch { owned = []; }
     const ownedSet = new Set(Array.isArray(owned) ? owned.filter((value): value is string => typeof value === 'string') : []);
@@ -153,26 +167,19 @@ export class PilotProfileSummaryStore {
       publicPilotId: identity.public_id,
       lifetimeCreditsEarned: identity.credit_baseline + earned.total,
       singlePlayer: {
-        missionsCompleted, missionsTotal, chaptersCompleted, chaptersTotal: chapters.length,
+        missionsCompleted, missionsTotal: numberedMissions.length,
+        bonusRoundsCompleted, bonusRoundsTotal: bonusRounds.length,
+        specialMissionsCompleted, specialMissionsTotal: specialMissions.length,
+        chaptersCompleted, chaptersTotal: chapterAchievements.length,
         citiesCompleted, citiesTotal: releasedJourneys.length,
-        overallProgress: missionsTotal ? Math.round(100 * missionsCompleted / missionsTotal) : 0,
+        overallProgress: requiredSlots.length ? Math.round(100 * (missionsCompleted + bonusRoundsCompleted) / requiredSlots.length) : 0,
         totalScore: row.score,
         aircraftOwned: aircraftDisplayOrder.filter(type => ownedSet.has(type)).length,
         aircraftTotal: aircraftDisplayOrder.length,
       },
-      latestAchievements: achievements.flatMap(({ achievement_key, earned_at }) => {
-        const chapter = /^chapter-v2:([^:]+):(\d+)$/.exec(achievement_key);
-        const legacyChapter = /^chapter:([^:]+):(\d+)$/.exec(achievement_key);
-        const city = /^city:([^:]+)$/.exec(achievement_key);
-        const chapterMissions = chapter ? releasedJourneys.find(city => city.cityId === chapter[1])?.chapters[Number(chapter[2]) - 1] : undefined;
-        const chapterSlot = chapterMissions ? chapterMissions[0]!.chapter : chapter?.[2];
-        const copy = chapter
-          ? { title: `CHAPTER ${chapterSlot} COMPLETE`, description: `Finished ${chapter[1]} Chapter ${chapterSlot}.` }
-          : legacyChapter ? { title: 'LEGACY CHAPTER COMPLETE', description: `Finished an earlier ${legacyChapter[1]} chapter.` }
-          : city ? { title: 'CITY COMPLETE', description: `Finished every ${city[1]} mission.` }
-            : achievementCopy[achievement_key];
-        return copy ? [{ key: achievement_key, ...copy, category: 'MISSION' as const, earnedAt: earned_at }] : [];
-      }),
+      latestAchievements: achievements.map(({ achievement_key, earned_at }) => ({
+        key: achievement_key, ...achievementCopy[achievement_key], category: 'MISSION', earnedAt: earned_at,
+      })),
       serverWeekStartsAt, serverNow: now,
     };
   }

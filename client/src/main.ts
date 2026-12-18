@@ -36,7 +36,7 @@ import {ashenWarlordModel} from '../../shared/ashen-warlord-model.mjs';
 import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 import { CombatMissionIntroPath } from './mission-combat-intro';
 import { HunterMotionBuffer } from '../../shared/hunter-motion.mjs';
-import { journeyMissionSlot, journeyCatalog, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
+import { journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
 import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { IntercityVisuals, disposeCityScene, prepareCityGpu, cityPreparationStep } from './intercity-visuals';
@@ -78,7 +78,7 @@ import { updateOsmCityChunks } from './osm-city';
 import { SkyChallengeSystem } from './sky-challenges';
 import { JourneyGateSystem } from './journey-gates';
 import { ObjectiveGuidance, confirmedGateObjective, formatObjectiveDistance, climbGateInstruction, climbDepartureTurnSide, precisionGateBearing, gravityDropGuidance, pendulumGateGuidance, type MissionObjective, type PrecisionTurnSide } from './objective-guidance';
-import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journeyDallasTerritoryHold01, journeyDallasTerritoryDomination01, journeyCompetitiveCaptureMission, journeyTerritoryCaptureMission, journeyCaptureTerritoryId, journeyDallasAceIntercept01, journeyDallasTerritoryDefense01, journeyDallasTwinHunters01, journeyCrossfireMission, journeyDallasCoinHunt01, journeySharpshooterMission, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallasSharpshooter03, journeyDallasSharpshooter04, journeyDallasSharpshooter05, journeyDallasAirportHop01, journeyDallasCapture01, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas24, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas25, journeyDallas19, journeyPauseLimitMs } from '../../shared/journey-mission.mjs';
+import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journeyDallasTerritoryHold01, journeyDallasTerritoryDomination01, journeyCaptureBlockedPercent, journeyCompetitiveCaptureMission, journeyTerritoryCaptureMission, journeyCaptureTerritoryId, journeyDallasAceIntercept01, journeyDallasTerritoryDefense01, journeyDallasTwinHunters01, journeyCrossfireMission, journeyDallasCoinHunt01, journeySharpshooterMission, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallasSharpshooter03, journeyDallasSharpshooter04, journeyDallasSharpshooter05, journeyDallasAirportHop01, journeyDallasCapture01, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas15, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas24, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas25, journeyDallas19, journeyPauseLimitMs } from '../../shared/journey-mission.mjs';
 import type { FormationStatus } from '../../shared/journey-formation.mjs';
 import { missionFocusForAttempt, type MissionFocusConfig } from '../../shared/mission-focus.mjs';
 import { StuntComboSystem, stuntGuide, type LandingQuality, type StuntFrame } from './stunt-combo';
@@ -111,7 +111,7 @@ import { reconcileCreditSnapshot, type CreditReceipt } from '../../shared/credit
 import { FLIGHT_UNITS_PER_METER, KNOTS_PER_METER_PER_SECOND, MPH_PER_METER_PER_SECOND } from '../../shared/aircraft-flight-envelope.mjs';
 import { aircraftGroundOffset } from '../../shared/city-airports.mjs';
 import { competitiveAircraftType, competitiveModes, usesCompetitiveAircraft } from '../../shared/competitive-modes.mjs';
-import { runwayPowerScale, runwayRotationSpeed, landingApproachSpeedTarget, airborneAirbrakeDeceleration, airborneLiftFactor, airbornePitchTarget, COORDINATED_BANK_CAP, COORDINATED_BANK_STRONG_TARGET, desktopTurnIntent, hasRunwayLiftoffLift, normalizedPitchCommand, smoothMobileSteering, stepBoostBlend, stepCoordinatedBank, throttleSpeedTarget, throttleDecelerationResponse, controlledEngineThrust, throttleTargetDeceleration, turnFlightVelocity } from '../../shared/flight-control-rules.mjs';
+import { cruiseThrottleStops, runwayPowerScale, runwayRotationSpeed, landingApproachSpeedTarget, airborneAirbrakeDeceleration, airborneLiftFactor, airbornePitchTarget, COORDINATED_BANK_CAP, COORDINATED_BANK_STRONG_TARGET, desktopTurnIntent, hasRunwayLiftoffLift, normalizedPitchCommand, smoothMobileSteering, stepBoostBlend, stepCoordinatedBank, throttleSpeedTarget, throttleDecelerationResponse, controlledEngineThrust, throttleTargetDeceleration, turnFlightVelocity } from '../../shared/flight-control-rules.mjs';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { repairsForCity } from '../../shared/city-repairs.mjs';
 import { challengeCreditReward } from '../../shared/reward-economy.mjs';
@@ -318,8 +318,8 @@ flightGameRoot.append(missionPreviewBanner);
 const missionIntroSkip = document.createElement('button');
 missionIntroSkip.type = 'button';
 missionIntroSkip.className = 'mission-intro-skip';
-missionIntroSkip.textContent = 'SKIP PREVIEW';
-missionIntroSkip.setAttribute('aria-label', 'Skip preview');
+missionIntroSkip.textContent = 'SKIP INTRO';
+missionIntroSkip.setAttribute('aria-label', 'Skip intro');
 missionIntroSkip.hidden = true;
 missionIntroSkip.addEventListener('click', () => {
   if (transportView?.arrivalActive) {
@@ -1449,7 +1449,7 @@ function journeyTransportLabel(missionId?: string): string {
 function journeyMissionHeading(id: string): string {
   const slot = journeyCategorySlot(id);
   if (slot?.kind === 'bonus') return 'BONUS ROUND';
-  const title = missionJourneyDetails.find(mission => mission.id === id)?.title ?? slot?.title ?? 'MISSION';
+  const title = slot?.title.toUpperCase() ?? 'MISSION';
   return slot?.missionNumber != null ? `M${slot.missionNumber}: ${title}` : title;
 }
 const journeyHudObjective = skyChallengeElement.querySelector<HTMLElement>('[data-journey-objective]');
@@ -1599,7 +1599,11 @@ const activeContractElement = document.querySelector<HTMLDivElement>('#active-co
 const contractPanelElement = document.querySelector<HTMLElement>('#contract-panel')!;
 const territoryCaptureElement = document.querySelector<HTMLElement>('#territory-capture')!;
 const missionCaptureBar = new TerritoryCaptureBar(territoryCaptureElement);
-let competitiveCaptureHandoff: {attemptId: string; owned: Set<string>; active?: {id: string; until: number}} | undefined;
+let competitiveCaptureHandoff: {
+  attemptId: string; owned: Set<string>;
+  active?: {id: string; until: number};
+  entry?: {id: string; until: number};
+} | undefined;
 territoryCaptureElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
 territoryDefenseAlertElement.hidden = !cityRules.territoriesEnabled || skyDuelMode;
 const practiceModeLabel = document.querySelector<HTMLElement>('#practice-mode-label')!;
@@ -2731,7 +2735,16 @@ let joinedEventId: string | null = null;
 let skippedEventId: string | null = null;
 let kingPlayerId: string | undefined;
 const formationMembers = new Set<string>();
-let territoryDefinitions = skyDuelMode || soloExploreMode ? [] : territoriesForCity(cityId);
+function navigationTerritories(city: CityId): readonly CityTerritory[] {
+  const territories = territoriesForCity(city);
+  if (!journeyMode) return territories;
+  // District landmarks can be off-center. Use the scaled rectangle for Journey bearings and waypoints.
+  return territories.map(territory => {
+    const {minX, maxX, minZ, maxZ} = territory.bounds;
+    return {...territory, center: {x: (minX + maxX) / 2, z: (minZ + maxZ) / 2}};
+  });
+}
+let territoryDefinitions = skyDuelMode || soloExploreMode ? [] : navigationTerritories(cityId);
 const territoryState = new Map<string, NetworkTerritoryState>();
 const neutralTerritoryColor: string = territoryOwnershipColors.neutral;
 function ownedTerritoriesForPlayer(playerId: string): Array<{ name: string; color: string }> {
@@ -3142,7 +3155,8 @@ function updateTerritoryPanel(allowDemonstration = true): void {
         ? attempt.captureMs * 100 / mission.captureDurationMs : 0;
       const capturing = (simulated !== undefined && simulated > 0) || singleProgress > 0 ||
         Boolean(localPlayerId && state?.capturingPlayerId === localPlayerId);
-      const percent = simulated ?? Math.floor(singleProgress || state?.captureProgress || 0);
+      const limit = state?.controllerId && !captured ? journeyCaptureBlockedPercent : 100;
+      const percent = simulated ?? Math.min(limit, Math.floor(singleProgress || state?.captureProgress || 0));
       return {name:territoryDisplayName(target),color:state?.controllerId ? state.ownerColor ?? target.fixedColor : neutralTerritoryColor,
         controllerId:state?.controllerId,controllerName:state?.controllerName,contested:state?.contested??false,captured,
         statusLabel:state?.contested?'CONTESTED':capturing?`CAPTURING ${percent}%`:captured?'OWNED':state?.controllerName??'UNASSIGNED'};
@@ -3197,13 +3211,23 @@ function updateCaptureHud(): void {
   if (captureMission && journeyAttempt) {
     const single = captureMission.id === journeyDallasCapture01.id;
     const hasRivals = captureMission.opponentCount > 0;
-    const neutralTarget = hasRivals && journeyAttempt.status === 'RACING' && !onGround && !crashed
-      ? territoryDefinitions.find(item => {
-        if (!competitiveMission?.territoryIds.some(id => id === item.id)) return false;
-        const state = displayedTerritoryState(item.id);
-        return !state?.controllerId && (state?.contested || state?.capturingPlayerId && state.capturingPlayerId !== localPlayerId) && territoryContains(item, airplane.position) &&
-          airplane.position.y > getTerrainHeight(airplane.position.x, airplane.position.z);
-      }) : undefined;
+    const inside = journeyAttempt.status === 'RACING' && !onGround && !crashed
+      ? territoryDefinitions.find(item => captureMission.territoryIds.some(id => id === item.id) && territoryContains(item, airplane.position))
+      : undefined;
+    const insideState = inside && displayedTerritoryState(inside.id);
+    if (competitiveCaptureHandoff && journeyHudHint) {
+      if (!inside || insideState?.controllerId === localPlayerId) competitiveCaptureHandoff.entry = undefined;
+      else if (competitiveCaptureHandoff.entry?.id !== inside.id) {
+        const progressMs = insideState?.capturingPlayerId === localPlayerId ? journeyAttempt.captureMs : 0;
+        competitiveCaptureHandoff.entry = {id: inside.id, until: performance.now() + 3_000 - progressMs};
+        journeyHudHint.textContent = 'Switch to Slow inside the zone.';
+      }
+      journeyHudHint.hidden = journeyPaused || !competitiveCaptureHandoff.entry ||
+        performance.now() >= competitiveCaptureHandoff.entry.until || !contextualHints.isEnabled();
+    }
+    const neutralTarget = hasRivals && inside && !insideState?.controllerId &&
+      (insideState?.contested || insideState?.capturingPlayerId && insideState.capturingPlayerId !== localPlayerId) &&
+      airplane.position.y > getTerrainHeight(airplane.position.x, airplane.position.z) ? inside : undefined;
     const liveTarget = (localPlayerId ? territoryDefinitions.find(item => captureMission.territoryIds.some(id => id === item.id) &&
       displayedTerritoryState(item.id)?.capturingPlayerId === localPlayerId) : undefined) ?? neutralTarget;
     const liveState = liveTarget ? displayedTerritoryState(liveTarget.id) : undefined;
@@ -3225,11 +3249,11 @@ function updateCaptureHud(): void {
         const state = liveState;
         const progress = single && journeyAttempt.captureMs > 0 ? journeyAttempt.captureMs * 100 / captureMission.captureDurationMs
           : liveTarget ? state?.captureProgress ?? 0 : journeyAttempt.captureMs * 100 / captureMission.captureDurationMs;
-        const defendedLimit = captureMission.id === journeyDallasTerritoryDomination01.id ? 95 : 100;
-        const blocked = !captured && progress >= defendedLimit && state?.capturingPlayerId === localPlayerId && Boolean(state?.controllerId && state.controllerId !== localPlayerId);
-        if (blockedByRival) missionCaptureBar.show(name, 0, captured, false, false, true);
-        else if (blockedByContest) missionCaptureBar.show(name, state?.capturingPlayerId === localPlayerId ? progress : 0, captured, false, true);
-        else if (blocked) missionCaptureBar.show(name, progress, captured, true);
+        const blocked = !captured && progress >= journeyCaptureBlockedPercent && state?.capturingPlayerId === localPlayerId &&
+          state?.controllerId && state.controllerId !== localPlayerId;
+        if (blockedByRival) missionCaptureBar.show(name, 0, captured, undefined, false, true);
+        else if (blockedByContest) missionCaptureBar.show(name, state?.capturingPlayerId === localPlayerId ? progress : 0, captured, undefined, true);
+        else if (blocked) missionCaptureBar.show(name, journeyCaptureBlockedPercent, captured, state.controllerName ?? 'the owner');
         else missionCaptureBar.show(name, progress, captured);
       }
     } else missionCaptureBar.hide();
@@ -3407,7 +3431,10 @@ function updateJourneyHud(): void {
     if(journeyHudProgress){journeyHudProgress.hidden=false;journeyHudProgress.textContent=`CREDITS COLLECTED ${journeyAttempt.coinHunt?.collected ?? 0}`;}
     if(journeyHudTarget){journeyHudTarget.hidden=coinObjectiveIndex<0;journeyHudTarget.textContent=coinObjectiveIndex<0?'':`COIN TRAIL · ${formatObjectiveDistance(airplane.position.distanceTo(coinObjectivePosition)*WORLD_METERS_PER_UNIT)}`;}
     if(journeyHudTimer)journeyHudTimer.hidden=true;
-    if(journeyHudHint)journeyHudHint.hidden=true;
+    if (journeyHudHint) {
+      journeyHudHint.hidden = !runStarted || !contextualHints.isEnabled() || (journeyAttempt.coinHunt?.collected ?? 0) > 0;
+      journeyHudHint.textContent = 'Keep the coins centered.';
+    }
     if(journeyHudSegmentRow)journeyHudSegmentRow.hidden=true;
     if(journeyHudEnemy)journeyHudEnemy.hidden=true;
     monsterBossHud.classList.add('hidden');escortHealthHud.classList.add('hidden');return;
@@ -3417,6 +3444,13 @@ function updateJourneyHud(): void {
     const targetTotal = journeyAttempt.sharpshooter ? journeyAttempt.sharpshooter.destroyed + journeyAttempt.sharpshooter.targets.length : journeySharpshooterMission(journeyAttempt.missionId)!.targetCount;
     if(journeyHudProgress){journeyHudProgress.hidden=false;journeyHudProgress.textContent=`TARGETS ${journeyAttempt.sharpshooter?.destroyed ?? 0}/${targetTotal}${journeyAttempt.status==='COMPLETED'?' — MISSION COMPLETE!':''}`;}
     if(journeyHudTarget){journeyHudTarget.hidden=false;journeyHudTarget.textContent=sharpshooterSelectedStage!==undefined?`TARGET ${sharpshooterSelectedStage+1} · ${formatObjectiveDistance(airplane.position.distanceTo(sharpshooterPosition) * WORLD_METERS_PER_UNIT)}`:'';}
+    if (journeyHudHint) {
+      const elapsed = initialLimit != null && countdown != null ? initialLimit / 1000 - countdown : 0;
+      const fire = journeyAttempt.missionId === journeyDallasSharpshooter01.id && elapsed < 4 &&
+        !journeyAttempt.sharpshooter?.destroyed;
+      journeyHudHint.hidden = !runStarted || !contextualHints.isEnabled() || elapsed >= 12;
+      journeyHudHint.textContent = fire ? 'Fire' : 'Fast to travel. Cruise to aim.';
+    }
     if(journeyHudTimer)journeyHudTimer.hidden=true;
     const segments=skyChallengeElement.querySelector<HTMLElement>('.journey-hud-segments');if(segments)segments.hidden=true;
     if(journeyHudEnemy)journeyHudEnemy.hidden=true;
@@ -3521,6 +3555,11 @@ function updateJourneyHud(): void {
     if (journeyHudTimer) journeyHudTimer.hidden = true;
     const turretSide = transportView?.updateFortressTarget(airplane.position, airplane.rotation.y, airplane.quaternion, serverAimTargetId) ?? 'left';
     const fortressExposed=turretSide==='core';
+    if (journeyHudHint && fortressExposed && journeyAttempt.status==='RACING' && !onGround &&
+        contextualHints.isEnabled() && transportView?.engineApproachBlocked(airplane.position)) {
+      journeyHudHint.hidden = false;
+      journeyHudHint.textContent = 'Get behind the Giant to hit the engine.';
+    }
     const turretHealth = turretSide === 'right' ? journeyAttempt.fortressRightHealth : journeyAttempt.fortressLeftHealth;
     const percent=Math.max(0,Math.min(100,journeyAttempt.missionId===journeyDallas11.id || journeyAttempt.missionId===journeyDallas12.id
       ? fortressExposed ? (journeyAttempt.monsterHealth??journeyDallas11.coreHealth)/(journeyAttempt.missionId===journeyDallas12.id ? journeyDallas12.coreHealth : journeyDallas11.coreHealth)*100
@@ -3597,6 +3636,11 @@ function updateJourneyHud(): void {
   if (surpriseMission) {
     if (journeyHudObjective) setMissionInstructions(journeyHudObjective,
       missionJourneyDetails.find(mission => mission.id === journeyDallas14.id)!.description.split('\n').map(line => `• ${line}`).join('\n'));
+    if (journeyHudHint && runStarted && journeyAttempt.status === 'RACING' && journeyAttempt.ambushWarningAt !== undefined &&
+        Date.now() + journeyServerTimeOffset < journeyAttempt.ambushWarningAt + journeyDallas14.warningMs) {
+      journeyHudHint.hidden = false;
+      journeyHudHint.textContent = journeyAttempt.ambushRearWarning ? 'Enemy behind you!' : 'Enemy approaching!';
+    }
     for (const row of [journeyHudProgress, journeyHudTarget, journeyHudTimer]) {
       if (row) { row.hidden = true; row.textContent = ''; }
     }
@@ -3682,8 +3726,11 @@ function updateJourneyHud(): void {
     if (journeyHudTimer) journeyHudTimer.hidden = true;
     skyChallengeElement.classList.toggle('journey-timer-urgent', timeLeft !== null && timeLeft <= 10);
     if (journeyHudHint) {
-      journeyHudHint.hidden = !contextualHints.isEnabled() || !missionObjectiveGuidance?.hintVisible;
-      journeyHudHint.textContent = journeyHudHint.hidden ? '' : `Follow the arrow to ${ringMissionCard || ascentMission ? 'ring' : 'gate'} ${gateIndex + 1}`;
+      const behind = target && (target.x - airplane.position.x) * Math.sin(heading) +
+        (target.z - airplane.position.z) * Math.cos(heading) > 0;
+      journeyHudHint.hidden = !contextualHints.isEnabled() || !runStarted || (!behind && !missionObjectiveGuidance?.hintVisible);
+      journeyHudHint.textContent = journeyHudHint.hidden ? '' : behind
+        ? `Turn back to ring ${gateIndex + 1}.` : `Follow the arrow to ring ${gateIndex + 1}`;
     }
     journeyHudSegments.forEach((segment, index) => {
       segment.classList.toggle('is-cleared', index < gateIndex);
@@ -3836,9 +3883,8 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   journeyResultElement.querySelector<HTMLElement>('.journey-result-status-mark')!.textContent = success ? '✓' : '';
   const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent =
-    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
-  const territoryDetail = resultSlot?.categoryId === 'territory-missions' ? missionJourneyDetails.find(mission => mission.id === resultSlot.missionId) : undefined;
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = territoryDetail?.title ?? journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
+    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.kind === 'special' ? 'SPECIAL MISSION' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = resultSlot?.title.toUpperCase() ?? 'MISSION';
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!.textContent = success ? attempt.missionId===journeyDallasCoinHunt01.id ? 'BONUS ROUND COMPLETE' : 'MISSION CLEARED' : 'MISSION FAILED';
   const formatResultTime = (milliseconds: number): string => {
     const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -3996,12 +4042,12 @@ async function continueJourneyWithAd(): Promise<void> {
         response = await post('journey-continue', payload);
       }
       if (response.ok) {
-        const result = await response.json() as { health: number; maxHealth: number; resumeFlight: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector; boostCharge?: number } };
+        const result = await response.json() as { health: number; maxHealth: number; resumeFlight: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector; onGround?: boolean; boostCharge?: number } };
         if (journeyAttempt?.attemptId !== failed.attemptId) return;
         const flight = result.resumeFlight;
         if (typeof flight.boostCharge === 'number') boostMeter = THREE.MathUtils.clamp(flight.boostCharge, 0, 100);
         resetCrashPresentation(); cinematicDirector.resetFlight();
-        crashed = false; runStarted = true; onGround = journeyAttempt.missionId === journeyDallasAirportHop01.id; localLifeState = 'alive'; airplane.visible = true;
+        crashed = false; runStarted = true; onGround = flight.onGround === true || journeyAttempt.missionId === journeyDallasAirportHop01.id; localLifeState = 'alive'; airplane.visible = true;
         airplane.position.set(flight.position.x, flight.position.y, flight.position.z);
         heading = flight.rotation.y; pitch = flight.rotation.x; roll = flight.rotation.z;
         airplane.rotation.set(pitch, heading, roll, 'YXZ');
@@ -4109,7 +4155,7 @@ function beginMissionClear(attempt: JourneyAttemptState): void {
   }
   cinematicDirector.clearPresentation();
   journeyResultElement.classList.add('hidden');
-  const missionName = journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
+  const missionName = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId)?.title ?? 'MISSION';
   missionClearElement.setAttribute('aria-label', `Mission cleared: ${missionName}`);
   missionClearElement.querySelector<HTMLElement>('.mission-clear-name')!.textContent = missionName;
   missionClearElement.classList.remove('is-exiting');
@@ -5489,7 +5535,17 @@ function updateMissionStartCountdown(): void {
   audioManager.playCountdown(0, `mission:${journeyAttempt?.attemptId}:go`);
   missionStartCountdownElement.setAttribute('aria-label', 'Go');
   missionStartCountdownElement.classList.add('is-go');
+  // Welcome can precede the authenticated attempt. Apply the detent once at GO,
+  // after intro input resets, without overriding a resumed pilot's throttle.
+  if (journeyAttempt?.status === 'APPROACH') {
+    const category = journeyCategorySlot(journeyAttempt.missionId)?.categoryId;
+    if (category === 'golden-rings' || category === 'shooting-targets' || journeyAttempt.missionId === journeyDallasCoinHunt01.id) {
+      throttle = cruiseThrottleStops[2];
+      mobileInput.setThrottleState(throttle);
+    }
+  }
   runStarted = true;
+  if (journeyAttempt?.missionId === journeyDallasSharpshooter01.id) updateJourneyHud();
   if (journeyAttempt && connectionReady())
     socket.send(JSON.stringify({ type: 'journeyCountdownComplete', attemptId: journeyAttempt.attemptId }));
   sendLocalState();
@@ -5887,6 +5943,11 @@ function cancelPendingFlightLaunch(): void {
   clearMissionCombatIntroAircraft();
   flightGameRoot.classList.remove('launch-cinematic-pending');
   document.body.classList.remove('launch-cinematic-pending');
+}
+
+// Consume canvas taps and Back during missions without dismissing the intro.
+function skipNonMissionLaunch(): void {
+  if (!journeyMode) requestFlightLaunchSkip();
 }
 
 function requestFlightLaunchSkip(): void {
@@ -7742,7 +7803,7 @@ registerUiBackLayer({
   id: 'flight-launch-cinematic',
   priority: uiBackPriority.blockingModal + 10,
   isActive: () => flightLaunchState === 'active',
-  close: requestFlightLaunchSkip,
+  close: skipNonMissionLaunch,
 });
 registerUiBackLayer({
   id: 'gameplay-perfect-landing-cinematic',
@@ -8792,7 +8853,7 @@ const beginCameraOrbit = (event: PointerEvent): void => {
 };
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
-  if (flightLaunchState === 'active') { event.preventDefault(); requestFlightLaunchSkip(); return; }
+  if (flightLaunchState === 'active') { event.preventDefault(); skipNonMissionLaunch(); return; }
   if (flightLaunchState === 'pending') { event.preventDefault(); return; }
   const touch = event.pointerType === 'touch';
   if ((!touch && (event.pointerType !== 'mouse' || event.button !== 0)) || worldMap.isOpen() || pilotMenu.isOpen() || aircraftGarage.isOpen() || flightDialogOpen()) return;
@@ -11927,7 +11988,7 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
         discoveredLocationIds.add(id);
     if (!soloExploreMode)
         rebuildCityActivities();
-    territoryDefinitions = soloExploreMode ? [] : territoriesForCity(cityId);
+    territoryDefinitions = soloExploreMode ? [] : navigationTerritories(cityId);
     territoryBorders = createCityTerritoryBorders();
     portalNavigationState = undefined;
     refreshPortalGate();
@@ -13731,7 +13792,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
               addMissionIntroIdentityTag(escort, type, undefined, name,
                 message.attempt.missionId === journeyDallas08.id ? 'BLUEJAY ESCORT' : 'ESCORT', Math.floor(index / 2));
             });
-            const arrival=view.beginArrival(arrivalEscorts, message.attempt.missionId === journeyDallas12.id ? 'ARMORED GIANT PLANE & TWO ESCORTS' : message.attempt.missionId === journeyDallas11.id ? 'ARMORED GIANT PLANE' : message.attempt.missionId === journeyDallas10.id ? 'GIANT PLANE & FOUR ESCORTS' : message.attempt.missionId === journeyDallas09.id ? 'GIANT PLANE & THREE ESCORTS' : message.attempt.missionId === journeyDallas08.id ? 'GIANT PLANE & TWO ESCORTS' : undefined, message.attempt.missionId, message.attempt.missionId === journeyDallas07.id ? journeyDallas07.timeLimitMs : message.attempt.missionId === journeyDallas08.id ? journeyDallas08.timeLimitMs : undefined);
+            const arrival=view.beginArrival(arrivalEscorts, message.attempt.missionId === journeyDallas12.id ? 'ARMORED GIANT PLANE & TWO ESCORTS' : message.attempt.missionId === journeyDallas11.id ? 'ARMORED GIANT PLANE' : message.attempt.missionId === journeyDallas10.id ? 'GIANT PLANE & FOUR ESCORTS' : message.attempt.missionId === journeyDallas09.id ? 'GIANT PLANE & THREE ESCORTS' : message.attempt.missionId === journeyDallas08.id ? 'GIANT PLANE & TWO ESCORTS' : undefined, message.attempt.missionId);
             missionIntroSkip.hidden=false;
             await arrival;
             if(transportView===view){missionIntroSkip.hidden=true;clearMissionCombatIntroAircraft();}
@@ -13934,12 +13995,12 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
         flightGameRoot.classList.add('airport-hop-intro');
         beginFlightLaunchCinematic();
       } else if (message.attempt.missionId === journeyDallasCapture01.id && message.attempt.status === 'APPROACH') {
-        const territory = territoryDefinitions.find(item => item.id === journeyDallasCapture01.territoryId)!;
+        const territory = territoriesForCity(cityId).find(item => item.id === journeyDallasCapture01.territoryId)!;
         missionCaptureIntroPath = new MissionCaptureIntroPath(territory, journeyDallasCapture01.captureDurationMs, getTerrainHeight);
         beginFlightLaunchCinematic();
       } else if (journeyCompetitiveCaptureMission(message.attempt.missionId) && message.attempt.status === 'APPROACH') {
         const mission = journeyCompetitiveCaptureMission(message.attempt.missionId)!;
-        const territories = mission.territoryIds.map(id => territoryDefinitions.find(item => item.id === id)!);
+        const territories = mission.territoryIds.map(id => territoriesForCity(cityId).find(item => item.id === id)!);
         missionCaptureIntroPath = new MissionCaptureIntroPath(territories[0]!, mission.captureDurationMs, getTerrainHeight, undefined,
           {player: airplane, territories, instructions: mission.objective.split('\n'), combinedOverview: true});
         beginFlightLaunchCinematic();
@@ -14155,7 +14216,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
       airplane.rotation.set(0, heading, 0, 'YXZ');
       currentSpeed = message.airborneSpawn.speed; verticalSpeed = 0;
       velocity.set(-Math.sin(heading) * currentSpeed, 0, -Math.cos(heading) * currentSpeed);
-      throttle = journeyAttempt?.missionId===journeyDallas01.id ? .75 : ((journeyAttempt?.missionId===journeyDallas19.id||journeyAttempt?.missionId===journeyDallas25.id||journeyAttempt?.missionId===journeyDallas21.id||journeyAttempt?.missionId===journeyDallas22.id||journeyAttempt?.missionId===journeyDallas23.id)||journeyAttempt?.missionId===journeyDallas20.id) ? .32 : journeyAttempt?.missionId===journeyDallas07.id || journeyAttempt?.missionId===journeyDallas08.id || journeyAttempt?.missionId===journeyDallas09.id || journeyAttempt?.missionId===journeyDallas10.id || journeyAttempt?.missionId===journeyDallas11.id ? .5 : .55;
+      throttle = ((journeyAttempt?.missionId===journeyDallas19.id||journeyAttempt?.missionId===journeyDallas25.id||journeyAttempt?.missionId===journeyDallas21.id||journeyAttempt?.missionId===journeyDallas22.id||journeyAttempt?.missionId===journeyDallas23.id)||journeyAttempt?.missionId===journeyDallas20.id) ? .32 : journeyAttempt?.missionId===journeyDallas07.id || journeyAttempt?.missionId===journeyDallas08.id || journeyAttempt?.missionId===journeyDallas09.id || journeyAttempt?.missionId===journeyDallas10.id || journeyAttempt?.missionId===journeyDallas11.id ? .5 : .55;
       mobileInput.setThrottleState(throttle);
       setFlightState('FLYING');
       updateCamera(1);

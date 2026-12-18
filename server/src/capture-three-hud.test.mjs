@@ -38,6 +38,7 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
     territoryDefinitions, territoryContains, territoryState:new Map(), localPlayerId: 'pilot', neutralTerritoryColor: '#ffffff',
     airplane: { position: { ...territoryDefinitions.find(t => t.id === 'las-colinas').center, y: 1000 } },
     getTerrainHeight: () => 0, connectionReady: () => true, onGround: false, crashed: false, journeyPaused: false,
+    contextualHints:{isEnabled:()=>true},
     cityTerritoriesPanel: { update(items) { rows.splice(0, rows.length, ...items); } },
     missionCaptureBar: { show(...args) { bars.push(args); }, hide() { bars.push('hidden'); }, stopCelebration(){}, showHold(...args){bars.push(['hold',...args]);} },
     gameplayInfoCard: { setTerritoryPanelHost(host) { hosts.push(host); }, setMode(mode) { modes.push(mode); } },
@@ -51,6 +52,21 @@ function fixture(mission = missions.journeyDallasCaptureThree01) {
   vm.runInContext(code, context);
   return { context, rows, bars, hosts, modes };
 }
+
+test('Journey bearings use the scaled territory midpoint and leave Free Fly landmarks unchanged', () => {
+ const ctx=vm.createContext({journeyMode:true, territoriesForCity});
+ vm.runInContext(ts.transpileModule(declaration('navigationTerritories').getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
+ const original=territoriesForCity('dallas'),landmarks=structuredClone(original);
+ for(const zone of ctx.navigationTerritories('dallas')){
+  const {minX,maxX,minZ,maxZ}=zone.bounds;
+  assert.equal(zone.center.x,(minX+maxX)/2);
+  assert.equal(zone.center.z,(minZ+maxZ)/2);
+  assert.equal(zone.bounds,original.find(item=>item.id===zone.id).bounds);
+ }
+ ctx.journeyMode=false;
+ assert.equal(ctx.navigationTerritories('dallas'),original);
+ assert.deepEqual(original,landmarks);
+});
 
 test('M1–M4 use the M5 objective format and one row per configured territory', () => {
  for(const mission of [missions.journeyDallasCapture01, missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]){
@@ -73,7 +89,7 @@ test('M1–M4 use the M5 objective format and one row per configured territory',
  }
 });
 
-test('M21 shared capture bar and owned rows follow live ownership in any order', () => {
+test('M17 shared capture bar and owned rows follow live ownership in any order', () => {
   const { context: c, rows, bars } = fixture();
   for (let stage = 0; stage < c.journeyDallasCaptureThree01.territoryIds.length; stage++) {
     const target = c.territoryDefinitions.find(t => t.id === c.journeyDallasCaptureThree01.territoryIds[stage]);
@@ -104,11 +120,11 @@ test('pause, leaving the boundary and a released capture cannot show false M3 pr
   assert.equal(rows[0].controllerId, 'pilot'); assert.equal(rows[1].captured, false);
 });
 
-test('Territory finale uses M25 numbering, all six territory rows, and capture progress with no hold/status line',()=>{
+test('Territory finale uses M24 numbering, all six territory rows, and capture progress with no hold/status line',()=>{
  const {context:c,rows,bars}=fixture(missions.journeyDallasTerritoryDomination01);
  c.journeyCategorySlot=journeyCategorySlot;c.journeyCategorySlots=journeyCategorySlots;
  vm.runInContext(ts.transpileModule(declaration('journeyMissionHeading').getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
- assert.equal(c.journeyMissionHeading(c.journeyAttempt.missionId),'M25: CAPTURE 6 TERRITORIES');
+ assert.equal(c.journeyMissionHeading(c.journeyAttempt.missionId),'M24: CAPTURE 6 TERRITORIES');
  c.journeyAttempt.captureMs=0;
  c.journeyAttempt.captureTerritories=missions.journeyDallasTerritoryDomination01.territoryIds.map((id,index)=>({id,controllerId:index<2?`enemy-${index}`:undefined,controllerName:index<2?missions.journeyDallasTerritoryDomination01.owners[index].name:undefined,captureProgress:0,contested:false}));
  c.render();assert.equal(rows.length,6);assert.equal(rows.filter(row=>row.statusLabel==='UNASSIGNED').length,4);
@@ -120,15 +136,26 @@ test('Territory finale uses M25 numbering, all six territory rows, and capture p
  assert.deepEqual(bars.at(-1),['ALL TERRITORIES',0,true]);assert.equal(bars.some(call=>Array.isArray(call)&&call[0]==='hold'),false);
 });
 
-test('capture milestones animate once and M5 still explains an owner block',()=>{
+test('all five territory HUDs cap progress and identify the blocking owner until defeated',()=>{
+ for(const mission of [missions.journeyDallasCapture01,missions.journeyDallasTerritoryDefense01,missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01,missions.journeyDallasTerritoryDomination01]){
+  const {context:c,bars,rows}=fixture(mission);
+  const first=c.journeyAttempt.captureTerritories[0];
+  first.controllerId='owner';first.controllerName=mission.owners[0].name;
+  for(const percent of [95,100]){
+   first.captureProgress=percent;c.journeyAttempt.captureMs=mission.captureDurationMs*percent/100;
+   c.render();assert.deepEqual(bars.at(-1),[rows[0].name,95,false,first.controllerName]);
+   assert.equal(rows[0].statusLabel,'CAPTURING 95%');
+  }
+  first.controllerId=undefined;first.captureProgress=98;c.journeyAttempt.captureMs=14700;
+  c.render();assert.deepEqual(bars.at(-1),[rows[0].name,98,false]);
+ }
+});
+
+test('capture milestones animate once',()=>{
  for(const mission of [missions.journeyDallasTerritoryDefense01,missions.journeyDallasCaptureThree01,missions.journeyDallasTerritoryHold01,missions.journeyDallasTerritoryDomination01]){
   const {context:c,bars}=fixture(mission);let now=1000;c.performance.now=()=>now;
   const first=c.journeyAttempt.captureTerritories[0];
-  if(mission===missions.journeyDallasTerritoryDomination01){
-  first.controllerId='owner';first.captureProgress=95;
-  c.render();assert.deepEqual(bars.at(-1),[c.territoryDefinitions.find(t=>t.id===first.id).displayName.toUpperCase(),95,false,true]);
-  first.controllerId=undefined;first.captureProgress=98;c.render();assert.equal(bars.at(-1).length,3,'owner defeated removes the hint while capture resumes');
-  } else c.render();
+  c.render();
   first.controllerId='pilot';first.capturingPlayerId=undefined;first.captureProgress=0;c.journeyAttempt.captureMs=0;
   c.render();assert.deepEqual(bars.at(-1),['celebrate',0]);
   c.render();assert.deepEqual(bars.at(-1),[c.territoryDefinitions.find(t=>t.id===first.id).displayName.toUpperCase(),100,true]);
@@ -150,12 +177,26 @@ test('M5 territory rows share player green and switch only the stolen row to its
  assert.equal(rows[1].color,mission.ownershipColors.opponents[1]);assert.equal(rows[1].captured,false);assert.equal(rows[0].color,mission.ownershipColors.pilot);assert.equal(rows[2].color,mission.ownershipColors.pilot);
 });
 
+test('the Slow hint appears at zone entry before the first server tick and resets only on re-entry',()=>{
+ const {context:c}=fixture(missions.journeyDallasCapture01);
+ c.journeyAttempt.captureMs=0;
+ Object.assign(c.journeyAttempt.captureTerritories[0],{captureProgress:0,capturingPlayerId:undefined});
+ const {minX}=c.territoryDefinitions.find(t=>t.id==='las-colinas').bounds;
+ c.airplane.position.x=minX-1;c.render();assert.equal(c.journeyHudHint.hidden,true);
+ c.airplane.position.x=minX;c.render();assert.equal(c.journeyHudHint.textContent,'Switch to Slow inside the zone.');
+ assert.equal(c.journeyHudHint.hidden,false);
+ c.performance.now=()=>4000;c.render();assert.equal(c.journeyHudHint.hidden,true);
+ c.airplane.position.x=minX-1;c.render();c.airplane.position.x=minX;c.render();assert.equal(c.journeyHudHint.hidden,false);
+ c.contextualHints.isEnabled=()=>false;c.render();assert.equal(c.journeyHudHint.hidden,true);
+});
+
 test('M5 explains a rival first claim immediately without presenting rival progress as player progress',()=>{
  const mission=missions.journeyDallasTerritoryDomination01,{context:c,bars}=fixture(mission);
  const territory=c.territoryDefinitions.find(t=>t.id==='white-rock');c.airplane.position={...territory.center,y:1000};
  c.journeyAttempt.captureMs=0;
  c.journeyAttempt.captureTerritories=mission.territoryIds.map(id=>({id,captureProgress:id===territory.id?40:0,capturingPlayerId:id===territory.id?'rival':undefined,contested:false}));
- c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',0,false,false,false,true]);
+ c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',0,false,undefined,false,true]);
+ assert.equal(c.journeyHudHint.hidden,false);assert.equal(c.journeyHudHint.textContent,'Switch to Slow inside the zone.');
  c.journeyAttempt.captureTerritories[2].contested=false;c.journeyAttempt.captureTerritories[2].capturingPlayerId='pilot';c.journeyAttempt.captureTerritories[2].captureProgress=3;c.journeyAttempt.captureMs=450;
  c.render();assert.deepEqual(bars.at(-1),['EAST LAKE TERRITORY',3,false]);
 });
@@ -164,9 +205,9 @@ test('M5 explains a paused neutral contest but still allows progress against a l
  const mission=missions.journeyDallasTerritoryDomination01,{context:c,bars}=fixture(mission);
  const target=c.journeyAttempt.captureTerritories[0];c.airplane.position={...c.territoryDefinitions.find(t=>t.id===target.id).center,y:1000};
  target.captureProgress=40;target.contested=true;c.journeyAttempt.captureMs=6000;
- c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false,false,true]);
- target.controllerId='rival';c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false]);
- target.captureProgress=95;c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',95,false,true]);
+ c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false,undefined,true]);
+ target.controllerId='rival';target.controllerName='Patty';c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',40,false]);
+ target.captureProgress=95;c.render();assert.deepEqual(bars.at(-1),['CENTRAL AIRFIELD TERRITORY',95,false,'Patty']);
  c.airplane.position={x:999999,y:1000,z:999999};target.controllerId=undefined;target.capturingPlayerId='rival';c.journeyAttempt.captureMs=0;c.render();assert.equal(bars.at(-1),'hidden','a contest in a territory the player left must not show a capture bar');
 });
 

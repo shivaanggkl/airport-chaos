@@ -1,3 +1,4 @@
+import * as missions from '../../shared/journey-mission.mjs';
 import * as cityAirspace from './journey-hunter-airspace.js';
 import { insideAceInterceptAirspace } from './ace-intercept.js';
 import {journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25} from '../../shared/journey-mission.mjs';
@@ -33,7 +34,7 @@ const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true
 function runtime(names, context) {
   const code = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
     .map(node => node.getText(ast)).join('\n');
-  const sandbox = vm.createContext({...cityAirspace,insideAceInterceptAirspace,hunterObservedPosition,journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,journeyDallas17:mission,journeyDallas14,journeyDallas15,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
+  const sandbox = vm.createContext({...missions,...cityAirspace,insideAceInterceptAirspace,hunterObservedPosition,journeyDallas18,journeyDallas19,journeyDallas20,journeyDallas21,journeyDallas22,journeyDallas25,journeyDallas17:mission,journeyDallas14,journeyDallas15,journeyDallas16,journeyDallas23,recordOpponentHit,recordOpponentDamage,runwayCombatProtected:()=>false,...context});
   vm.runInContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, sandbox);
   return sandbox;
 }
@@ -75,7 +76,7 @@ test('three server-owned opponents, duplicate prevention, aggression boundary an
  active.crossfireKills=5;players.delete('enemy1');players.delete('enemy3');ctx.ensureFirstContact('owner',pilot,active,1500);
 });
 
-test('three-minute clock requires all assigned targets, rejects outsiders and pays once after all three',()=>{
+test('four-minute clock requires all assigned targets, rejects outsiders and pays once after all three',()=>{
  const f=fixture();try{
   const a=f.store.launch('pilot','trainer',1000,mission.id);f.store.approach('pilot',a.attemptId,1100);
   assert.equal(f.store.startTimedGateClock('pilot',a.attemptId,1200),undefined);
@@ -200,21 +201,21 @@ test('all three production aircraft keep their assigned levels, hulls, liveries 
 
 
 
-test('M11 keeps identity, Executive runway, safe spawn, VERY HARD opponents and original rewards', () => {
-  const executive=cityAirports.dallas.find(a=>a.id===mission.startAirportId);
-  assert.equal(journeyMissionSlot(mission.id),11);
-  assert.equal(mission.name,'IRON HUNTER');assert.equal(mission.startAirportId,'executive');
-  const distance=Math.hypot(mission.enemySpawn.x-executive.x,mission.enemySpawn.z-executive.z);
-  assert.ok(distance>=14000&&distance<=20000);assert.equal(mission.enemyAltitude,800*DALLAS_WORLD_SCALE);
+test('M20 keeps identity, Love runway, safe spawn, Very Hard Mammoth and original rewards', () => {
+  const love=cityAirports.dallas.find(a=>a.id===mission.startAirportId);
+  assert.equal(journeyMissionSlot(mission.id),23);
+  assert.equal(mission.name,'IRON HUNTER');assert.equal(mission.startAirportId,'love');
+  const distance=Math.hypot(mission.enemySpawn.x-love.x,mission.enemySpawn.z-love.z);
+  assert.ok(distance>=39000&&distance<=40000);assert.equal(mission.enemyAltitude,800*DALLAS_WORLD_SCALE);
   const enemy=createOpponent({aircraft:mission.enemyAircraft,livery:mission.enemyLivery,level:mission.enemies[0].level,personality:'aggressive',behavior:'patrol',cityId:'dallas',position:{...mission.enemySpawn,y:1000},rotation:{x:0,y:0,z:0},speed:mission.cruiseSpeed,health:mission.enemyHealth});
   assert.equal(enemy.profile,enemyAiLevels.VERY_HARD);assert.equal(mission.enemyHealth,300);
   assert.equal(projectileDamageForAircraft('trainer')*12,mission.enemyHealth);
-  assert.equal(mission.firstClearCredits,2250);assert.equal(mission.timeLimitMs,180000);
+  assert.equal(mission.firstClearCredits,2250);assert.equal(mission.timeLimitMs,240000);
   for(const obsolete of ['heart','heartId','startHealthFraction','finishAirportId','requiredLandingScore'])assert.equal(obsolete in mission,false);
   assert.doesNotMatch(source,/collectCriticalHeart|recordCriticalLanding/);
 });
 
-test('Hard Mammoth and Very Hard wingmen produce real forward ballistic hits against a moving Bluejay; evading after launch can miss',()=>{
+test('Very Hard Mammoth and Hard wingmen produce real forward ballistic hits against a moving Bluejay; evading after launch can miss',()=>{
  const normalize=v=>{const n=Math.hypot(v.x,v.y,v.z);return{x:v.x/n,y:v.y/n,z:v.z/n};},dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
  const ctx=runtime(['botFireSolution','muzzleTransform','rotateLocalYxz','forwardDirection','hunterForward'],{aircraftPresentationMuzzleSockets,aircraftFlightEnvelope,AIM_ENVELOPE,hunterBallisticSolution,smoothHunter:()=>true,runwayCombatProtected:()=>false,hunterFireCone:.2,hunterFireRange:COMBAT_RANGE,defenderDownwardFireAngle:.3,normalize,dot});
  for(const config of mission.enemies){
@@ -237,8 +238,14 @@ test('timeout, death, exit, and retry cannot leave a live completion or inherit 
   const a=f.store.launch('pilot','trainer',400000,mission.id);assert.equal(a.targetId,null);assert.equal(a.startedAt,null);assert.equal(a.deadlineAt,null);
   f.store.abandon('pilot',a.attemptId,400100);assert.equal(f.store.get('pilot',a.attemptId).status,'ABANDONED');
   assert.equal(f.db.prepare("SELECT credits FROM player_profiles WHERE pilot_id='pilot'").get().credits,0);
-  assert.match(source,/playerJourneyExecutiveTakeoff\.add\(playerId\)/);
-  assert.match(source,/active\?\.missionId === journeyDallas17\.id \? playerJourneyExecutiveTakeoff\.has\(playerId\)/);
+  assert.match(source,/playerJourneyLoveTakeoff\.add\(playerId\)/);
+  const departed = new Set();
+  const ctx=runtime(['skyHunterDepartureReady'],{journeyDallas17: mission, journeyDallas18: journeyDallas18,
+    cityAirports,playerJourneyLoveTakeoff:departed,playerJourneyRunwayPrep:new Set(),botTerrainHeight:()=>100});
+  const pilot={position:{x:mission.enemySpawn.x,y:500,z:mission.enemySpawn.z}};
+  assert.equal(ctx.skyHunterDepartureReady('owner',pilot,mission.id),false);
+  departed.add('owner');
+  assert.equal(ctx.skyHunterDepartureReady('owner',pilot,mission.id),true);
  }finally{f.db.close();rmSync(f.directory,{recursive:true,force:true});}
 });
 
@@ -246,7 +253,7 @@ test('exit removes only the owned Mammoth, shots and targeting; armored enemy ca
  const player={assistedAim:{},aimSamples:[]},enemy={isBot:true,bot:{journeyAttemptId:'attempt',journeyTargetPlayerId:'owner',journeyIronHunter:true}},unrelated={isBot:true,bot:{journeyAttemptId:'another'}};
  const players=new Map([['owner',player],['enemy',enemy],['second',{...enemy}],['third',{...enemy}],['other',unrelated]]),removedShots=[],sent=[];
  const ctx=runtime(['removeJourneyHunter','removeBot','updateRepairStations'],{
-  journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),pursuitRecoveryPoses:new Map(),
+  captureCompetitions:new Map(),journeyStore:{discardContinuation:()=>{}},journeyContinuations:new Map(),pursuitRecoveryPoses:new Map(),
   journeyDallas07:{id:'7'},journeyDallas08:{id:'8'},journeyDallas09:{id:'9'},journeyDallas10:{id:'10'},journeyDallas11:{id:'11'},journeyDallas12:{id:'12'},journeyDallas18:{id:'18'},journeyDallas19:{id:'19'},
   players,playerJourneyAttempts:new Map([['owner','attempt']]),setServerLock:()=>{},removePlayerProjectiles:id=>removedShots.push(id),clearPlayerRuntimeState:()=>{},portalFlights:new Map(),sendToPlayer:(_id,p)=>sent.push(p),broadcastToCity:()=>assert.fail('private removal leaked'),doubleHunterMotion:new Map(),crossfireFireCoordinators:new Map(),crossfireDefeatedHunters:new Map(),crossfireHunterMotion:new Map(),
   pausedJourneyPlayers:new Set(['owner','other']),pausedTrainingPlayers:new Set(),
@@ -259,11 +266,11 @@ test('exit removes only the owned Mammoth, shots and targeting; armored enemy ca
  assert.equal(sent[0].type,'remove');assert.equal(sent[0].playerId,'enemy');
 });
 
-test('M11 revised roster uses per-aircraft hull health and Very Hard difficulty', () => {
+test('M20 roster preserves hull health and uses Hard wingmen', () => {
   assert.deepEqual(mission.enemies.map(({aircraft,health,level})=>({aircraft,health,level})), [
     {aircraft:'cargo',health:300,level:'VERY_HARD'},
-    {aircraft:'privateJet',health:300,level:'VERY_HARD'},
-    {aircraft:'trainer',health:200,level:'VERY_HARD'},
+    {aircraft:'privateJet',health:300,level:'HARD'},
+    {aircraft:'trainer',health:200,level:'HARD'},
   ]);
   const ctx=runtime(['transportEscortHealth'],{journeyDallas17:mission});
   for(const [index,config] of mission.enemies.entries()) {
@@ -271,7 +278,7 @@ test('M11 revised roster uses per-aircraft hull health and Very Hard difficulty'
       cityId:'dallas',position:{x:config.x,y:config.altitude,z:config.z},rotation:{x:0,y:0,z:0},
       speed:mission.cruiseSpeed,health:config.health,behavior:'patrol'});
     assert.equal(enemy.definition.health,config.health);
-    assert.equal(enemy.profile,enemyAiLevels.VERY_HARD);
+    assert.equal(enemy.profile,enemyAiLevels[config.level]);
     assert.equal(ctx.transportEscortHealth({journeyFirstContact:true,journeyIronHunter:true,journeyContactOrdinal:index+1}),config.health);
   }
 });

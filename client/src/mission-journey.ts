@@ -1,14 +1,13 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { audioManager } from './audio-manager';
 import {showDallasJourneyCelebration} from './dallas-journey-celebration';
-import {journeyDallas19} from '../../shared/journey-mission.mjs';
 import { bonusRibbonMarkup } from './bonus-badge';
 import { observeMissionCopyFit } from './fit-mission-copy';
 import './mission-journey.css';
 import './context-page-shell.css';
 import { hapticsManager } from './haptics-manager';
 import { createLockIcon } from './lock-icon';
-import { journeyDisplayGroups, journeySpecialPursuits, type JourneyCategory } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots, journeyDisplayGroups, journeySpecialPursuits, type JourneyCategory } from '../../shared/journey-categories.mjs';
 import { missionJourneyStages, missionJourneyStatuses } from './mission-journey-model';
 import { missionJourneyDetails } from './mission-journey-content';
 export { missionJourneyStages } from './mission-journey-model';
@@ -19,7 +18,7 @@ type Progress = Readonly<Record<string, {
   coinsCollected?: number;
 }>>;
 // Bonuses occupy a full step on the slope, even though they have no mission number.
-const pathIntervals = missionJourneyStages.filter(stage => stage.kind !== 'special').length - 1;
+const pathIntervals = journeyCategorySlots.length - 1;
 
 function categoryIcon(icon: string, key = icon): string {
   if (icon === 'plane') return '<img src="/media/hub/aircraft.png" alt="" aria-hidden="true" decoding="async">';
@@ -48,6 +47,7 @@ export class MissionJourney {
   private readonly scrollPosition: HTMLInputElement;
   private readonly stageButtons = new Map<number, HTMLButtonElement>();
   private readonly groups = new Map<string, HTMLElement>();
+  private readonly specials: HTMLButtonElement;
   private readonly back: HTMLButtonElement;
   private progress: Progress = {};
   private selectedStage = 1;
@@ -70,7 +70,13 @@ export class MissionJourney {
   constructor(private readonly element: HTMLElement, onPlayMission: () => void, _onPanelOpen: () => void, _onPanelClose: () => void) {
     element.classList.add('mission-journey');
     element.setAttribute('aria-label', `${cityDisplayNames.dallas} Mission Journey`);
-    element.innerHTML = `<div class="mission-journey-heading"><button type="button" data-journey-back class="mission-journey-special-back" hidden>‹ BACK TO JOURNEY</button></div><div class="mission-journey-viewport" tabindex="0" aria-label="${cityDisplayNames.dallas} missions, swipe or use arrow keys"><div class="mission-journey-track"></div></div><input type="range" class="mission-journey-scroll-position" aria-label="Scroll missions" min="0" max="1000" step="1" value="0">      <div class="mission-journey-detail" aria-label="Selected mission details" aria-live="polite">
+    element.innerHTML = `<div class="mission-journey-heading">
+      <button type="button" data-journey-special>${journeySpecialPursuits.label} ›</button>
+      <button type="button" data-journey-back hidden>‹ BACK TO JOURNEY</button>
+    </div>
+    <div class="mission-journey-viewport" tabindex="0" aria-label="${cityDisplayNames.dallas} missions, swipe or use arrow keys"><div class="mission-journey-track"></div></div>
+    <input type="range" class="mission-journey-scroll-position" aria-label="Scroll missions" min="0" max="1000" step="1" value="0">
+    <div class="mission-journey-detail" aria-label="Selected mission details" aria-live="polite">
     <div class="mission-journey-detail-copy"><span class="mission-journey-detail-heading"><span data-mission-index>MISSION 01</span><span data-mission-bonus hidden>${bonusRibbonMarkup}</span></span><strong data-mission-title></strong><p data-mission-objective></p></div>
     <div class="mission-journey-detail-facts">
      <div class="mission-journey-reward" data-mission-reward><img src="/media/hub/credits.avif" alt="" aria-hidden="true"><span data-mission-reward-label>REWARD</span><strong data-mission-reward-amount></strong></div>
@@ -88,6 +94,8 @@ export class MissionJourney {
       this.viewport.scrollLeft = Number(this.scrollPosition.value) / 1000 * Math.max(0, this.viewport.scrollWidth - this.viewport.clientWidth);
     });
     this.viewport.addEventListener('scroll', () => this.updateScrollPosition(), { passive: true });
+    this.specials = element.querySelector('[data-journey-special]')!;
+    this.specials.addEventListener('click', () => this.showSpecial(true));
     this.back = element.querySelector('[data-journey-back]')!;
     this.back.addEventListener('click', () => this.showSpecial(false));
     observeMissionCopyFit(this.detail.querySelector<HTMLElement>('.mission-journey-detail-copy')!, '[data-mission-title]', '[data-mission-objective]');
@@ -148,20 +156,19 @@ export class MissionJourney {
     this.renderProgress();
   }
   private renderGroup(track: HTMLElement, group: JourneyCategory): void {
-    const displayLabel = group.id.startsWith('bonus-') ? 'BONUS' : group.id === 'territory-missions' ? 'TERRITORY CAPTURE' : group.label;
     const section = document.createElement('section');
     section.className = 'mission-journey-category';
     section.dataset.category = group.id;
     section.style.setProperty('--category-color', group.color);
-    section.setAttribute('aria-label', displayLabel);
-    const stages = missionJourneyStages.filter(stage => stage.categoryId === group.id);
+    section.setAttribute('aria-label', group.label);
+    const stages = missionJourneyStages.filter(stage => stage.groupId === group.id);
     const first = stages[0]!;
     const pathPosition = (index: number) => first.kind === 'special' ? '0.5' : String((first.number - 1 + index) / pathIntervals);
     section.style.setProperty('--journey-position', pathPosition((stages.length - 1) / 2));
     const row = document.createElement('div');
     row.className = 'mission-journey-category-nodes';
     row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', displayLabel);
+    row.setAttribute('aria-label', group.label);
     for (const [index, stage] of stages.entries()) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -169,7 +176,8 @@ export class MissionJourney {
       button.className = 'mission-journey-node is-locked';
       button.dataset.stage = String(stage.number);
       button.dataset.missionId = stage.id;
-      button.innerHTML = `<span class="mission-journey-number">${stage.kind === 'bonus' ? '<img class="mission-journey-credit-coin" src="/media/missions/credit-coin.webp" alt="" aria-hidden="true">' : stage.missionNumber}</span><span class="mission-journey-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12 5 5 10-10" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+      const marker = stage.kind === 'bonus' ? '<img class="mission-journey-credit-coin" src="/media/missions/credit-coin.webp" alt="" aria-hidden="true">' : stage.missionNumber ?? stage.title;
+      button.innerHTML = `<span class="mission-journey-number">${marker}</span><span class="mission-journey-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12 5 5 10-10" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
       if (stage.kind === 'bonus')
         button.classList.add('is-bonus');
       const lock = document.createElement('span');
@@ -185,8 +193,7 @@ export class MissionJourney {
     }
     const label = document.createElement('div');
     label.className = 'mission-journey-category-label';
-    const icon = group.id === 'giant-battles' ? 'giant' : group.id === 'territory-missions' ? 'flag' : group.icon;
-    label.innerHTML = `<span class="mission-journey-category-icon">${categoryIcon(icon, group.id)}</span><strong>${displayLabel}</strong>`;
+    label.innerHTML = `<span class="mission-journey-category-icon">${categoryIcon(group.icon, group.id)}</span><strong>${group.label}</strong>`;
     section.classList.toggle('is-bonus-group', stages.every(stage => stage.kind === 'bonus'));
     section.classList.toggle('is-boss-group', stages[0]?.kind === 'boss');
     label.addEventListener('click', event => {
@@ -208,7 +215,7 @@ export class MissionJourney {
   }
   get isOpen(): boolean { return !this.element.hidden; }
   get isPanelOpen(): boolean { return false; }
-  get selectedMissionNumber(): number { return this.selectedStage; }
+  get selectedMissionNumber(): number | null { return missionJourneyStages[this.selectedStage - 1]!.missionNumber; }
   get selectedMissionId(): string | undefined { return missionJourneyStages[this.selectedStage - 1]?.id; }
   get isBonusReplay(): boolean {
     const stage = missionJourneyStages[this.selectedStage - 1];
@@ -239,31 +246,36 @@ export class MissionJourney {
       button.classList.toggle('is-placeholder', stage.implementation === 'placeholder');
       button.classList.toggle('is-selected', stage.number === this.selectedStage);
       button.setAttribute('aria-pressed', String(stage.number === this.selectedStage));
-      const label = this.groups.get(stage.categoryId)!.getAttribute('aria-label');
-      const name = stage.kind === 'bonus' ? 'bonus round' : `mission ${stage.missionNumber}`;
-      button.setAttribute('aria-label', `${label}, ${name}, ${stage.implementation === 'placeholder' ? 'Coming Soon' : status === 'completed' ? 'completed, select to replay' : status === 'locked' ? 'locked, view details' : status}`);
+      const label = this.groups.get(stage.groupId)!.getAttribute('aria-label');
+      const name = stage.kind === 'bonus' ? 'bonus round' : stage.kind === 'special' ? 'optional mission' : `mission ${stage.missionNumber}`;
+      button.setAttribute('aria-label', `${label}, ${name}, ${stage.title}, ${stage.implementation === 'placeholder' ? 'Coming Soon' : status === 'completed' ? 'completed, select to replay' : status === 'locked' ? 'locked, view details' : status}`);
     }
     for (const [id, group] of this.groups) {
-      group.hidden = this.specialOpen ? id !== 'special-pursuits' : id === 'special-pursuits';
-      group.classList.toggle('is-selected', selected.categoryId === id);
+      group.hidden = this.specialOpen !== (id === journeySpecialPursuits.id);
+      group.classList.toggle('is-selected', selected.groupId === id);
     }
+    this.specials.hidden = this.specialOpen;
     this.back.hidden = !this.specialOpen;
+    this.scrollPosition.hidden = this.specialOpen;
     this.element.classList.toggle('is-special-view', this.specialOpen);
     this.renderDetails();
     this.updateScrollPosition();
   }
+  private rememberJourney(): void {
+    this.mainSelection = this.selectedStage;
+    this.mainScroll = this.viewport.scrollLeft;
+  }
+  private nextSpecial() {
+    return missionJourneyStages.find(stage => stage.kind === 'special' && stage.implementation === 'playable'
+      && this.progress[stage.id]?.eligible && !this.progress[stage.id]?.completed);
+  }
   private showSpecial(open: boolean): void {
-    if (open) {
-      this.mainSelection = this.selectedStage;
-      this.mainScroll = this.viewport.scrollLeft;
-      this.specialOpen = true;
-      this.userSelected = true;
-      this.selectedStage = missionJourneyStages.find(stage => stage.kind === 'special')!.number;
-    }
-    else {
-      this.specialOpen = false;
-      this.selectedStage = this.mainSelection;
-    }
+    if (open) this.rememberJourney();
+    this.specialOpen = open;
+    this.userSelected = true;
+    this.selectedStage = open
+      ? (this.nextSpecial() ?? missionJourneyStages.find(stage => stage.kind === 'special')!).number
+      : this.mainSelection;
     this.renderProgress();
     this.viewport.scrollLeft = open ? 0 : this.mainScroll;
     this.stageButtons.get(this.selectedStage)?.focus({ preventScroll: true });
@@ -322,6 +334,7 @@ export class MissionJourney {
     const stage = missionJourneyStages[number - 1];
     if (!stage || !this.progress[stage.id]?.completed || !this.isOpen)
       return;
+    if (stage.kind === 'special' && !this.specialOpen) this.rememberJourney();
     this.userSelected = true;
     this.specialOpen = stage.kind === 'special';
     this.selectedStage = number;
@@ -334,16 +347,14 @@ export class MissionJourney {
       window.clearTimeout(this.celebrationTimer);
     this.celebrationTimer = window.setTimeout(() => {
       button.classList.remove('is-newly-completed');
-      if(stage.missionId===journeyDallas19.id){
+      if (stage.id === journeyCategorySlots.at(-1)?.id && journeyCategorySlots.every(step => this.progress[step.id]?.completed)) {
         this.stopDallasCelebration?.();
         this.stopDallasCelebration=showDallasJourneyCelebration();
       }
-      // Return to the first unfinished step, even after a replay or a bonus round.
-      const next = stage.kind === 'special'
-        ? missionJourneyStages.find(candidate => candidate.kind === 'special' && candidate.number > number &&
-          candidate.implementation === 'playable' && this.progress[candidate.id]?.eligible)
-        : missionJourneyStages[this.currentMission - 1];
+      // Only follow optional missions from their own section. Rejoin the main path when done.
+      const next = (stage.kind === 'special' ? this.nextSpecial() : undefined) ?? missionJourneyStages[this.currentMission - 1];
       if (next && this.selectedStage === number) {
+        this.specialOpen = next.kind === 'special';
         this.select(next.number);
         this.revealMission(next.number, true);
       }
@@ -360,7 +371,7 @@ export class MissionJourney {
     const placeholder = stage.implementation === 'placeholder';
     this.detail.classList.remove('is-placeholder');
     this.detail.querySelector<HTMLElement>('[data-mission-bonus]')!.hidden = stage.kind !== 'bonus';
-    this.detail.querySelector<HTMLElement>('[data-mission-index]')!.textContent = stage.kind === 'bonus' ? 'BONUS ROUND' : `MISSION ${String(stage.missionNumber).padStart(2, '0')}`;
+    this.detail.querySelector<HTMLElement>('[data-mission-index]')!.textContent = stage.kind === 'bonus' ? 'BONUS ROUND' : stage.kind === 'special' ? 'SPECIAL MISSION' : `MISSION ${String(stage.missionNumber).padStart(2, '0')}`;
     this.detail.querySelector<HTMLElement>('[data-mission-title]')!.textContent = placeholder ? 'COMING SOON' : card!.title;
     const objective = this.detail.querySelector<HTMLElement>('[data-mission-objective]')!;
     objective.replaceChildren();
@@ -368,7 +379,13 @@ export class MissionJourney {
       const list = document.createElement('span');
       list.className = 'mission-journey-instructions';
       list.setAttribute('role', 'list');
-      for (const line of card.description.split('\n')) {
+      const lines = card.description.split('\n');
+      if (stage.unlockAfterId && !this.cityLocked && !eligible && !completed) {
+        const prerequisite = missionJourneyStages.find(candidate => candidate.id === stage.unlockAfterId)!;
+        const name = prerequisite.missionNumber === null ? prerequisite.title : `MISSION ${String(prerequisite.missionNumber).padStart(2, '0')}`;
+        lines.unshift(`Complete ${name} to unlock.`);
+      }
+      for (const line of lines) {
         const item = document.createElement('span');
         item.setAttribute('role', 'listitem');
         item.textContent = line;
@@ -380,7 +397,7 @@ export class MissionJourney {
     const reward = this.detail.querySelector<HTMLElement>('[data-mission-reward]')!;
     reward.hidden = false;
     this.detail.querySelector<HTMLElement>('[data-mission-time]')!.hidden = false;
-    const coinHunt = stage.missionId === 'journey-dallas-coin-hunt-01';
+    const coinHunt = stage.kind === 'bonus';
     const collected = completed && coinHunt ? this.progress[stage.id]?.coinsCollected : undefined;
     const rewardLabel = placeholder ? 'REWARD' : coinHunt ? completed ? collected === undefined ? 'REPLAY REWARD' : 'CREDITS COLLECTED' : 'UP TO' : completed ? 'REWARD CLAIMED' : 'REWARD';
     const rewardAmount = placeholder ? '—' : (coinHunt && completed ? collected ?? 0 : card!.rewardCredits).toLocaleString();

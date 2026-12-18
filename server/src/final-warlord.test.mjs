@@ -11,6 +11,8 @@ import {createAshenPose} from './ashen-warlord-pose.js';
 import {SpeciesRegistry} from './titan/definitions.js';
 import {createM19Encounter,stepM19,disposeM19,permittedM19Damage} from './m19-titan.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
+import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
+import {projectileDamageForAircraft} from '../../shared/protocol.mjs';
 import {journeyDallas19,journeyDallas23,journeyDallas25,journeyDallas24,journeyMissionSlot} from '../../shared/journey-mission.mjs';
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {ashenWarlordSpecies} from './ashen-warlord.js';
@@ -20,7 +22,7 @@ import {dallasElevationAt} from './dallas-elevation.js';
 import {loadMonsterDistrictBuildings} from './monster-arrival.js';
 import {cityRegistry} from '../../shared/city-registry.mjs';
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
-import {pursuitWarlordSpecies} from './pursuit-warlord.js';
+import {createPursuitWarlordEncounter,pursuitWarlordSpecies} from './pursuit-warlord.js';
 import {huntingWarlordSpecies} from './hunting-warlord.js';
 import {titanAnchor} from '../../shared/titan-pose.mjs';
 import {AshenWarlordModel} from '../../client/src/ashen-warlord-model.js';
@@ -32,8 +34,8 @@ const source=loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOff
 const zero={x:0,y:0,z:0};
 const encounter=()=>createFinalWarlordEncounter('m24','p',100000,()=>135,[]);
 test('M24 victory, timeout, replay, mission migration, and first-clear credits remain transactional', () => {
-    assert.equal(journeyDallas19.bossHealth,10000);assert.equal(finalWarlordSpecies.health,10000);
-    const monster=encounter();assert.equal(monster.frame.health,10000);disposeM19(monster);
+    assert.equal(journeyDallas19.bossHealth,6000);assert.equal(finalWarlordSpecies.health,6000);
+    const monster=encounter();assert.equal(monster.frame.health,6000);disposeM19(monster);
     const dir = mkdtempSync(join(tmpdir(), 'apex-ledger-')), path = join(dir, 'profiles.sqlite'), db = new DatabaseSync(path);
     db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('p',0,0)");
     db.close();
@@ -62,14 +64,17 @@ test('M24 victory, timeout, replay, mission migration, and first-clear credits r
     }
 });
 
-test('M24 requires 60 confirmed Bluejay hits, rejects replays and foreign hits, then completes the shared blast and dissolve before success',async()=>{
+test('M27 requires 240 confirmed Bluejay body hits, rejects replays and foreign hits, then completes the shared blast and dissolve before success',async()=>{
  const e=encounter();
  const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1500,z:4200});
  for(let i=1;i<=100;i++)stepM19(e,target,zero,20,100000+i*50);
  const body=e.frame.limbs.body;
- for(let sequence=1;sequence<=60;sequence++){
-  const shot={encounterId:e.attemptId,source:'p',sequence,from:{x:body.x-4000,y:body.y,z:body.z},to:{x:body.x+4000,y:body.y,z:body.z},amount:25,radius:1,delta:0};
-  assert.equal(e.engine.damage({...shot,encounterId:'foreign'}),0);assert.equal(e.engine.damage(shot),25);assert.equal(e.engine.damage(shot),0);
+ const amount=projectileDamageForAircraft('trainer');
+ assert.equal(amount,25);assert.equal(e.frame.health,6000);
+ for(let sequence=1;sequence<=240;sequence++){
+  const shot={encounterId:e.attemptId,source:'p',sequence,from:{x:body.x-4000,y:body.y,z:body.z},to:{x:body.x+4000,y:body.y,z:body.z},amount,radius:1,delta:0};
+  assert.equal(e.engine.damage({...shot,encounterId:'foreign'}),0);assert.equal(e.engine.damage(shot),amount);assert.equal(e.engine.damage(shot),0);
+  if(sequence===239)assert.equal(e.engine.snapshot().health,25);
  }
  stepM19(e,body,zero,20,105050);assert.equal(e.frame.health,0);assert.equal(e.frame.ability,null);assert.equal(e.frame.projectiles.length,0);assert(!e.events.some(v=>v.kind==='damage'));disposeM19(e);
  const scene=new THREE.Scene(),view=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true,true);await view.ready;
@@ -78,15 +83,24 @@ test('M24 requires 60 confirmed Bluejay hits, rejects replays and foreign hits, 
  assert.equal(ended,0);assert(view.creature.root.visible);assert(scene.getObjectByName('m19-victory-rising-ash'));assert(scene.getObjectByName('m19-victory-smoke').visible);
  for(let i=0;i<20;i++)view.update(.05);assert.equal(ended,1);assert(!view.creature.root.visible);view.dispose();assert.equal(scene.children.length,0);
  const timeout=new MonsterArrivalView(scene,135,135,undefined,source,()=>135,()=>390,model,false,true,true,true,true);await timeout.ready;
- let released=0,impacts=0;timeout.onProjectile=()=>released++;timeout.onDestruction=()=>impacts++;
+ let released=0,impactCues=0;timeout.onProjectile=()=>released++;timeout.onTimeoutVolleyImpact=()=>impactCues++;
  timeout.onEndingComplete=()=>ended++;timeout.finish('timeout');for(let i=0;i<100;i++)timeout.update(.05);
- assert.equal(released,1);assert.equal(impacts,12);assert.equal(ended,1,'failure waits for the city destruction');assert(timeout.timeoutCinematicActive);assert(scene.getObjectByName('m19-downtown-timeout-blast'));
+ assert.equal(released,1);assert.equal(impactCues,1);
+ assert.equal(timeout.timeoutVolley.filter(round=>round.played&&!round.shot.group.visible).length,12);
+ assert.equal(new Set(timeout.timeoutVolley.map(round=>`${round.impact.x}:${round.impact.z}`)).size,12);
+ assert.equal(ended,1,'failure waits for the city destruction');assert(timeout.timeoutCinematicActive);assert(scene.getObjectByName('m19-downtown-timeout-blast'));
  for(let i=0;i<95;i++)timeout.update(.05);assert.equal(timeout.timeoutBlackoutOpacity,0);
- assert.equal(ended,2);timeout.dispose();assert.equal(scene.children.length,0);
+ assert.equal(ended,2);assert(timeout.holdsTimeoutCityView);
+ const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
+ assert.match(main,/view\.onEndingComplete = \(\) => presentMonsterResult\(result\)/);
+ const result=main.slice(main.indexOf('function presentMonsterResult('),main.indexOf('function clearDallasFinale('));
+ assert.match(result,/result\.missionId!==journeyDallas19\.id\|\|result\.status!=='COMPLETED'/);
+ assert.match(result,/new DallasFinale\([\s\S]+dallasFinaleFinishedAttemptId=result\.attemptId;[\s\S]+showJourneyResult\(result\)/);
+ timeout.dispose();assert.equal(scene.children.length,0);
 });
 
 
-test('visible M24 retains legacy identity and historical clears without duplicating its first-clear reward',()=>{
+test('visible M27 retains legacy identity and historical clears without duplicating its first-clear reward',()=>{
  const dir=mkdtempSync(join(tmpdir(),'final-history-')),path=join(dir,'profiles.sqlite');
  const db=new DatabaseSync(path);db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('p',2550,0)");
  try{
@@ -95,7 +109,10 @@ test('visible M24 retains legacy identity and historical clears without duplicat
   db.prepare("INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES('p',?,'historical',0,12345)").run(journeyDallas19.id);
   const reopened=new JourneyAttemptStore(path,true);
   assert.equal(reopened.get('p',old.attemptId).failureReason,'MISSION_UPDATED');assert(reopened.progress('p',journeyDallas19.id).completed);
-  assert.equal(journeyMissionSlot(journeyDallas19.id),24);assert.equal(journeyMissionSlot(journeyDallas25.id),19);
+  assert.equal(journeyMissionSlot(journeyDallas19.id),30);assert.equal(journeyMissionSlot(journeyDallas23.id),29);
+  assert.equal(journeyCategorySlot(journeyDallas19.id).missionNumber,27);
+  assert.equal(journeyCategorySlot(journeyDallas23.id).missionNumber,26);
+  assert.equal(journeyMissionSlot(journeyDallas25.id),0);assert.equal(journeyCategorySlot(journeyDallas25.id),undefined);
   assert.equal(journeyDallas19.firstClearCredits,4000);assert.equal(journeyDallas25.firstClearCredits,2550);
   assert.equal(journeyDallas25.bossHealth,500);assert.equal(journeyDallas25.timeLimitMs,360000);
   assert.equal(reopened.canAccessMission('p',journeyDallas24.id),false);
@@ -266,46 +283,76 @@ test('M24 releases one twelve-ball spread volley and keeps ranged pursuit at fig
 });
 
 
-test('M24 restores space when a pilot approaches, without changing close attacks',()=>{
- const cfg=structuredClone(finalWarlordSpecies);cfg.id='m24-close-spacing';cfg.abilities=[];
- const e=new TitanEncounter('close-spacing',new SpeciesRegistry().register(cfg),{x:0,y:0,z:0},
+test('M27 restores fighting space from close range with the running boss and its live attacks',()=>{
+ const e=new TitanEncounter('close-spacing',finalWarlordSpecies,{x:0,y:0,z:0},
   {bounds:{minX:-40000,maxX:40000,minZ:-40000,maxZ:40000},ground:()=>0,traversable:()=>true,lineOfSight:()=>true,obstruction:()=>null});
  const target={id:'p',encounterId:'close-spacing',authorized:true,alive:true,position:{x:0,y:1500,z:1500},velocity:zero,radius:18};
- for(let i=0;i<1800;i++)e.step(.05,[target],[]);
- const f=e.snapshot(),range=Math.hypot(f.position.x-target.position.x,f.position.z-target.position.z);
- assert(range>=9000&&range<=10500,`must restore fighting space, got ${range}`);
+ const spacing=finalWarlordSpecies.director.combatDistance;
+ assert.equal(spacing,9600);
+ let ran=false,fired=false;
+ for(let i=0;i<1800;i++){
+  const frame=e.step(.05,[target],[]);
+  ran||=frame.locomotion==='run';fired||=frame.projectiles.length>0;
+  // The movement controller brakes one body radius short of its goal.
+  if(i>=400){
+   const range=Math.hypot(frame.position.x-target.position.x,frame.position.z-target.position.z);
+   assert(range>=spacing-finalWarlordSpecies.radius&&range<=spacing,`must restore fighting space, got ${range}`);
+  }
+ }
+ assert(ran);assert(fired);
  for(const kind of ['sweep','charge'])assert.equal(finalWarlordSpecies.abilities.find(a=>a.mechanism===kind),undefined);
  e.dispose();
 });
 
 
-for(const [name,species] of [['M23',pursuitWarlordSpecies],['M24',finalWarlordSpecies]])test(name+' counts distinct simultaneous fireball hits at 25 each and rejects duplicates',()=>{
+for(const [name,species,cap] of [['M26',pursuitWarlordSpecies,50],['M27',finalWarlordSpecies,75]])test(name+' caps each volley and rejects duplicate damage',()=>{
  const cfg=structuredClone(species);cfg.director=undefined;cfg.hunting=undefined;
  cfg.abilities=cfg.abilities.filter(a=>a.mechanism==='projectile').map(a=>({...a,spread:0}));
  cfg.movement.walk=.01;cfg.movement.run=.01;cfg.movement.turnRate=.00001;
  const e=createM19Encounter('multi-hit','p',0,()=>135,[],cfg.health,new SpeciesRegistry().register(cfg),
-  {geometry,spawn:journeyDallas19.monster,environmentDamage:false,articulate:createAshenPose(cfg.health,false,false,false,name==='M23')});
+  {geometry,spawn:journeyDallas19.monster,environmentDamage:false,articulate:createAshenPose(cfg.health,false,false,false,name==='M26')});
  const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1460,z:1600});
  let simultaneous=false,total=0;
  for(let i=1;i<=180&&!simultaneous;i++){
   stepM19(e,target,zero,100,i*50);
   const hits=e.events.filter(v=>v.kind==='damage'&&v.type==='projectile');
-  if(hits.length>=2){let firstTwo=0;for(const event of hits){const amount=permittedM19Damage(e,event,i*50);assert.equal(amount,25);total+=amount;if(firstTwo<50)firstTwo+=amount;assert.equal(permittedM19Damage(e,event,i*50),0);}
-   assert.equal(firstTwo,50);simultaneous=true;}
+  if(hits.length>cap/25){
+   for(const event of hits){
+    const amount=permittedM19Damage(e,event,i*50);
+    assert.equal(amount,total<cap?25:0);
+    total+=amount;
+    assert.equal(permittedM19Damage(e,event,i*50),0);
+   }
+   simultaneous=true;
+  }
  }
- assert(simultaneous);assert(total>=50);disposeM19(e);
+ assert(simultaneous);assert.equal(total,cap);
+ const receipt=(attack)=>({kind:'damage',type:'projectile',amount:25,ability:'fireball-barrage',
+  targetId:e.pilotId,encounterId:e.attemptId,attackId:attack,id:`${e.attemptId}:event:${e.damageEventSequence+1}`});
+ const original=e.events.find(v=>v.kind==='damage'&&v.type==='projectile').attackId;
+ assert.equal(permittedM19Damage(e,receipt('multi-hit:attack:99'),9900),25);
+ assert.equal(permittedM19Damage(e,receipt(original),9950),0);
+ assert.equal(permittedM19Damage(e,{...receipt(original),type:'contact',ability:undefined},9950),25);
+ disposeM19(e);
 });
 
 
-test('M23 rushing charge inflicts 20 damage through the authoritative contact path',()=>{
- const cfg=structuredClone(pursuitWarlordSpecies);cfg.director=undefined;
- cfg.abilities=cfg.abilities.filter(a=>a.mechanism==='charge');
- const e=createM19Encounter('charge-hit','p',0,()=>135,[],1000,new SpeciesRegistry().register(cfg),
-  {geometry,spawn:journeyDallas23.monster,environmentDamage:false,articulate:createAshenPose(1000,false,false,false,true)});
- const target=titanAnchor(e.frame.position,e.frame.yaw,{x:0,y:1200,z:1100});let charged=false,damage=0;
- for(let i=1;i<=240;i++){
-  stepM19(e,target,zero,18,i*50);charged||=e.frame.locomotion==='charge';
-  for(const event of e.events)if(event.kind==='damage'&&event.type==='charge'){assert.equal(event.amount,20);damage+=permittedM19Damage(e,event,i*50);assert.equal(permittedM19Damage(e,event,i*50),0);}
+test('M26 and M27 body contact deals 25 damage independently of fireball caps, with a one-second cooldown',()=>{
+ for(const create of [createPursuitWarlordEncounter,createFinalWarlordEncounter]){
+  const e=create('contact-hit','p',100000,()=>135,[]);
+  const contacts=[];
+  for(let i=1;i<=50;i++){
+   const now=100000+i*50;
+   stepM19(e,e.frame.limbs.body,zero,18,now);
+   for(const event of e.events){
+    if(event.kind!=='damage')continue;
+    const applied=permittedM19Damage(e,event,now);
+    if(event.type!=='contact')continue;
+    assert.equal(event.amount,25);assert.equal(applied,25);
+    assert.equal(permittedM19Damage(e,event,now),0);
+    contacts.push(i);
+   }
+  }
+  assert.deepEqual(contacts,[1,21,41]);disposeM19(e);
  }
- assert(charged);assert(damage>=20);disposeM19(e);
 });

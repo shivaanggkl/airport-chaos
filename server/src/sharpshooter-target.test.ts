@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as THREE from 'three';
-import { journeySharpshooterMission, journeyDallasSharpshooter01 as mission, journeyCatalog, journeyDallas08 } from '../../shared/journey-mission.mjs';
+import { journeySharpshooterMission, journeyDallasSharpshooter01 as mission, journeyCatalog, journeyDallas08, journeyDallas23 } from '../../shared/journey-mission.mjs';
 import { sharpshooterPlacements, sharpshooterTargetPose } from '../../shared/sharpshooter-target.mjs';
 import { missionFocusForAttempt } from '../../shared/mission-focus.mjs';
 import { createSharpshooterTarget, sharpshooterHitFraction } from './sharpshooter-target.js';
@@ -35,7 +35,7 @@ test('M08 activates only its unique slot; all aircraft spawn safely, no opponent
   const spawn=authorizedJourneyAirborneSpawn(approach,mission,()=>123)!;assert.equal(spawn.position.y,923);
   f.store.prepareSharpshooter('pilot',a.attemptId,Array.from({length:mission.targetCount},(_,stage)=>target(stage)));
   const race=f.store.startSharpshooter('pilot',a.attemptId,f.now+15_000)!;
-  assert.equal(race.deadlineAt! - race.startedAt!,180_000);assert.equal(missionFocusForAttempt(race)!.showAmbientAIAircraft,false);
+  assert.equal(race.deadlineAt! - race.startedAt!,150_000);assert.equal(missionFocusForAttempt(race)!.showAmbientAIAircraft,false);
  }}finally{f.close();}
 });
 test('separated target locations and heights, safe clearance, moving sweep and real swept face hits',()=>{
@@ -115,7 +115,7 @@ test('pause, timeout, retry, abandon and verified continuation preserve only leg
   assert.equal(ads.grantVerifiedReward({adUnit:adUnitId,customData:ad.attempt.attemptId,rewardAmount:'1',rewardItem:'reward',timestamp:at+1202,transactionId:'sharp-ad'},at+1202).rewarded,true);
   const continued=f.store.continueAfterAd('pilot',id,ad.attempt.attemptId,at+1203)!;
   assert.equal(continued.sharpshooter!.destroyed,1);assert.equal(continued.sharpshooter!.targets.length,5);
-  assert.ok(continued.deadlineAt!-(at+1203)<=180_000);
+  assert.ok(continued.deadlineAt!-(at+1203)<=150_000);
   const retry=f.start();assert.equal(retry.sharpshooter!.destroyed,0);f.store.abandon('pilot',retry.attemptId);
   assert.equal(f.store.hitSharpshooter('pilot',retry.attemptId,0,at+1300),undefined);
  }finally{f.close();}
@@ -164,7 +164,7 @@ test('production intro frames all six targets with steady instructions and resto
  const classes=new Set<string>(),title:any={firstElementChild:{textContent:''},replaceChildren(e:any){this.firstElementChild=e;},classList:{toggle(){}}};
  let now=0,handoffs=0;
  const views=new Map(Array.from({length:mission.targetCount},(_,stage)=>stage).map(stage=>{const t=target(stage);return [t.x,t.y,t.z];}).map((p,i)=>[i,{root:{position:new THREE.Vector3(...p)}}]));
- const context=createContext({journeySharpshooterMission,THREE,SharpshooterIntro,scene:new THREE.Scene(),sharpshooterIntroPresentation:undefined,journeyAttempt:{missionId:mission.id},
+ const context=createContext({journeySharpshooterMission,THREE,SharpshooterIntro,scene:new THREE.Scene(),sharpshooterIntroPresentation:undefined,missionDirectedStory:undefined,journeyAttempt:{missionId:mission.id},
   impactFlashes:[],impactFlashPool:[],spawnFlash(){},window:{innerHeight:1080},
   sharpshooterViews:views,journeyDallasSharpshooter01:mission,flightLaunchState:'active',missionCoinHuntIntro:false,missionSharpshooterIntro:true,missionOneIntroPath:null,
   missionTwoIntroPath:null,missionThreeIntroPath:null,missionFourIntroPath:null,missionFiveIntroPath:null,missionSixIntroPath:null,
@@ -200,13 +200,13 @@ test('production intro frames all six targets with steady instructions and resto
  assert.match(source,/updateSharpshooterTarget\(\)/);
 });
 
-test('bullseye search starts lock validation without a prior server selection and respects the shared 6 km envelope',async()=>{
+test('bullseye search starts lock validation without a prior server selection and respects the shared 9 km envelope',async()=>{
  const {createContext,runInContext}=await import('node:vm'),ts=await import('typescript');
  const {COMBAT_RANGE,AIM_ENVELOPE,AIM_SWITCH_MARGIN,aimTargetScore}=await import('../../shared/protocol.mjs');
- assert.equal(COMBAT_RANGE,6000);
+ assert.equal(COMBAT_RANGE,9000);
  const source=readFileSync('client/src/main.ts','utf8');
  const start=source.indexOf('function sharpshooterAimCandidate()'),end=source.indexOf('function updateCombatTarget(',start);
- const root=new THREE.Group();root.position.set(0,800,-5999);
+ const root=new THREE.Group();root.position.set(0,800,-COMBAT_RANGE+1);
  const context=createContext({journeySharpshooterMission,journeyAttempt:{missionId:mission.id,status:'RACING',attemptId:'practice',sharpshooter:{targets:[{stage:0}]}},
   journeyDallasSharpshooter01:mission,sharpshooterViews:new Map([[0,{root}]]),combatOffset:new THREE.Vector3(),
   combatInverseQuaternion:new THREE.Quaternion(),airplane:{position:new THREE.Vector3(0,800,0),quaternion:new THREE.Quaternion()},
@@ -214,7 +214,7 @@ test('bullseye search starts lock validation without a prior server selection an
  runInContext(ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  const select=()=>runInContext('sharpshooterAimCandidate()',context);
  assert.equal(select(),'bullseye:practice:0','acquires before any server aim packet');
- root.position.z=-6001;assert.equal(select(),null);
+ root.position.z=-COMBAT_RANGE-1;assert.equal(select(),null);
  root.position.set(5000,800,-100);assert.equal(select(),null,'outside forward aim envelope');
  root.position.set(0,800,-2000);assert.equal(select(),'bullseye:practice:0','reacquires after returning to aim');
  root.userData.pendingHit=true;assert.equal(select(),null);
@@ -277,7 +277,7 @@ test('M08 completion preserves the final round and waits for impact and target d
  const cleanup=ts.transpileModule(source.slice(cleanupStart,cleanupEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  for(const [missionId,status,clears]of [[mission.id,'COMPLETED',0],[mission.id,'FAILED',1],['another','COMPLETED',1]]as const){
   let count=0;
-  runInContext(cleanup,createContext({journeySharpshooterMission,journeyDallasSharpshooter01:mission,message:{attempt:{...result,missionId,status}},
+  runInContext(cleanup,createContext({journeySharpshooterMission,journeyDallasSharpshooter01:mission,journeyDallas23,message:{attempt:{...result,missionId,status}},
    previousAttempt:{...result,status:'RACING'},clearProjectileVisuals(){count++;},clearCombatTarget(){}}));
   assert.equal(count,clears);
  }

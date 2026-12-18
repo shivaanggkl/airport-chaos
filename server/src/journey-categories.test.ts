@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { categoryMissionAccess, journeyCategories, journeyCategorySlots, journeyPursuitSlots, journeyMainMissionIds, journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
+import { categoryMissionAccess, journeyCategories, journeyDisplayGroups, journeyCategorySlots, journeyPursuitSlots, journeyMainMissionIds, journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
 import { journeyMissionOrder, journeyDallas01 } from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 
@@ -22,15 +22,32 @@ function clear(db: DatabaseSync, id: string, pilot = 'pilot'): void {
     .run(pilot, id, `receipt-${id}`, 1000, 1234);
 }
 
-test('32 display slots and two pursuits exclude the retired Airport & Cargo chapter', () => {
+test('the six chapters follow the approved route, with separate unnumbered special missions', () => {
+  assert.deepEqual(journeyDisplayGroups.map(group => group.label), [
+    'ROOKIE PILOT', 'RISING STAR', 'SKILLED PILOT', 'SKY COMMANDER', 'LEGENDARY PILOT', 'DR. BOSS',
+  ]);
+  assert.deepEqual(journeyDisplayGroups.map((group, index) => {
+    const slots = journeyCategorySlots.filter(slot => slot.groupId === group.id);
+    assert.ok(slots.every(slot => slot.chapterNumber === index + 1));
+    return slots.map(slot => slot.title);
+  }), [
+    ['Rookie Rush', 'Sky Sharpshooter', 'Golden Ascent', 'Moving Targets', 'Giant Plane', 'Coin Hunt'],
+    ['Downtown Slalom', 'Surprise Attack', 'Double Trouble', 'Twin Hunters', 'Capture 1 Territory', 'Coin Hunt'],
+    ['Giant Plane & Two Escorts', 'Target Master', 'Capture 2 Territories', 'Precision Fire', 'Armored Giant Plane', 'Coin Hunt'],
+    ['Double Threat', 'Capture 3 Territories', 'Needle Rush', 'Giant Plane & Four Escorts', 'Iron Hunter', 'Coin Hunt'],
+    ['Capture 4 Territories', 'Golden Championship', 'Armored Giant & Two Escorts', 'Capture 6 Territories', 'Final Showdown', 'Coin Hunt'],
+    ['Monster Pursuit', 'Final Monster Battle'],
+  ]);
+  assert.deepEqual(journeyPursuitSlots.map(slot => slot.title), ['Hot Pursuit', 'Ace Intercept']);
+  assert.ok(journeyPursuitSlots.every(slot => slot.missionNumber === null && slot.chapterNumber === null));
   assert.equal(journeyCategorySlots.length, 32);
   assert.equal(journeyPursuitSlots.length, 2);
   assert.deepEqual(journeyCategorySlots.map(slot => slot.missionNumber), [
     1, 2, 3, 4, 5, null, 6, 7, 8, 9, 10, null, 11, 12, 13, 14, 15, null,
     16, 17, 18, 19, 20, null, 21, 22, 23, 24, 25, null, 26, 27,
   ]);
-  assert.equal(journeyMainMissionIds.length, 25);
-  assert.equal(journeyPlayableMainIds.length, 25);
+  assert.equal(journeyMainMissionIds.length, 27);
+  assert.equal(journeyPlayableMainIds.length, 27);
   assert.deepEqual(journeyCategories.map(group => group.missionIds.length), [6,6,6,6,6]);
   const all = [...journeyCategorySlots, ...journeyPursuitSlots];
   assert.equal(new Set(all.map(slot => slot.id)).size, 34);
@@ -43,8 +60,8 @@ test('32 display slots and two pursuits exclude the retired Airport & Cargo chap
   assert.deepEqual(journeyCategorySlots.slice(-2).map(slot => slot.id), ['journey-dallas-23', 'journey-dallas-19']);
 });
 
-test('Shooting Targets ends with the same playable bonus round as Golden Rings', () => {
-  const bonus = journeyCategorySlots.find(slot => slot.categoryId === 'shooting-targets' && slot.categoryNumber === 6)!;
+test('Rising Star ends with a separately tracked Coin Hunt', () => {
+  const bonus = journeyCategorySlots.find(slot => slot.chapterNumber === 2 && slot.kind === 'bonus')!;
   assert.equal(bonus.kind, 'bonus');
   assert.equal(bonus.implementation, 'playable');
   assert.equal(bonus.id, 'journey-dallas-coin-hunt-02');
@@ -68,12 +85,20 @@ test('retired missions cannot launch even with historical clears or QA access', 
   assert.ok(!journeyCategories.some(group => group.id === 'airport-cargo'));
 }));
 
-test('Golden Rings ends with the existing unnumbered bonus and progresses from Rookie Rush to Golden Ascent', () => fixture((store, db) => {
+test('Golden Ascent follows Sky Sharpshooter while Golden Rings keeps its gameplay indices', () => fixture((store, db) => {
   const group = journeyCategories.find(group => group.id === 'golden-rings')!;
   assert.deepEqual(group.missionIds, ['journey-dallas-01','journey-dallas-03','journey-dallas-04','journey-dallas-05','journey-dallas-06','journey-dallas-coin-hunt-01']);
-  assert.deepEqual(journeyCategorySlots.filter(slot => slot.categoryId === group.id).map(slot => slot.categoryNumber), [1,2,3,4,5,6]);
+  for (const category of journeyCategories) {
+    for (const [index, id] of category.missionIds.entries()) {
+      const slot = journeyCategorySlots.find(slot => slot.id === id)!;
+      assert.equal(slot.categoryId, category.id);
+      assert.equal(slot.categoryNumber, index + 1);
+    }
+  }
   assert.equal(store.canAccessMission('pilot', 'journey-dallas-03'), false);
   clear(db, 'journey-dallas-01');
+  assert.equal(store.canAccessMission('pilot', 'journey-dallas-03'), false);
+  clear(db, 'journey-dallas-sharpshooter-01');
   assert.equal(store.canAccessMission('pilot', 'journey-dallas-03'), true);
   assert.equal(store.launch('pilot','trainer',2000,'journey-dallas-03').missionId,'journey-dallas-03');
 }));
@@ -102,7 +127,7 @@ test('each clear unlocks exactly one step, with an independent bonus required at
 }));
 
 test('out-of-order historical clears remain replayable without unlocking later steps across gaps', () => fixture((store, db) => {
-  const [six, seven] = journeyCategories[1]!.missionIds;
+  const [six, seven] = journeyDisplayGroups[1]!.missionIds;
   clear(db, six!);
   assert.equal(store.canAccessMission('pilot', six!), true);
   assert.equal(store.canAccessMission('pilot', seven!), false);
@@ -112,10 +137,10 @@ test('out-of-order historical clears remain replayable without unlocking later s
 }));
 
 test('optional pursuits are separate and the boss pair follows the last bonus', () => {
-  const completed = new Set(journeyMainMissionIds);
+  const completed = new Set(journeyMainMissionIds.slice(0, 25));
   const access = (id: string) => categoryMissionAccess(id, completed);
   assert.equal(access('journey-dallas-23'), false);
-  for (const group of journeyCategories) {
+  for (const group of journeyDisplayGroups.slice(0, 5)) {
     const bonus = group.missionIds.at(-1)!;
     assert.equal(access(bonus), true);
     completed.add(bonus);
@@ -148,7 +173,7 @@ test('old grants cannot skip the sequence and migration preserves attempts, chec
   const upgraded = new JourneyAttemptStore(path);
   assert.deepEqual(snapshot(), before);
   assert.equal(upgraded.canAccessMission('pilot', 'journey-dallas-03'), false, 'retired clears do not bypass the current route');
-  assert.equal(upgraded.canAccessMission('pilot', 'journey-dallas-ace-intercept-01'), true);
+  assert.equal(upgraded.canAccessMission('pilot', 'journey-dallas-ace-intercept-01'), false);
   assert.equal(upgraded.get('pilot', attempt.attemptId)?.gateIndex, 1);
   assert.equal(upgraded.progress('pilot', 'journey-dallas-13').firstAttemptId, 'receipt-journey-dallas-13');
   clear(db, 'journey-dallas-13', 'other');
@@ -190,16 +215,16 @@ test('final required clear durably earns Boss access and replay never duplicates
 }));
 
 
-test('Plane Battles retires First Contact, numbers the five remaining missions and ends in the shared bonus',()=>fixture((store,db)=>{
+test('the five Plane Battles retain takeoff identities across mixed chapters',()=>fixture((store,db)=>{
  const group=journeyCategories.find(group=>group.id==='plane-battles');
  const ids=['journey-dallas-14','journey-dallas-twin-hunters-01','journey-dallas-16','journey-dallas-17','journey-dallas-18','journey-dallas-coin-hunt-03'];
  assert.deepEqual(group.missionIds,ids);
- const slots=journeyCategorySlots.filter(slot=>slot.categoryId===group.id);
+ const slots=ids.map(id=>journeyCategorySlots.find(slot=>slot.id===id)!);
  assert.deepEqual(slots.map(slot=>slot.categoryNumber),[1,2,3,4,5,6]);
  assert.equal(slots[5].kind,'bonus');assert.equal(slots[5].missionId,'journey-dallas-coin-hunt-01');
  assert.equal(store.canAccessMission('pilot',ids[0]),false);
- seedJourneyPrerequisites(db,'pilot',ids[0]);
- for(const id of ids.slice(0,5)){
+ for(const id of journeyCategorySlots.filter(slot=>slot.categoryId===group.id && slot.kind==='main').map(slot=>slot.id)){
+  seedJourneyPrerequisites(db,'pilot',id);
   assert.equal(store.canAccessMission('pilot',id),true);
   assert.equal(store.launch('pilot','trainer',2000,id).missionId,id);
   clear(db,id);
@@ -223,15 +248,15 @@ test('retiring First Contact abandons unfinished attempts without changing compl
 }));
 
 
-test('Giant Battles removes the three-escort mission, shifts the remaining slots and ends in its own bonus',()=>fixture((store,db,path)=>{
+test('the five Giant Battles keep their gameplay order independent of chapter placement',()=>fixture((store,db,path)=>{
  const ids=['journey-dallas-07','journey-dallas-08','journey-dallas-10','journey-dallas-11','journey-dallas-12','journey-dallas-coin-hunt-04'];
  const group=journeyCategories.find(group=>group.id==='giant-battles');
  assert.deepEqual(group.missionIds,ids);
- const slots=journeyCategorySlots.filter(slot=>slot.categoryId===group.id);
+ const slots=ids.map(id=>journeyCategorySlots.find(slot=>slot.id===id)!);
  assert.deepEqual(slots.map(slot=>slot.categoryNumber),[1,2,3,4,5,6]);
  assert.equal(slots[5].kind,'bonus');assert.equal(slots[5].missionId,'journey-dallas-coin-hunt-01');
- seedJourneyPrerequisites(db,'pilot',ids[0]);
- for(const id of ids.slice(0,5)){
+ for(const id of journeyCategorySlots.filter(slot=>slot.categoryId===group.id && slot.kind==='main').map(slot=>slot.id)){
+  seedJourneyPrerequisites(db,'pilot',id);
   assert.equal(store.canAccessMission('pilot',id),true);
   assert.equal(store.launch('pilot','trainer',2000,id).missionId,id);
   clear(db,id);
@@ -251,7 +276,7 @@ test('Giant Battles removes the three-escort mission, shifts the remaining slots
 }));
 
 
-test('Territory Missions ends with the existing shared bonus as an unnumbered step',()=>{
+test('Legendary Pilot ends with the fifth unnumbered bonus',()=>{
  const group=journeyCategories.find(group=>group.id==='territory-missions');
  assert.equal(group.missionIds.length,6);assert.equal(group.missionIds[5],'journey-dallas-coin-hunt-05');
  const bonus=journeyCategorySlots.find(slot=>slot.id===group.missionIds[5]);

@@ -194,7 +194,7 @@ test('M2 fires twelve at downtown while grounded or beyond 45 km, then targets t
  const e=createFinal('m2-city','pilot',0,()=>135,[]);
  const area=e.roamBoundary;
  assert.deepEqual(area,{...pursuitWarlord.downtown,radius:30_000});
- assert.equal(e.frame.health,10000);
+ assert.equal(e.frame.health,6000);
  const runway={x:e.frame.position.x-2200,y:135,z:e.frame.position.z};
  const outside={x:area.x+45_001,y:1800,z:area.z};
  const inside={x:area.x+20_000,y:2500,z:area.z};

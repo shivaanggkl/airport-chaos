@@ -2,13 +2,14 @@ import { TransportArrivalSequence } from './transport-arrival.ts';
 import * as THREE from 'three';
 import { TransportDefeatSequence } from './transport-defeat';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { transportTuning, transportGunMounts, transportScaleForMission, type TransportStateMessage, type TransportPoint, type TransportShotState } from '../../shared/giant-incoming.mjs';
+import { transportTuning, transportGunMounts, transportHatchEntry, transportScaleForMission, type TransportStateMessage, type TransportPoint, type TransportShotState } from '../../shared/giant-incoming.mjs';
 import { COMBAT_RANGE } from '../../shared/protocol.mjs';
 import { journeyDallas11 } from '../../shared/journey-mission.mjs';
 import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { createProjectileCore, fitProjectileRound, projectileForwardStep } from './projectile-visual';
 export type { TransportStateMessage } from '../../shared/giant-incoming.mjs';
 const transportSnapshotHorizon = 0.15;
+const engineCenter = [journeyDallas11.coreLocal.x, journeyDallas11.coreLocal.y, journeyDallas11.coreLocal.z];
 type TransportProjectileVisual = {
     mesh: ReturnType<typeof createProjectileCore>;
     shot?: TransportShotState;
@@ -77,10 +78,10 @@ export class GiantIncomingView {
     get arrivalActive():boolean{return !!this.arrival;}
     get arrivalShowsPlayer():boolean{return this.arrival?.showsPlayer??false;}
     skipArrival():void{this.arrival?.skip();}
-    beginArrival(escorts: readonly THREE.Group[] = [], missionName?: string, missionId?: string, durationMs?: number):Promise<void>{
+    beginArrival(escorts: readonly THREE.Group[] = [], missionName?: string, missionId?: string):Promise<void>{
         this.root.scale.setScalar(transportScaleForMission(missionId));
         this.levels.forEach((level,index)=>{level.visible=index===0;});
-        this.arrival=new TransportArrivalSequence(this.root,this.terrain,this.scene,escorts,missionName,missionId,durationMs);
+        this.arrival=new TransportArrivalSequence(this.root,this.terrain,this.scene,escorts,missionName,missionId);
         return new Promise(resolve=>{this.arrivalResolve=resolve;});
     }
     private resolveDefeat!: () => void;
@@ -123,6 +124,7 @@ export class GiantIncomingView {
     private sideGuns: { yaw: THREE.Object3D; pitch: THREE.Object3D; muzzle: THREE.Object3D }[][] = [];
     private fortressBays: ReturnType<typeof fortressBay>[] = [];
     private fortressMarkers: THREE.Mesh[][] = [];
+    private readonly approachOrigin = [0,0,0];
     private hatchOpen = 0;
     // Nine live server rounds, with room for one simultaneous four-turret volley finishing visually.
     private tracers: TransportProjectileVisual[] = Array.from({ length: 13 }, () => ({ mesh: createProjectileCore(true), traveled: 0 }));
@@ -176,11 +178,16 @@ export class GiantIncomingView {
                 if (this.fortress) {
                     level.getObjectByName('RearGunYaw')!.visible=false;
                     this.fortressBays.push(fortressBay(level));
-                    const markers = ([-1,1] as const).map(side=>{
-                        const marker=new THREE.Mesh(new THREE.RingGeometry(2.1,2.35,24),new THREE.MeshBasicMaterial({color:0xff4545,side:THREE.DoubleSide,transparent:true,opacity:.85,depthTest:false}));
-                        marker.position.set(side*11,4.7,2.4);level.add(marker);return marker;
-                    });
-                    this.fortressMarkers.push(markers);
+                    const marker = (x:number,y:number,z:number,radius:number) => {
+                        const ring=new THREE.Mesh(new THREE.RingGeometry(radius,radius+.25,24),new THREE.MeshBasicMaterial({
+                            color:0xff4545,transparent:true,opacity:.9,depthTest:false,depthWrite:false,toneMapped:false,
+                        }));
+                        ring.position.set(x,y,z);level.add(ring);return ring;
+                    };
+                    const {coreLocal,coreRadius}=journeyDallas11;
+                    const engine=marker(coreLocal.x,coreLocal.y,coreLocal.z,coreRadius);
+                    engine.visible=false;
+                    this.fortressMarkers.push([marker(-11,4.7,0,2.1),marker(11,4.7,0,2.1),engine]);
                 }
             }
             if (this.disposed || results.some(r => r.status === 'rejected')) {
@@ -193,6 +200,11 @@ export class GiantIncomingView {
         });
     }
     get hasState(): boolean { return this.state !== undefined; }
+    engineApproachBlocked(player:THREE.Vector3):boolean {
+        if (!(this.state?.fortress?.coreHealth ?? 0) || player.distanceToSquared(this.fortressTargetPosition)>COMBAT_RANGE**2) return false;
+        this.root.worldToLocal(this.fortressTargetScratch.copy(player)).toArray(this.approachOrigin);
+        return transportHatchEntry(this.approachOrigin,engineCenter,journeyDallas11.hatch)===undefined;
+    }
     targetedFortressSide(player:THREE.Vector3,heading:number):'left'|'right'{
         if(!this.fortress || !this.state?.fortress)return 'left';
         const health=this.state.fortress;
@@ -380,8 +392,12 @@ export class GiantIncomingView {
                 bay.door.rotation.x=this.hatchOpen*2.05;
                 bay.interior.visible=bay.machine.visible=this.hatchOpen>.1;
                 bay.arms.forEach(arm=>arm.visible=this.hatchOpen>.55);
-                this.fortressMarkers[lod]![0]!.visible=s.fortress.leftHealth>0;
-                this.fortressMarkers[lod]![1]!.visible=s.fortress.rightHealth>0;
+                const markers=this.fortressMarkers[lod]!;
+                markers[0]!.visible=s.fortress.leftHealth>0;
+                markers[1]!.visible=s.fortress.rightHealth>0;
+                markers[2]!.visible=exposed;
+                for (const marker of markers) if (marker.visible)
+                    marker.quaternion.copy(this.root.quaternion).invert().multiply(camera.quaternion);
                 this.sideGuns[lod]![0]!.yaw.visible=s.fortress.leftHealth>0;
                 this.sideGuns[lod]![1]!.yaw.visible=s.fortress.rightHealth>0;
             }

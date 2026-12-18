@@ -8,8 +8,10 @@ import {CombatMissionIntroPath} from '../../client/src/mission-combat-intro.js';
 import {M24_INTRO as timing,m24IntroMotion,m24Travel} from '../../client/src/m24-intro.js';
 import {ashenWarlordModel as model} from '../../shared/ashen-warlord-model.mjs';
 import {DALLAS_WORLD_SCALE} from '../../shared/dallas-world-scale.mjs';
-import {journeyDallas19,journeyDallas25,journeyMissionSlot} from '../../shared/journey-mission.mjs';
-import {finalWarlordSpecies as huntingWarlordSpecies} from './final-warlord.js';
+import {M2_TIMEOUT} from '../../client/src/monster-timeout.js';
+import {journeyDallas19,journeyDallas23,journeyMissionSlot} from '../../shared/journey-mission.mjs';
+import {pursuitWarlordSpecies} from './pursuit-warlord.js';
+import {finalWarlordSpecies} from './final-warlord.js';
 import {loadMonsterDistrictBuildings} from './monster-arrival.js';
 const bytes=readFileSync(new URL('../../client/public/assets/models/monsters/ashen-warlord.glb',import.meta.url));
 const loader=new GLTFLoader();loader.register(()=>({name:'HEADLESS_TEXTURES',loadTexture:async()=>new THREE.Texture()}));
@@ -25,14 +27,14 @@ const ground=(wx,wz)=>{
 const buildings=[];loadMonsterDistrictBuildings().query(-8500*DALLAS_WORLD_SCALE,-2500*DALLAS_WORLD_SCALE,-5000*DALLAS_WORLD_SCALE,500*DALLAS_WORLD_SCALE,b=>{buildings.push({x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2,halfX:(b.maxX-b.minX)/2,halfZ:(b.maxZ-b.minZ)/2,height:b.top});return false;});
 
 const create=()=>new MonsterArrivalView(new THREE.Scene(),ground(journeyDallas19.monster.x,journeyDallas19.monster.z),0,undefined,source,ground,()=>390,model,false,true,true,true);
-test('M24 roar, approach and firing use normal authored motions',()=>{
+test('M27 roar, approach and firing use normal authored motions',()=>{
  for(const [start,end,key] of [[timing.roar,timing.roar+model.clips.roar.duration,'roar'],[timing.shoot,Math.min(timing.secondRoar,timing.shoot+model.clips.shoot.duration),'shoot'],[timing.secondRoar,timing.secondRoar+model.clips.roar.duration,'roar']])for(const t of [start+.01,(start+end)/2,end-.01]){
   assert.equal(m24IntroMotion(t).key,key);assert(Math.abs(m24IntroMotion(t).time-(t-start))<1e-9);
  }
  assert.equal(m24IntroMotion(2).key,'roar');assert.equal(m24IntroMotion(5).key,'run');assert.equal(m24IntroMotion(9).key,'run');
- for(let t=0;t<28;t+=.1){assert.equal(m24IntroMotion(t).yawOffset,0);assert(m24Travel(t+.01)>=m24Travel(t)-1e-9);}
+ for(let t=0;t<timing.duration;t+=.1){assert.equal(m24IntroMotion(t).yawOffset,0);assert(m24Travel(t+.01)>=m24Travel(t)-1e-9);}
  assert.equal(m24Travel(3.9),0);assert.equal(m24Travel(12),m24Travel(timing.runEnd));
- assert.equal(m24IntroMotion(24).key,'idle');assert.equal(timing.duration,28);
+ assert.equal(m24IntroMotion(24).key,'idle');assert.equal(timing.duration,31.5);
 });
 test('M24 uses a real collision-checked Dallas roar/run/shoot, stays grounded, and releases one harmless hand-origin twelve-fireball volley',async()=>{
  const view=create();await view.ready;const actor=view.creature,origin=actor.root.position.clone(),yaw=actor.root.rotation.y;
@@ -59,13 +61,18 @@ test('M24 uses a real collision-checked Dallas roar/run/shoot, stays grounded, a
  assert.equal(actor.actions.get(model.clips.defeat.name).enabled,false);view.setIntroTime(null);assert.deepEqual(actor.root.position,origin);assert.equal(actor.root.rotation.y,yaw);assert.equal(actor.strikingIntro,undefined);
  assert(!view.mouthFire.visible);assert(!view.castingHand.visible);assert(view.pool.slice(0,12).every(shot=>!shot.group.visible));view.dispose();assert.equal(view.scene.children.length,0);
 });
-test('M24 skip at every scene, retry, disposal and obstruction restore the authoritative transform',async()=>{
- for(const t of [0,2,5,9,13,18,23,25,29,31.9]){
+test('M27 skip at every scene, retry, disposal and obstruction restore the authoritative transform',async()=>{
+ for(const t of [0,2,5,9,13,18,23,25,29,timing.duration-.1]){
    const view=create();await view.ready;const origin=view.creature.root.position.clone(),yaw=view.creature.root.rotation.y;
    view.prepareHuntingIntro(buildings,false,true,true);view.setIntroTime(t);view.update(.025);view.setIntroTime(null);assert.deepEqual(view.creature.root.position,origin);assert.equal(view.creature.root.rotation.y,yaw);assert(view.pool.slice(0,12).every(shot=>!shot.group.visible));
    view.prepareHuntingIntro(buildings,false,true,true);view.setIntroTime(0);view.update(.025);assert(view.creature.root.position.distanceTo(origin)>250);view.dispose();assert.equal(view.scene.children.length,0);
  }
- const view=create();await view.ready;const saved=view.creature.root.position.clone();assert.throws(()=>view.prepareHuntingIntro([{x:saved.x,z:saved.z,halfX:10000,halfZ:10000,height:10000}],false,true,true),/obstructed/);assert.deepEqual(view.creature.root.position,saved);view.dispose();
+ const view=create();await view.ready;const saved=view.creature.root.position.clone();
+ // All final-intro paths converge on downtown, independently of the gameplay spawn.
+ const halfSize=Math.max(...timing.firingDistances)+2*m24Travel(timing.runEnd)+model.height;
+ const blocked={...M2_TIMEOUT.downtown,halfX:halfSize,halfZ:halfSize,height:10000};
+ assert.throws(()=>view.prepareHuntingIntro([blocked],false,true,true),/downtown approach is obstructed/);
+ assert.deepEqual(view.creature.root.position,saved);view.dispose();
 });
 test('M24 camera glides to the actual Love Field plane and preserves M19/M20/other boss durations',()=>{
  const root=new THREE.Group(),player=new THREE.Group();root.add(new THREE.Mesh(new THREE.BoxGeometry(600,1920,600)));player.add(new THREE.Mesh(new THREE.BoxGeometry(20,6,25)));player.position.set(7000,450,-38000);
@@ -74,13 +81,33 @@ test('M24 camera glides to the actual Love Field plane and preserves M19/M20/oth
  assert.equal(new CombatMissionIntroPath(root,player,19,true).durationMs,20000);assert.equal(new CombatMissionIntroPath(root,player,19,false,true).durationMs,28000);assert.equal(new CombatMissionIntroPath(root,player,19).durationMs,12000);
  for(const group of [root,player]){group.children[0].geometry.dispose();group.children[0].material.dispose();}
 });
-test('M24 remains HARD with its own nine motions, Love Field selection, and existing post-cinematic countdown',()=>{
- assert.equal(journeyDallas19.startAirportId,'love');assert.equal(journeyDallas19.bossHealth,10000);assert.equal(journeyDallas19.firstClearCredits,4000);assert.equal(huntingWarlordSpecies.level,'HARD');
- assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='hand-strike').damage,25);assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='hand-strike').cooldown,3.5);assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='fireball-barrage').damage,25);assert.equal(huntingWarlordSpecies.abilities.find(a=>a.id==='fireball-barrage').cooldown,5);
- const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');assert(main.includes('const finalIntro=journeyAttempt.missionId===journeyDallas19.id'));assert(main.includes('if(finalIntro)view.prepareHuntingIntro(obstacleBounds,false,true,true)'));assert(main.includes('if(journeyAttempt.missionId===journeyDallas19.id)clearFlightLaunchPresentation()'));
- const complete=main.slice(main.indexOf('function completeFlightLaunchCinematic'),main.indexOf('function abortFlightLaunchCinematic'));assert(complete.includes('clearFlightLaunchPresentation()'));assert(complete.includes('beginMissionStartCountdown()'));
- const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');const spawn=server.slice(server.indexOf('const spawnAirportId = soloExploreMode'),server.indexOf('const airborneSpawn = authorizedJourneyAirborneSpawn'));
- assert(spawn.includes('journeyDallas19.id'));assert.equal(journeyMissionSlot(journeyDallas19.id),24);assert.equal(journeyMissionSlot(journeyDallas25.id),19);assert(main.includes('const arrivalIntro=journeyAttempt.missionId===journeyDallas25.id'));assert(main.includes('const huntingTiming=missionCombatIntroPath?.finalIntro?M24_INTRO:M21_INTRO'));
+test('M26 walks and M27 runs from Love Field, with countdown following the authored cinematic',()=>{
+ for(const [mission,species,difficulty,gait,count] of [
+  [journeyDallas23,pursuitWarlordSpecies,'HARD','walk',6],
+  [journeyDallas19,finalWarlordSpecies,'LEGENDARY','run',12],
+ ]){
+  assert.equal(mission.startAirportId,'love');assert.equal(mission.difficulty,difficulty);
+  assert.deepEqual(species.animations,['idle',gait,'turn','roar','shoot','defeat']);
+  assert.equal(species.movement.runOnly,gait==='run');
+  assert.equal(species.contactDamage,25);
+  assert.deepEqual(species.abilities.map(a=>a.id),['fireball-barrage']);
+  const [volley]=species.abilities;
+  assert.equal(volley.count,count);assert.equal(volley.damage,25);
+  assert(Math.abs(volley.cooldown+volley.warning+volley.windup+volley.active+volley.recovery-6)<1e-8);
+ }
+ assert.equal(journeyDallas19.bossHealth,6000);assert.equal(journeyDallas19.firstClearCredits,4000);
+ assert.equal(finalWarlordSpecies.level,'LEGENDARY');
+ const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
+ assert(main.includes('const finalIntro=journeyAttempt.missionId===journeyDallas19.id'));
+ assert(main.includes('if(finalIntro)view.prepareHuntingIntro(obstacleBounds,false,true,true)'));
+ assert(main.includes('if(pursuitIntro)view.prepareHuntingIntro(obstacleBounds,false,true)'));
+ const complete=main.slice(main.indexOf('function completeFlightLaunchCinematic'),main.indexOf('function abortFlightLaunchCinematic'));
+ assert.match(complete,/clearFlightLaunchPresentation\(\);[\s\S]*if \(missionStartCountdownPending\) beginMissionStartCountdown\(\)/);
+ const server=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
+ const spawn=server.slice(server.indexOf('const spawnAirportId ='),server.indexOf('const airborneSpawn ='));
+ for(const id of ['journeyDallas19','journeyDallas23'])assert(spawn.includes(`journeyAttempt?.missionId === ${id}.id ? ${id}.startAirportId`));
+ assert.equal(journeyMissionSlot(journeyDallas19.id),30);assert.equal(journeyMissionSlot(journeyDallas23.id),29);
+ assert(main.includes('const huntingTiming=missionCombatIntroPath?.finalIntro?M24_INTRO:drBossRunwayGlide?M23_INTRO:M21_INTRO'));
 });
 
 test('M24 twelve-fireball demonstration follows its visible hand and stays in frame',async()=>{
