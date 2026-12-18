@@ -86,6 +86,11 @@ test('chapter rendering, node selection and launch guards use live stable identi
   const chapters = groups.filter(group => !group.hidden);
   assert.deepEqual(chapters.map(group => group.querySelector('strong').textContent),
     ['ROOKIE PILOT', 'RISING STAR', 'SKILLED PILOT', 'SKY COMMANDER', 'LEGENDARY PILOT', 'DR. BOSS']);
+  assert.deepEqual(journeyDisplayGroups.map(group => group.icon), ['helmet', 'star', 'wings', 'chevrons', 'crown', 'boss']);
+  for (const chapter of chapters) {
+    const icon = chapter.querySelector('.mission-journey-category-icon');
+    assert.ok(icon.querySelector('svg')?.querySelector('path'));
+  }
   assert.deepEqual(chapters.map(group => group.style['--category-color']),
     ['#ffd239', '#60ef45', '#ff683e', '#b76aff', '#35f2e4', '#e05dff']);
   for (const [index, chapter] of chapters.slice(0, 5).entries()) {
