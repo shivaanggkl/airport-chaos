@@ -6,7 +6,8 @@
 // Verify recovery, logs and time-aligned Render metrics before advancing to another level.
 import { spawn } from 'node:child_process';
 import { constants, open, realpath } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
@@ -88,10 +89,17 @@ export function usage(rows, field) {
   return { average: total / duration, peak, sustained };
 }
 
+// The public identity selects the operator's agent key. Never load a private key
+// or negotiate updates to the trusted host keys during a measurement.
+export function stagingSSH() {
+  return ['-F', '/dev/null', '-T', '-i', join(homedir(), '.ssh', 'airport_chaos_render.pub'),
+    '-oIdentitiesOnly=yes', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oUpdateHostKeys=no',
+    '-oPasswordAuthentication=no', '-oKbdInteractiveAuthentication=no', '-oForwardAgent=no',
+    '-oClearAllForwardings=yes', '-oConnectTimeout=10', 'srv-db246fflot8c73dp2p40@ssh.oregon.render.com'];
+}
+
 function openMonitor(signal, fail) {
-  const child = spawn('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
-    '-oConnectTimeout=8', '-oForwardAgent=no', '-oClearAllForwardings=yes',
-    'srv-db246fflot8c73dp2p40@ssh.oregon.render.com', 'exec /usr/bin/python3 -ISu scripts/staging-relay.py'],
+  const child = spawn('ssh', [...stagingSSH(), 'exec /usr/bin/python3 -ISu scripts/staging-relay.py'],
   { signal, stdio: ['pipe', 'pipe', 'ignore'] });
   const disconnected = () => fail('Staging monitor disconnected');
   child.on('error', disconnected);

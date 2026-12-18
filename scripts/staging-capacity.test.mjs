@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measure, options, safety, usage } from './staging-capacity.mjs';
+import { measure, options, safety, stagingSSH, usage } from './staging-capacity.mjs';
 
 const revision = 'a'.repeat(40);
 const args = ['--staging', revision, 'public', '10'];
@@ -10,6 +10,15 @@ const window = {
   bytes: 10, buffered: 0, lost: 0, errors: 0, locks: 0, rejected: 0, overruns: 0, dropped: 0,
   peakRss: 250e6, meanRss: 200e6, cpu: 40, p95: 12, totalResults: 0,
 };
+
+test('private relay pins the staging host and uses only the selected agent identity', () => {
+  const ssh = stagingSSH();
+  assert.equal(ssh.at(-1), 'srv-db246fflot8c73dp2p40@ssh.oregon.render.com');
+  assert.match(ssh[ssh.indexOf('-i') + 1], /\/airport_chaos_render\.pub$/);
+  for (const option of ['StrictHostKeyChecking=yes', 'UpdateHostKeys=no', 'BatchMode=yes', 'IdentitiesOnly=yes',
+    'ForwardAgent=no', 'ClearAllForwardings=yes', 'PasswordAuthentication=no', 'KbdInteractiveAuthentication=no'])
+    assert.ok(ssh.includes('-o' + option));
+});
 
 test('only explicit staging, a specific revision and bounded durations and levels', () => {
   for (const invalid of [['--other', ...args.slice(1)], ['--staging', 'qa', 'baseline'],

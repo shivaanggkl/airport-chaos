@@ -10,6 +10,7 @@ import { PilotProfileSummaryStore } from './pilot-profile-summary.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PortalTransitionStore } from './portal-transitions.js';
 import { PushStore } from './push-store.js';
+import { releaseEnvironment } from './release-config.js';
 import { RewardedAdStore } from './rewarded-ads.js';
 import { PilotSessionStore } from './session-auth.js';
 import { SkyDuelStore } from './sky-duel-store.js';
@@ -17,6 +18,7 @@ import { SponsorshipReportStore } from './sponsorship-delivery.js';
 import { SponsorshipInquiryStore } from './sponsorship-inquiries.js';
 import { SponsorshipManagementStore } from './sponsorship-management.js';
 import { SponsorshipMeasurementStore } from './sponsorship-measurement.js';
+import { verifyStagingCutover } from './staging-cutover.js';
 import { TrialNetworkGuard } from './trial-network-guard.js';
 
 export const sqliteSuffixes = ['', '-shm', '-wal', '-journal'] as const;
@@ -54,6 +56,10 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     }
     if (databaseVersion(db) !== 0) throw new Error('Unsupported migration.');
     if (!fresh) checkIntegrity(db);
+    if (!fresh && releaseEnvironment() === 'staging') {
+      stage = 'verifying the staging cutover snapshot';
+      verifyStagingCutover(db, path);
+    }
 
     // Reuse store DDL on one connection. Runtime stores keep their own connections.
     stage = 'profiles, economy and accounts';
