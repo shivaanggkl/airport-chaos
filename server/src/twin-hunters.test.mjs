@@ -126,7 +126,7 @@ test('M15 verified ad continuation retains defeated hunter and cannot redeem twi
 });
 
 
-test('historical grants cannot skip to Double Threat and clearing Twin Hunters unlocks it',()=>{
+test('Twin Hunters unlocks Capture 1 Territory and Hot Pursuit without skipping to Double Threat',()=>{
  const f=fixture();try{
   const complete=f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)');
   complete.run('pilot','journey-dallas-05','old-clear',1);
@@ -140,7 +140,9 @@ test('historical grants cannot skip to Double Threat and clearing Twin Hunters u
   const a=store.launch('new-pilot','trainer',1000,mission.id);store.approach('new-pilot',a.attemptId);
   store.assignCrossfireHunter('new-pilot',a.attemptId,'one',1);store.assignCrossfireHunter('new-pilot',a.attemptId,'two',2);
   store.startDoubleThreat('new-pilot',a.attemptId,2000);store.completeHunter('new-pilot',a.attemptId,'one',3000);store.completeHunter('new-pilot',a.attemptId,'two',4000);
-  assert.equal(store.canAccessMission('new-pilot',journeyDallasTerritoryDefense01.id),false);assert.equal(store.canAccessMission('new-pilot',legacyMission.id),true);
+  assert.equal(store.canAccessMission('new-pilot',missionDefinitions.journeyDallasCapture01.id),true);
+  assert.equal(store.canAccessMission('new-pilot',journeyDallas15.id),true);
+  assert.equal(store.canAccessMission('new-pilot',legacyMission.id),false);
  }finally{f.db.close();rmSync(f.dir,{recursive:true,force:true});}
 });
 

@@ -1,7 +1,7 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { competitiveModes } from '../../shared/competitive-modes.mjs';
 import { journeyCategorySlot, journeyCategorySlots } from '../../shared/journey-categories.mjs';
-import { journeyDallas19, journeyMissionOrder, journeyMissionSlot } from '../../shared/journey-mission.mjs';
+import { journeyMissionSlot } from '../../shared/journey-mission.mjs';
 import { createMenuCarouselCard, createMenuCarouselArtwork, setMenuCarouselArtwork, positionMenuCarouselCard, installMenuCarouselSwipe } from './menu-card-carousel';
 import { missionTimePreset } from './mission-time-presets';
 import './style.css';
@@ -201,7 +201,7 @@ async function refreshJourneyProgress(): Promise<JourneyProgressResponse | undef
     const progress = await response.json() as JourneyProgressResponse;
     if (!current()) return undefined;
     missionJourney.setSignInRequired(false);
-    missionJourney.setProgress(Object.fromEntries([...new Set([...journeyMissionOrder,...missionJourneyStages.map(stage=>stage.id)])].map(id => [id, missionProgress(progress, id) ?? {}])));
+    missionJourney.setProgress(Object.fromEntries(missionJourneyStages.map(({ id }) => [id, missionProgress(progress, id) ?? {}])));
     return progress;
   } catch {
     // A temporary network failure must not replace this pilot's last confirmed progress with zero.
@@ -2688,8 +2688,8 @@ async function start(): Promise<void> {
     if (journeyReceipt && progress) {
       const completed = missionJourneyStages.find(slot => slot.implementation === 'playable' &&
         missionProgress(progress, slot.id)?.completed && missionProgress(progress, slot.id)?.firstAttemptId === journeyReceipt)
-        ?? (completionReceipt?.missionId===journeyDallas19.id
-          ? missionJourneyStages.find(slot=>slot.missionId===journeyDallas19.id&&missionProgress(progress,slot.id)?.completed)
+        ?? (completionReceipt?.missionId === journeyCategorySlots.at(-1)?.id
+          ? missionJourneyStages.find(slot => slot.id === completionReceipt?.missionId && missionProgress(progress, slot.id)?.completed)
           : undefined);
       if (completed) pendingJourneyCelebration = { mission: completed.number,
         credits: missionProgress(progress,completed.id)?.firstAttemptId===journeyReceipt ? completionReceipt?.credits ?? 0 : 0 };

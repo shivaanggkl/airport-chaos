@@ -5,47 +5,61 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import * as catalog from '../../shared/journey-mission.mjs';
+import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 
-const missions = catalog.journeyMissionOrder.map(id => Object.values(catalog).find(definition => definition?.id === id));
-
-test('one isolated pilot unlocks the 22 playable stages in order and keeps completion across sessions', () => {
+test('sequential launch and reward totals include every required step and exclude special missions', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-journey-chain-'));
   const path = join(directory, 'profiles.sqlite');
+  const db = new DatabaseSync(path);
   try {
-    const database = new DatabaseSync(path);
-    database.exec("CREATE TABLE player_profiles (pilot_id TEXT PRIMARY KEY, credits INTEGER NOT NULL, sky_tokens INTEGER NOT NULL); INSERT INTO player_profiles VALUES ('qa-pilot',0,0),('other-pilot',0,0)");
-    database.close();
+    db.exec("CREATE TABLE player_profiles (pilot_id TEXT PRIMARY KEY, credits INTEGER NOT NULL, sky_tokens INTEGER NOT NULL); INSERT INTO player_profiles VALUES ('pilot',0,0),('other',0,0)");
     const store = new JourneyAttemptStore(path);
-    assert.equal(missions.length, 22);
-    assert.equal(new Set(missions.map(mission => mission.id)).size, 22);
-    assert.deepEqual(missions.slice(-2).map(mission => mission.firstClearCredits),
-      [3150, 4000]);
-    for (const [index, mission] of missions.entries()) {
-      if (index > 0) assert.throws(() => store.launch('qa-pilot', 'trainer', index * 1000, mission.id), /locked/);
-      if (index > 0) {
-        const predecessor = missions[index - 1];
-        const seed = new DatabaseSync(path);
-        seed.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,0)')
-          .run('qa-pilot', predecessor.id, `fixture-${index}`, index * 1000);
-        seed.close();
+    const recordClear = db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,0)');
+    let credits = 0;
+    const [pursuit, intercept] = journeyPursuitSlots;
+    // Historical access grants are never a substitute for the new prerequisites.
+    for (const slot of journeyPursuitSlots) db.prepare('INSERT INTO journey_access_grants VALUES(?,?)').run('pilot', slot.id);
+    for (const [index, slot] of journeyCategorySlots.entries()) {
+      const now = 1000 * (index + 1);
+      const attempt = store.launch('pilot', 'trainer', now, slot.missionId, slot.kind === 'bonus' ? slot.id : undefined);
+      assert.equal(attempt.missionId, slot.missionId);
+      const next = journeyCategorySlots[index + 1];
+      if (next) assert.throws(() => store.launch('pilot', 'trainer', now, next.missionId, next.kind === 'bonus' ? next.id : undefined), /locked/);
+      if (slot.kind === 'bonus') {
+        assert.equal(attempt.bonusSlotId, slot.id);
+        store.settleCoinHunt('pilot', attempt.attemptId, now + 1);
+      } else {
+        const mission = Object.values(catalog).find(definition => definition?.id === slot.id);
+        credits += mission.firstClearCredits;
+        if (slot.missionNumber === 15) assert.equal(credits, 15_350);
+        if (slot.missionNumber === 27) assert.equal(credits, 41_000);
+        recordClear.run('pilot', slot.id, attempt.attemptId, now + 1);
       }
-      const attempt = store.launch('qa-pilot', 'trainer', index * 1000 + 1, mission.id);
-      assert.equal(attempt.missionId, mission.id);
-      assert.equal(store.progress('other-pilot', mission.id).completed, false);
+      assert.equal(store.chapterOneComplete('pilot'), index >= 5);
+      assert.equal(store.canAccessMission('pilot', pursuit.id), index >= 9);
+      assert.equal(store.canAccessMission('pilot', intercept.id), false);
+      assert.equal(store.progress('other', slot.id).completed, false);
     }
-    const seed = new DatabaseSync(path);
-    seed.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,0)')
-      .run('qa-pilot', missions.at(-1).id, 'fixture-24', 25000);
-    seed.close();
     const reopened = new JourneyAttemptStore(path);
-    assert.equal(missions.filter(mission => reopened.progress('qa-pilot', mission.id).completed).length, 22);
-    assert.equal(reopened.progress('qa-pilot', missions.at(-1).id).completed, true);
-    assert.throws(() => reopened.launch('qa-pilot', 'trainer', 26000, 'journey-dallas-25'), /locked/);
-    assert.throws(() => reopened.launch('qa-pilot', 'trainer', 26001, 'journey-dallas-26'), /Unknown Journey mission/);
-    assert.throws(() => reopened.launch('qa-pilot', 'trainer', 26002, 'journey-dallas-24'), /locked/);
-    assert.equal(reopened.launch('qa-pilot', 'trainer', 27000, missions[19].id).missionId, missions[19].id);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+    assert.equal(journeyCategorySlots.filter(slot => reopened.progress('pilot', slot.id).completed).length, 32);
+    assert.equal(reopened.launch('pilot', 'trainer', 33000, catalog.journeyDallas03.id).missionId, catalog.journeyDallas03.id);
+    assert.throws(() => reopened.launch('pilot', 'trainer', 34000, 'journey-dallas-25'), /locked/);
+    assert.throws(() => reopened.launch('pilot', 'trainer', 34001, 'journey-dallas-26'), /Unknown Journey mission/);
+    assert.throws(() => reopened.launch('pilot', 'trainer', 34002, 'journey-dallas-24'), /locked/);
+    for (const now of [35000, 36000]) {
+      const { attemptId } = reopened.launch('pilot', 'trainer', now, pursuit.id);
+      reopened.approach('pilot', attemptId, now + 1);
+      reopened.assignHunter('pilot', attemptId, 'target');
+      reopened.startPursuit('pilot', attemptId, now + 2);
+      const clear = reopened.completeHunter('pilot', attemptId, 'target', now + 3);
+      assert.equal(clear.firstClearCredits, now === 35000 ? catalog.journeyDallas15.firstClearCredits : 0);
+    }
+    assert.equal(reopened.launch('pilot', 'trainer', 37000, intercept.id).missionId, intercept.id);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('staging-era Journey rows and progress survive the additive mission schema upgrade', () => {
@@ -90,12 +104,13 @@ test('staging-era Journey rows and progress survive the additive mission schema 
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas13.id).completed, true);
     assert.equal(store.get('existing-pilot', 'old-attempt')?.missionId, catalog.journeyDallas13.id);
     assert.equal(store.get('existing-pilot', 'old-rookie')?.gateIndex, 4);
-    assert.equal(store.progress('existing-pilot', missions[0].id).bestTimeMs, 49000);
+    assert.equal(store.progress('existing-pilot', catalog.journeyDallas01.id).bestTimeMs, 49000);
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas06.id).completed, true);
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas06.id).bestTimeMs, undefined);
     assert.equal(store.get('existing-pilot', 'old-championship-flight')?.status, 'ABANDONED');
     assert.equal(store.rookieRushBestTime('existing-pilot'), undefined, 'four-gate history is not a ten-gate best');
-    assert.equal(store.launch('existing-pilot', 'trainer', 300, catalog.journeyDallas14.id).missionId, catalog.journeyDallas14.id);
+    assert.throws(() => store.launch('existing-pilot', 'trainer', 300, catalog.journeyDallas14.id), /locked/);
+    assert.equal(store.launch('existing-pilot', 'trainer', 300, catalog.journeyDallasSharpshooter01.id).missionId, catalog.journeyDallasSharpshooter01.id);
     const reopened = new JourneyAttemptStore(path);
     assert.equal(reopened.progress('existing-pilot', catalog.journeyDallas13.id).firstAttemptId, 'old-attempt');
     const check = new DatabaseSync(path);

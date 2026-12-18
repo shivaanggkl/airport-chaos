@@ -9,6 +9,7 @@ const temporary=()=>{const dir=mkdtempSync(join(tmpdir(),'journey-order-'));retu
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { journeyDallas23, journeyDallas19, journeyCatalog, journeyMissionOrder, journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
+import { journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import { missionJourneyStages, missionJourneyStatuses } from '../../client/src/mission-journey-model.js';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.js';
 
@@ -52,7 +53,7 @@ test('rollout prevents legacy grants from skipping steps, keeps history and wall
   const reopened=new JourneyAttemptStore(path);
   assert.equal(reopened.canAccessMission('new','journey-dallas-03'),false,'restart must not grandfather new-order clears');
   assert.equal(reopened.canAccessMission('historical','journey-dallas-03'),false);
-  assert.equal(new PilotProfileSummaryStore(path).summary('historical').singlePlayer.missionsTotal,journeyMissionOrder.length);
+  assert.equal(new PilotProfileSummaryStore(path).summary('historical').singlePlayer.missionsTotal,27);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -63,11 +64,17 @@ test('remaining monster encounters display as missions 26 and 27 and all complet
   assert.equal(store.launch('qa','trainer',1000,'journey-dallas-23').monsterHealth,journeyDallas23.bossHealth);
   assert.equal(store.launch('qa','trainer',2000,'journey-dallas-19').monsterHealth,journeyDallas19.bossHealth);
   const db=new DatabaseSync(path),now=Date.now();
-  for(const id of journeyMissionOrder) db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('qa',id,`clear-${id}`,now-1000,1000,1);
+  const clear = db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)');
+  for (const {id} of journeyCategorySlots.slice(0,-1)) clear.run('qa',id,`clear-${id}`,now-1000,1000,1);
+  const summaries = new PilotProfileSummaryStore(path);
+  assert.equal(summaries.summary('qa',now).singlePlayer.citiesCompleted,0);
+  clear.run('qa',journeyDallas19.id,'final',now,1000,1);
   db.prepare('INSERT INTO journey_completions VALUES(?,?,?,?,?,?)').run('qa','journey-dallas-25','retired',now-2000,1000,1);
-  const summary=new PilotProfileSummaryStore(path).summary('qa',now);
-  assert.equal(summary.singlePlayer.missionsCompleted,journeyMissionOrder.length);
-  assert.equal(summary.singlePlayer.chaptersCompleted,4);
+  const summary=summaries.summary('qa',now);
+  assert.equal(summary.singlePlayer.missionsCompleted,27);
+  assert.equal(summary.singlePlayer.bonusRoundsCompleted,5);
+  assert.equal(summary.singlePlayer.specialMissionsCompleted,0);
+  assert.equal(summary.singlePlayer.chaptersCompleted,6);
   assert.equal(summary.singlePlayer.citiesCompleted,1);
   assert.equal(store.chapterOneComplete('qa'),true);
   db.close();

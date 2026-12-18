@@ -8,6 +8,9 @@ export type JourneyCategory = Readonly<{
 export type JourneyCategorySlot = Readonly<{
   id: string;
   missionId: string;
+  groupId: string;
+  chapterNumber: number | null;
+  unlockAfterId?: string;
   categoryId: string;
   categoryNumber: number;
   missionNumber: number | null;
@@ -15,6 +18,13 @@ export type JourneyCategorySlot = Readonly<{
   title: string;
   implementation: 'playable' | 'placeholder';
 }>;
+export const releasedJourneys: readonly Readonly<{
+  cityId: keyof typeof import('./city-display-names.mjs').cityDisplayNames;
+  chapters: readonly JourneyCategory[];
+  specials: JourneyCategory;
+  required: readonly JourneyCategorySlot[];
+  optional: readonly JourneyCategorySlot[];
+}>[];
 export const journeyCategories: readonly JourneyCategory[];
 export const journeyDisplayGroups: readonly JourneyCategory[];
 export const journeySpecialPursuits: JourneyCategory;

@@ -681,8 +681,8 @@ export const journeyDallasMostWantedSurvival01 = Object.freeze({
   ]),
 });
 
-// Display slots are presentation; persisted gameplay and receipts keep their historical IDs.
-export const journeyChapters = Object.freeze(['ROOKIE PILOT', 'RISING ACE', 'SKY COMMANDER', 'DR. BOSS RISING']);
+// Stable gameplay slots for existing flight presets and stored attempts.
+// Chapter order and player-facing numbers live in journey-categories.mjs.
 export const journeyCatalog = Object.freeze([
   [1, 'Rookie Rush'],
   // Retired Lake Racer slot keeps other persisted identities and legacy numbers stable.
@@ -725,7 +725,6 @@ export const journeyCatalog = Object.freeze([
 ].map(([identity, title], index) => Object.freeze({
   id: identity === null ? `placeholder-dallas-${String(index + 1).padStart(2, '0')}` : typeof identity === 'string' ? identity : `journey-dallas-${String(identity).padStart(2, '0')}`,
   number: index + 1, title,
-  chapter: index < 9 ? 1 : index < 18 ? 2 : index < 28 ? 3 : 4,
   implementation: identity === null || identity === journeyDallasMostWantedSurvival01.id ? 'placeholder' : 'playable',
 })).filter(slot => slot.id !== journeyDallasAirportHop01.id && slot.id !== journeyDallas02.id && slot.id !== journeyDallas13.id && slot.id !== journeyDallas09.id));
 export const journeyMissionOrder = Object.freeze(journeyCatalog.filter(slot => slot.implementation === 'playable').map(slot => slot.id));

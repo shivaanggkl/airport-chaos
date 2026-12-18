@@ -36,7 +36,7 @@ import {ashenWarlordModel} from '../../shared/ashen-warlord-model.mjs';
 import {pursuitWarlord} from '../../shared/pursuit-warlord.mjs';
 import { CombatMissionIntroPath } from './mission-combat-intro';
 import { HunterMotionBuffer } from '../../shared/hunter-motion.mjs';
-import { journeyMissionSlot, journeyCatalog, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
+import { journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
 import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { IntercityVisuals, disposeCityScene, prepareCityGpu, cityPreparationStep } from './intercity-visuals';
@@ -1449,7 +1449,7 @@ function journeyTransportLabel(missionId?: string): string {
 function journeyMissionHeading(id: string): string {
   const slot = journeyCategorySlot(id);
   if (slot?.kind === 'bonus') return 'BONUS ROUND';
-  const title = missionJourneyDetails.find(mission => mission.id === id)?.title ?? slot?.title ?? 'MISSION';
+  const title = slot?.title.toUpperCase() ?? 'MISSION';
   return slot?.missionNumber != null ? `M${slot.missionNumber}: ${title}` : title;
 }
 const journeyHudObjective = skyChallengeElement.querySelector<HTMLElement>('[data-journey-objective]');
@@ -3836,9 +3836,8 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   journeyResultElement.querySelector<HTMLElement>('.journey-result-status-mark')!.textContent = success ? '✓' : '';
   const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-heading]')!.textContent =
-    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
-  const territoryDetail = resultSlot?.categoryId === 'territory-missions' ? missionJourneyDetails.find(mission => mission.id === resultSlot.missionId) : undefined;
-  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = territoryDetail?.title ?? journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
+    resultSlot?.kind === 'bonus' ? 'BONUS' : resultSlot?.kind === 'special' ? 'SPECIAL MISSION' : resultSlot?.missionNumber != null ? `M${resultSlot.missionNumber}` : 'MISSION';
+  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-name]')!.textContent = resultSlot?.title.toUpperCase() ?? 'MISSION';
   journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!.textContent = success ? attempt.missionId===journeyDallasCoinHunt01.id ? 'BONUS ROUND COMPLETE' : 'MISSION CLEARED' : 'MISSION FAILED';
   const formatResultTime = (milliseconds: number): string => {
     const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -4109,7 +4108,7 @@ function beginMissionClear(attempt: JourneyAttemptState): void {
   }
   cinematicDirector.clearPresentation();
   journeyResultElement.classList.add('hidden');
-  const missionName = journeyCatalog.find(slot => slot.id === attempt.missionId)?.title ?? 'MISSION';
+  const missionName = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId)?.title ?? 'MISSION';
   missionClearElement.setAttribute('aria-label', `Mission cleared: ${missionName}`);
   missionClearElement.querySelector<HTMLElement>('.mission-clear-name')!.textContent = missionName;
   missionClearElement.classList.remove('is-exiting');

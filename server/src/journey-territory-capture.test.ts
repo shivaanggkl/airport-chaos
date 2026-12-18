@@ -275,7 +275,7 @@ test('production territory coordinator requires accepted transforms, connection,
  }finally{f.close();}
 });
 
-test('Territory M1 upgrade preserves historical clears and unlocks M2 for new pilots on capture',()=>{
+test('Capture 1 Territory preserves historical clears and unlocks the second Coin Hunt',()=>{
  const f=fixture();try{
  const old=f.start();
  f.db.prepare('UPDATE journey_attempts SET definition_revision=0 WHERE attempt_id=?').run(old.attemptId);
@@ -287,7 +287,8 @@ test('Territory M1 upgrade preserves historical clears and unlocks M2 for new pi
  assert.equal(reopened.canAccessMission('other',mission.id),false);
  seedJourneyPrerequisites(f.db,'pilot',mission.id);
  seedJourneyPrerequisites(f.db,'other',mission.id);
- assert.equal(reopened.canAccessMission('pilot',journeyDallasTerritoryDefense01.id),true);
+ assert.equal(reopened.canAccessMission('pilot','journey-dallas-coin-hunt-02'),true);
+ assert.equal(reopened.canAccessMission('pilot',journeyDallasTerritoryDefense01.id),false);
  assert.equal(reopened.canAccessMission('other',mission.id),true);
  assert.equal(reopened.canAccessMission('other',journeyDallasTerritoryDefense01.id),false);
  const a=reopened.launch('other','trainer',f.now,mission.id);reopened.approach('other',a.attemptId,f.now);
@@ -297,7 +298,8 @@ test('Territory M1 upgrade preserves historical clears and unlocks M2 for new pi
   tick(state,true,started.startedAt!+i*400);
   reopened.advanceTerritoryCapture('other',a.attemptId,true,started.startedAt!+i*400,false,state);
  }
- assert.equal(reopened.canAccessMission('other',journeyDallasTerritoryDefense01.id),true);
+ assert.equal(reopened.canAccessMission('other','journey-dallas-coin-hunt-02'),true);
+ assert.equal(reopened.canAccessMission('other',journeyDallasTerritoryDefense01.id),false);
  }finally{f.close();}
 });
 

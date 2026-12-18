@@ -36,7 +36,7 @@ function fixture(unlocked=true, definition=mission){
  store.saveCaptureFlight('pilot',a.attemptId,{position:{x:0,y:1000,z:0},rotation:{x:0,y:0,z:0},velocity:{x:100,y:0,z:0},health:100,updatedAt:clock,competition});
  return store.advanceTerritoryCapture('pilot',a.attemptId,eligible,clock,reset,competition);},start(){competition=newCaptureCompetition([],clock,definition.territoryIds);const a=store.launch('pilot','trainer',clock,definition.id);store.approach('pilot',a.attemptId);return store.startTerritoryCapture('pilot',a.attemptId,clock);},close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
-test('territory M3 uses its catalog slot, authoritative geometry, prescribed spawn and M2 prerequisite',()=>{
+test('Capture 3 Territories keeps its gameplay slot and spawn and unlocks after Double Threat',()=>{
  assert.equal(catalog.journeyCatalog.filter(item=>item.id===mission.id).length,1);assert.equal(catalog.journeyMissionSlot(mission.id),21);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasAceIntercept01.id),20);
  assert.equal(mission.timeLimitMs,360000);assert.equal(mission.firstClearCredits,2250);assert.equal(mission.captureDurationMs,15000);
  assert.deepEqual(mission.owners.map(({name,territoryId})=>[name,territoryId]),
@@ -52,9 +52,9 @@ test('territory M3 uses its catalog slot, authoritative geometry, prescribed spa
  assert.equal(context.spawnAirport,'dfw');
  assert.equal(journeyCaptureTerritoryId(mission.id,3),undefined);assert.equal(missionFocusForAttempt({missionId:mission.id,status:'RACING'}).showAmbientAIAircraft,false);
  const f=fixture(false);try{
-  seedJourneyPrerequisites(f.db,'pilot',catalog.journeyDallasTerritoryDefense01.id);
+  seedJourneyPrerequisites(f.db,'pilot',catalog.journeyDallas16.id);
   assert.equal(f.store.canAccessMission('pilot',mission.id),false);
-  f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot',catalog.journeyDallasTerritoryDefense01.id,'m2',1);
+  f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot',catalog.journeyDallas16.id,'m16',1);
   assert.equal(f.store.canAccessMission('pilot',mission.id),true);
  }finally{f.close();}
 });

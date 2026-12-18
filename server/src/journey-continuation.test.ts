@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
 import * as catalog from '../../shared/journey-mission.mjs';
 import { PlayerProfileStore } from './player-profiles.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
@@ -22,18 +23,27 @@ test('all retained missions continue only after a bound verified ad, preserving 
     const journeys = new JourneyAttemptStore(path, true);
     const db = new DatabaseSync(path);
     const credits = profiles.getOrCreate('pilot', 'Pilot').credits;
-    for (const [index, missionId] of catalog.journeyMissionOrder.entries()) {
+    for (const [index, slot] of [...journeyCategorySlots, ...journeyPursuitSlots].entries()) {
+      const { missionId } = slot;
       const definition = Object.values(catalog).find((entry: any) => entry?.id === missionId) as { timeLimitMs: number };
       const start = 1_000_000 + index * 1_000_000;
-      const ready = journeys.launch('pilot', 'trainer', start - 100, missionId);
+      const ready = journeys.launch('pilot', 'trainer', start - 100, missionId, slot.kind === 'bonus' ? slot.id : undefined);
       // Fixture represents an authoritative mid-flight checkpoint, including damaged enemies.
       db.prepare(`UPDATE journey_attempts SET status='RACING',started_at=?,deadline_at=?,gate_index=2,rookie_gate_index=2,lake_gate_index=2,ascent_gate_index=2,
         slalom_gate_index=2,needle_gate_index=2,golden_championship_gate_index=2,championship_gate_index=2,monster_health=137,
         fortress_left_health=0,fortress_right_health=42,rear_guard_kills=1,crossfire_kills=1,capture_ms=8000 WHERE attempt_id=?`)
         .run(start, start + definition.timeLimitMs, ready.attemptId);
+      if (slot.kind === 'bonus') {
+        // Coin Hunt crashes recover in flight and expiry settles the round without an ad checkpoint.
+        assert.equal(journeys.fail('pilot', ready.attemptId, 'CRASHED', start + 1)?.status, 'RACING');
+        const end = start + definition.timeLimitMs;
+        assert.equal(journeys.fail('pilot', ready.attemptId, 'TIME_UP', end)?.status, 'COMPLETED');
+        assert.equal(journeys.saveContinuation('pilot', ready.attemptId, end, {}), false);
+        continue;
+      }
       const elapsed = index % 3 === 0 ? 1_000 : index % 3 === 1 ? 90_000 : definition.timeLimitMs;
       const failedAt = start + elapsed;
-      const failure = journeys.fail('pilot', ready.attemptId, missionId===catalog.journeyDallas15.id ? 'ENEMY_ESCAPED' : elapsed === definition.timeLimitMs ? 'TIME_UP' : index>=18 ? 'MONSTER_KILLED' : 'CRASHED', failedAt)!;
+      const failure = journeys.fail('pilot', ready.attemptId, missionId===catalog.journeyDallas15.id ? 'ENEMY_ESCAPED' : elapsed === definition.timeLimitMs ? 'TIME_UP' : slot.kind === 'boss' ? 'MONSTER_KILLED' : 'CRASHED', failedAt)!;
       assert.equal(journeys.saveContinuation('pilot',ready.attemptId,failedAt,{position:{x:0,y:1000,z:0},heading:0,bots:[]}),true);
       const reopened = new JourneyAttemptStore(path,true);
       assert.ok(reopened.continuation('pilot',ready.attemptId,failedAt+1),'checkpoint survives restart');

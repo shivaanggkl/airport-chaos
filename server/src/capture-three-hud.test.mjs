@@ -73,7 +73,7 @@ test('M1–M4 use the M5 objective format and one row per configured territory',
  }
 });
 
-test('M21 shared capture bar and owned rows follow live ownership in any order', () => {
+test('M17 shared capture bar and owned rows follow live ownership in any order', () => {
   const { context: c, rows, bars } = fixture();
   for (let stage = 0; stage < c.journeyDallasCaptureThree01.territoryIds.length; stage++) {
     const target = c.territoryDefinitions.find(t => t.id === c.journeyDallasCaptureThree01.territoryIds[stage]);
@@ -104,11 +104,11 @@ test('pause, leaving the boundary and a released capture cannot show false M3 pr
   assert.equal(rows[0].controllerId, 'pilot'); assert.equal(rows[1].captured, false);
 });
 
-test('Territory finale uses M25 numbering, all six territory rows, and capture progress with no hold/status line',()=>{
+test('Territory finale uses M24 numbering, all six territory rows, and capture progress with no hold/status line',()=>{
  const {context:c,rows,bars}=fixture(missions.journeyDallasTerritoryDomination01);
  c.journeyCategorySlot=journeyCategorySlot;c.journeyCategorySlots=journeyCategorySlots;
  vm.runInContext(ts.transpileModule(declaration('journeyMissionHeading').getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
- assert.equal(c.journeyMissionHeading(c.journeyAttempt.missionId),'M25: CAPTURE 6 TERRITORIES');
+ assert.equal(c.journeyMissionHeading(c.journeyAttempt.missionId),'M24: CAPTURE 6 TERRITORIES');
  c.journeyAttempt.captureMs=0;
  c.journeyAttempt.captureTerritories=missions.journeyDallasTerritoryDomination01.territoryIds.map((id,index)=>({id,controllerId:index<2?`enemy-${index}`:undefined,controllerName:index<2?missions.journeyDallasTerritoryDomination01.owners[index].name:undefined,captureProgress:0,contested:false}));
  c.render();assert.equal(rows.length,6);assert.equal(rows.filter(row=>row.statusLabel==='UNASSIGNED').length,4);

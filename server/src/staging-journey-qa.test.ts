@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
 import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, defaultFirehawkAppearanceId, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
-import {journeyMissionOrder,journeyMissionSlot} from '../../shared/journey-mission.mjs';
+import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { localJourneyQaUnlockEnabled, stagingJourneyQaPilotUnlockEnabled, stagingJourneyQaUnlockEnabled } from './staging-journey-qa.js';
@@ -80,12 +80,16 @@ test('QA unlock allows every Dallas mission without recording false completion o
     const normal = new JourneyAttemptStore(path);
     assert.throws(() => normal.launch('qa-pilot', 'trainer', 1_000, 'journey-dallas-19'), /locked/);
     const qa = new JourneyAttemptStore(path, true);
-    assert.equal(journeyMissionOrder.length,24);
-    for (const [index, missionId] of journeyMissionOrder.entries()) {
-      const number=index+1;assert.equal(journeyMissionSlot(missionId),number);
-      assert.equal(qa.launch('qa-pilot', 'trainer', 1_000 + number, missionId).missionId, missionId);
-      assert.equal(qa.progress('qa-pilot', missionId).completed, false);
+    const slots = [...journeyCategorySlots, ...journeyPursuitSlots];
+    assert.equal(slots.length, 34);
+    for (const [index, slot] of slots.entries()) {
+      assert.equal(qa.canAccessMission('qa-pilot', slot.id), true);
+      // Bonus rounds persist until settlement, which would count as a clear.
+      if (slot.kind !== 'bonus') assert.equal(qa.launch('qa-pilot', 'trainer', 1_000 + index, slot.id).missionId, slot.missionId);
+      assert.equal(qa.progress('qa-pilot', slot.id).completed, false);
     }
+    const bonus = slots.find(slot => slot.kind === 'bonus')!;
+    assert.equal(qa.launch('qa-pilot', 'trainer', 1_100, bonus.missionId, bonus.id).bonusSlotId, bonus.id);
     assert.throws(() => qa.launch('qa-pilot', 'trainer', 2_000, 'journey-dallas-24'), /locked/);
     assert.throws(() => qa.launch('qa-pilot', 'trainer', 2_001, 'journey-dallas-26'), /Unknown/);
     const verify = new DatabaseSync(path);

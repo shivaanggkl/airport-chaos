@@ -89,6 +89,7 @@ export type PilotMenuAccountResult = { ok: boolean; message: string; pilotName?:
 export type PilotProfileSummary = {
   publicPilotId: string; lifetimeCreditsEarned: number;
   singlePlayer: { missionsCompleted: number; missionsTotal: number; chaptersCompleted: number; chaptersTotal: number;
+    bonusRoundsCompleted: number; bonusRoundsTotal: number; specialMissionsCompleted: number; specialMissionsTotal: number;
     citiesCompleted: number; citiesTotal: number; overallProgress: number; totalScore: number;
     aircraftOwned: number; aircraftTotal: number };
   latestAchievements: readonly { key: string; title: string; description: string; category: 'MISSION'; earnedAt: number }[];
@@ -207,7 +208,7 @@ function profileArt(kind: ProfileArt): HTMLSpanElement {
 
 function achievementArt(key: string): HTMLSpanElement {
   return profileArt(key === 'first_combat' ? 'combat' : key === 'smooth_landing' ? 'landing'
-    : key.startsWith('city:') ? 'cities' : 'missions');
+    : key.startsWith('city-v3:') ? 'cities' : 'missions');
 }
 
 function section(title: string): HTMLElement {
@@ -958,6 +959,8 @@ export class PilotMenu {
           for (const [kind, label, value] of [
             ['progress', 'OVERALL PROGRESS', `${values.overallProgress}%`],
             ['missions', 'MISSIONS COMPLETED', `${values.missionsCompleted} / ${values.missionsTotal}`],
+            ['missions', 'BONUS ROUNDS', `${values.bonusRoundsCompleted} / ${values.bonusRoundsTotal}`],
+            ['missions', 'SPECIAL MISSIONS', `${values.specialMissionsCompleted} / ${values.specialMissionsTotal}`],
             ['chapters', 'CHAPTERS COMPLETED', `${values.chaptersCompleted} / ${values.chaptersTotal}`],
             ['cities', 'CITIES COMPLETED', `${values.citiesCompleted} / ${values.citiesTotal}`],
             ['score', 'TOTAL SCORE', values.totalScore.toLocaleString()],

@@ -24,7 +24,7 @@ import { createOpponent, hasClientOpponentOverride, opponentAim, opponentReactio
 import { enemyAiLevels } from '../../shared/enemy-ai.mjs';
 import { ambushApproach, ambushCanFire, ambushCruiseSpeed, type AmbushState } from './surprise-attack.js';
 import { advanceHunterFlight, hunterFlightIntercept, hunterBallisticSolution, hunterObservedPosition } from './hunter-flight.js';
-import { journeyMissionSlot, journeyCatalog, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
+import { isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
 import {milwaukeeTerrainHeight} from '../../shared/milwaukee-terrain.mjs';
 import {PortalTransitionStore,type PortalFlight} from './portal-transitions.js';
 import {portalForCity,portalExit,sweptPortalCrossing,portalModeAllowed,portalRules,type PortalPose,type PortalGate} from '../../shared/intercity-portals.mjs';
@@ -61,7 +61,7 @@ import {monsterBuildingCoverage,segmentBlockedByBuildings} from './monster-arriv
 import {createStrikingWarlordEncounter} from './striking-warlord.js';
 import {stepM19,disposeM19,permittedM19Damage,type M19Encounter} from './m19-titan.js';
 import { monsterHandSwipe } from '../../shared/monster-hand-swipe.mjs';
-import { journeyCategorySlot, journeyCategorySlots } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlot, journeyCategorySlots, journeyDisplayGroups } from '../../shared/journey-categories.mjs';
 import { authorizedJourneyAirborneSpawn } from './journey-airborne-spawn.js';
 import { journeyFormationStatus, type FormationStatus } from '../../shared/journey-formation.mjs';
 import { excludesFocusedBotInteraction, missionFocusForAttempt } from '../../shared/mission-focus.mjs';
@@ -2417,145 +2417,72 @@ const httpServer = createServer(async (request, response) => {
     const journeyProfile = profileStore.getOrCreate(identity.pilotId, identity.pilotName);
     const dallasUnlocked = journeyProfile.tutorial.dallasUnlocked;
     if (requestUrl.pathname === '/api/journey/dallas' && request.method === 'GET') {
-      jsonResponse(response, 200, { missionId: journeyDallas01.id,
-        eligible: dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-        ...journeyStore.progress(identity.pilotId),
-        bonusRounds: Object.fromEntries(journeyCategorySlots.filter(slot=>slot.kind==='bonus').map(slot=>[slot.id,{
-          eligible:dallasUnlocked&&journeyStore.canAccessMission(identity.pilotId,slot.id)&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,slot.id),
-        }])), missionCoinHunt01: {
-          eligible:dallasUnlocked && journeyStore.canAccessMission(identity.pilotId,journeyDallasCoinHunt01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasCoinHunt01.id),
-        }, missionSharpshooter05: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasSharpshooter05.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasSharpshooter05.id),
-        }, missionSharpshooter04: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasSharpshooter04.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasSharpshooter04.id),
-        }, missionSharpshooter03: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasSharpshooter03.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasSharpshooter03.id),
-        }, missionSharpshooter02: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasSharpshooter02.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasSharpshooter02.id),
-        },
-        missionSharpshooter01: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasSharpshooter01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasSharpshooter01.id),
-        }, missionAirportHop01: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasAirportHop01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasAirportHop01.id),
-        },
-        missionCapture01: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId, journeyDallasCapture01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasCapture01.id),
-        }, mission02: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas02.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas02.id),
-        }, mission03: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas03.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas03.id),
-        }, mission04: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas04.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas04.id),
-        }, mission05: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas05.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas05.id),
-        }, mission06: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas06.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas06.id),
-        }, mission07: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas07.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas07.id),
-        }, mission08: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas08.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas08.id),
-        }, mission09: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas09.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas09.id),
-        }, mission10: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas10.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas10.id),
-        }, mission11: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas11.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas11.id),
-        }, mission12: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas12.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas12.id),
-        }, mission13: {
-          definitionVersion: 1,
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas13.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas13.id),
-        }, mission14: {
-          definitionVersion: 1,
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas14.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas14.id),
-        }, mission15: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas15.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas15.id),
-        }, missionMostWantedSurvival01: {
-          eligible:journeyStore.canAccessMission(identity.pilotId,journeyDallasMostWantedSurvival01.id)&&dallasUnlocked&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasMostWantedSurvival01.id),
-        }, missionTerritoryDomination01: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId,journeyDallasTerritoryDomination01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasTerritoryDomination01.id),
-        }, missionTerritoryHold01: {
-          eligible: dallasUnlocked && journeyStore.canAccessMission(identity.pilotId,journeyDallasTerritoryHold01.id) && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasTerritoryHold01.id),
-        }, missionCaptureThree01: {
-          eligible:journeyStore.canAccessMission(identity.pilotId,journeyDallasCaptureThree01.id)&&dallasUnlocked&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasCaptureThree01.id),
-        }, missionAceIntercept01: {
-          eligible:journeyStore.canAccessMission(identity.pilotId,journeyDallasAceIntercept01.id)&&dallasUnlocked&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasAceIntercept01.id),
-        }, missionTerritoryDefense01: {
-          eligible:journeyStore.canAccessMission(identity.pilotId,journeyDallasTerritoryDefense01.id)&&dallasUnlocked&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId,journeyDallasTerritoryDefense01.id),
-        }, missionTwinHunters01: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallasTwinHunters01.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallasTwinHunters01.id),
-        },
-        mission16: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas16.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas16.id),
-        }, mission17: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas17.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas17.id),
-        }, mission18: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas18.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas18.id),
-        }, mission19: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas19.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas19.id),
-        }, mission20: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas20.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas20.id),
-        }, mission21: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas21.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas21.id),
-        }, mission22: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas22.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas22.id),
-        }, mission23: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas23.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas23.id),
-        }, mission25: {eligible:journeyStore.canAccessMission(identity.pilotId,journeyDallas25.id)&&dallasUnlocked&&journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),...journeyStore.progress(identity.pilotId,journeyDallas25.id)}, mission24: {
-          eligible: journeyStore.canAccessMission(identity.pilotId, journeyDallas24.id) && dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft),
-          ...journeyStore.progress(identity.pilotId, journeyDallas24.id),
-        } }); return;
+      const canAccess = journeyStore.missionAccessSnapshot(identity.pilotId);
+      const ready = dallasUnlocked && journeyProfile.unlockedAircraft.includes(journeyProfile.selectedAircraft);
+      const progress = (id: string) => ({
+        eligible: ready && canAccess(id),
+        ...journeyStore.progress(identity.pilotId, id),
+      });
+      const bonusRounds = Object.fromEntries(journeyCategorySlots.filter(slot => slot.kind === 'bonus')
+        .map(slot => [slot.id, progress(slot.id)]));
+      jsonResponse(response, 200, {
+        missionId: journeyDallas01.id,
+        ...progress(journeyDallas01.id),
+        bonusRounds,
+        missionCoinHunt01: bonusRounds[journeyDallasCoinHunt01.id],
+        missionSharpshooter05: progress(journeyDallasSharpshooter05.id),
+        missionSharpshooter04: progress(journeyDallasSharpshooter04.id),
+        missionSharpshooter03: progress(journeyDallasSharpshooter03.id),
+        missionSharpshooter02: progress(journeyDallasSharpshooter02.id),
+        missionSharpshooter01: progress(journeyDallasSharpshooter01.id),
+        missionAirportHop01: progress(journeyDallasAirportHop01.id),
+        missionCapture01: progress(journeyDallasCapture01.id),
+        mission02: progress(journeyDallas02.id),
+        mission03: progress(journeyDallas03.id),
+        mission04: progress(journeyDallas04.id),
+        mission05: progress(journeyDallas05.id),
+        mission06: progress(journeyDallas06.id),
+        mission07: progress(journeyDallas07.id),
+        mission08: progress(journeyDallas08.id),
+        mission09: progress(journeyDallas09.id),
+        mission10: progress(journeyDallas10.id),
+        mission11: progress(journeyDallas11.id),
+        mission12: progress(journeyDallas12.id),
+        mission13: { definitionVersion: 1, ...progress(journeyDallas13.id) },
+        mission14: { definitionVersion: 1, ...progress(journeyDallas14.id) },
+        mission15: progress(journeyDallas15.id),
+        missionMostWantedSurvival01: progress(journeyDallasMostWantedSurvival01.id),
+        missionTerritoryDomination01: progress(journeyDallasTerritoryDomination01.id),
+        missionTerritoryHold01: progress(journeyDallasTerritoryHold01.id),
+        missionCaptureThree01: progress(journeyDallasCaptureThree01.id),
+        missionAceIntercept01: progress(journeyDallasAceIntercept01.id),
+        missionTerritoryDefense01: progress(journeyDallasTerritoryDefense01.id),
+        missionTwinHunters01: progress(journeyDallasTwinHunters01.id),
+        mission16: progress(journeyDallas16.id),
+        mission17: progress(journeyDallas17.id),
+        mission18: progress(journeyDallas18.id),
+        mission19: progress(journeyDallas19.id),
+        mission20: progress(journeyDallas20.id),
+        mission21: progress(journeyDallas21.id),
+        mission22: progress(journeyDallas22.id),
+        mission23: progress(journeyDallas23.id),
+        mission25: progress(journeyDallas25.id),
+        mission24: progress(journeyDallas24.id),
+      }); return;
     }
     if (request.method !== 'POST' || !journeyAction) { response.writeHead(405, { Allow: 'GET, POST' }); response.end(); return; }
     if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
     const payload = await readJson(request);
-    if (journeyAction?.[2] === 'launch') {
-      if (!payload || Object.keys(payload).some(key=>key!=='bonusSlotId') || ('bonusSlotId' in payload && (journeyAction[1]!=='mission-coin-hunt-01' || typeof payload.bonusSlotId!=='string' || journeyCategorySlot(payload.bonusSlotId)?.kind!=='bonus'))) { jsonResponse(response, 400, { error: 'Invalid mission launch.' }); return; }
+    // Resolve the allowlisted gameplay route identically for launch and abandonment.
+    const missionId = journeyAction[1]!.replace('mission-', 'journey-dallas-');
+    if (journeyAction[2] === 'launch') {
+      if (!payload || Object.keys(payload).some(key=>key!=='bonusSlotId') || ('bonusSlotId' in payload && (missionId!==journeyDallasCoinHunt01.id || typeof payload.bonusSlotId!=='string' || journeyCategorySlot(payload.bonusSlotId)?.kind!=='bonus'))) { jsonResponse(response, 400, { error: 'Invalid mission launch.' }); return; }
       if (!dallasUnlocked) { jsonResponse(response, 403, { error: `Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.` }); return; }
       const limit = limitedBy('journey-launch-pilot', identity.pilotId, securityLimits.journeyLaunchPilot);
       if (limit.limited) { rateLimited(response, limit.retryAfterMs); return; }
       const launchProfile = profileStore.consumeExpiredFighterTrial(identity.pilotId)!;
       const aircraft = launchAircraft(launchProfile, true);
       if (!launchProfile.unlockedAircraft.includes(aircraft)) { jsonResponse(response, 403, { error: 'Aircraft is unavailable.' }); return; }
-      const missionId = journeyAction[1] === 'mission-most-wanted-survival-01' ? journeyDallasMostWantedSurvival01.id : journeyAction[1] === 'mission-territory-domination-01' ? journeyDallasTerritoryDomination01.id : journeyAction[1] === 'mission-territory-hold-01' ? journeyDallasTerritoryHold01.id : journeyAction[1] === 'mission-capture-three-01' ? journeyDallasCaptureThree01.id : journeyAction[1] === 'mission-ace-intercept-01' ? journeyDallasAceIntercept01.id : journeyAction[1] === 'mission-territory-defense-01' ? journeyDallasTerritoryDefense01.id : journeyAction[1] === 'mission-twin-hunters-01' ? journeyDallasTwinHunters01.id : journeyAction[1] === 'mission-coin-hunt-01' ? journeyDallasCoinHunt01.id : journeyAction[1] === 'mission-sharpshooter-05' ? journeyDallasSharpshooter05.id : journeyAction[1] === 'mission-sharpshooter-04' ? journeyDallasSharpshooter04.id : journeyAction[1] === 'mission-sharpshooter-03' ? journeyDallasSharpshooter03.id : journeyAction[1] === 'mission-sharpshooter-02' ? journeyDallasSharpshooter02.id : journeyAction[1] === 'mission-sharpshooter-01' ? journeyDallasSharpshooter01.id : journeyAction[1] === 'mission-airport-hop-01' ? journeyDallasAirportHop01.id : journeyAction[1] === 'mission-capture-01' ? journeyDallasCapture01.id : journeyAction[1] === 'mission-25' ? journeyDallas25.id : journeyAction[1] === 'mission-24' ? journeyDallas24.id : journeyAction[1] === 'mission-23' ? journeyDallas23.id : journeyAction[1] === 'mission-22' ? journeyDallas22.id : journeyAction[1] === 'mission-21' ? journeyDallas21.id : journeyAction[1] === 'mission-20' ? journeyDallas20.id : journeyAction[1] === 'mission-19' ? journeyDallas19.id : journeyAction[1] === 'mission-18' ? journeyDallas18.id : journeyAction[1] === 'mission-17' ? journeyDallas17.id : journeyAction[1] === 'mission-16' ? journeyDallas16.id : journeyAction[1] === 'mission-15' ? journeyDallas15.id : journeyAction[1] === 'mission-14' ? journeyDallas14.id : journeyAction[1] === 'mission-13' ? journeyDallas13.id : journeyAction[1] === 'mission-12' ? journeyDallas12.id : journeyAction[1] === 'mission-11' ? journeyDallas11.id : journeyAction[1] === 'mission-10' ? journeyDallas10.id : journeyAction[1] === 'mission-09' ? journeyDallas09.id : journeyAction[1] === 'mission-08' ? journeyDallas08.id : journeyAction[1] === 'mission-07' ? journeyDallas07.id : journeyAction[1] === 'mission-06' ? journeyDallas06.id : journeyAction[1] === 'mission-05' ? journeyDallas05.id : journeyAction[1] === 'mission-04' ? journeyDallas04.id : journeyAction[1] === 'mission-03' ? journeyDallas03.id : journeyAction[1] === 'mission-02' ? journeyDallas02.id : journeyDallas01.id;
       if (!journeyStore.canAccessMission(identity.pilotId, typeof payload.bonusSlotId==='string'?payload.bonusSlotId:missionId)) {
         jsonResponse(response, 403, { error: journeyMissionOrder.includes(missionId)
           ? 'Complete the next unlocked mission or bonus round first.' : 'Mission unavailable.' }); return;
@@ -2589,8 +2516,7 @@ const httpServer = createServer(async (request, response) => {
     }
     const attemptId = typeof payload?.attemptId === 'string' ? payload.attemptId : '';
     const current = journeyStore.get(identity.pilotId, attemptId);
-    const requestedMissionId = journeyAction?.[1] === 'mission-most-wanted-survival-01' ? journeyDallasMostWantedSurvival01.id : journeyAction?.[1] === 'mission-territory-domination-01' ? journeyDallasTerritoryDomination01.id : journeyAction?.[1] === 'mission-territory-hold-01' ? journeyDallasTerritoryHold01.id : journeyAction?.[1] === 'mission-capture-three-01' ? journeyDallasCaptureThree01.id : journeyAction?.[1] === 'mission-ace-intercept-01' ? journeyDallasAceIntercept01.id : journeyAction?.[1] === 'mission-territory-defense-01' ? journeyDallasTerritoryDefense01.id : journeyAction?.[1] === 'mission-coin-hunt-01' ? journeyDallasCoinHunt01.id : journeyAction?.[1] === 'mission-sharpshooter-05' ? journeyDallasSharpshooter05.id : journeyAction?.[1] === 'mission-sharpshooter-04' ? journeyDallasSharpshooter04.id : journeyAction?.[1] === 'mission-sharpshooter-03' ? journeyDallasSharpshooter03.id : journeyAction?.[1] === 'mission-sharpshooter-02' ? journeyDallasSharpshooter02.id : journeyAction?.[1] === 'mission-sharpshooter-01' ? journeyDallasSharpshooter01.id : journeyAction?.[1] === 'mission-airport-hop-01' ? journeyDallasAirportHop01.id : journeyAction?.[1] === 'mission-capture-01' ? journeyDallasCapture01.id : journeyAction?.[1] === 'mission-25' ? journeyDallas25.id : journeyAction?.[1] === 'mission-24' ? journeyDallas24.id : journeyAction?.[1] === 'mission-23' ? journeyDallas23.id : journeyAction?.[1] === 'mission-22' ? journeyDallas22.id : journeyAction?.[1] === 'mission-21' ? journeyDallas21.id : journeyAction?.[1] === 'mission-20' ? journeyDallas20.id : journeyAction?.[1] === 'mission-19' ? journeyDallas19.id : journeyAction?.[1] === 'mission-18' ? journeyDallas18.id : journeyAction?.[1] === 'mission-17' ? journeyDallas17.id : journeyAction?.[1] === 'mission-16' ? journeyDallas16.id : journeyAction?.[1] === 'mission-15' ? journeyDallas15.id : journeyAction?.[1] === 'mission-14' ? journeyDallas14.id : journeyAction?.[1] === 'mission-13' ? journeyDallas13.id : journeyAction?.[1] === 'mission-12' ? journeyDallas12.id : journeyAction?.[1] === 'mission-11' ? journeyDallas11.id : journeyAction?.[1] === 'mission-10' ? journeyDallas10.id : journeyAction?.[1] === 'mission-09' ? journeyDallas09.id : journeyAction?.[1] === 'mission-08' ? journeyDallas08.id : journeyAction?.[1] === 'mission-07' ? journeyDallas07.id : journeyAction?.[1] === 'mission-06' ? journeyDallas06.id : journeyAction?.[1] === 'mission-05' ? journeyDallas05.id : journeyAction?.[1] === 'mission-04' ? journeyDallas04.id : journeyAction?.[1] === 'mission-03' ? journeyDallas03.id : journeyAction?.[1] === 'mission-02' ? journeyDallas02.id : journeyDallas01.id;
-    if (!current || current.missionId !== requestedMissionId) {
+    if (!current || current.missionId !== missionId) {
       jsonResponse(response, 404, { error: 'Mission attempt unavailable.' }); return;
     }
     const abandoned = journeyStore.abandon(identity.pilotId, attemptId);
@@ -3429,7 +3355,8 @@ function sendJourneyState(playerId: string, attempt: JourneyAttempt): void {
     captureOpponentIds: journeyCompetitiveCaptureMission(attempt.missionId) ? captureCompetitions.get(attempt.attemptId)?.opponents.filter(enemy => enemy.health > 0).map(enemy => enemy.id) : undefined,
     mostWanted:undefined, captureFlight:undefined, aceIntercept: undefined, canContinueAfterAd: attempt.status === 'FAILED' && Boolean(journeyStore.continuation(attempt.pilotId, attempt.attemptId)), aiIsolated: missionFocusedPlayers.has(playerId),
     firstContactSupported: attempt.missionId === journeyDallasAceIntercept01.id || attempt.missionId === journeyDallas13.id ? true : undefined,
-    chapterOneComplete: journeyCatalog.find(slot => slot.chapter === 1 && slot.number === 9)?.id === attempt.missionId && attempt.status === 'COMPLETED'
+    chapterOneComplete: attempt.status === 'COMPLETED'
+      && (attempt.bonusSlotId ?? attempt.missionId) === journeyDisplayGroups[0]!.missionIds.at(-1)
       && journeyStore.chapterOneComplete(attempt.pilotId),
     bestTimeMs: (attempt.status === 'COMPLETED' || attempt.status === 'FAILED') ? journeyCompetitiveCaptureMission(attempt.missionId) ? journeyStore.progress(attempt.pilotId,attempt.missionId).bestTimeMs : attempt.missionId === journeyDallas01.id
       ? journeyStore.rookieRushBestTime(attempt.pilotId) : attempt.missionId === journeyDallas02.id
