@@ -110,7 +110,7 @@ test('pause, timeout, retry, abandon and verified continuation preserve only leg
   f.store.fail('pilot',id,'CRASHED',at+1200);
   assert.equal(f.store.saveContinuation('pilot',id,at+1200,{position,heading:0,bots:[]}),true);
   const adUnitId='ca-app-pub-3940256099942544/5224354917';
-  const ads=new RewardedAdStore(f.path,{enabled:true,ios:{enabled:false},android:{enabled:true,adUnitId},webEnabled:false,providerRewardAmount:'1'});
+  const ads=new RewardedAdStore(f.path,{enabled:true,continuationEnabled:true,ios:{enabled:false},android:{enabled:true,adUnitId},webEnabled:false,providerRewardAmount:'1'});
   const ad=ads.createAttempt('pilot','android',at+1201,`${id}:${at+1200}`);assert.ok(ad.ok);if(!ad.ok)throw Error('ad unavailable');
   assert.equal(ads.grantVerifiedReward({adUnit:adUnitId,customData:ad.attempt.attemptId,rewardAmount:'1',rewardItem:'reward',timestamp:at+1202,transactionId:'sharp-ad'},at+1202).rewarded,true);
   const continued=f.store.continueAfterAd('pilot',id,ad.attempt.attemptId,at+1203)!;

@@ -24,6 +24,11 @@ export const nativeAuthPlatform: NativeAuthPlatform | undefined =
 export const availableNativeProviders: readonly NativeAuthProvider[] =
   nativeAuthPlatform === 'android' ? ['google'] : ['google', 'apple'];
 
+export type AuthProviders = Partial<Record<NativeAuthProvider, boolean>>;
+export function configuredProviders(providers?: AuthProviders): NativeAuthProvider[] {
+  return availableNativeProviders.filter(provider => providers?.[provider] === true);
+}
+
 export async function acquireNativeCredential(challenge: NativeAuthChallenge): Promise<NativeAuthCredential> {
   if (!nativeAuthPlatform || challenge.platform !== nativeAuthPlatform) throw new Error('Native sign-in is unavailable.');
   return NativeIdentity.authenticate(challenge);

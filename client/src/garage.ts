@@ -1,5 +1,6 @@
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
 import { isMetallicNightowlPaint } from './aircraft-paint-material';
+import { testingBackend } from './transport';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
@@ -29,6 +30,7 @@ export type GarageProfile = {
   economyVersion?: number;
   aircraftEntitlements?: string[];
   testerCodeEnabled?: boolean;
+  firehawkTrialEnabled?: boolean;
   fighterTrial?: { status: 'available' | 'pending' | 'active' | 'consumed'; startedAt?: number; expiresAt?: number; completedReportedAt?: number };
   cosmetics?: { ownedIds: string[]; equipped: Record<string, string> };
 };
@@ -125,12 +127,11 @@ export class AircraftGarage {
   private previewWidth = 0;
   private previewHeight = 0;
   private lastTrialSecond = -1;
+  private recoveryEnabled = false;
   private nativeStore = false;
   private nativeStorePrice?: string;
-  private tokenCommerceReady = false;
-  private tokenCommerceEnabled = false;
-  private tokenCommercePreview = false;
-  private tokenStoreUnavailable = false;
+  private tokenSpendingEnabled = false;
+  private tokenCheckoutEnabled = false;
 
   constructor(
     private readonly element: HTMLElement,
@@ -220,17 +221,20 @@ export class AircraftGarage {
     const tester = element.querySelector<HTMLElement>('[data-garage-tester]')!;
     const testerInput = tester.querySelector<HTMLInputElement>('input')!;
     element.querySelector('[data-garage-redeem-open]')!.addEventListener('click', () => {
+      if (!this.profile.testerCodeEnabled) return;
       this.testerOpen = true; this.renderDetails(); testerInput.focus();
     });
     tester.querySelector('button')!.addEventListener('click', () => {
+      if (!this.profile.testerCodeEnabled) return;
       const code = testerInput.value.trim(); if (!code || this.actionPending) return;
       this.actionPending = true; this.actionMessage = 'CHECKING CODE…'; this.renderDetails(); this.onRedeemTesterCode?.(code); testerInput.value = '';
     });
-    element.querySelector('[data-garage-trial]')!.addEventListener('click', () => { if (!this.actionPending) { this.actionPending = true; this.actionMessage = 'STARTING TEST FLIGHT…'; this.renderDetails(); this.onStartFighterTrial?.(); } });
+    element.querySelector('[data-garage-trial]')!.addEventListener('click', () => { if (this.profile.firehawkTrialEnabled && !this.actionPending) { this.actionPending = true; this.actionMessage = 'STARTING TEST FLIGHT…'; this.renderDetails(); this.onStartFighterTrial?.(); } });
     element.querySelector('[data-garage-premium-buy]')!.addEventListener('click', () => {
       this.requestTokenUnlock();
     });
     element.querySelector('[data-garage-restore]')!.addEventListener('click', () => {
+      if (!this.recoveryEnabled) return;
       if (this.nativeStore) { this.onRestorePurchase?.(); return; }
       const code = window.prompt('Enter your Firehawk purchase recovery code');
       if (code?.trim()) this.onRestorePurchase?.(code.trim());
@@ -472,18 +476,20 @@ export class AircraftGarage {
     if (this.isOpen()) this.renderDetails();
   }
 
-  setTokenCommerce(enabled: boolean, previewOnly = false): void {
-    this.tokenCommerceReady = true;
-    this.tokenCommerceEnabled = enabled;
-    this.tokenCommercePreview = previewOnly;
-    this.tokenStoreUnavailable = false;
+  setPurchaseRecoveryEnabled(enabled: boolean): void {
+    this.recoveryEnabled = enabled;
     if (this.isOpen()) this.renderDetails();
   }
 
-  setTokenStoreUnavailable(): void {
-    this.tokenCommerceReady = false;
-    this.tokenStoreUnavailable = true;
+  setTokenCommerce(spending: boolean, checkout: boolean): void {
+    this.tokenSpendingEnabled = spending;
+    this.tokenCheckoutEnabled = checkout;
     if (this.isOpen()) this.renderDetails();
+  }
+
+  private canPayTokens(price: number | undefined): boolean {
+    return price !== undefined && this.tokenSpendingEnabled &&
+      ((this.profile.skyTokens ?? 0) >= price || this.tokenCheckoutEnabled);
   }
 
   private closeDetailView(): void {
@@ -517,10 +523,10 @@ export class AircraftGarage {
   }
 
   private requestTokenUnlock(): void {
-    if (this.actionPending || !this.tokenCommerceEnabled || this.tokenCommercePreview) return;
+    if (this.actionPending || !this.tokenSpendingEnabled) return;
     if (this.selected !== 'fighter') return;
     const price = aircraftSkyTokenPrice(this.selected);
-    if (!price) return;
+    if (!price || !this.canPayTokens(price)) return;
     const missing = Math.max(0, price - (this.profile.skyTokens ?? 0));
     if (missing) { this.onGetTokens?.(missing); return; }
     const aircraft = this.selected;
@@ -613,7 +619,7 @@ export class AircraftGarage {
     const tokenBuy = this.element.querySelector<HTMLButtonElement>('[data-garage-token-buy]')!;
     const tokenMissing = Math.max(0, (tokenPrice ?? 0) - (this.profile.skyTokens ?? 0));
     tokenBuy.textContent = tokenMissing ? `GET SKY TOKENS · ${tokenPrice?.toLocaleString()} TO UNLOCK` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`;
-    tokenBuy.disabled = this.loadingProfile || this.actionPending || this.tokenCommercePreview;
+    tokenBuy.disabled = this.loadingProfile || this.actionPending || !this.canPayTokens(tokenPrice);
     tokenBuy.onclick = () => this.requestTokenUnlock();
     this.element.querySelector<HTMLElement>('[data-garage-action-note]')!.textContent = this.selected === 'fighter' && !owned
       ? 'STEALTH GRAY INCLUDED' : '';
@@ -622,17 +628,18 @@ export class AircraftGarage {
     const premium = this.element.querySelector<HTMLElement>('[data-garage-premium]')!;
     premium.hidden = !profileReady || this.selected !== 'fighter' || owned;
     const buy = this.element.querySelector<HTMLButtonElement>('[data-garage-premium-buy]')!;
-    buy.textContent = !this.tokenCommerceEnabled ? 'SKY TOKEN UNLOCK UNAVAILABLE'
+    buy.textContent = !this.canPayTokens(tokenPrice) ? 'SKY TOKEN UNLOCK UNAVAILABLE'
       : tokenMissing ? `GET SKY TOKENS · NEED ${tokenMissing.toLocaleString()} MORE` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`;
-    buy.disabled = !this.tokenCommerceEnabled || this.tokenCommercePreview || this.loadingProfile || this.actionPending;
-    buy.hidden = owned;
+    buy.disabled = !this.canPayTokens(tokenPrice) || this.loadingProfile || this.actionPending;
+    buy.hidden = owned || !this.canPayTokens(tokenPrice);
     const restore = this.element.querySelector<HTMLButtonElement>('[data-garage-restore]')!;
+    restore.hidden = !this.recoveryEnabled;
     restore.textContent = this.nativeStore ? 'RESTORE PURCHASES' : 'RESTORE PURCHASE';
     this.element.querySelector<HTMLElement>('.garage-purchase-disclosure')!.hidden = true;
     const trialState = this.profile.fighterTrial?.status ?? 'available';
     const remaining = this.trialRemainingSeconds();
     const trialSummary = this.element.querySelector<HTMLElement>('[data-garage-trial-summary]')!;
-    trialSummary.hidden = !profileReady || owned;
+    trialSummary.hidden = !profileReady || owned || (trialState === 'available' && !this.profile.firehawkTrialEnabled);
     trialSummary.textContent = trialState === 'available'
       ? 'Trial: 5 minutes'
       : trialState === 'pending'
@@ -640,7 +647,7 @@ export class AircraftGarage {
         : trialState === 'active' && remaining > 0
           ? `Trial: ${String(Math.floor(Math.max(0, remaining) / 60)).padStart(2, '0')}:${String(Math.max(0, remaining) % 60).padStart(2, '0')} remaining`
           : trialState === 'active' ? 'Trial ended' : 'Free trial used';
-    this.element.querySelector<HTMLElement>('[data-garage-trial]')!.hidden = !profileReady || owned || this.selected !== 'fighter' || this.profile.fighterTrial?.status !== 'available';
+    this.element.querySelector<HTMLElement>('[data-garage-trial]')!.hidden = !profileReady || owned || this.selected !== 'fighter' || !this.profile.firehawkTrialEnabled || this.profile.fighterTrial?.status !== 'available';
     const canRedeem = profileReady && this.selected === 'fighter' && !owned && this.profile.testerCodeEnabled === true;
     this.element.querySelector<HTMLElement>('[data-garage-redeem-open]')!.hidden = !canRedeem || this.testerOpen;
     tester.hidden = !canRedeem || !this.testerOpen;
@@ -695,7 +702,7 @@ export class AircraftGarage {
       const price = item && cosmeticUnlockPrice(item, currency);
       const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
       if (!item || price === undefined) return;
-      if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCommerceEnabled) this.onGetTokens?.(price - balance); return; }
+      if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCheckoutEnabled) this.onGetTokens?.(price - balance); return; }
       const name = item.aircraftRestriction === 'trainer' ? item.displayName
         : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
           : `${aircraftDefinitions[item.aircraftRestriction as AircraftType].callsign} + ${item.displayName}`;
@@ -708,7 +715,7 @@ export class AircraftGarage {
   private chooseCosmeticPayment(id: string, name: string, creditPrice: number, tokenPrice: number): void {
     const credits = this.profile.credits;
     const tokens = this.profile.skyTokens ?? 0;
-    const canSpendTokens = this.tokenCommerceEnabled && !this.tokenCommercePreview;
+    const canSpendTokens = this.canPayTokens(tokenPrice);
     const creditSummary = credits >= creditPrice
       ? `${creditPrice.toLocaleString()} Credits · ${(credits - creditPrice).toLocaleString()} left`
       : `${creditPrice.toLocaleString()} Credits · ${(creditPrice - credits).toLocaleString()} more needed`;
@@ -790,7 +797,8 @@ export class AircraftGarage {
     const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
     const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
     const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
-    const tokenPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
+    const tokenCost = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
+    const tokenPrice = this.canPayTokens(tokenCost) ? tokenCost : undefined;
     get.hidden = creditPrice === undefined;
     if (creditPrice !== undefined || tokenPrice !== undefined) {
       const price = this.element.querySelector<HTMLElement>('[data-garage-price]')!;
@@ -812,7 +820,7 @@ export class AircraftGarage {
       if (creditPrice !== undefined) {
         get.textContent = this.selected === 'trainer' ? 'UNLOCK PAINT' : `UNLOCK ${aircraftDefinitions[this.selected].callsign} + ${lockedAppearance!.displayName}`;
         get.setAttribute('aria-label', tokenPrice === undefined ? `${get.textContent}, ${creditPrice.toLocaleString()} Credits` : `Choose payment to ${get.textContent.toLowerCase()}`);
-        get.disabled = this.actionPending || (this.profile.credits < creditPrice && (!this.tokenCommerceEnabled || this.tokenCommercePreview || tokenPrice === undefined));
+        get.disabled = this.actionPending || (this.profile.credits < creditPrice && tokenPrice === undefined);
         get.onclick = () => {
           const name = this.selected === 'trainer' ? lockedAppearance!.displayName
             : `${aircraftDefinitions[this.selected].callsign} + ${lockedAppearance!.displayName}`;
@@ -884,7 +892,8 @@ export class AircraftGarage {
       unlockedAircraft,
       economyVersion: profile.economyVersion,
       aircraftEntitlements: Array.isArray(profile.aircraftEntitlements) ? profile.aircraftEntitlements.filter((value): value is string => typeof value === 'string') : [],
-      testerCodeEnabled: profile.testerCodeEnabled === true,
+      testerCodeEnabled: testingBackend && profile.testerCodeEnabled === true,
+      firehawkTrialEnabled: profile.firehawkTrialEnabled === true,
       fighterTrial: profile.fighterTrial ?? { status: 'available' },
       cosmetics: { ownedIds: [...ownedIds], equipped },
     };

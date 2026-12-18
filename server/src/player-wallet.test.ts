@@ -103,11 +103,11 @@ test('aircraft grant and Credit debit roll back together', () => {
     const database = new DatabaseSync(temporary.path);
     database.exec(`CREATE TRIGGER reject_aircraft_grant BEFORE UPDATE OF owned_aircraft ON player_profiles
       BEGIN SELECT RAISE(ABORT, 'simulated grant failure'); END`);
-    assert.throws(() => profiles.purchaseCosmetic('atomic-pilot', 'mammoth-sand'), /simulated grant failure/);
+    assert.throws(() => profiles.purchaseCosmetic('atomic-pilot', 'nightowl-sunset-red'), /simulated grant failure/);
     const after = profiles.getOrCreate('atomic-pilot', 'Atomic Pilot');
     assert.equal(after.credits, 15_000);
-    assert.equal(after.unlockedAircraft.includes('cargo'), false);
-    assert.equal(after.cosmetics.ownedIds.includes('mammoth-sand'), false);
+    assert.equal(after.unlockedAircraft.includes('privateJet'), false);
+    assert.equal(after.cosmetics.ownedIds.includes('nightowl-sunset-red'), false);
     assert.equal((database.prepare("SELECT COUNT(*) AS total FROM wallet_transactions WHERE pilot_id=? AND reason='COSMETIC_PURCHASE'").get('atomic-pilot') as { total: number }).total, 0);
     database.close();
   } finally {

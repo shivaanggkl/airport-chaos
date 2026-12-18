@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { isAbsolute, resolve, sep } from 'node:path';
-import { SponsorshipManagementStore, HUB_PLACEMENT_ID, type Advertiser, type Campaign, type Creative } from './sponsorship-management.js';
+import { SponsorshipManagementStore, HUB_PLACEMENT_ID, productionHubCampaign, type Advertiser, type Campaign, type Creative } from './sponsorship-management.js';
+import { localQaEnabled } from './release-config.js';
 
 export type PublicSponsor = {
   advertiserId: string; campaignId: string; creativeId: string;
@@ -11,22 +12,29 @@ export type PublicSponsor = {
 };
 export type PublicWorldSponsor = { cityId: string; placementId: string; campaignId: string; creativeId: string; assetUrl: string };
 export type SponsorCatalog = { revision: string; validUntil: string; maxAgeMs: number; measurementEnabled: boolean; hub: PublicSponsor | null; world: PublicWorldSponsor[]; sponsors: PublicSponsor[] };
-export type SponsorDeliveryGates = { qaServing: boolean; globalPause: boolean; hubEnabled: boolean; worldEnabled: boolean; externalLinks: boolean; measurementEnabled?: boolean };
+export type SponsorDeliveryGates = {
+  qaServing: boolean; productionServing?: boolean; productionCampaignId?: string; globalPause: boolean;
+  hubEnabled: boolean; worldEnabled: boolean; externalLinks: boolean; measurementEnabled?: boolean;
+};
 export const disabledSponsorGates: SponsorDeliveryGates = Object.freeze({ qaServing: false, globalPause: true, hubEnabled: false, worldEnabled: false, externalLinks: false });
 const p5WorldPlacements = new Set(['dallas-dfw-terminal-sign', 'dallas-love-terminal-sign', 'dallas-dfw-north-arrival']);
 
 export function sponsorDeliveryGates(env: NodeJS.ProcessEnv = process.env): SponsorDeliveryGates {
-  // P4 cannot authorize production serving. A local operator must explicitly enable every QA gate.
+  // The QA path is kept separate from production's individually authorized Hub pilot.
   const isolatedPath = (path: string | undefined) => Boolean(path && isAbsolute(path) &&
     [resolve(tmpdir()) + sep, '/tmp/', '/private/tmp/'].some(prefix => resolve(path).startsWith(prefix)));
-  const localQa = env.NODE_ENV !== 'production' && !env.RENDER_SERVICE_ID && env.AIRPORT_CHAOS_DEV_QA === '1' &&
+  const localQa = localQaEnabled(env) &&
     env.SPONSORSHIP_QA_SERVING_ENABLED === 'true' && isolatedPath(env.AIRPORT_CHAOS_PROFILE_DB) && isolatedPath(env.AIRPORT_CHAOS_SPONSOR_ASSET_ROOT);
+  const productionCampaignId = productionHubCampaign(env);
+  const productionServing = Boolean(productionCampaignId);
   return {
     qaServing: localQa,
+    productionServing,
+    productionCampaignId,
     globalPause: env.SPONSORSHIP_GLOBAL_PAUSE !== 'false',
-    hubEnabled: localQa && env.SPONSORSHIP_PAID_HUB_ENABLED === 'true',
+    hubEnabled: productionServing || (localQa && env.SPONSORSHIP_PAID_HUB_ENABLED === 'true'),
     worldEnabled: localQa && env.SPONSORSHIP_PAID_WORLD_ENABLED === 'true',
-    externalLinks: localQa && env.SPONSORSHIP_EXTERNAL_LINKS_ENABLED === 'true',
+    externalLinks: (localQa || productionServing) && env.SPONSORSHIP_EXTERNAL_LINKS_ENABLED === 'true',
     measurementEnabled: localQa && env.SPONSORSHIP_ESTIMATE_EVENTS_ENABLED === 'true',
   };
 }
@@ -36,7 +44,7 @@ export class SponsorshipDelivery {
 
   catalog(now = new Date(), platform: 'web' | 'ios' | 'android' | 'unknown' = 'web'): SponsorCatalog {
     const empty = (): SponsorCatalog => ({ revision: 'house', validUntil: new Date(now.getTime() + 60_000).toISOString(), maxAgeMs: 60_000, measurementEnabled: false, hub: null, world: [], sponsors: [] });
-    if (!this.gates.qaServing || this.gates.globalPause || platform !== 'web') return empty();
+    if ((!this.gates.qaServing && !this.gates.productionServing) || this.gates.globalPause || platform !== 'web') return empty();
     let hub: PublicSponsor | null = null;
     const world: PublicWorldSponsor[] = [];
     const sponsors = new Map<string, PublicSponsor>();
@@ -46,6 +54,8 @@ export class SponsorshipDelivery {
       const ids = this.management.hubCampaignIds(now.toISOString());
       if (ids.length > 1) console.error('[sponsorship] conflicting approved Hub campaigns');
       else if (ids.length === 1) {
+        if (this.gates.productionServing && (ids[0] !== this.gates.productionCampaignId ||
+            this.management.commercialReadiness(ids[0], now.toISOString(), this.gates.productionCampaignId).serving !== 'AUTHORIZED')) return empty();
         const preview = this.management.preview(ids[0], now.toISOString(), 'hash');
         const assignment = preview.assignments.filter(item => item.assignment.placementId === HUB_PLACEMENT_ID);
         const creative = assignment[0]?.creative;
@@ -58,7 +68,7 @@ export class SponsorshipDelivery {
         }
       }
     }
-    if (this.gates.worldEnabled) {
+    if (this.gates.qaServing && this.gates.worldEnabled) {
       const ids = this.management.worldCampaignIds(now.toISOString());
       if (ids.length > 150) console.error('[sponsorship] world campaign limit exceeded');
       else {

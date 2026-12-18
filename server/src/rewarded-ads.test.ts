@@ -14,6 +14,7 @@ import { AdMobSsvVerifier, RewardedAdStore, rewardedAdConfiguration, type Reward
 const adUnitId = 'ca-app-pub-3940256099942544/5224354917';
 const configuration: RewardedAdConfiguration = {
   enabled: true,
+  continuationEnabled: false,
   ios: { enabled: true, adUnitId: 'ca-app-pub-3940256099942544/1712485313' },
   android: { enabled: true, adUnitId },
   webEnabled: false,
@@ -197,22 +198,52 @@ test('shared client hides unsupported web ads and native callbacks cannot mutate
   const ios = readFileSync(new URL('../../native-auth/ios/Sources/NativeAuthPlugin/NativeRewardedAdPlugin.swift', import.meta.url), 'utf8');
   const android = readFileSync(new URL('../../native-auth/android/src/main/java/com/vadensoftware/airportchaos/nativeauth/NativeRewardedAdPlugin.java', import.meta.url), 'utf8');
   assert.match(provider, /Capacitor\.isNativePlatform\(\)/);
-  assert.match(bootstrap, /hubRewardedAdStatus && rewardedAdProvider/);
+  assert.match(bootstrap, /hubRewardedAdStatus\?\.supported === true && rewardedAdProvider/);
   assert.match(bootstrap, /VERIFYING|verifying/);
   assert.match(menu, /WATCH & EARN[\s\S]*: 'WATCH'/);
   assert.doesNotMatch(`${ios}\n${android}`, /credits|wallet|REWARDED_AD/i);
 });
 
-test('P8 allows only explicit nondeployed test configuration; production flags cannot activate ads', () => {
+test('test units and mission continuation require separate local QA switches', () => {
+  const flags = { AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true' };
   for (const env of [
-    { NODE_ENV: 'production', AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true' },
-    { NODE_ENV: 'development', RENDER_SERVICE_ID: 'host', AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true' },
+    { ...flags, NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: 'https://fly.vadensoftware.com' },
+    { ...flags, NODE_ENV: 'development', RENDER_SERVICE_ID: 'host' },
+    { ...flags, NODE_ENV: 'unexpected' },
+    { NODE_ENV: 'test', AIRPORT_CHAOS_DEV_QA: '1' },
     { NODE_ENV: 'development' },
-  ]) assert.equal(rewardedAdConfiguration(env).enabled, false);
-  const qa = rewardedAdConfiguration({ NODE_ENV: 'test', AIRPORT_CHAOS_DEV_QA: '1' });
+  ]) {
+    const settings = rewardedAdConfiguration({ ...env, AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED: 'true' });
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.continuationEnabled, false);
+  }
+  const local = { ...flags, NODE_ENV: 'test' };
+  const qa = rewardedAdConfiguration(local);
   assert.equal(qa.ios.enabled, true); assert.equal(qa.android.enabled, true); assert.equal(qa.webEnabled, false);
-  const live = rewardedAdConfiguration({ NODE_ENV: 'test', AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_ADMOB_ANDROID_REWARDED_AD_UNIT_ID: 'ca-app-pub-1234567890123456/1234567890' });
+  assert.equal(qa.continuationEnabled, false);
+  assert.equal(rewardedAdConfiguration({ ...local, AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED: 'true' }).continuationEnabled, true);
+  const live = rewardedAdConfiguration({ ...local, AIRPORT_CHAOS_ADMOB_ANDROID_REWARDED_AD_UNIT_ID: 'ca-app-pub-1234567890123456/1234567890' });
   assert.equal(live.android.enabled, false);
+});
+
+test('disabled ad rewards cannot credit in-flight attempts or obscure past receipts', () => {
+  const f = databaseFixture('airport-chaos-ads-off-');
+  try {
+    const now = Date.now(), pilot = 'rewarded-pilot';
+    f.profiles.claimDailyReward(pilot, now);
+    assert.equal(f.store.status(pilot, 'android', now).continuationEnabled, false);
+    assert.equal(f.store.createAttempt(pilot, 'android', now, 'checkpoint:1').ok, false);
+    const result = f.store.createAttempt(pilot, 'android', now);
+    if (!result.ok) assert.fail(result.code);
+    const disabled = new RewardedAdStore(f.path, rewardedAdConfiguration({ NODE_ENV: 'production' }));
+    const reward = verified(result.attempt.attemptId, 'receipt', now + 1);
+    assert.equal(disabled.grantVerifiedReward(reward, now + 1).rewarded, false);
+    assert.equal(f.profiles.getOrCreate(pilot, 'Rewarded Pilot').credits, 25);
+    assert.equal(f.store.grantVerifiedReward(reward, now + 1).rewarded, true);
+    const historical = disabled.attemptStatus(pilot, result.attempt.attemptId, now + 2);
+    assert.equal(historical?.rewardCredits, 50);
+    assert.equal(historical?.status.supported, false);
+  } finally { rmSync(f.directory, { recursive: true, force: true }); }
 });
 
 test('SSV key cache expires within 24 hours, rotates unknown keys and fails closed on unavailable keys', async () => {

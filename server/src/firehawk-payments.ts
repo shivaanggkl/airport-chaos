@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import Stripe from 'stripe';
 import { aircraftEconomy, firehawkProduct } from '../../shared/aircraft-economy.mjs';
+import { releaseEnvironment } from './release-config.js';
 
 export type StripeMode = 'test' | 'live';
 export type PurchaseMetrics = {
@@ -10,9 +11,26 @@ export type PurchaseMetrics = {
 };
 export type PurchaseMetricsByMode = Record<StripeMode, PurchaseMetrics>;
 
-function configuredStripeMode(): StripeMode { return process.env.STRIPE_MODE === 'live' ? 'live' : 'test'; }
+// Historic recovery stays in the correct ledger even when checkout is disabled.
+function configuredStripeMode(env: NodeJS.ProcessEnv): StripeMode | undefined {
+  const release = releaseEnvironment(env);
+  return release === 'production' ? 'live' : release === 'local' || release === 'staging' ? 'test' : undefined;
+}
+
+// Shared by both checkout and signed webhooks. A checkout switch must never
+// prevent a verified refund or settlement of a previously initiated purchase.
+export function stripeConfiguration(mode: StripeMode, env: NodeJS.ProcessEnv) {
+  const key = env.STRIPE_SECRET_KEY;
+  const webhookSecret = env.STRIPE_WEBHOOK_SECRET;
+  const origin = env.AIRPORT_CHAOS_WEB_ORIGIN?.trim();
+  if (configuredStripeMode(env) !== mode ||
+      env.STRIPE_MODE !== mode || !origin || !key || !webhookSecret ||
+      !(mode === 'live' ? /^sk_live_[A-Za-z0-9]+$/ : /^sk_test_[A-Za-z0-9]+$/).test(key) ||
+      !/^whsec_[A-Za-z0-9]+$/.test(webhookSecret)) return undefined;
+  return { key, webhookSecret, origin };
+}
 export function stripeModeForLivemode(livemode: boolean): StripeMode { return livemode ? 'live' : 'test'; }
-export function stripeModeAcceptsEvent(mode: StripeMode, livemode: boolean): boolean { return stripeModeForLivemode(livemode) === mode; }
+export function stripeModeAcceptsEvent(mode: StripeMode, livemode: boolean): boolean { return livemode === (mode === 'live'); }
 
 export type CompletedFirehawkPurchase = {
   pilotId: string; accountId?: string; sessionId: string; paymentIntentId?: string; reference: string; stripeMode: StripeMode; customerEmail?: string;
@@ -35,16 +53,21 @@ export class FirehawkPayments {
   private readonly stripe?: Stripe;
   private readonly webhookSecret?: string;
   private readonly priceId?: string;
+  private readonly origin?: string;
+  private readonly ledgerEnabled: boolean;
   private readonly database: DatabaseSync;
 
-  constructor(databasePath: string, mode = configuredStripeMode()) {
-    this.mode = mode;
-    const secretKey = process.env.STRIPE_SECRET_KEY;
-    this.webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-    this.priceId = process.env.STRIPE_FIREHAWK_PRICE_ID;
-    const modeMatches = Boolean(secretKey && (mode === 'test' ? secretKey.startsWith('sk_test_') : secretKey.startsWith('sk_live_')));
-    this.enabled = Boolean(modeMatches && this.webhookSecret && this.priceId);
-    if (modeMatches && secretKey) this.stripe = new Stripe(secretKey);
+  constructor(databasePath: string, mode?: StripeMode, env: NodeJS.ProcessEnv = process.env) {
+    const expected = configuredStripeMode(env);
+    this.mode = mode ?? expected ?? 'test';
+    this.ledgerEnabled = expected === this.mode;
+    const config = stripeConfiguration(this.mode, env);
+    this.webhookSecret = config?.webhookSecret;
+    this.origin = config?.origin;
+    this.priceId = env.STRIPE_FIREHAWK_PRICE_ID;
+    // Direct Firehawk sales are retired. Only sandbox QA can create a legacy checkout.
+    this.enabled = Boolean(this.mode === 'test' && config && this.priceId);
+    if (config) this.stripe = new Stripe(config.key);
     this.database = new DatabaseSync(databasePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_purchases (
@@ -83,7 +106,7 @@ export class FirehawkPayments {
   }
 
   async createCheckout(pilotId: string, accountId: string, origin: string): Promise<{ url: string; sessionId: string }> {
-    if (!this.enabled || !this.stripe || !this.priceId) throw new Error('CHECKOUT_UNAVAILABLE');
+    if (!this.enabled || !this.stripe || !this.priceId || origin !== this.origin) throw new Error('CHECKOUT_UNAVAILABLE');
     const entry = aircraftEconomy.fighter;
     if (entry.access !== 'premium' || entry.entitlement !== firehawkProduct.entitlement || entry.usdPrice !== firehawkProduct.displayPrice) throw new Error('PRODUCT_CONFIG_INVALID');
     const session = await this.stripe.checkout.sessions.create({
@@ -129,7 +152,7 @@ export class FirehawkPayments {
   }
 
   recordRefund(event: Stripe.Event): FirehawkRefund | undefined {
-    if (event.type !== 'charge.refunded' || !stripeModeAcceptsEvent(this.mode, event.livemode)) return undefined;
+    if (!this.ledgerEnabled || event.type !== 'charge.refunded' || !stripeModeAcceptsEvent(this.mode, event.livemode)) return undefined;
     const charge = event.data.object;
     const stripeMode = stripeModeForLivemode(charge.livemode);
     const paymentIntentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
@@ -155,15 +178,17 @@ export class FirehawkPayments {
   }
 
   completedForPilot(pilotId: string): boolean {
-    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchases WHERE COALESCE(entitled_pilot_id,pilot_id)=? AND entitlement=? AND status='paid' AND stripe_mode=? LIMIT 1`).get(pilotId, firehawkProduct.entitlement, this.mode));
+    return this.ledgerEnabled && Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchases WHERE COALESCE(entitled_pilot_id,pilot_id)=? AND entitlement=? AND status='paid' AND stripe_mode=? LIMIT 1`).get(pilotId, firehawkProduct.entitlement, this.mode));
   }
 
   activeEntitlementOwners(): Array<{ pilotId: string; stripeMode: StripeMode }> {
+    if (!this.ledgerEnabled) return [];
     return this.database.prepare(`SELECT DISTINCT COALESCE(entitled_pilot_id,pilot_id) AS pilotId,stripe_mode AS stripeMode
-      FROM firehawk_purchases WHERE entitlement=? AND status='paid'`).all(firehawkProduct.entitlement) as Array<{ pilotId: string; stripeMode: StripeMode }>;
+      FROM firehawk_purchases WHERE entitlement=? AND status='paid' AND stripe_mode=?`).all(firehawkProduct.entitlement, this.mode) as Array<{ pilotId: string; stripeMode: StripeMode }>;
   }
 
   status(pilotId: string, sessionId: string): { status: 'completed' | 'pending'; reference?: string; recoveryCode?: string } {
+    if (!this.ledgerEnabled) return { status: 'pending' };
     const row = this.database.prepare(`SELECT checkout_session_id FROM firehawk_purchases WHERE pilot_id=? AND checkout_session_id=? AND status='paid' AND stripe_mode=?`).get(pilotId, sessionId, this.mode) as { checkout_session_id: string } | undefined;
     if (!row) return { status: 'pending' };
     const code = newRecoveryCode();
@@ -173,6 +198,7 @@ export class FirehawkPayments {
   }
 
   restore(code: string, pilotId: string): { ok: boolean; recoveryCode?: string; reference?: string; previousPilotId?: string; stripeMode?: StripeMode } {
+    if (!this.ledgerEnabled) return { ok: false };
     const normalized = code.replace(/-/g, '').trim().toUpperCase();
     if (!/^[A-Z0-9]{20}$/.test(normalized)) return { ok: false };
     const row = this.database.prepare("SELECT checkout_session_id,COALESCE(entitled_pilot_id,pilot_id) entitled_pilot_id,stripe_mode FROM firehawk_purchases WHERE recovery_hash=? AND status='paid' AND stripe_mode=?").get(recoveryHash(normalized), this.mode) as { checkout_session_id: string; entitled_pilot_id: string; stripe_mode: StripeMode } | undefined;

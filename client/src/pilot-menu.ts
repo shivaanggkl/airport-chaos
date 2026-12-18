@@ -548,8 +548,8 @@ export class PilotMenu {
     switch (this.activeSection) {
       case 'NOTIFICATIONS': return JSON.stringify([this.activeSection, data.notifications]);
       case 'MISSION': return JSON.stringify([this.activeSection, data.flightMission]);
-      case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.xp, data.profileSummary, data.account.notice]);
-      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.notice]);
+      case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.availableProviders, data.account.xp, data.profileSummary, data.account.notice]);
+      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.availableProviders, data.account.notice]);
       case 'MISSIONS': return JSON.stringify([this.activeSection, data.missions.activeId,
         data.missions.activeCity, data.missions.entries.map(({ id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds }) =>
           [id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds]),
@@ -850,7 +850,7 @@ export class PilotMenu {
         profile.append(
           textElement('span', 'AIRPORT CHAOS', 'pilot-auth-brand'),
           textElement('h2', 'CHOOSE HOW TO PLAY'),
-          textElement('p', 'Sign in to protect your progress across devices', 'pilot-auth-subtitle'),
+          textElement('p', account.availableProviders.length ? 'Sign in to protect your progress across devices' : 'Sign-in is currently unavailable.', 'pilot-auth-subtitle'),
         );
         const providers = document.createElement('div'); providers.className = 'pilot-account-providers';
         for (const provider of account.availableProviders) {
@@ -870,7 +870,9 @@ export class PilotMenu {
           document.createTextNode('By continuing, you agree to our '), externalLink('Terms of Use', legalPolicyHref(legalConfig.policyRoutes.terms)),
           document.createTextNode(' and acknowledge our '), externalLink('Privacy Policy', legalPolicyHref(legalConfig.policyRoutes.privacy)), document.createTextNode('.'),
         );
-        profile.append(providers, divider, guest, guestNote, message, legal);
+        if (account.availableProviders.length) profile.append(providers, divider);
+        else guestNote.textContent = 'Guest progress is saved on this device.';
+        profile.append(guest, guestNote, message, legal);
       } else {
         profile.classList.add('pilot-profile-panel');
         const pilot = data.progression.pilotProgress;
@@ -1022,8 +1024,10 @@ export class PilotMenu {
             .finally(() => { if (logout.isConnected) logout.disabled = false; });
         } });
         actions.append(logout, notice);
-      } else identity.append(textElement('p', 'Your progress is saved on this device. Sign in to protect it.'));
-      if (this.options.appShell) {
+      } else identity.append(textElement('p', state.availableProviders.length
+        ? 'Your progress is saved on this device. Sign in to protect it.'
+        : 'Your progress is saved on this device. Sign-in is currently unavailable.'));
+      if (this.options.appShell && (state.state === 'account' || state.availableProviders.length)) {
         actions.prepend(actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'SIGN IN', intent: 'primary', run: () => this.switchTo('PROFILE') }));
       }
       account.append(identity, actions);

@@ -1,5 +1,7 @@
 export const PRODUCTION_BACKEND_ORIGIN = 'https://fly.vadensoftware.com';
 
+export const STAGING_BACKEND_ORIGIN = 'https://airport-chaos-staging.onrender.com';
+
 // Capacitor 8 defaults, verified against the generated native runtimes:
 // iOS uses its custom asset scheme; Android uses the HTTPS local asset server.
 export const NATIVE_APP_ORIGINS = Object.freeze([
@@ -12,12 +14,13 @@ function isLoopback(url) {
     (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'ws:' || url.protocol === 'wss:');
 }
 
-export function resolveTransport({ native, development, pageOrigin, webSocketOverride, nativeBackendOrigin }) {
+export function resolveTransport({ native, development, staging = false, pageOrigin, webSocketOverride, nativeBackendOrigin }) {
   if (native) {
-    const api = new URL(nativeBackendOrigin || PRODUCTION_BACKEND_ORIGIN);
-    if (api.protocol !== 'https:' || api.origin !== api.href.replace(/\/$/, '') || api.username || api.password) {
-      throw new Error('Native backend transport requires an HTTPS origin.');
+    const expected = staging ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
+    if (nativeBackendOrigin !== undefined && nativeBackendOrigin !== expected) {
+      throw new Error('Native backend HTTPS origin does not match the build.');
     }
+    const api = new URL(expected);
     const websocket = new URL(api);
     websocket.protocol = 'wss:';
     return { apiOrigin: api.origin, websocketOrigin: websocket.origin };
@@ -28,7 +31,7 @@ export function resolveTransport({ native, development, pageOrigin, webSocketOve
     // Keep the local API session and WebSocket cookie on the page's loopback host.
     const host = isLoopback(page) ? page.hostname : 'localhost';
     const websocket = new URL(webSocketOverride || `ws://${host}:8091`);
-    if (!isLoopback(websocket) && websocket.protocol !== 'wss:') {
+    if (websocket.protocol !== 'wss:' && !(websocket.protocol === 'ws:' && isLoopback(websocket))) {
       throw new Error('Non-loopback development transport requires WSS.');
     }
     const api = new URL(websocket);
@@ -37,7 +40,7 @@ export function resolveTransport({ native, development, pageOrigin, webSocketOve
   }
 
   const api = new URL(pageOrigin);
-  if (api.protocol !== 'https:' && !isLoopback(api)) throw new Error('Production web transport requires HTTPS.');
+  if (api.protocol !== 'https:' && !(api.protocol === 'http:' && isLoopback(api))) throw new Error('Production web transport requires HTTPS.');
   const websocket = new URL(api);
   websocket.protocol = api.protocol === 'https:' ? 'wss:' : 'ws:';
   return { apiOrigin: api.origin, websocketOrigin: websocket.origin };

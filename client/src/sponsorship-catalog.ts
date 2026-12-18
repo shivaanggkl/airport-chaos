@@ -1,3 +1,5 @@
+import { apiUrl } from './transport';
+
 export type PublicSponsor = {
   advertiserId: string; campaignId: string; creativeId: string;
   name: string; description: string; tagline: string | null; logoUrl: string; website: string | null;
@@ -5,10 +7,7 @@ export type PublicSponsor = {
 export type PublicWorldSponsor = { cityId: string; placementId: string; campaignId: string; creativeId: string; assetUrl: string };
 export type SponsorCatalog = { revision: string; validUntil: string; maxAgeMs: number; measurementEnabled: boolean; hub: PublicSponsor | null; world: PublicWorldSponsor[]; sponsors: PublicSponsor[] };
 
-const base = typeof window === 'undefined' ? 'http://localhost' : import.meta.env?.DEV ? 'http://localhost:8091' :
-  (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:')
-    ? (import.meta.env.VITE_NATIVE_BACKEND_ORIGIN || window.location.origin) : window.location.origin;
-export const sponsorshipApi = (path: string): string => new URL(path, base).toString();
+export const sponsorshipApi = (path: string): string => apiUrl(path).toString();
 const empty: SponsorCatalog = { revision: 'house', validUntil: '', maxAgeMs: 0, measurementEnabled: false, hub: null, world: [], sponsors: [] };
 let cached: { value: SponsorCatalog; expires: number } | undefined;
 let inFlight: Promise<SponsorCatalog> | undefined;

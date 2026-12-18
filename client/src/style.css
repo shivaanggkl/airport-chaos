@@ -1237,8 +1237,6 @@ html.editable-keyboard-open .pilot-menu-overlay {
   width: var(--editable-viewport-width);
   height: var(--editable-viewport-height);
 }
-.stability-qa-panel { position: fixed; z-index: 40; top: 12px; left: 12px; margin: 0; padding: 9px 10px; color: var(--ui-gold); border: 1px solid rgb(112 216 239 / 48%); border-radius: 5px; background: rgb(2 15 24 / 84%); font: 700 10px/1.4 ui-monospace, monospace; pointer-events: none; }
-#marker-qa { top: auto; bottom: 8px; max-height: 190px; max-width: 330px; overflow: auto; }
 .pilot-menu-card { width: min(880px, 100%); height: min(800px, calc(100vh - 36px)); display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: 20px; color:var(--ui-text); border: 1px solid var(--ui-border-strong); border-radius: 10px; background: radial-gradient(ellipse at 50% 0, rgb(53 214 255 / 16%), transparent 60%), linear-gradient(160deg, var(--ac-surface-active), var(--ac-surface) 45%, var(--ac-bg-deep)); box-shadow: inset 0 1px rgb(246 251 255 / 28%), var(--ac-shadow-panel); backdrop-filter: blur(12px); }
 .pilot-menu-card.is-app-shell-screen,
 body:has(.app-shell-header:not([hidden])) .garage-card {
@@ -1587,53 +1585,6 @@ body:has(.app-shell-header:not([hidden])) .garage-card {
   border-radius: 2px;
   font: 500 11px/1.4 var(--font-body);
   text-decoration: none;
-}
-
-.visual-qa-panel {
-  position: fixed;
-  z-index: 3;
-  right: 14px;
-  top: 240px;
-  width: 155px;
-  max-height: calc(100vh - 260px);
-  overflow-y: auto;
-  padding: 8px;
-  color: #dcecf3;
-  background: rgb(5 18 31 / 82%);
-  border: 1px solid rgb(128 214 235 / 36%);
-  border-radius: 5px;
-  font-size: 9px;
-  letter-spacing: 0.06em;
-}
-
-.visual-qa-panel > strong {
-  display: block;
-  margin: 1px 2px 6px;
-  color: var(--ui-bright-gold);
-}
-
-#visual-qa-presets {
-  display: grid;
-  gap: 4px;
-}
-
-.visual-qa-panel button {
-  width: 100%;
-  padding: 4px 5px;
-  color: #dcecf3;
-  background: rgb(120 185 204 / 12%);
-  border: 1px solid rgb(177 231 244 / 25%);
-  border-radius: 3px;
-  font: inherit;
-  font-size: 8px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.visual-qa-panel button:hover,
-.visual-qa-panel button:focus-visible {
-  color: #fff;
-  background: rgb(120 211 235 / 26%);
 }
 
 #osm-attribution:hover,
@@ -2097,27 +2048,6 @@ body:has(#world-map-overlay:not(.hidden)) .mission-objective-guidance { display:
   display: none !important;
 }
 .sky-challenge.journey-hud:not(.hidden) { display: grid !important; }
-
-.chaos-qa-panel {
-  position: fixed;
-  z-index: 30;
-  right: 14px;
-  bottom: 14px;
-  display: grid;
-  gap: 6px;
-  width: 190px;
-  padding: 8px;
-  color: #ffd9a3;
-  background: rgb(34 12 2 / 88%);
-  border: 1px solid rgb(255 160 62 / 58%);
-  border-radius: 4px;
-  font: 700 10px/1.15 ui-monospace, monospace;
-  letter-spacing: .04em;
-}
-.chaos-qa-panel select,
-.chaos-qa-panel button { color: #fff0d2; background: #351607; border: 1px solid #a85a21; border-radius: 2px; font: inherit; padding: 4px; }
-.chaos-qa-panel div { display: flex; gap: 4px; }
-.chaos-qa-panel button { cursor: pointer; flex: 1; }
 
 .pilot-menu-audio-row {
   display: grid;
@@ -4699,7 +4629,7 @@ body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-wa
 }
 body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-wallet .is-long-balance { font-size: clamp(9px, 1vw, 14px); letter-spacing: -.025em; }
 body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-wallet .flight-header-credits:has(.is-long-balance) { min-width: 0; }
-body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-token-add {
+body:has(.app-shell-header:not([hidden])) .app-shell-header.is-hub .app-shell-token-add:not([hidden]) {
   position: absolute;
   top: max(5px, calc((100% - 15px - var(--hub-art-size)) / 2));
   left: calc(50% + var(--hub-art-size) / 2 + 2px);
@@ -7224,6 +7154,7 @@ html.custom-control-layout #game-root #radar-panel {
   min-width: 0;
 }
 .home-hangar .menu-card-carousel .home-hangar-mode.is-locked { filter: grayscale(1) brightness(.65); cursor: default; }
+.home-mode-lock[hidden] { display: none; }
 .home-mode-lock { --lock-icon-size: 1.1em; position: absolute; right: 8%; bottom: 10%; left: 8%; display: flex; align-items: center; justify-content: center; gap: .35em; padding: .45em .6em; border: 1px solid #d4d9dd; border-radius: 8px; color: #fff; background: rgb(17 27 39 / 88%); font: 900 clamp(12px, 1.6vw, 18px)/1 var(--font-display); letter-spacing: .06em; text-shadow: 0 1px 2px #111; }
 .home-hangar .menu-card-carousel .home-mode-previous,
 .home-hangar .menu-card-carousel .home-mode-next { top: calc(var(--menu-carousel-top-gap) + var(--menu-carousel-card-height) / 2); }

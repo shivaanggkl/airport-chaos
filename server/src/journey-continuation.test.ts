@@ -11,7 +11,7 @@ import { JourneyAttemptStore } from './journey-attempts.js';
 import { RewardedAdStore, type RewardedAdConfiguration } from './rewarded-ads.js';
 
 const adUnitId = 'ca-app-pub-3940256099942544/5224354917';
-const configuration: RewardedAdConfiguration = { enabled: true, ios: { enabled: false }, android: { enabled: true, adUnitId }, webEnabled: false, providerRewardAmount: '1' };
+const configuration: RewardedAdConfiguration = { enabled: true, continuationEnabled: true, ios: { enabled: false }, android: { enabled: true, adUnitId }, webEnabled: false, providerRewardAmount: '1' };
 
 test('all retained missions continue only after a bound verified ad, preserving progress and capping bonus time', () => {
   const directory = mkdtempSync(join(tmpdir(), 'journey-continuation-'));
@@ -94,6 +94,15 @@ test('expired and unsupported checkpoints cannot grant continuation', () => {
     journeys.fail('pilot',a.attemptId,'CRASHED',2000);
     assert.equal(ads.createAttempt('pilot','android',2001,`${a.attemptId}:2000`).ok,false,'no checkpoint, no ad');
     journeys.saveContinuation('pilot',a.attemptId,2000,{});
+    const disabled = new RewardedAdStore(path, { ...configuration, continuationEnabled: false });
+    const key = `${a.attemptId}:2000`;
+    assert.equal(disabled.createAttempt('pilot','android',2001,key).ok,false);
+    const created = ads.createAttempt('pilot','android',2001,key);
+    if (!created.ok) assert.fail(created.code);
+    const adId = created.attempt.attemptId;
+    assert.equal(disabled.grantVerifiedReward({ adUnit: adUnitId, customData: adId, rewardAmount: '1',
+      rewardItem: 'reward', timestamp: 2002, transactionId: 'disabled' }, 2002).rewarded, false);
+    assert.equal(journeys.continueAfterAd('pilot',a.attemptId,adId,2003),undefined);
     assert.equal(journeys.continuation('pilot',a.attemptId,602000),undefined);
     assert.equal(ads.createAttempt('pilot','android',602000,`${a.attemptId}:2000`).ok,false,'expired checkpoint, no ad');
     journeys.discardContinuation('pilot',a.attemptId);

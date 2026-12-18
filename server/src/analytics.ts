@@ -78,7 +78,9 @@ export function validAdminPassword(authorization: string | undefined, expectedHa
   if (!expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash) || !authorization?.startsWith('Basic ')) return false;
   try {
     const decoded = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
-    const password = decoded.slice(decoded.indexOf(':') + 1);
+    const separator = decoded.indexOf(':');
+    if (separator < 0 || separator === decoded.length - 1) return false;
+    const password = decoded.slice(separator + 1);
     const supplied = createHash('sha256').update(password).digest();
     const expected = Buffer.from(expectedHash, 'hex');
     return supplied.length === expected.length && timingSafeEqual(supplied, expected);

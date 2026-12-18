@@ -42,7 +42,7 @@ export const rewardedAdProvider = rewardedAdPlatform ? {
   },
 } : undefined;
 
-// One nonblocking launch refresh. No ad request or SDK startup occurs here.
+// Defer consent preparation until a verified offer is available.
 let privacyRequest: Promise<VideoPrivacyStatus> | undefined;
 export const rewardedAdPrivacy = rewardedAdPlatform ? {
   prepare(): Promise<VideoPrivacyStatus> {
@@ -55,4 +55,3 @@ export const rewardedAdPrivacy = rewardedAdPlatform ? {
     return status;
   },
 } : undefined;
-void rewardedAdPrivacy?.prepare();

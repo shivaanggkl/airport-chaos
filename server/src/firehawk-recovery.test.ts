@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type Stripe from 'stripe';
+import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { AnalyticsStore } from './analytics.js';
 import { FirehawkPayments, stripeModeAcceptsEvent } from './firehawk-payments.js';
@@ -19,7 +20,7 @@ function refundEvent(id: string, livemode: boolean, amountRefunded: number): Str
 
 test('paid purchase emits one recovery code and successful restore rotates it', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-recovery-')), 'profiles.sqlite');
-  const payments = new FirehawkPayments(databasePath, 'test');
+  const payments = new FirehawkPayments(databasePath, 'test', { NODE_ENV: 'test' });
   const database = new DatabaseSync(databasePath);
   database.prepare(`INSERT INTO firehawk_purchases
     (stripe_event_id,checkout_session_id,pilot_id,entitlement,product,amount,currency,status,created_at,paid_at)
@@ -49,14 +50,20 @@ test('legacy sandbox rows migrate to TEST and never reconcile or restore in LIVE
     VALUES(?,?,?,?,?,?,?,?,?,?)`).run('evt_legacy_test', 'cs_legacy_test', 'legacy-test-pilot-01', firehawkProduct.entitlement,
       firehawkProduct.productId, firehawkProduct.amountCents, firehawkProduct.currency, 'paid', 1, 1);
 
-  const testPayments = new FirehawkPayments(databasePath, 'test');
+  const testPayments = new FirehawkPayments(databasePath, 'test', { NODE_ENV: 'test' });
   const migrated = legacy.prepare('SELECT stripe_mode FROM firehawk_purchases WHERE stripe_event_id=?').get('evt_legacy_test') as { stripe_mode: string };
   assert.equal(migrated.stripe_mode, 'test');
   assert.equal(testPayments.completedForPilot('legacy-test-pilot-01'), true);
   const status = testPayments.status('legacy-test-pilot-01', 'cs_legacy_test');
   assert.ok(status.recoveryCode);
 
-  const livePayments = new FirehawkPayments(databasePath, 'live');
+  const livePayments = new FirehawkPayments(databasePath, 'live', { NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN });
+  const unknown = new FirehawkPayments(databasePath, undefined, {});
+  assert.equal(unknown.completedForPilot('legacy-test-pilot-01'), false);
+  assert.equal(unknown.restore(status.recoveryCode!, 'other-pilot-000001').ok, false);
+  assert.deepEqual(unknown.activeEntitlementOwners(), []);
+  assert.deepEqual(testPayments.activeEntitlementOwners().map(owner => ({ ...owner })), [{ pilotId: 'legacy-test-pilot-01', stripeMode: 'test' }]);
+  assert.deepEqual(livePayments.activeEntitlementOwners(), []);
   assert.equal(livePayments.completedForPilot('legacy-test-pilot-01'), false);
   assert.equal(livePayments.status('legacy-test-pilot-01', 'cs_legacy_test').status, 'pending');
   assert.equal(livePayments.restore(status.recoveryCode!, 'legacy-live-pilot01').ok, false);
@@ -73,13 +80,17 @@ test('configured Stripe mode accepts only matching authoritative livemode events
 
 test('admin purchase reporting separates LIVE revenue from TEST sandbox value', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-stripe-metrics-')), 'profiles.sqlite');
-  const payments = new FirehawkPayments(databasePath, 'test');
+  const payments = new FirehawkPayments(databasePath, 'test', { NODE_ENV: 'test' });
   const database = new DatabaseSync(databasePath);
   const insert = database.prepare(`INSERT INTO firehawk_purchases
     (stripe_event_id,checkout_session_id,pilot_id,entitlement,product,amount,currency,status,stripe_mode,created_at,paid_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
   insert.run('evt_test', 'cs_test', 'test-metrics-pilot-01', firehawkProduct.entitlement, firehawkProduct.productId, firehawkProduct.amountCents, firehawkProduct.currency, 'paid', 'test', 1, 1);
   insert.run('evt_live', 'cs_live', 'live-metrics-pilot-01', firehawkProduct.entitlement, firehawkProduct.productId, firehawkProduct.amountCents, firehawkProduct.currency, 'paid', 'live', 1, 1);
+  const production = new FirehawkPayments(databasePath, undefined, { NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN });
+  assert.equal(production.enabled, false);
+  assert.deepEqual(production.activeEntitlementOwners().map(owner => ({ ...owner })), [{ pilotId: 'live-metrics-pilot-01', stripeMode: 'live' }]);
+  assert.equal(production.completedForPilot('live-metrics-pilot-01'), true);
   const metrics = payments.metrics();
   assert.equal(metrics.test.grossRevenue, firehawkProduct.amountCents);
   assert.equal(metrics.live.grossRevenue, firehawkProduct.amountCents);
@@ -97,7 +108,7 @@ test('admin purchase reporting separates LIVE revenue from TEST sandbox value', 
 
 test('partial then full refund is cumulative, idempotent, and invalidates recovery', () => {
   const databasePath = join(mkdtempSync(join(tmpdir(), 'airport-chaos-refund-')), 'profiles.sqlite');
-  const payments = new FirehawkPayments(databasePath, 'test');
+  const payments = new FirehawkPayments(databasePath, 'test', { NODE_ENV: 'test' });
   const database = new DatabaseSync(databasePath);
   database.prepare(`INSERT INTO firehawk_purchases
     (stripe_event_id,checkout_session_id,payment_intent_id,pilot_id,entitled_pilot_id,entitlement,product,amount,currency,status,stripe_mode,created_at,paid_at)
@@ -130,7 +141,7 @@ test('refund mode isolation and entitlement sources preserve tester access', () 
   profiles.getOrCreate('source-pilot-00001', 'Tester');
   profiles.grantAircraftEntitlements('source-pilot-00001', ['fighter'], 'tester');
   profiles.grantAircraftEntitlements('source-pilot-00001', ['fighter'], 'stripe:test');
-  const payments = new FirehawkPayments(databasePath, 'test');
+  const payments = new FirehawkPayments(databasePath, 'test', { NODE_ENV: 'test' });
   const database = new DatabaseSync(databasePath);
   database.prepare(`INSERT INTO firehawk_purchases
     (stripe_event_id,checkout_session_id,payment_intent_id,pilot_id,entitled_pilot_id,entitlement,product,amount,currency,status,stripe_mode,created_at,paid_at)

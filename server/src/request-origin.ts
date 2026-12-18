@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { NATIVE_APP_ORIGINS } from '../../shared/native-transport.mjs';
+import { NATIVE_APP_ORIGINS, PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
 const nativeOrigins = new Set<string>(NATIVE_APP_ORIGINS);
 
@@ -29,6 +29,7 @@ export function isTrustedRequestOrigin(originValue: string | undefined, hostValu
 
   const configured = normalizedOrigin(configuredWebOrigin);
   if (configured && origin === configured) return true;
+  if (configured === PRODUCTION_BACKEND_ORIGIN || configured === STAGING_BACKEND_ORIGIN) return false;
 
   const host = String(hostValue ?? '').toLowerCase();
   let parsed: URL;

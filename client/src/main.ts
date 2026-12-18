@@ -123,8 +123,8 @@ import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DE
 import { apiFetch, apiUrl, realtimeUrl } from './transport';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
-import { acquireNativeCredential, availableNativeProviders, clearNativeProviderState, nativeAuthPlatform, type NativeAuthChallenge } from './native-auth';
-import { loadNativeFirehawkOffer, nativePurchaseProvider, purchaseNativeFirehawk, restoreNativeFirehawk } from './native-purchases';
+import { acquireNativeCredential, configuredProviders, type AuthProviders, clearNativeProviderState, nativeAuthPlatform, type NativeAuthChallenge } from './native-auth';
+import { nativePurchaseProvider, purchaseNativeFirehawk, restoreNativeFirehawk } from './native-purchases';
 import type {
   AirportDefinition,
   AirportId,
@@ -156,10 +156,9 @@ import { closeFlightDialog, flightDialogOpen, showFlightDialog as showSharedFlig
 
 audioManager.install();
 
-// Local production-build QA uses the same diagnostics as Vite DEV without
-// exposing transform presets or telemetry on a deployed beta hostname.
-// Packaged Capacitor builds also run on localhost.
+// Capacitor also runs on localhost. Only Vite development enables diagnostics.
 const localQaEnabled = import.meta.env.DEV;
+if (import.meta.env.DEV) void import('./qa-panels.css');
 const flightTestMode = localQaEnabled && new URLSearchParams(window.location.search).get('flighttest') === '1';
 const chaosQaMode = localQaEnabled && new URLSearchParams(window.location.search).get('chaosqa') === '1';
 const stabilityQaMode = localQaEnabled && new URLSearchParams(window.location.search).get('stabilityqa') === '1';
@@ -193,7 +192,7 @@ const trainingRequested = new URLSearchParams(window.location.search).get('train
 let journeyAttemptId = new URLSearchParams(window.location.search).get('journeyAttempt') ?? '';
 const launchMode = launchModeFromUrl(window.location.search);
 const soloExploreMode = launchMode === 'solo-free-fly';
-const flightPaintPreview = soloExploreMode && !trainingRequested && !flightTestMode && selectedFirehawkQaPaint();
+const flightPaintPreview = localQaEnabled && soloExploreMode && !trainingRequested && !flightTestMode && selectedFirehawkQaPaint();
 let cityRules = soloExploreMode ? {...baseCityRules,practiceMode:false,progressionEnabled:false,competitiveEnabled:false,territoriesEnabled:false,tutorialEnabled:false} : baseCityRules;
 const skyDuelMode = launchMode === 'sky-duel' && cityId === 'dallas';
 const airAssaultMode = launchMode === 'air-assault' && cityId === 'dallas';
@@ -381,7 +380,7 @@ let timeVisuals = createTimeVisuals(isDallas);
 let visualConfig = timeVisuals[worldTimeOfDay];
 let graphicsQualityMode:GraphicsQualityMode=preferredGraphicsQuality();
 const resolvedQuality=resolvedGraphicsQuality(graphicsQualityMode,matchMedia('(pointer: coarse)').matches,innerWidth<=900);
-const worldVisualQuality = new URLSearchParams(window.location.search).get('visualquality') === 'low'||resolvedQuality!=='high' ? 'low' : 'high';
+const worldVisualQuality = (localQaEnabled && new URLSearchParams(window.location.search).get('visualquality') === 'low') || resolvedQuality !== 'high' ? 'low' : 'high';
 cityWorld.configureWorldVisuals?.({ quality: worldVisualQuality, timeOfDay: worldTimeOfDay });
 let SKY_COLOR: number = visualConfig.background;
 const CAMERA_NEAR = 2;
@@ -1617,8 +1616,6 @@ const contractAircraftElement = document.querySelector<HTMLSpanElement>('#contra
 const contractRewardElement = document.querySelector<HTMLSpanElement>('#contract-reward')!;
 const contractAcceptElement = document.querySelector<HTMLButtonElement>('#contract-accept')!;
 const contractSkipElement = document.querySelector<HTMLButtonElement>('#contract-skip')!;
-const visualQaPanelElement = document.querySelector<HTMLElement>('#visual-qa-panel')!;
-const visualQaPresetsElement = document.querySelector<HTMLDivElement>('#visual-qa-presets')!;
 let nearMissMessageTimer: number | undefined;
 let checkpointMessageTimer: number | undefined;
 let progressMessageTimer: number | undefined;
@@ -3771,7 +3768,7 @@ function presentMonsterResult(result:JourneyAttemptState):void {
     audioManager.playCue('25', { eventKey: result.attemptId, scope: 'result' }, 'victory');
   }catch(error){
     dallasFinale?.dispose();dallasFinale=undefined;dallasFinaleAttemptId=null;dallasFinaleFinishedAttemptId=result.attemptId;
-    console.warn('Dallas victory presentation unavailable',error);showJourneyResult(result);
+    console.warn('Dallas victory presentation unavailable', import.meta.env.DEV ? error : undefined);showJourneyResult(result);
   }
 }
 function clearDallasFinale():void{
@@ -3947,15 +3944,13 @@ function updateJourneyAdButton(attempt: JourneyAttemptState): void {
   if (attempt.canContinueAfterAd && rewardedAdProvider && !journeyAdBusy) {
     button.disabled = true;
     void apiFetch(apiUrl('/api/rewarded-ads/status')).then(async response => {
-      const result = await response.json() as { rewardedAds?: { supported: boolean } };
+      const result = await response.json() as { rewardedAds?: { supported: boolean; continuationEnabled?: boolean } };
       if (journeyAttempt?.attemptId !== attempt.attemptId || journeyAttempt.finishedAt !== attempt.finishedAt || journeyAdBusy) return;
-      button.disabled = !response.ok || result.rewardedAds?.supported !== true;
+      button.disabled = !response.ok || result.rewardedAds?.supported !== true || result.rewardedAds.continuationEnabled !== true;
       journeyResultElement.classList.toggle('has-continuation', !button.disabled);
-      if (button.disabled) notice.textContent = 'Rewarded videos are currently unavailable.';
-    }).catch(() => { notice.textContent = 'Rewarded videos are currently unavailable.'; });
+    }).catch(() => { /* Keep unavailable continuation hidden. */ });
   }
-  notice.textContent = !attempt.canContinueAfterAd ? ''
-    : !rewardedAdProvider ? 'Rewarded videos are available in the mobile app only.' : '';
+  notice.textContent = '';
 }
 journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-ad]')!.addEventListener('click', () => void continueJourneyWithAd());
 async function continueJourneyWithAd(): Promise<void> {
@@ -5055,7 +5050,6 @@ const aircraftGarage = new AircraftGarage(garageOverlayElement, (nextType) => {
   (id) => sendCosmeticAction('equipCosmetic', id));
 if (nativePurchaseProvider) {
   aircraftGarage.setNativeStorePrice();
-  void loadNativeFirehawkOffer().then(offer => aircraftGarage.setNativeStorePrice(offer?.localizedPrice)).catch(() => undefined);
 }
 function sendCosmeticAction(type: 'purchaseCosmetic' | 'equipCosmetic', cosmeticId: string, currency: 'CREDITS' | 'SKY_TOKENS' = 'CREDITS'): void {
   if (type === 'purchaseCosmetic' && currency === 'SKY_TOKENS' && clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
@@ -5082,6 +5076,7 @@ function openGarage(): boolean {
     economyVersion: serverProfile.economyVersion,
     aircraftEntitlements: serverProfile.aircraftEntitlements,
     testerCodeEnabled: serverProfile.testerCodeEnabled,
+    firehawkTrialEnabled: serverProfile.firehawkTrialEnabled,
     fighterTrial: serverProfile.fighterTrial,
     cosmetics: serverProfile.cosmetics,
   });
@@ -6314,6 +6309,7 @@ type NetworkProfile = {
   economyVersion: number;
   aircraftEntitlements: string[];
   testerCodeEnabled: boolean;
+  firehawkTrialEnabled?: boolean;
   fighterTrial: { status: 'available' | 'pending' | 'active' | 'consumed'; startedAt?: number; expiresAt?: number; completedReportedAt?: number };
   selectedAircraft: AircraftType;
   unlockedAircraft: AircraftType[];
@@ -6579,6 +6575,7 @@ function isNetworkProfile(value: unknown): value is NetworkProfile {
 
 let serverProfile: NetworkProfile = createSafeNetworkProfile();
 type ClientAccountState = { state: 'guest' | 'account'; email?: string; avatarUrl?: string; providers?: { password: boolean; google: boolean; apple: boolean } };
+let clientProviders: AuthProviders | undefined;
 let clientAccount: ClientAccountState = { state: 'guest', providers: { password: false, google: false, apple: false } };
 const accountInfoDialog = new HubInfoDialog();
 
@@ -6667,9 +6664,9 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
   if (clientAccount.state === 'account') {
     return { ok: false, message: "You're already signed in. Log out first to use another account." };
   }
+  if (!configuredProviders(clientProviders).includes(provider)) return { ok: false, message: 'THIS PROVIDER IS NOT AVAILABLE ON THIS DEVICE' };
   try {
     if (nativeAuthPlatform) {
-      if (!availableNativeProviders.includes(provider)) return { ok: false, message: 'THIS PROVIDER IS NOT AVAILABLE ON THIS DEVICE' };
       const startResponse = await apiFetch(apiUrl('/api/auth/native/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, action, guestSwitchConfirmed: true }),
       });
@@ -6721,8 +6718,11 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
 async function refreshAccountStatus(reconnectOnIdentityChange = false): Promise<void> {
   try {
     const response = await apiFetch(apiUrl('/api/auth/status'), { cache: 'no-store' });
-    const result = await response.json() as { account?: ClientAccountState; profile?: unknown };
+    const result = await response.json() as { account?: ClientAccountState; profile?: unknown; authProviders?: AuthProviders; firehawkRecoveryEnabled?: boolean };
     if (!response.ok || !result.account) return;
+    clientProviders = result.authProviders;
+    aircraftGarage.setPurchaseRecoveryEnabled(result.firehawkRecoveryEnabled === true &&
+      (result.account?.state === 'account' || configuredProviders(clientProviders).length > 0));
     const previousState = clientAccount.state;
     clientAccount = result.account;
     updateAuthHudControl();
@@ -8566,7 +8566,7 @@ function pilotMenuData(): PilotMenuData {
     account: {
       state: clientAccount.state, email: clientAccount.email, pilotName: serverProfile.pilotName,
       providers: clientAccount.providers ?? { password: clientAccount.state === 'account' && Boolean(clientAccount.email), google: false, apple: false },
-      availableProviders: availableNativeProviders,
+      availableProviders: configuredProviders(clientProviders),
       level: serverProfile.pilotProgress.level, xp: serverProfile.pilotProgress.xp,
       credits: serverProfile.credits, score: serverProfile.score,
       ownedAircraft: serverProfile.unlockedAircraft.length,
@@ -9205,7 +9205,14 @@ if (import.meta.env.DEV && visualQaMode && ['localhost', '127.0.0.1'].includes(w
 }
 
 if (visualQaMode && cityWorld.visualQaPresets) {
-  visualQaPanelElement.hidden = false;
+  const panel = document.createElement('aside');
+  panel.id = panel.className = 'visual-qa-panel';
+  const heading = document.createElement('strong');
+  heading.textContent = 'VISUAL QA';
+  const visualQaPresetsElement = document.createElement('div');
+  visualQaPresetsElement.id = 'visual-qa-presets';
+  panel.append(heading, visualQaPresetsElement);
+  contractPanelElement.before(panel);
   for (const preset of cityWorld.visualQaPresets) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -12156,7 +12163,7 @@ function updateIntercity(delta: number): void {
                         socket.send(JSON.stringify({ type: 'portalReady', transitionId: transition.id }));
                     }).catch(error => {
                         if(error instanceof DOMException&&error.name==='AbortError')return;
-                        console.warn('Intercity destination preparation failed',error);
+                        console.warn('Intercity destination preparation failed', import.meta.env.DEV ? error : undefined);
                         if(portalTransition===transition&&connectionReady())socket.send(JSON.stringify({type:'portalCancel',transitionId:transition.id}));
                     });
                 }
@@ -13071,6 +13078,7 @@ function applyServerProfile(profile: unknown, rewardId?: string, revision = sele
     economyVersion: profile.economyVersion,
     aircraftEntitlements: profile.aircraftEntitlements,
     testerCodeEnabled: profile.testerCodeEnabled,
+    firehawkTrialEnabled: profile.firehawkTrialEnabled,
     fighterTrial: profile.fighterTrial,
     cosmetics: profile.cosmetics,
   });
@@ -13442,7 +13450,7 @@ boundSocket.addEventListener('open', () => {
 });
 
 let messageChain=Promise.resolve();
-boundSocket.addEventListener('message', (event) => {messageChain=messageChain.then(()=>handleServerMessage(event)).catch(error=>{console.error('Flight message failed',error);});});
+boundSocket.addEventListener('message', (event) => {messageChain=messageChain.then(()=>handleServerMessage(event)).catch(error=>{console.error('Flight message failed', import.meta.env.DEV ? error : undefined);});});
 async function handleServerMessage(event:MessageEvent):Promise<void> {
   if (boundSocket !== socket) return;
   let message: ServerMessage;
@@ -13758,7 +13766,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
           }
           if(transportView===view){missionStartCountdownWaitingForTransport=false;beginMissionStartCountdown();}
           if(transportView===view&&journeyAttempt?.attemptId===message.attempt.attemptId&&journeyAttempt.status==='APPROACH'&&connectionReady())socket.send(JSON.stringify({type:'transportReady',attemptId:message.attempt.attemptId}));
-        }).catch(error=>{console.error('Transport asset loading failed',error);showProgressMessage('Transport could not load. Return to Journey and retry.');})
+        }).catch(error=>{console.error('Transport asset loading failed', import.meta.env.DEV ? error : undefined);showProgressMessage('Transport could not load. Return to Journey and retry.');})
           .finally(() => arrivalEscorts.forEach(escort => { scene.remove(escort); disposeAirplaneMaterials(escort); }));
       }
     }else if(transportView && message.attempt.missionId!==journeyDallas07.id && message.attempt.missionId!==journeyDallas08.id && message.attempt.missionId!==journeyDallas09.id && message.attempt.missionId!==journeyDallas10.id && message.attempt.missionId!==journeyDallas11.id && message.attempt.missionId!==journeyDallas12.id){transportView.dispose();transportView=undefined;transportViewAttemptId='';missionIntroSkip.hidden=true;}

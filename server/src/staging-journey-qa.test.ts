@@ -13,6 +13,7 @@ import { localJourneyQaUnlockEnabled, stagingJourneyQaPilotUnlockEnabled, stagin
 
 test('local QA unlock requires a disposable database and cannot activate in production or Render', () => {
   const local = {
+    NODE_ENV: 'test',
     AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true', AIRPORT_CHAOS_DEV_QA: '1',
     AIRPORT_CHAOS_PROFILE_DB: '/private/tmp/airport-chaos-monster-qa.sqlite',
   };
@@ -25,6 +26,7 @@ test('local QA unlock requires a disposable database and cannot activate in prod
 
 test('QA unlock requires the explicit switch on the exact staging service and branch', () => {
   const staging = {
+    NODE_ENV: 'production', RENDER: 'true', AIRPORT_CHAOS_WEB_ORIGIN: 'https://airport-chaos-staging.onrender.com',
     JOURNEY_STAGING_UNLOCK_ALL: 'true',
     RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40',
     RENDER_GIT_BRANCH: 'staging',

@@ -10,6 +10,7 @@ import {
 import { GoogleAuth, OAuth2Client } from 'google-auth-library';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
+import { releaseEnvironment, type ReleaseEnvironment } from './release-config.js';
 
 export type NativePurchaseProvider = 'apple' | 'google';
 export type PurchaseAccount = { accountId?: string; pilotId: string };
@@ -41,8 +42,12 @@ type PurchaseContextRow = {
 };
 type LedgerRow = {
   provider: NativePurchaseProvider; provider_transaction_id: string; account_id: string | null;
-  pilot_id: string; source: string; status: string;
+  pilot_id: string; source: string; status: string; environment: string;
 };
+
+function nativeEnvironment(release: ReleaseEnvironment): VerifiedNativePurchase['environment'] | undefined {
+  return release === 'production' ? 'production' : release === 'local' || release === 'staging' ? 'sandbox' : undefined;
+}
 
 const contextLifetimeMs = 30 * 60_000;
 const productIds: Record<NativePurchaseProvider, string> = {
@@ -57,8 +62,10 @@ function safeIdentifier(value: string | undefined, max = 512): value is string {
 
 export class NativePurchaseLedger {
   private readonly database: DatabaseSync;
+  private readonly environment?: VerifiedNativePurchase['environment'];
 
-  constructor(databasePath: string) {
+  constructor(databasePath: string, env: NodeJS.ProcessEnv = process.env) {
+    this.environment = nativeEnvironment(releaseEnvironment(env));
     this.database = new DatabaseSync(databasePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_purchase_contexts (
@@ -145,17 +152,20 @@ export class NativePurchaseLedger {
 
   recordVerified(identity: PurchaseAccount, contextId: string, purchase: VerifiedNativePurchase, now = Date.now()): NativePurchaseGrant {
     if (!identity.accountId) return { ok: false, reason: 'ACCOUNT_REQUIRED' };
+    if (!this.environment || purchase.environment !== this.environment) return { ok: false, reason: 'INVALID_CONTEXT' };
     if (!purchase.active || purchase.revoked) return { ok: false, reason: 'PURCHASE_INACTIVE' };
     if (purchase.productId !== productIds[purchase.provider] || !safeIdentifier(purchase.providerTransactionId)) return { ok: false, reason: 'INVALID_CONTEXT' };
     this.database.exec('BEGIN IMMEDIATE');
     try {
-      const existing = this.database.prepare(`SELECT provider,provider_transaction_id,account_id,pilot_id,source,status
+      const existing = this.database.prepare(`SELECT provider,provider_transaction_id,account_id,pilot_id,source,status,environment
         FROM firehawk_purchase_ledger WHERE provider=? AND provider_transaction_id=?`).get(purchase.provider, purchase.providerTransactionId) as LedgerRow | undefined;
       if (existing) {
         if (existing.account_id !== identity.accountId || existing.pilot_id !== identity.pilotId) {
           this.database.exec('ROLLBACK'); return { ok: false, reason: 'ACCOUNT_MISMATCH' };
         }
-        if (existing.status !== 'active') { this.database.exec('ROLLBACK'); return { ok: false, reason: 'PURCHASE_INACTIVE' }; }
+        if (existing.status !== 'active' || existing.environment !== this.environment) {
+          this.database.exec('ROLLBACK'); return { ok: false, reason: 'PURCHASE_INACTIVE' };
+        }
         this.database.exec('COMMIT');
         return { ok: true, pilotId: existing.pilot_id, source: existing.source, duplicate: true };
       }
@@ -228,30 +238,37 @@ export class NativePurchaseLedger {
   }
 
   revoke(provider: NativePurchaseProvider, providerTransactionId: string, now = Date.now()): { pilotId: string; source: string } | undefined {
-    if (!safeIdentifier(providerTransactionId)) return undefined;
+    if (!this.environment || !safeIdentifier(providerTransactionId)) return undefined;
     // A verified refund can arrive before the device finishes its initial purchase.
     this.database.prepare(`INSERT OR IGNORE INTO firehawk_purchase_revocations(provider,provider_transaction_id,recorded_at)
       SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM firehawk_purchase_ledger WHERE provider=? AND provider_transaction_id=?)`)
       .run(provider, providerTransactionId, now, provider, providerTransactionId);
     const row = this.database.prepare(`UPDATE firehawk_purchase_ledger SET status='revoked',revoked_at=?,updated_at=?
-      WHERE provider=? AND provider_transaction_id=? AND status='active' RETURNING pilot_id,source`)
-      .get(now, now, provider, providerTransactionId) as { pilot_id: string; source: string } | undefined;
+      WHERE provider=? AND provider_transaction_id=? AND environment=? AND status='active' RETURNING pilot_id,source`)
+      .get(now, now, provider, providerTransactionId, this.environment) as { pilot_id: string; source: string } | undefined;
     return row && { pilotId: row.pilot_id, source: row.source };
   }
 
   activeEntitlementOwners(): Array<{ pilotId: string; source: string }> {
+    if (!this.environment) return [];
     return this.database.prepare(`SELECT DISTINCT pilot_id AS pilotId,source FROM firehawk_purchase_ledger
-      WHERE entitlement=? AND status='active'`).all(firehawkProduct.entitlement) as Array<{ pilotId: string; source: string }>;
+      WHERE entitlement=? AND status='active' AND environment=CASE WHEN provider='stripe' THEN ? ELSE ? END`)
+      .all(firehawkProduct.entitlement, this.environment === 'production' ? 'live' : 'test', this.environment) as Array<{ pilotId: string; source: string }>;
   }
 
   activeNativeSourcesForPilot(pilotId: string): string[] {
+    if (!this.environment) return [];
     return (this.database.prepare(`SELECT DISTINCT source FROM firehawk_purchase_ledger
-      WHERE pilot_id=? AND provider IN ('apple','google') AND entitlement=? AND status='active'`).all(pilotId, firehawkProduct.entitlement) as Array<{ source: string }>)
+      WHERE pilot_id=? AND provider IN ('apple','google') AND entitlement=? AND status='active' AND environment=?`)
+      .all(pilotId, firehawkProduct.entitlement, this.environment) as Array<{ source: string }>)
       .map(row => row.source);
   }
 
   hasActiveSource(pilotId: string, source: string): boolean {
-    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchase_ledger WHERE pilot_id=? AND source=? AND status='active' LIMIT 1`).get(pilotId, source));
+    if (!this.environment) return false;
+    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchase_ledger WHERE pilot_id=? AND source=? AND status='active'
+      AND environment=CASE WHEN provider='stripe' THEN ? ELSE ? END LIMIT 1`)
+      .get(pilotId, source, this.environment === 'production' ? 'live' : 'test', this.environment));
   }
 
   prune(now = Date.now()): void {
@@ -277,6 +294,8 @@ export class NativePurchaseVerifier {
   readonly appleEnabled: boolean;
   readonly googleEnabled: boolean;
   readonly googleRefundNotificationsEnabled: boolean;
+  private readonly expectedEnvironment?: VerifiedNativePurchase['environment'];
+  private readonly checkout: Readonly<Record<NativePurchaseProvider, boolean>>;
   private readonly appleVerifier?: SignedDataVerifier;
   private readonly appleEnvironment?: Environment;
   private readonly googleAuth?: GoogleAuth;
@@ -284,35 +303,63 @@ export class NativePurchaseVerifier {
   private readonly googlePushAudience?: string;
   private readonly googlePushServiceAccount?: string;
 
-  constructor() {
-    const environmentValue = process.env.AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT?.trim().toLowerCase();
+  constructor(env: NodeJS.ProcessEnv = process.env) {
+    const release = releaseEnvironment(env);
+    this.expectedEnvironment = nativeEnvironment(release);
+    const environmentValue = env.AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT;
     const environment = environmentValue === 'production' ? Environment.PRODUCTION : environmentValue === 'sandbox' ? Environment.SANDBOX : undefined;
-    const roots = (process.env.AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64 ?? '').split(',').map(value => value.trim()).filter(Boolean).flatMap(value => {
+    const roots = (env.AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64 ?? '').split(',').map(value => value.trim()).filter(Boolean).flatMap(value => {
       try { const root = Buffer.from(value, 'base64'); new X509Certificate(root); return [root]; }
       catch { return []; }
     });
-    const appleIdValue = Number(process.env.AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID);
-    const appAppleId = Number.isSafeInteger(appleIdValue) && appleIdValue > 0 ? appleIdValue : undefined;
-    if (environment && roots.length > 0 && (environment === Environment.SANDBOX || appAppleId)) {
+    const appleId = env.AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID ?? '';
+    const appAppleId = /^[1-9]\d*$/.test(appleId) && Number.isSafeInteger(Number(appleId)) ? Number(appleId) : undefined;
+    if (environment && environmentValue === this.expectedEnvironment && roots.length > 0 && (environment === Environment.SANDBOX || appAppleId)) {
       this.appleEnvironment = environment;
       this.appleVerifier = new SignedDataVerifier(roots, true, environment, 'com.vadensoftware.airportchaos', appAppleId);
     }
     this.appleEnabled = Boolean(this.appleVerifier);
 
-    const serviceAccountValue = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
-    if (serviceAccountValue) {
+    const serviceAccountEmail = /^[\w.-]+@[a-z0-9.-]+\.gserviceaccount\.com$/;
+    const serviceAccountValue = env.AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+    if (this.expectedEnvironment && serviceAccountValue) {
       try {
-        const credentials = JSON.parse(serviceAccountValue) as { client_email?: string; private_key?: string };
-        if (credentials.client_email && credentials.private_key) {
-          createPrivateKey(credentials.private_key);
-          this.googleAuth = new GoogleAuth({ credentials, scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
+        const { type, client_email, private_key } = JSON.parse(serviceAccountValue);
+        if (type === 'service_account' && typeof client_email === 'string' && serviceAccountEmail.test(client_email) &&
+            typeof private_key === 'string' && createPrivateKey(private_key).asymmetricKeyType === 'rsa') {
+          this.googleAuth = new GoogleAuth({ credentials: { client_email, private_key }, scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
         }
       } catch { /* disabled rather than accepting malformed credentials */ }
     }
     this.googleEnabled = Boolean(this.googleAuth);
-    this.googlePushAudience = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE;
-    this.googlePushServiceAccount = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT;
+    const audience = env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE;
+    const account = env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT;
+    if (this.expectedEnvironment && env.AIRPORT_CHAOS_WEB_ORIGIN &&
+        audience === `${env.AIRPORT_CHAOS_WEB_ORIGIN}/api/store/google/notifications` && account && serviceAccountEmail.test(account)) {
+      this.googlePushAudience = audience;
+      this.googlePushServiceAccount = account;
+    }
     this.googleRefundNotificationsEnabled = this.googleEnabled && Boolean(this.googlePushAudience && this.googlePushServiceAccount);
+
+    // Neither store guarantees sandbox billing before purchase. Keep test
+    // releases limited to verified sandbox recovery, even with sales flags set.
+    const commerce = release === 'production' && env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'true';
+    this.checkout = {
+      apple: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED === 'true' && this.appleEnabled,
+      google: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED === 'true' && this.googleRefundNotificationsEnabled,
+    };
+  }
+
+  skyTokenCheckoutEnabled(provider: NativePurchaseProvider): boolean {
+    return this.checkout[provider] === true;
+  }
+
+  private googleEnvironment({ purchaseType }: GoogleProductPurchase): VerifiedNativePurchase['environment'] {
+    // Standard Play purchases omit purchaseType. Type 0 is a license tester.
+    const environment = purchaseType === 0 ? 'sandbox' : 'production';
+    if (environment !== this.expectedEnvironment || (purchaseType !== undefined && ![0, 1, 2].includes(purchaseType)))
+      throw new Error('GOOGLE_PURCHASE_ENVIRONMENT_INVALID');
+    return environment;
   }
 
   async verifyApple(signedTransaction: string): Promise<VerifiedNativePurchase> {
@@ -367,7 +414,7 @@ export class NativePurchaseVerifier {
         !safeIdentifier(purchase.orderId, 256) || !Number.isFinite(Number(purchase.purchaseTimeMillis))) throw new Error('GOOGLE_PURCHASE_INVALID');
     return {
       provider: 'google', providerTransactionId: digest(purchaseToken), providerOriginalId: purchase.orderId,
-      productId: purchase.productId, environment: purchase.purchaseType === 0 ? 'sandbox' : 'production',
+      productId: purchase.productId, environment: this.googleEnvironment(purchase),
       purchasedAt: Number(purchase.purchaseTimeMillis), accountBinding: purchase.obfuscatedExternalAccountId,
       ...googlePurchaseStatus(purchase),
       acknowledged: purchase.acknowledgementState === 1,
@@ -381,7 +428,7 @@ export class NativePurchaseVerifier {
     if (purchase.productId !== productId || (purchase.quantity ?? 1) !== 1 || ![0, 1].includes(purchase.consumptionState ?? -1) ||
         !safeIdentifier(purchase.orderId, 256) || !Number.isFinite(Number(purchase.purchaseTimeMillis))) throw new Error('GOOGLE_TOKEN_PURCHASE_INVALID');
     return { provider: 'google', providerTransactionId: digest(purchaseToken), productId,
-      environment: purchase.purchaseType === 0 ? 'sandbox' : 'production', purchasedAt: Number(purchase.purchaseTimeMillis),
+      environment: this.googleEnvironment(purchase), purchasedAt: Number(purchase.purchaseTimeMillis),
       accountBinding: purchase.obfuscatedExternalAccountId,
       ...googlePurchaseStatus(purchase), packId };
   }

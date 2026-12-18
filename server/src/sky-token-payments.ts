@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { skyTokenPack, skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
+import { stripeConfiguration } from './firehawk-payments.js';
 
 const packIds = Object.keys(skyTokenPacks) as SkyTokenPackId[];
 export const skyTokenStripeCatalog: Readonly<Record<SkyTokenPackId, Readonly<{ tokens: number; test: string; live: string }>>> = Object.freeze({
@@ -9,7 +10,7 @@ export const skyTokenStripeCatalog: Readonly<Record<SkyTokenPackId, Readonly<{ t
   SKY_TOKENS_2400: Object.freeze({ tokens: skyTokenPacks.SKY_TOKENS_2400.tokens, test: 'price_1UNLxaEggQDpuQ3Qn3wfuSgt', live: 'price_1UNLmcEggQDpuQ3QfPJ1cmta' }),
 });
 
-export const productionWebOrigin = 'https://fly.vadensoftware.com';
+export { PRODUCTION_BACKEND_ORIGIN as productionWebOrigin } from '../../shared/native-transport.mjs';
 
 export function skyTokenStripePrices(mode: 'test' | 'live', catalog: Partial<typeof skyTokenStripeCatalog> = skyTokenStripeCatalog): Record<SkyTokenPackId, string> | undefined {
   if (packIds.some(id => catalog[id]?.tokens !== skyTokenPacks[id].tokens || !/^price_[A-Za-z0-9]+$/.test(catalog[id]?.[mode] ?? ''))) return undefined;
@@ -28,32 +29,26 @@ export class SkyTokenPayments {
   private readonly stripe?: Stripe;
   private readonly prices: Record<SkyTokenPackId, string>;
   private readonly mode: 'test' | 'live';
+  private readonly origin?: string;
 
-  constructor(mode: 'test' | 'live') {
+  constructor(mode: 'test' | 'live', env: NodeJS.ProcessEnv = process.env) {
     this.mode = mode;
-    const key = process.env.STRIPE_SECRET_KEY;
-    this.stripe = key?.startsWith(mode === 'live' ? 'sk_live_' : 'sk_test_') ? new Stripe(key) : undefined;
+    const config = stripeConfiguration(mode, env);
+    this.origin = config?.origin;
+    this.stripe = config && new Stripe(config.key);
     const selectedPrices = skyTokenStripePrices(mode);
     this.prices = selectedPrices ?? {} as Record<SkyTokenPackId, string>;
-    const configuredOrigin = process.env.AIRPORT_CHAOS_WEB_ORIGIN?.trim();
-    let originValid = false;
-    try {
-      const origin = new URL(configuredOrigin ?? '');
-      originValid = origin.href === `${origin.origin}/` && (origin.protocol === 'https:' || origin.hostname === 'localhost' || origin.hostname === '127.0.0.1') &&
-        (mode === 'live' ? origin.origin === productionWebOrigin : origin.origin !== productionWebOrigin);
-    } catch { /* Missing or malformed origin keeps checkout disabled. */ }
-    this.enabled = process.env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'true' &&
-      process.env.STRIPE_MODE === mode && (mode === 'test' || process.env.AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED === 'true') &&
-      originValid && Boolean(this.stripe) && Boolean(selectedPrices) &&
-      /^whsec_[A-Za-z0-9]+$/.test(process.env.STRIPE_WEBHOOK_SECRET ?? '') &&
-      packIds.every(id => !process.env[priceEnv[id]]?.trim() || process.env[priceEnv[id]]?.trim() === this.prices[id]);
+    this.enabled = env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'true' &&
+      (mode === 'test' || env.AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED === 'true') &&
+      Boolean(this.stripe) && Boolean(selectedPrices) &&
+      packIds.every(id => !env[priceEnv[id]]?.trim() || env[priceEnv[id]]?.trim() === this.prices[id]);
   }
 
   async createCheckout(pilotId: string, accountId: string, packId: SkyTokenPackId, origin: string): Promise<{ url: string; sessionId: string }> {
-    if (!this.enabled || !this.stripe || !skyTokenPack(packId)) throw new Error('TOKEN_CHECKOUT_UNAVAILABLE');
+    if (!this.enabled || !this.stripe || origin !== this.origin || !skyTokenPack(packId)) throw new Error('TOKEN_CHECKOUT_UNAVAILABLE');
     const pack = skyTokenPacks[packId];
     const price = await this.stripe.prices.retrieve(this.prices[packId]);
-    if (!price.active || price.livemode !== (this.mode === 'live') || price.type !== 'one_time' ||
+    if (!price.active || price.id !== this.prices[packId] || price.livemode !== (this.mode === 'live') || price.type !== 'one_time' ||
         price.currency !== 'usd' || price.unit_amount !== pack.usdCents) throw new Error('TOKEN_PRICE_INVALID');
     const session = await this.stripe.checkout.sessions.create({
       mode: 'payment', line_items: [{ price: this.prices[packId], quantity: 1 }],
@@ -62,7 +57,7 @@ export class SkyTokenPayments {
       metadata: { purchaseType: 'sky_tokens', pilotId, accountId, packId },
       payment_intent_data: { metadata: { purchaseType: 'sky_tokens', pilotId, accountId, packId } },
     });
-    if (!session.url) throw new Error('TOKEN_CHECKOUT_UNAVAILABLE');
+    if (!session.url || session.livemode !== price.livemode) throw new Error('TOKEN_CHECKOUT_UNAVAILABLE');
     return { url: session.url, sessionId: session.id };
   }
 
@@ -74,8 +69,9 @@ export class SkyTokenPayments {
     if (!this.stripe || (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded')) return undefined;
     const supplied = event.data.object as Stripe.Checkout.Session;
     if (supplied.metadata?.purchaseType !== 'sky_tokens') return undefined;
+    if (event.livemode !== (this.mode === 'live')) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
     const session = await this.stripe.checkout.sessions.retrieve(supplied.id);
-    if (session.livemode !== (this.mode === 'live')) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
+    if (session.livemode !== event.livemode) throw new Error('TOKEN_CHECKOUT_MODE_MISMATCH');
     const packId = session.metadata?.packId as SkyTokenPackId;
     const pack = skyTokenPack(packId);
     const priceId = this.prices[packId];
@@ -87,7 +83,7 @@ export class SkyTokenPayments {
     const paymentIntentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
     if (!paymentIntentId) throw new Error('TOKEN_CHECKOUT_PAYMENT_MISSING');
     const intent = await this.stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
-    if (intent.status !== 'succeeded' || intent.amount !== pack.usdCents || intent.currency !== 'usd') throw new Error('TOKEN_CHECKOUT_PAYMENT_INVALID');
+    if (intent.livemode !== event.livemode || intent.status !== 'succeeded' || intent.amount !== pack.usdCents || intent.currency !== 'usd') throw new Error('TOKEN_CHECKOUT_PAYMENT_INVALID');
     const charge = typeof intent.latest_charge === 'string' ? undefined : intent.latest_charge;
     const refundedCents = charge?.amount_refunded ?? 0;
     const initialRefundedQuantity = Math.floor(pack.tokens * refundedCents / pack.usdCents);
@@ -100,6 +96,6 @@ export class SkyTokenPayments {
   async isSkyTokenPaymentIntent(paymentIntentId: string): Promise<boolean> {
     if (!this.stripe) return false;
     const intent = await this.stripe.paymentIntents.retrieve(paymentIntentId);
-    return intent.metadata.purchaseType === 'sky_tokens';
+    return intent.livemode === (this.mode === 'live') && intent.metadata.purchaseType === 'sky_tokens';
   }
 }

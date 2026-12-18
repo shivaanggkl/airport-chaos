@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { HUB_PLACEMENT_ID, SponsorshipManagementStore } from './sponsorship-management.js';
 import { SponsorshipDelivery, type SponsorCatalog, type SponsorDeliveryGates } from './sponsorship-delivery.js';
+import { localQaEnabled } from './release-config.js';
 
 export const sponsorEventTypes = ['HUB_ESTIMATED_EXPOSURE', 'WORLD_ESTIMATED_EXPOSURE', 'SPONSOR_DETAILS_OPEN', 'SPONSOR_WEBSITE_ACTION'] as const;
 export type SponsorEventType = typeof sponsorEventTypes[number];
@@ -13,7 +14,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const worldIds = new Set(['dallas-dfw-terminal-sign', 'dallas-love-terminal-sign', 'dallas-dfw-north-arrival']);
 
 export function sponsorMeasurementEnabled(env: NodeJS.ProcessEnv, gates: SponsorDeliveryGates): boolean {
-  return gates.qaServing && !gates.globalPause && env.NODE_ENV !== 'production' && !env.RENDER_SERVICE_ID &&
+  return gates.qaServing && gates.measurementEnabled === true && !gates.globalPause && localQaEnabled(env) &&
     env.SPONSORSHIP_ESTIMATE_EVENTS_ENABLED === 'true';
 }
 
@@ -75,7 +76,7 @@ export class SponsorshipMeasurementStore {
       // Hold the write reservation while resolving eligibility so a concurrent
       // operator pause cannot land between approval checks and aggregate writes.
       const catalog = delivery.catalog(now, platform);
-      if (events.some(event => !eligibleSponsorEvent(event, catalog))) throw new Error('Ineligible measurement');
+      if (!catalog.measurementEnabled || events.some(event => !eligibleSponsorEvent(event, catalog))) throw new Error('Ineligible measurement');
       for (const event of events) {
         if (insert.run(event.eventId, at, expiry).changes === 0) { duplicate++; continue; }
         const campaign = management.getCampaign(event.campaignId);

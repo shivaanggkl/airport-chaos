@@ -327,7 +327,7 @@ export class SkyDuelUi {
     this.resultPilots.replaceChildren(this.pilotIdentity(this.localPilot, Boolean(this.localPilotId)));
     this.resultPilots.hidden = !this.localPilotId;
     this.heading.textContent = 'SKY DUEL';
-    this.copy.textContent = 'The QA server needs the Sky Duel update.';
+    this.copy.textContent = 'Sky Duel is temporarily unavailable.';
     this.actions.replaceChildren(this.button('BACK TO MULTIPLAYER', this.back, 'secondary'));
   }
 

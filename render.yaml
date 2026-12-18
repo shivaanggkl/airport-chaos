@@ -36,7 +36,7 @@ services:
       - key: AIRPORT_CHAOS_APPLE_REDIRECT_URI
         value: https://fly.vadensoftware.com/api/auth/oauth/apple/callback
       - key: AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT
-        value: sandbox
+        sync: false
       - key: AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID
         sync: false
       - key: AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64
@@ -54,7 +54,7 @@ services:
       - key: STRIPE_FIREHAWK_PRICE_ID
         sync: false
       - key: STRIPE_MODE
-        value: test
+        sync: false
     disk:
       name: airport-chaos-data
       mountPath: /var/data

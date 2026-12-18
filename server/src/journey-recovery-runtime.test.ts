@@ -103,7 +103,7 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
   const dir=mkdtempSync(join(tmpdir(),'airport-chaos-continuation-')),path=join(dir,'profiles.sqlite');
   const profiles=new PlayerProfileStore(path),sessions=new PilotSessionStore(path),journeys=new JourneyAttemptStore(path,true);
   const adUnitId='ca-app-pub-3940256099942544/1712485313';
-  const ads=new RewardedAdStore(path,{enabled:true,ios:{enabled:true,adUnitId},android:{enabled:false},webEnabled:false,providerRewardAmount:'1'});
+  const ads=new RewardedAdStore(path,{enabled:true,continuationEnabled:true,ios:{enabled:true,adUnitId},android:{enabled:false},webEnabled:false,providerRewardAmount:'1'});
   const db=new DatabaseSync(path),now=Date.now(),fixtures:any[]=[],sockets:any[]=[];
   let child:ReturnType<typeof spawn>|undefined;
   try {
@@ -150,7 +150,8 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     const probe=createServer();await new Promise<void>(r=>probe.listen(0,'127.0.0.1',r));
     const port=(probe.address() as {port:number}).port;await new Promise<void>(r=>probe.close(()=>r()));
     child=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{cwd:resolve(import.meta.dirname,'../..'),
-      env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,AIRPORT_CHAOS_DEV_QA:'1',AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL:'true',NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});
+      env:{...process.env,PORT:String(port),AIRPORT_CHAOS_PROFILE_DB:path,AIRPORT_CHAOS_DEV_QA:'1',
+        AIRPORT_CHAOS_REWARDED_ADS_ENABLED:'true',AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED:'true',AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL:'true',NODE_ENV:'test'},stdio:['ignore','pipe','pipe']});
     let output='';child.stdout!.on('data',d=>output+=String(d));child.stderr!.on('data',d=>output+=String(d));
     const deadline=Date.now()+15000;while(!output.includes('listening')&&Date.now()<deadline&&child.exitCode===null)await new Promise(r=>setTimeout(r,50));
     assert.ok(output.includes('listening'),output);

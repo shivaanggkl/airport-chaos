@@ -1354,6 +1354,7 @@ export class AudioManager {
   }
 
   private logLifecycle(event: string, context = this.context, generation = this.contextGeneration, detail = '') {
+    if (!import.meta.env?.DEV) return;
     const state = context ? this.contextState(context) : 'none';
     console.info('[AirportChaosAudio]', JSON.stringify({ event, state, generation, detail }));
   }

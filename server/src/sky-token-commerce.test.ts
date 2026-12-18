@@ -9,6 +9,7 @@ import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { aircraftSkyTokenPrices, skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { googleVoidedPurchaseNotification } from './native-purchases.js';
 import { FirehawkPayments } from './firehawk-payments.js';
+import { stagingWebOrigin } from './release-config.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { SkyTokenPayments, productionWebOrigin, skyTokenStripeCatalog, skyTokenStripePrices } from './sky-token-payments.js';
 
@@ -64,22 +65,37 @@ test('the server resolves all four approved Stripe Price IDs separately for test
   assert.equal(skyTokenStripePrices('test', { ...skyTokenStripeCatalog, SKY_TOKENS_500: undefined }), undefined);
 });
 
+function stripeEnvironment(mode: 'test' | 'live'): NodeJS.ProcessEnv {
+  return {
+    NODE_ENV: 'production',
+    ...(mode === 'test' ? {
+      RENDER: 'true', RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40', RENDER_GIT_BRANCH: 'staging',
+      AIRPORT_CHAOS_WEB_ORIGIN: stagingWebOrigin,
+    } : { AIRPORT_CHAOS_WEB_ORIGIN: productionWebOrigin }),
+    AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'true',
+    AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED: String(mode === 'live'),
+    STRIPE_MODE: mode, STRIPE_SECRET_KEY: 'sk_' + mode + '_' + 'x'.repeat(32), STRIPE_WEBHOOK_SECRET: 'whsec_' + 'y'.repeat(32),
+  };
+}
+
 test('checkout validates the provider Price and uses only the selected environment catalog', async () => {
   for (const mode of ['test', 'live'] as const) {
-    const payments = new SkyTokenPayments(mode);
+    const payments = new SkyTokenPayments(mode, stripeEnvironment(mode));
+    assert.equal(payments.enabled, true);
     const selected = skyTokenStripePrices(mode)!;
     const created: Array<{ price: string; successUrl: string; cancelUrl: string; packId: string }> = [];
     let activePack: SkyTokenPackId = 'SKY_TOKENS_100';
     let validPrice = true;
-    Object.assign(payments, { enabled: true, stripe: {
+    Object.assign(payments, { stripe: {
       prices: { retrieve: async (priceId: string) => ({ active: true, livemode: mode === 'live', type: 'one_time',
         currency: 'usd', unit_amount: validPrice ? skyTokenPacks[activePack].usdCents : 1, id: priceId }) },
       checkout: { sessions: { create: async (input: { line_items: Array<{ price: string }>; success_url: string; cancel_url: string; metadata: { packId: string } }) => {
         created.push({ price: input.line_items[0]!.price, successUrl: input.success_url, cancelUrl: input.cancel_url, packId: input.metadata.packId });
-        return { id: 'cs_test_checkout', url: 'https://checkout.stripe.com/test' };
+        return { id: 'cs_test_checkout', livemode: mode === 'live', url: 'https://checkout.stripe.com/test' };
       } } },
     } });
-    const origin = mode === 'test' ? 'https://airport-chaos-staging.onrender.com' : productionWebOrigin;
+    const origin = mode === 'test' ? stagingWebOrigin : productionWebOrigin;
+    await assert.rejects(payments.createCheckout('token-pilot-12345', '12345678-1234-1234-1234-123456789abc', activePack, 'https://untrusted.example'), /TOKEN_CHECKOUT_UNAVAILABLE/);
     for (const id of Object.keys(skyTokenPacks) as SkyTokenPackId[]) {
       activePack = id;
       await payments.createCheckout('token-pilot-12345', '12345678-1234-1234-1234-123456789abc', id, origin);
@@ -94,7 +110,8 @@ test('checkout validates the provider Price and uses only the selected environme
 });
 
 test('Stripe delayed-payment success verifies the same checkout and a partial refund reverses exact integer Tokens', async () => {
-  const payments = new SkyTokenPayments('test');
+  const payments = new SkyTokenPayments('test', { ...stripeEnvironment('test'), AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'false' });
+  assert.equal(payments.enabled, false);
   Object.assign(payments, {
     prices: { SKY_TOKENS_100: 'price_100' },
     stripe: {
@@ -104,12 +121,13 @@ test('Stripe delayed-payment success verifies the same checkout and a partial re
           currency: 'usd', amount_total: 100, payment_intent: 'pi_paid_100', livemode: false }),
         listLineItems: async () => ({ data: [{ price: { id: 'price_100' }, quantity: 1 }] }),
       } },
-      paymentIntents: { retrieve: async () => ({ status: 'succeeded', amount: 100, currency: 'usd',
+      paymentIntents: { retrieve: async () => ({ livemode: false, status: 'succeeded', amount: 100, currency: 'usd',
         latest_charge: { amount_refunded: 1 } }) },
     },
   });
-  const event = { type: 'checkout.session.async_payment_succeeded', created: 1000,
+  const event = { livemode: false, type: 'checkout.session.async_payment_succeeded', created: 1000,
     data: { object: { id: 'cs_paid_100', metadata: { purchaseType: 'sky_tokens' } } } } as unknown as Parameters<SkyTokenPayments['paidCheckout']>[0];
+  await assert.rejects(payments.paidCheckout({ ...event, livemode: true }), /TOKEN_CHECKOUT_MODE_MISMATCH/);
   const purchase = await payments.paidCheckout(event);
   assert.equal(purchase?.packId, 'SKY_TOKENS_100');
   assert.equal(purchase?.initialRefundedQuantity, 1);
@@ -117,61 +135,43 @@ test('Stripe delayed-payment success verifies the same checkout and a partial re
 });
 
 test('Stripe Token checkout fails closed for missing and mismatched environment configuration', () => {
-  const keys = ['AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED', 'AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED', 'AIRPORT_CHAOS_WEB_ORIGIN',
-    'STRIPE_MODE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET',
-    'STRIPE_SKY_TOKENS_100_PRICE_ID', 'STRIPE_SKY_TOKENS_500_PRICE_ID',
-    'STRIPE_SKY_TOKENS_1200_PRICE_ID', 'STRIPE_SKY_TOKENS_2400_PRICE_ID'] as const;
-  const original = keys.map(key => process.env[key]);
-  try {
-    for (const key of keys) delete process.env[key];
-    process.env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED = 'true';
-    process.env.AIRPORT_CHAOS_WEB_ORIGIN = 'https://staging.example.test';
-    process.env.STRIPE_MODE = 'test';
-    process.env.STRIPE_SECRET_KEY = 'sk_test_local_test_only';
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_localtest';
-    assert.equal(new SkyTokenPayments('test').enabled, true);
-    delete process.env.STRIPE_SECRET_KEY;
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    process.env.STRIPE_SECRET_KEY = 'sk_test_local_test_only';
-    process.env.STRIPE_MODE = 'live';
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    process.env.STRIPE_MODE = 'test';
-    process.env.AIRPORT_CHAOS_WEB_ORIGIN = productionWebOrigin;
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    process.env.AIRPORT_CHAOS_WEB_ORIGIN = 'https://staging.example.test';
-    process.env.STRIPE_SKY_TOKENS_500_PRICE_ID = skyTokenStripeCatalog.SKY_TOKENS_500.live;
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    delete process.env.STRIPE_SKY_TOKENS_500_PRICE_ID;
-    process.env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED = 'false';
-    assert.equal(new SkyTokenPayments('test').enabled, false);
-    process.env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED = 'true';
-    process.env.STRIPE_MODE = 'live';
-    process.env.STRIPE_SECRET_KEY = 'sk_live_local_test_only';
-    process.env.AIRPORT_CHAOS_WEB_ORIGIN = productionWebOrigin;
-    assert.equal(new SkyTokenPayments('live').enabled, false);
-    process.env.AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED = 'true';
-    assert.equal(new SkyTokenPayments('live').enabled, true);
-    process.env.STRIPE_SECRET_KEY = 'sk_test_local_test_only';
-    assert.equal(new SkyTokenPayments('live').enabled, false);
-  } finally {
-    keys.forEach((key, index) => { const value = original[index]; if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  const staging = stripeEnvironment('test');
+  const production = stripeEnvironment('live');
+  for (const mode of ['test', 'live'] as const) {
+    const env = stripeEnvironment(mode);
+    for (const key of ['AIRPORT_CHAOS_WEB_ORIGIN', 'AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED', 'STRIPE_MODE',
+      'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']) {
+      assert.equal(new SkyTokenPayments(mode, { ...env, [key]: undefined }).enabled, false, key);
+    }
+    const otherMode = mode === 'test' ? 'live' : 'test';
+    const wrongMode = stripeEnvironment(otherMode);
+    assert.equal(new SkyTokenPayments(mode, { ...env, STRIPE_SECRET_KEY: wrongMode.STRIPE_SECRET_KEY }).enabled, false);
+    assert.equal(new SkyTokenPayments(mode, { ...env, STRIPE_MODE: otherMode }).enabled, false);
+    assert.equal(new SkyTokenPayments(mode, { ...env, STRIPE_SKY_TOKENS_500_PRICE_ID: skyTokenStripeCatalog.SKY_TOKENS_500[otherMode] }).enabled, false);
+    assert.equal(new SkyTokenPayments(mode, { ...env, AIRPORT_CHAOS_WEB_ORIGIN: wrongMode.AIRPORT_CHAOS_WEB_ORIGIN }).enabled, false);
+    assert.equal(new SkyTokenPayments(mode, { ...env, AIRPORT_CHAOS_WEB_ORIGIN: 'https://untrusted.example' }).enabled, false);
   }
+  assert.equal(new SkyTokenPayments('live', { ...production, AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED: undefined }).enabled, false);
+  assert.equal(new SkyTokenPayments('live', { ...staging, ...production, AIRPORT_CHAOS_WEB_ORIGIN: stagingWebOrigin }).enabled, false);
+  assert.equal(new SkyTokenPayments('test', { ...production, STRIPE_MODE: 'test', STRIPE_SECRET_KEY: staging.STRIPE_SECRET_KEY }).enabled, false);
+  const local = { NODE_ENV: 'test', AIRPORT_CHAOS_WEB_ORIGIN: 'http://localhost:5173' };
+  assert.equal(new SkyTokenPayments('test', { ...local, STRIPE_MODE: 'test', STRIPE_SECRET_KEY: staging.STRIPE_SECRET_KEY,
+    STRIPE_WEBHOOK_SECRET: staging.STRIPE_WEBHOOK_SECRET, AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'true' }).enabled, true);
+  assert.equal(new SkyTokenPayments('live', { ...production, ...local }).enabled, false);
 });
 
-test('the existing webhook verifies its signature and rejects the wrong Stripe environment', () => {
+test('checkout off still permits signed Stripe notifications for the correct environment only', () => {
   const { path, cleanup } = fixture();
-  const keys = ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'] as const;
-  const original = keys.map(key => process.env[key]);
   try {
-    process.env.STRIPE_SECRET_KEY = 'sk_test_local_test_only';
-    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_localtest';
-    const webhook = new FirehawkPayments(path, 'test');
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    const env = { ...stripeEnvironment('test'), AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'false' };
+    const webhook = new FirehawkPayments(path, undefined, env);
+    assert.equal(webhook.mode, 'test');
+    assert.equal(webhook.enabled, false);
+    const stripe = new Stripe(env.STRIPE_SECRET_KEY!);
     const signed = (livemode: boolean) => {
       const body = Buffer.from(JSON.stringify({ id: 'evt_test', type: 'checkout.session.async_payment_failed', livemode,
         data: { object: { id: 'cs_test' } } }));
-      const signature = stripe.webhooks.generateTestHeaderString({ payload: body.toString(), secret: process.env.STRIPE_WEBHOOK_SECRET! });
+      const signature = stripe.webhooks.generateTestHeaderString({ payload: body.toString(), secret: env.STRIPE_WEBHOOK_SECRET! });
       return { body, signature };
     };
     const testEvent = signed(false);
@@ -179,8 +179,11 @@ test('the existing webhook verifies its signature and rejects the wrong Stripe e
     assert.throws(() => webhook.verifyEvent(Buffer.from(testEvent.body.toString().replace('failed', 'succeeded')), testEvent.signature));
     const liveEvent = signed(true);
     assert.throws(() => webhook.verifyEvent(liveEvent.body, liveEvent.signature), /STRIPE_MODE_MISMATCH/);
+    const production = new FirehawkPayments(path, undefined, { ...env, RENDER: undefined, RENDER_SERVICE_ID: undefined,
+      RENDER_GIT_BRANCH: undefined, AIRPORT_CHAOS_WEB_ORIGIN: productionWebOrigin });
+    assert.equal(production.mode, 'live');
+    assert.throws(() => production.verifyEvent(testEvent.body, testEvent.signature), /INVALID_SIGNATURE/);
   } finally {
-    keys.forEach((key, index) => { const value = original[index]; if (value === undefined) delete process.env[key]; else process.env[key] = value; });
     cleanup();
   }
 });

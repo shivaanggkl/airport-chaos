@@ -580,8 +580,8 @@ function qaFlightLeg(id: string, label: string, from: { x: number; z: number }, 
   return { id, label, x: from.x, z: from.z, altitude: 1_150, heading: Math.atan2(from.x - to.x, from.z - to.z), speed };
 }
 
-export const visualQaPresets = [
-  // Localhost-only production soak launch points. The aircraft then moves
+export const visualQaPresets = import.meta.env?.PROD ? [] : [
+  // Development-only soak launch points. The aircraft then moves
   // under normal flight physics and streamer updates between each waypoint.
   qaFlightLeg('SOAK_DFW_CANAL', `SOAK ${place.airportDistrict} → ${place.lasColinas}`, centralAirport, dallasLocations.lasColinas, 1_035),
   qaFlightLeg('SOAK_CANAL_CENTRAL', `SOAK ${place.lasColinas} → ${place.downtown}`, dallasLocations.lasColinas, dallasLocations.downtown, 1_420),

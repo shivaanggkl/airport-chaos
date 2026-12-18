@@ -7,7 +7,7 @@ import { analyticsHost, type AnalyticsStore } from './analytics.js';
 export function startPush(path: string, analytics: AnalyticsStore, origin: string) {
   try {
     const ready = Boolean(fcmProvider());
-    const host = analyticsHost(new URL(origin).host);
+    const host = analyticsHost(origin ? new URL(origin).host : undefined);
     const instance = randomUUID();
     const metric: PushMetric = (pilotId, action, type, eventId) => {
       // Analytics has its own connection. Never contend with a pending registration transaction.

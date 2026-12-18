@@ -12,6 +12,10 @@ type TrialStatus = 'available' | 'pending' | 'active' | 'consumed';
 export type TrialNetworkDecision = { allowed: boolean; claimed: boolean; reason?: 'unavailable' | 'used'; retryAfterMs: number };
 
 /** Durable, privacy-preserving limit for one new Firehawk trial per network/day. */
+export function trialSecretConfigured(secret: string | undefined): boolean {
+  return typeof secret === 'string' && secret.trim().length >= 32;
+}
+
 export class TrialNetworkGuard {
   private readonly database: DatabaseSync;
   private nextPruneAt = 0;
@@ -31,7 +35,7 @@ export class TrialNetworkGuard {
     this.prune();
   }
 
-  get enabled(): boolean { return typeof this.secret === 'string' && this.secret.length >= 32; }
+  get enabled(): boolean { return trialSecretConfigured(this.secret); }
 
   identify(normalizedIp: string): string | undefined {
     if (!this.enabled || normalizedIp === 'unknown') return undefined;

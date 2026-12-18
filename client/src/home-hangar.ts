@@ -60,6 +60,7 @@ export class HomeHangar {
   private openInfo?: { button: HTMLButtonElement; close: () => void };
   private duelPresence:SkyDuelPresenceBadge|undefined;
   private duelCard:HTMLElement|undefined;
+  private duelLock?: HTMLElement;
   private modeClickBlockedUntil = 0;
   private readonly refreshModes: () => void;
   private readonly aircraft: HTMLElement;
@@ -105,13 +106,14 @@ export class HomeHangar {
         this.duelPresence=new SkyDuelPresenceBadge();this.duelCard=card;
         visual.append(this.duelPresence.element);action.setAttribute('aria-describedby',this.duelPresence.element.id);
       }
-      if (locked) {
+      if (locked || image === skyDuelCard) {
         card.classList.add('is-locked');
         action.setAttribute('aria-disabled', 'true');
         const badge = document.createElement('span');
         badge.className = 'home-mode-lock';
         badge.setAttribute('aria-hidden', 'true');
         badge.append(createLockIcon(), ' COMING SOON');
+        if (image === skyDuelCard) this.duelLock = badge;
         visual.append(badge);
       }
       card.dataset.audioManual = '';
@@ -124,7 +126,7 @@ export class HomeHangar {
           this.refreshModes();
           return;
         }
-        if (!locked) { audioManager.playUiClick(); run(); }
+        if (!card.classList.contains('is-locked')) { audioManager.playUiClick(); run(); }
       });
       if (infoTitle) {
         const back = document.createElement('div');
@@ -251,6 +253,16 @@ export class HomeHangar {
 
   isVisible(): boolean { return !this.element.hidden; }
 
+  setSkyDuelEnabled(enabled: boolean): void {
+    if (!this.duelCard || !this.duelLock) return;
+    this.duelLock.hidden = enabled;
+    this.duelCard.classList.toggle('is-locked', !enabled);
+    this.duelCard.querySelector('.home-mode-action')?.setAttribute('aria-disabled', String(!enabled));
+    this.syncDuelPresence();
+  }
+
+  isSkyDuelEnabled(): boolean { return this.duelLock?.hidden === true; }
+
   isSkyDuelSelected(): boolean {
     return this.isVisible() && this.duelCard?.classList.contains('is-selected') === true;
   }
@@ -330,7 +342,7 @@ export class HomeHangar {
   }
 
   private syncDuelPresence():void {
-    this.duelPresence?.setVisible(!this.element.hidden&&!document.hidden&&Boolean(this.duelCard&&!this.duelCard.classList.contains('is-hidden')));
+    this.duelPresence?.setVisible(this.isSkyDuelEnabled()&&!this.element.hidden&&!document.hidden&&Boolean(this.duelCard&&!this.duelCard.classList.contains('is-hidden')));
   }
 
   private renderIdentity(): void {

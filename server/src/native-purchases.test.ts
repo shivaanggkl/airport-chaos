@@ -1,15 +1,74 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { rootCertificates } from 'node:tls';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { NativePurchaseLedger, googleNotificationToken, googlePurchaseStatus, type VerifiedNativePurchase } from './native-purchases.js';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
+import { skyTokenPacks } from '../../shared/sky-token-economy.mjs';
+import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googlePurchaseStatus, type VerifiedNativePurchase } from './native-purchases.js';
 import { PlayerProfileStore } from './player-profiles.js';
 
 function databasePath(): string {
   return join(mkdtempSync(join(tmpdir(), 'airport-chaos-native-purchase-')), 'profiles.sqlite');
 }
+
+test('native checkout requires explicit production switches, while recovery stays environment-bound', async () => {
+  // Offline fixtures only. No store calls, signing files or real credentials.
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const production = {
+    NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN,
+    AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'true', AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'true',
+    AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED: 'true', AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'production',
+    AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID: '123456789',
+    AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64: new X509Certificate(rootCertificates[0]!).raw.toString('base64'),
+    AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: JSON.stringify({ type: 'service_account',
+      client_email: 'publisher@offline.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }),
+    AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT: 'push@offline.iam.gserviceaccount.com',
+    AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE: `${PRODUCTION_BACKEND_ORIGIN}/api/store/google/notifications`,
+  };
+  const staging = {
+    ...production, RENDER: 'true', RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40', RENDER_GIT_BRANCH: 'staging',
+    AIRPORT_CHAOS_WEB_ORIGIN: STAGING_BACKEND_ORIGIN, AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'sandbox',
+    AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE: `${STAGING_BACKEND_ORIGIN}/api/store/google/notifications`,
+  };
+  const live = new NativePurchaseVerifier(production);
+  assert.equal(live.skyTokenCheckoutEnabled('apple'), true);
+  assert.equal(live.skyTokenCheckoutEnabled('google'), true);
+  const off = new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: undefined });
+  const sandbox = new NativePurchaseVerifier(staging);
+  for (const verifier of [off, sandbox]) {
+    assert.equal(verifier.skyTokenCheckoutEnabled('apple'), false);
+    assert.equal(verifier.skyTokenCheckoutEnabled('google'), false);
+    assert.equal(verifier.appleEnabled, true);
+    assert.equal(verifier.googleRefundNotificationsEnabled, true);
+  }
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'false' }).skyTokenCheckoutEnabled('apple'), false);
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED: 'false' }).skyTokenCheckoutEnabled('google'), false);
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID: undefined }).appleEnabled, false);
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'sandbox' }).appleEnabled, false);
+  assert.equal(new NativePurchaseVerifier({ ...staging, AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'production' }).appleEnabled, false);
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE:
+    staging.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE }).skyTokenCheckoutEnabled('google'), false);
+  assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: '{}' }).googleEnabled, false);
+  assert.equal(new NativePurchaseVerifier({ ...production, NODE_ENV: undefined }).googleEnabled, false);
+
+  const pack = skyTokenPacks.SKY_TOKENS_100.googleProductId;
+  for (const [verifier, expected] of [[off, 'production'], [sandbox, 'sandbox']] as const) {
+    let purchaseType: number | undefined = expected === 'sandbox' ? 0 : undefined;
+    Object.assign(verifier, { googlePurchase: async (_token: string, productId = firehawkProduct.googleProductId) =>
+      ({ productId, purchaseType, purchaseState: 0, consumptionState: 0, orderId: 'offline-order', purchaseTimeMillis: '1000' }) });
+    assert.equal((await verifier.verifySkyTokenGoogle('offline-token', pack)).environment, expected);
+    assert.equal((await verifier.verifyGoogle('offline-token')).environment, expected);
+    purchaseType = expected === 'sandbox' ? undefined : 0;
+    await assert.rejects(verifier.verifySkyTokenGoogle('offline-token', pack), /ENVIRONMENT_INVALID/);
+    await assert.rejects(verifier.verifyGoogle('offline-token'), /ENVIRONMENT_INVALID/);
+    purchaseType = 99;
+    await assert.rejects(verifier.verifySkyTokenGoogle('offline-token', pack), /ENVIRONMENT_INVALID/);
+  }
+});
 
 function applePurchase(contextId: string, transactionId = '2000000123456789'): VerifiedNativePurchase {
   return {
@@ -53,7 +112,7 @@ test('Firehawk uses exact $24 shared product configuration on every storefront',
 });
 
 test('native purchase contexts require an account and bind Apple proof to account and pilot', () => {
-  const ledger = new NativePurchaseLedger(databasePath());
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   assert.equal(ledger.createContext({ pilotId: 'guest-pilot' }, 'apple'), undefined);
   const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
   const context = ledger.createContext(identity, 'apple', 1_000)!;
@@ -68,7 +127,7 @@ test('native purchase contexts require an account and bind Apple proof to accoun
 });
 
 test('verified native transaction is idempotent for its owner and cannot be replayed by Account B', () => {
-  const ledger = new NativePurchaseLedger(databasePath());
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   const accountA = { accountId: 'account-a', pilotId: 'pilot-a' };
   const context = ledger.createContext(accountA, 'apple')!;
   const purchase = applePurchase(context.contextId);
@@ -82,7 +141,7 @@ test('verified native transaction is idempotent for its owner and cannot be repl
 });
 
 test('restore is idempotent for a known owner and can recover only a purchase-bound transaction', () => {
-  const ledger = new NativePurchaseLedger(databasePath());
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   const accountA = { accountId: 'account-a', pilotId: 'pilot-a' };
   const purchaseContext = ledger.createContext(accountA, 'apple', 'purchase')!;
   const purchase = applePurchase(purchaseContext.contextId);
@@ -103,7 +162,7 @@ test('restore is idempotent for a known owner and can recover only a purchase-bo
 });
 
 test('inactive, wrong-product, expired, and already-consumed purchase contexts do not grant', () => {
-  const ledger = new NativePurchaseLedger(databasePath());
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
   const inactiveContext = ledger.createContext(identity, 'apple')!;
   assert.deepEqual(ledger.recordVerified(identity, inactiveContext.contextId, { ...applePurchase(inactiveContext.contextId), active: false }),
@@ -123,16 +182,43 @@ test('inactive, wrong-product, expired, and already-consumed purchase contexts d
 
 test('a verified Firehawk revocation before the first grant survives restart and stays provider scoped', () => {
   const path = databasePath();
-  const ledger = new NativePurchaseLedger(path);
+  const ledger = new NativePurchaseLedger(path, { NODE_ENV: 'test' });
   const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
   const context = ledger.createContext(identity, 'apple')!;
   const purchase = applePurchase(context.contextId);
   assert.equal(ledger.revoke('apple', purchase.providerTransactionId), undefined);
-  const reopened = new NativePurchaseLedger(path);
+  const reopened = new NativePurchaseLedger(path, { NODE_ENV: 'test' });
   assert.deepEqual(reopened.recordVerified(identity, context.contextId, purchase), { ok: false, reason: 'PURCHASE_INACTIVE' });
   assert.deepEqual(reopened.activeNativeSourcesForPilot(identity.pilotId), []);
   const google = reopened.createContext(identity, 'google')!;
   assert.equal(reopened.recordVerified(identity, google.contextId, googlePurchase(google.storeAccountId, purchase.providerTransactionId)).ok, true);
+});
+
+test('native reconciliation isolates old sandbox grants without deleting them or requiring checkout', () => {
+  const path = databasePath();
+  const sandbox = new NativePurchaseLedger(path, { NODE_ENV: 'test' });
+  const production = new NativePurchaseLedger(path, { NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN });
+  const unknown = new NativePurchaseLedger(path, {});
+  const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
+  const context = sandbox.createContext(identity, 'apple')!;
+  const purchase = applePurchase(context.contextId);
+  const source = sandbox.recordVerified(identity, context.contextId, purchase).source!;
+  assert.ok(source);
+  for (const ledger of [production, unknown]) {
+    assert.deepEqual(ledger.activeEntitlementOwners(), []);
+    assert.deepEqual(ledger.activeNativeSourcesForPilot(identity.pilotId), []);
+    assert.equal(ledger.hasActiveSource(identity.pilotId, source), false);
+    assert.equal(ledger.recordVerified(identity, context.contextId, purchase).ok, false);
+    assert.equal(ledger.revoke('apple', purchase.providerTransactionId), undefined);
+  }
+  const paid = production.createContext(identity, 'google')!;
+  const grant = production.recordVerified(identity, paid.contextId, { ...googlePurchase(paid.storeAccountId), environment: 'production' });
+  assert.ok(grant.source);
+  assert.deepEqual(production.activeEntitlementOwners().map(owner => ({ ...owner })), [{ pilotId: identity.pilotId, source: grant.source }]);
+  assert.deepEqual(production.activeNativeSourcesForPilot(identity.pilotId), [grant.source]);
+  assert.equal(production.hasActiveSource(identity.pilotId, grant.source), true);
+  assert.deepEqual(sandbox.activeNativeSourcesForPilot(identity.pilotId), [source]);
+  assert.deepEqual(unknown.activeEntitlementOwners(), []);
 });
 
 test('Google pending and unknown purchases remain ungranted without recording a cancellation', () => {
@@ -146,7 +232,7 @@ test('Google pending and unknown purchases remain ungranted without recording a 
 
 test('Google purchase uses obfuscated account binding and revocation removes only its source', () => {
   const path = databasePath();
-  const ledger = new NativePurchaseLedger(path);
+  const ledger = new NativePurchaseLedger(path, { NODE_ENV: 'test' });
   const profiles = new PlayerProfileStore(path);
   const identity = { accountId: 'account-a', pilotId: 'pilot-a' };
   profiles.getOrCreate(identity.pilotId, 'Pilot A');
@@ -170,14 +256,14 @@ test('existing Stripe and legacy entitlement sources remain authoritative', () =
   const profiles = new PlayerProfileStore(path);
   profiles.getOrCreate('legacy-owner', 'Legacy Owner');
   profiles.grantAircraftEntitlements('legacy-owner', ['fighter'], 'stripe:live');
-  const ledger = new NativePurchaseLedger(path);
+  const ledger = new NativePurchaseLedger(path, { NODE_ENV: 'test' });
   ledger.recordStripePurchase({ transactionId: 'cs_test_24', originalId: 'pi_test_24', accountId: 'account-a', pilotId: 'pilot-a', mode: 'test' });
   assert.deepEqual(ledger.activeEntitlementOwners().find(row => row.pilotId === 'pilot-a')?.source, 'stripe:test');
   assert.equal(profiles.getOrCreate('legacy-owner', 'Legacy Owner').aircraftEntitlements.includes(firehawkProduct.entitlement), true);
 });
 
 test('store notifications are idempotent and Google Pub/Sub payload accepts only Firehawk', () => {
-  const ledger = new NativePurchaseLedger(databasePath());
+  const ledger = new NativePurchaseLedger(databasePath(), { NODE_ENV: 'test' });
   assert.equal(ledger.recordNotification('apple', 'notification-1'), true);
   assert.equal(ledger.recordNotification('apple', 'notification-1'), false);
   assert.equal(ledger.recordNotification('apple', ''), false);

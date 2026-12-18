@@ -13,7 +13,7 @@ export async function beginFirehawkCheckout(identity: CheckoutIdentity): Promise
   const result = await response.json() as { url?: string; error?: string };
   if (!response.ok || !result.url) throw new Error(result.error ?? 'Checkout unavailable');
   const checkout = new URL(result.url);
-  if (checkout.protocol !== 'https:' || !checkout.hostname.endsWith('stripe.com')) throw new Error('Invalid checkout destination');
+  if (checkout.protocol !== 'https:' || checkout.host !== 'checkout.stripe.com' || checkout.username || checkout.password) throw new Error('Invalid checkout destination');
   window.location.assign(checkout.href);
   return new Promise<never>(() => undefined);
 }

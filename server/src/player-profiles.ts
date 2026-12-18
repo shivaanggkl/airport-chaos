@@ -1,3 +1,5 @@
+import { localQaEnabled, testerCodeHash } from './release-config.js';
+import { trialSecretConfigured } from './trial-network-guard.js';
 import {portalRules} from '../../shared/intercity-portals.mjs';
 import { mkdirSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,6 +37,7 @@ export type PlayerProfile = {
   economyVersion: number;
   aircraftEntitlements: string[];
   testerCodeEnabled: boolean;
+  firehawkTrialEnabled: boolean;
   fighterTrial: FighterTrialState;
   selectedAircraft: AircraftType;
   unlockedAircraft: AircraftType[];
@@ -119,6 +122,8 @@ export type ProfileProgress = {
 
 const aircraftOrder = aircraftCatalogOrder;
 const aircraftTypes = new Set<AircraftType>(aircraftOrder);
+const testerCodeEnabled = Boolean(testerCodeHash());
+const firehawkTrialEnabled = trialSecretConfigured(process.env.AIRPORT_CHAOS_TRIAL_IP_SECRET);
 const migratedDevCredits = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_MIGRATED_DEV_CREDITS, 1_000, 10_000);
 const legacyDevCreditThreshold = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_LEGACY_DEV_CREDIT_THRESHOLD, 100_000, 1_000_000);
 const rewardReceiptFormatVersion = '2';
@@ -648,7 +653,7 @@ export class PlayerProfileStore {
       const storedEconomyVersion = boundedInteger(legacyRow.economy_version, 1_000);
       const entitlements = new Set(parseEntitlements(legacyRow.aircraft_entitlements));
       if (storedAircraftIncludes(legacyRow.owned_aircraft, 'fighter')) entitlements.add(aircraftEntitlement('fighter')!);
-      const migratedCredits = storedEconomyVersion < 1 && legacyRow.credits >= legacyDevCreditThreshold
+      const migratedCredits = localQaEnabled() && storedEconomyVersion < 1 && legacyRow.credits >= legacyDevCreditThreshold
         ? migratedDevCredits
         : Math.max(0, legacyRow.credits);
       this.wallet.transaction((wallet) => {
@@ -684,7 +689,7 @@ export class PlayerProfileStore {
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_pilot_created ON profile_reward_receipts (pilot_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_created ON profile_reward_receipts (created_at DESC);
     `);
-    this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
+    if (localQaEnabled()) this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
   }
 
   setTutorialState(pilotId:string,status:'started'|'completed'|'skipped',now=Date.now()):PlayerProfile|undefined{
@@ -2085,7 +2090,8 @@ export class PlayerProfileStore {
       score: boundedInteger(row.score, 100_000_000),
       economyVersion: ECONOMY_VERSION,
       aircraftEntitlements,
-      testerCodeEnabled: /^[a-f0-9]{64}$/i.test(process.env.REDSPEAR_TESTER_CODE_HASH ?? ''),
+      testerCodeEnabled,
+      firehawkTrialEnabled,
       fighterTrial,
       selectedAircraft,
       unlockedAircraft,

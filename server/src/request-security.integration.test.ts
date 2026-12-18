@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
@@ -31,27 +33,34 @@ test('flight input limits allow normal traffic and full discovery sync, then rec
   assert.equal(validRealtimeMessage({ type: 'profileReward', credits: 500 }, 100), false);
 });
 
-async function receiveProfile(socket: WebSocket, type: 'welcome' | 'profile') {
+async function receivePacket(socket: WebSocket, type: string) {
   for await (const [data] of on(socket, 'message', { close: ['close'], signal: AbortSignal.timeout(5_000) })) {
     const packet = JSON.parse(data.toString());
-    if (packet.type === type) return packet.profile;
+    if (packet.type === type) return packet;
   }
   assert.fail(`Socket closed before ${type}`);
 }
 
-test('profile and flight requests enforce session ownership, origin and payload boundaries', { timeout: 30_000 }, async t => {
+test('production enforces session, request and QA boundaries even with tester flags set', { timeout: 30_000 }, async t => {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const address = probe.address();
   assert.ok(address && typeof address !== 'string');
   await new Promise<void>(resolve => probe.close(() => resolve()));
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = PRODUCTION_BACKEND_ORIGIN;
+  const endpoint = `http://127.0.0.1:${address.port}`;
   const directory = mkdtempSync(join(tmpdir(), 'airport-request-security-'));
   const database = join(directory, 'profiles.sqlite');
   const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
+  const testerCode = 'synthetic-isolation-check';
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: new URL('../../', import.meta.url),
-    env: { NODE_ENV: 'test', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database },
+    env: {
+      NODE_ENV: 'production', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
+      REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
+      AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
+      AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let socket: WebSocket | undefined;
@@ -72,10 +81,16 @@ test('profile and flight requests enforce session ownership, origin and payload 
   assert.equal(server.exitCode, null, errors);
   server.stdout.resume();
 
-  const url = `${origin}/api/profile?pilotId=${legacy.pilotId}`;
+  const url = `${endpoint}/api/profile?pilotId=${legacy.pilotId}`;
   const guest = await fetch(url);
   assert.equal(guest.status, 200);
-  const profile = await guest.json() as { pilotId: string; credits: number };
+  const profile = await guest.json() as { pilotId: string; credits: number; testerCodeEnabled: boolean;
+    firehawkTrialEnabled: boolean; skyDuelStakesEnabled: boolean; unlockedAircraft: string[] };
+  assert.equal(profile.testerCodeEnabled, false);
+  assert.equal(profile.firehawkTrialEnabled, false);
+  assert.equal(profile.skyDuelStakesEnabled, false);
+  assert.deepEqual(profile.unlockedAircraft, ['trainer']);
+  assert.match(guest.headers.get('set-cookie')!, /; Secure/i);
   assert.ok(profile.pilotId);
   assert.notEqual(profile.pilotId, legacy.pilotId);
   const cookie = guest.headers.get('set-cookie')?.split(';')[0];
@@ -83,6 +98,20 @@ test('profile and flight requests enforce session ownership, origin and payload 
   const post = (body: string, session: string, source = origin) => fetch(url, {
     method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json' }, body,
   });
+  const get = async <T>(path: string, source = origin): Promise<T> => {
+    const response = await fetch(endpoint + path, { headers: { Cookie: cookie, Origin: source } });
+    assert.equal(response.status, 200, path);
+    return await response.json() as T;
+  };
+  const auth = await get<{ authProviders: Record<string, boolean>; firehawkRecoveryEnabled: boolean }>('/api/auth/status');
+  assert.deepEqual(auth.authProviders, { google: false, apple: false });
+  assert.equal(auth.firehawkRecoveryEnabled, true);
+  assert.equal((await get<{ firehawkRecoveryEnabled: boolean }>('/api/auth/status', 'capacitor://localhost')).firehawkRecoveryEnabled, false);
+  assert.equal((await get<{ checkoutEnabled: boolean }>('/api/sky-tokens/catalog')).checkoutEnabled, false);
+  assert.equal((await get<{ available: boolean }>('/api/sponsorship/waitlist')).available, true);
+  assert.equal((await get<{ rewardedAds: { supported: boolean } }>('/api/rewarded-ads/status', 'capacitor://localhost')).rewardedAds.supported, false);
+  assert.equal((await post(JSON.stringify({ testerCode }), cookie)).status, 400);
+  assert.equal((await post('{}', cookie, endpoint)).status, 403);
   assert.equal((await post('{}', '')).status, 401);
   assert.equal((await post('{"credits":999999}', cookie)).status, 400);
   const synced = await post('{"progress":{"credits":999999}}', cookie);
@@ -93,17 +122,22 @@ test('profile and flight requests enforce session ownership, origin and payload 
   assert.equal((await post('[]', cookie)).status, 400);
   assert.equal((await post(JSON.stringify({ value: 'x'.repeat(16_384) }), cookie)).status, 413);
 
-  const socketUrl = `ws://127.0.0.1:${address.port}/?city=milwaukee&protocol=${PROTOCOL_VERSION}`;
+  const socketUrl = `ws://127.0.0.1:${address.port}/?city=milwaukee&chaosqa=1&protocol=${PROTOCOL_VERSION}`;
   socket = new WebSocket(socketUrl, { origin });
   assert.equal((await once(socket, 'close', { signal: AbortSignal.timeout(5_000) }))[0], 4003);
   socket = new WebSocket(socketUrl, { origin, headers: { Cookie: cookie } });
-  assert.equal((await receiveProfile(socket, 'welcome')).pilotId, profile.pilotId);
+  const welcome = await receivePacket(socket, 'welcome');
+  assert.equal(welcome.profile.pilotId, profile.pilotId);
+  assert.equal(welcome.profile.testerCodeEnabled, false);
+  socket.send(JSON.stringify({ type: 'redeemTesterCode', testerCode }));
+  assert.equal((await receivePacket(socket, 'testerCodeResult')).ok, false);
+  assert.deepEqual((await get<{ unlockedAircraft: string[] }>('/api/profile')).unlockedAircraft, ['trainer']);
   socket.send('{');
   socket.send(JSON.stringify({ type: 'unknown', credits: 999_999 }));
   socket.send(JSON.stringify({ type: 'profileProgress', progress: {} }));
-  assert.equal((await receiveProfile(socket, 'profile')).credits, profile.credits);
+  assert.equal((await receivePacket(socket, 'profile')).profile.credits, profile.credits);
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) });
   socket.send('x'.repeat(maxRealtimePayload + 1));
   assert.equal((await closed)[0], 1009);
-  assert.equal(await (await fetch(`${origin}/health`)).text(), 'ok');
+  assert.equal(await (await fetch(`${endpoint}/health`)).text(), 'ok');
 });
