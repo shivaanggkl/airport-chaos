@@ -16,7 +16,7 @@ function skyDuelSlots(base: number): Readonly<Record<string, number>> {
   };
 }
 
-const previewSlots = {
+const previewSlots = import.meta.env?.PROD ? undefined : {
   [royalBlueGold.id]: skyDuelSlots(royalBlueGold.colors[0]),
   [crimsonRedGold.id]: skyDuelSlots(crimsonRedGold.colors[0]),
 };
@@ -63,7 +63,7 @@ export function applyFirehawkTexturedPaint(
   if (!(material instanceof THREE.MeshStandardMaterial)) return false;
   const previous = originalFinishes.get(material);
   const { name } = material;
-  const slots = paint && previewSlots[paint];
+  const slots = paint && previewSlots?.[paint];
   const glazing = name === 'AC_GLASS';
   const panel = name === 'AC_PANEL_LINES';
   const intake = name === 'AC_INLET_VOID';

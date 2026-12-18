@@ -1,3 +1,4 @@
+import { withSavepoint } from './database-schema.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
@@ -76,9 +77,9 @@ export function validateSponsorshipInquiry(input: unknown): ValidInquiry | undef
 export class SponsorshipInquiryStore {
   private readonly db: DatabaseSync;
 
-  constructor(path: string) {
+  constructor(path: string, migrationDb?: DatabaseSync) {
     mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec(`CREATE TABLE IF NOT EXISTS sponsorship_inquiries (
       id TEXT PRIMARY KEY, company_name TEXT NOT NULL, contact_name TEXT,
@@ -91,16 +92,14 @@ export class SponsorshipInquiryStore {
     CREATE INDEX IF NOT EXISTS sponsorship_inquiries_email_recent ON sponsorship_inquiries(work_email, created_at DESC);`);
     // Additive migration: historical inquiries retain their original fields and
     // have no inferred consent. Existing operators keep using this same table.
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.db, () => {
       const columns = new Set((this.db.prepare('PRAGMA table_info(sponsorship_inquiries)').all() as {name:string}[]).map(column => column.name));
       for (const [name, definition] of Object.entries({
         request_kind: "TEXT NOT NULL DEFAULT 'INQUIRY' CHECK(request_kind IN ('INQUIRY','WAITLIST'))",
         package_id: "TEXT CHECK(package_id IN ('HUB_SPOTLIGHT','DALLAS_NETWORK'))",
         email_consent: 'INTEGER CHECK(email_consent IN (0,1))', consented_at: 'TEXT', consent_text: 'TEXT',
       })) if (!columns.has(name)) this.db.exec(`ALTER TABLE sponsorship_inquiries ADD COLUMN ${name} ${definition}`);
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); this.db.close(); throw error; }
+    });
 
   }
 

@@ -23,7 +23,7 @@ test('shared angular aim limits project to 100px travel and 200px search', () =>
   assert.ok(Math.abs(pixelsAtChaseFov(AIM_ENVELOPE) - 200) < EPSILON);
   assert.equal(Math.round(pixelsAtChaseFov(LOCK_ANGLE)), 32);
   assert.ok(AIM_MANUAL_OFFSET < AIM_MAX_OFFSET);
-  assert.equal(COMBAT_RANGE, 4_500);
+  assert.equal(COMBAT_RANGE, 9_000);
   assert.equal(BASE_PROJECTILE_SPEED, 520);
 });
 

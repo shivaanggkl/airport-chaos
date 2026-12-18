@@ -103,11 +103,11 @@ test('aircraft grant and Credit debit roll back together', () => {
     const database = new DatabaseSync(temporary.path);
     database.exec(`CREATE TRIGGER reject_aircraft_grant BEFORE UPDATE OF owned_aircraft ON player_profiles
       BEGIN SELECT RAISE(ABORT, 'simulated grant failure'); END`);
-    assert.throws(() => profiles.purchaseCosmetic('atomic-pilot', 'mammoth-sand'), /simulated grant failure/);
+    assert.throws(() => profiles.purchaseCosmetic('atomic-pilot', 'nightowl-sunset-red'), /simulated grant failure/);
     const after = profiles.getOrCreate('atomic-pilot', 'Atomic Pilot');
     assert.equal(after.credits, 15_000);
-    assert.equal(after.unlockedAircraft.includes('cargo'), false);
-    assert.equal(after.cosmetics.ownedIds.includes('mammoth-sand'), false);
+    assert.equal(after.unlockedAircraft.includes('privateJet'), false);
+    assert.equal(after.cosmetics.ownedIds.includes('nightowl-sunset-red'), false);
     assert.equal((database.prepare("SELECT COUNT(*) AS total FROM wallet_transactions WHERE pilot_id=? AND reason='COSMETIC_PURCHASE'").get('atomic-pilot') as { total: number }).total, 0);
     database.close();
   } finally {
@@ -135,4 +135,45 @@ test('independent purchase requests cannot overspend the same Credit balance', a
   } finally {
     rmSync(temporary.directory, { recursive: true, force: true });
   }
+});
+
+test('receipt identity, currency boundaries, limits and token ordering survive reopen', t => {
+  const { path, directory } = temporaryDatabase('wallet-boundaries-');
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const profiles = new PlayerProfileStore(path);
+  profiles.getOrCreate('p', 'Pilot');
+  const db = new DatabaseSync(path);
+  const wallet = new PlayerWallet(db);
+  const request = { pilotId: 'p', currency: 'CREDITS', amount: 25, reason: 'DAILY_REWARD',
+    idempotencyKey: 'claim', referenceId: 'cycle-1' } as const;
+  assert.equal(wallet.credit({ ...request, currency: 'SKY_TOKENS' }).ok, false);
+  assert.equal(wallet.credit(request).committedAmount, 25);
+  assert.equal(wallet.credit({ ...request, reason: 'MISSION_REWARD' }).ok, false);
+  assert.equal(wallet.credit({ ...request, referenceId: 'cycle-2' }).ok, false);
+  assert.equal(wallet.credit(request).committedAmount, 0);
+  assert.equal(wallet.debit(request).ok, false);
+  const revision = profiles.getOrCreate('p', 'Pilot').creditRevision;
+  assert.equal(wallet.credit({ pilotId: 'p', currency: 'SKY_TOKENS', reason: 'ADMIN_ADJUSTMENT', amount: 100 }).balance, 100);
+  const again = new PlayerProfileStore(path).getOrCreate('p', 'Pilot');
+  assert.equal(again.creditRevision, revision + 1);
+  assert.deepEqual([again.credits, again.skyTokens], [25, 100]);
+  db.exec("UPDATE player_profiles SET credits=1000001 WHERE pilot_id='p'");
+  assert.equal(wallet.credit({ ...request, idempotencyKey: 'legacy', reason: 'MISSION_REWARD' }).committedAmount, 0);
+  assert.equal(wallet.balances('p')?.credits, 1000001);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM wallet_transactions').get()?.n, 2);
+  db.close();
+});
+
+test('referenced admin adjustments reject invalid amounts and survive retries without repeating stats', t => {
+  const { directory, path } = temporaryDatabase('admin-integrity-');
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const profiles = new PlayerProfileStore(path);
+  profiles.getOrCreate('pilot', 'Pilot');
+  for (const amount of [NaN, -1, 0, 1.5, 100001])
+    assert.throws(() => profiles.awardServerReward('pilot', amount, { kills: 1 }, 'ADMIN_ADJUSTMENT', 'adjustment-1'));
+  assert.equal(profiles.walletBalances('pilot')!.credits, 0);
+  assert.equal(profiles.awardServerReward('pilot', 50, { kills: 1 }, 'ADMIN_ADJUSTMENT', 'adjustment-1')!.credits, 50);
+  const replay = new PlayerProfileStore(path).awardServerReward('pilot', 50, { kills: 1 }, 'ADMIN_ADJUSTMENT', 'adjustment-1')!;
+  assert.deepEqual([replay.credits, replay.kills], [50, 1]);
+  assert.equal(profiles.purchaseDatabase.prepare('SELECT COUNT(*) n FROM wallet_transactions').get()!.n, 1);
 });

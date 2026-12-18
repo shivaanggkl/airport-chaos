@@ -85,6 +85,7 @@ export class GameStore {
   private busy = false;
   private noticeTimer?: number;
   private tokenSpendingAvailable = false;
+  private tokenCheckoutAvailable = false;
   private purchaseAvailable = true;
   private category: StoreCategory = 'FEATURED';
 
@@ -138,7 +139,11 @@ export class GameStore {
   }
 
   isOpen(): boolean { return !this.element.hidden; }
-  setTokenSpendingAvailable(available: boolean): void { this.tokenSpendingAvailable = available; if (this.isOpen()) this.render(); }
+  setTokenAvailability(spending: boolean, checkout: boolean): void {
+    this.tokenSpendingAvailable = spending;
+    this.tokenCheckoutAvailable = checkout;
+    if (this.isOpen()) this.render();
+  }
   setPurchaseAvailable(available: boolean): void { this.purchaseAvailable = available; if (this.isOpen()) this.render(); }
   setBackLabel(label: string): void { this.element.querySelector<HTMLButtonElement>('[data-store-back]')!.textContent = label; }
   getContext(): { category: StoreCategory; itemId?: string } { return { category: this.category }; }
@@ -187,7 +192,7 @@ export class GameStore {
   }
   private render(): void {
     if (!this.isOpen()) return;
-    if (!this.purchaseAvailable) this.notice.textContent = 'QA SERVER UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
+    if (!this.purchaseAvailable) this.notice.textContent = 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
     for (const tab of this.tabs.querySelectorAll<HTMLButtonElement>('button')) {
       const active = tab.dataset.category === this.category;
       tab.classList.toggle('is-active', active);
@@ -203,10 +208,10 @@ export class GameStore {
       this.grid.removeAttribute('aria-busy');
       const retry = document.createElement('div'); retry.className = 'store-empty store-empty-error';
       retry.innerHTML = '<span>CONNECTION INTERRUPTED</span><h2>Unable to load the Store</h2><p>Check your connection and try again.</p>';
-      if (this.error === 'QA BACKEND UPDATE REQUIRED') {
-        retry.querySelector('span')!.textContent = 'QA SERVER UPDATE REQUIRED';
+      if (this.error === 'STORE UPDATE REQUIRED') {
+        retry.querySelector('span')!.textContent = 'STORE UPDATE REQUIRED';
         retry.querySelector('h2')!.textContent = 'Store purchases are unavailable';
-        retry.querySelector('p')!.textContent = 'This QA app needs the matching server prices before purchases can be tested.';
+        retry.querySelector('p')!.textContent = 'Prices have changed. Please update the app to continue.';
       }
       const button = document.createElement('button'); button.type = 'button'; button.textContent = 'TRY AGAIN'; button.addEventListener('click', this.handlers.retry); retry.append(button); this.grid.append(retry);
     } else if (this.category === 'EFFECTS' || this.category === 'CITIES') {
@@ -314,14 +319,16 @@ export class GameStore {
       footer.append(equip);
     } else {
       const creditPrice = this.price(purchaseItem, 'CREDITS');
-      const tokenPrice = this.price(purchaseItem, 'SKY_TOKENS');
+      const tokens = this.price(purchaseItem, 'SKY_TOKENS');
+      const tokenPrice = this.tokenCheckoutAvailable || (tokens && this.tokenSpendingAvailable && (this.profile?.skyTokens ?? 0) >= tokens)
+        ? tokens : undefined;
       if (creditPrice) footer.append(this.cardPurchaseRow(item, purchaseItem, 'CREDITS', creditPrice));
       if (tokenPrice) footer.append(this.cardPurchaseRow(item, purchaseItem, 'SKY_TOKENS', tokenPrice));
       if (!creditPrice && !tokenPrice) {
         const unavailable = document.createElement('span'); unavailable.className = 'store-card-includes';
         unavailable.textContent = 'UNAVAILABLE'; footer.append(unavailable);
       }
-      if (firehawkBundle && (!this.profile || this.profile.fighterTrial?.status === 'available')) {
+      if (firehawkBundle && this.profile?.firehawkTrialEnabled && this.profile.fighterTrial?.status === 'available') {
         const trial = this.button('TRY 5 MINUTES', () => void this.performTrial(), 'context-action store-card-action store-card-trial');
         trial.disabled = this.busy; footer.append(trial);
       }
@@ -417,7 +424,7 @@ export class GameStore {
     const price = this.price(item, currency);
     if (!price) return;
     const missing = Math.max(0, price - (currency === 'CREDITS' ? this.profile?.credits ?? 0 : this.profile?.skyTokens ?? 0));
-    if (missing) { if (currency === 'SKY_TOKENS') this.handlers.getTokens(missing); return; }
+    if (missing) { if (currency === 'SKY_TOKENS' && this.tokenCheckoutAvailable) this.handlers.getTokens(missing); return; }
     if (!this.profile || (currency === 'SKY_TOKENS' && !this.tokenSpendingAvailable)) return;
     const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
     const name = item.aircraftType === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
@@ -439,7 +446,7 @@ export class GameStore {
   }
 
   private async performTrial(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || !this.profile?.firehawkTrialEnabled) return;
     if (!this.authenticated) { this.handlers.login(); return; }
     this.busy = true; this.render();
     try { const result = await this.handlers.trial(); this.setNotice(result.message); }

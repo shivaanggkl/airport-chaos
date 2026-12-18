@@ -1,3 +1,4 @@
+import { withSavepoint } from './database-schema.js';
 import { categoryMissionAccess, journeyCategorySlot, journeyDisplayGroups } from '../../shared/journey-categories.mjs';
 import { captureCompetitionOwned, type CaptureCompetition } from './capture-competition.js';
 import { insideSurvivalArea, shiftSurvival, type SurvivalState } from './most-wanted-survival.js';
@@ -15,6 +16,15 @@ import { isPerfectLandingGrade } from '../../shared/gameplay-cinematic-rules.mjs
 import { PlayerWallet } from './player-wallet.js';
 
 type WalletTransaction = Parameters<Parameters<PlayerWallet['transaction']>[0]>[0];
+
+// Record what actually reached the wallet, including capped or previously paid clears.
+// Coin Hunts use the durable bonus slot as their progress key, not the shared course ID.
+function creditFirstClear(wallet: WalletTransaction, pilotId: string, progressId: string, amount: number, now: number): number {
+  const result = wallet.credit({ pilotId, currency: 'CREDITS', amount, reason: 'MISSION_REWARD',
+    idempotencyKey: `journey:${progressId}`, referenceId: progressId, createdAt: now });
+  if (!result.ok) throw new Error('Journey first-clear reward failed');
+  return result.committedAmount ?? 0;
+}
 
 export type JourneyAttemptStatus = 'READY' | 'APPROACH' | 'RACING' | 'COMPLETED' | 'FAILED' | 'ABANDONED';
 export const JOURNEY_PAUSE_LIMIT_MS = journeyPauseLimitMs;
@@ -167,10 +177,10 @@ export class JourneyAttemptStore {
   private readonly allowAllMissionsForQa: boolean;
   private readonly allowPerPilotQaUnlocks: boolean;
 
-  constructor(filePath: string, allowAllMissionsForQa = false, allowPerPilotQaUnlocks = false) {
+  constructor(filePath: string, allowAllMissionsForQa = false, allowPerPilotQaUnlocks = false, migrationDb?: DatabaseSync) {
     this.allowAllMissionsForQa = allowAllMissionsForQa;
     this.allowPerPilotQaUnlocks = allowPerPilotQaUnlocks;
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.wallet = new PlayerWallet(this.database);
     this.database.exec(`
@@ -212,8 +222,7 @@ export class JourneyAttemptStore {
         PRIMARY KEY(pilot_id, mission_id)
       );
     `);
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       if (!this.database.prepare('SELECT 1 FROM journey_catalog_versions WHERE version=?').get('dallas-30')) {
         const previous = [1,2,3,4,5,6,13,14,15,16,17,18,7,8,9,10,11,12,25,20,21,22,23,19]
           .map(number => `journey-dallas-${String(number).padStart(2, '0')}`);
@@ -286,29 +295,25 @@ export class JourneyAttemptStore {
           SELECT pilot_id,mission_id FROM journey_attempts`);
         this.database.prepare('INSERT INTO journey_catalog_versions(version) VALUES(?)').run('dallas-category-journey-40-v1');
       }
-      // Retire only unfinished encounters. Completion history and wallet receipts are untouched.
+      // Retire only unfinished encounters. continuation() rejects retired
+      // missions, so keep checkpoints until normal expiry and retain receipts.
       for (const id of ['journey-dallas-09','journey-dallas-13','journey-dallas-15','journey-dallas-ace-intercept-01','journey-dallas-25','journey-dallas-20','journey-dallas-21','journey-dallas-22','journey-dallas-24']) {
         this.database.prepare(`UPDATE journey_attempts SET status='ABANDONED',finished_at=?,failure_reason='MISSION_RETIRED'
           WHERE mission_id=? AND status IN ('READY','APPROACH','RACING')`).run(Date.now(), id);
-        this.database.prepare(`DELETE FROM journey_continuations WHERE attempt_id IN
-          (SELECT attempt_id FROM journey_attempts WHERE mission_id=?) AND consumed_at IS NULL`).run(id);
       }
-      this.database.exec('COMMIT');
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+    });
     const columns = this.database.prepare('PRAGMA table_info(journey_attempts)').all() as { name: string }[];
     if (!columns.some(column => column.name === 'most_wanted_state'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN most_wanted_state TEXT');
     if (!columns.some(column => column.name === 'capture_stage'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN capture_stage INTEGER NOT NULL DEFAULT 0 CHECK(capture_stage BETWEEN 0 AND 6)');
     const captureSchema = this.database.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='journey_attempts'").get() as {sql:string};
     if (/CHECK\s*\(\s*"?capture_stage"?\s+BETWEEN\s+0\s+AND\s+3\s*\)/i.test(captureSchema.sql)) {
       // Expand the legacy column atomically, retaining rows, indexes and foreign keys.
-      this.database.exec('BEGIN IMMEDIATE');
-      try {
+      withSavepoint(this.database, () => {
         this.database.exec(`ALTER TABLE journey_attempts ADD COLUMN capture_stage_expanded INTEGER NOT NULL DEFAULT 0 CHECK(capture_stage_expanded BETWEEN 0 AND 6);
           UPDATE journey_attempts SET capture_stage_expanded=capture_stage;
           ALTER TABLE journey_attempts DROP COLUMN capture_stage;
           ALTER TABLE journey_attempts RENAME COLUMN capture_stage_expanded TO capture_stage;`);
-        this.database.exec('COMMIT');
-      } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+      });
     }
     if (!columns.some(column => column.name === 'capture_flight_state'))this.database.exec('ALTER TABLE journey_attempts ADD COLUMN capture_flight_state TEXT');
     if (!columns.some(column => column.name === 'definition_revision'))
@@ -422,10 +427,10 @@ export class JourneyAttemptStore {
     if (!columns.some(column => column.name === 'legendary_phase')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN legendary_phase TEXT');
     if (!columns.some(column => column.name === 'monster_health')) {
       this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_health INTEGER');
-      this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_defeated_at INTEGER');
       this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING')")
         .run(journeyDallas19.id);
     }
+    if (!columns.some(column => column.name === 'monster_defeated_at')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN monster_defeated_at INTEGER');
     if (!columns.some(column => column.name === 'fortress_left_health')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN fortress_left_health INTEGER');
     if (!columns.some(column => column.name === 'fortress_right_health')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN fortress_right_health INTEGER');
     if (!columns.some(column => column.name === 'final_phase')) this.database.exec('ALTER TABLE journey_attempts ADD COLUMN final_phase TEXT');
@@ -689,9 +694,8 @@ export class JourneyAttemptStore {
     const elapsed=Math.max(0,Math.min(journeyDallasCoinHunt01.timeLimitMs,now-(a.startedAt??now)));
     const first=this.database.prepare(`INSERT OR IGNORE INTO journey_completions
       (pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)`).run(pilotId,progressId,attemptId,now,elapsed).changes===1;
-    const credits=first?Math.min(1000,a.coinHunt?.collected??0):0;
-    if(credits){const reward=wallet.credit({pilotId,currency:'CREDITS',amount:credits,reason:'MISSION_REWARD',
-      idempotencyKey:`journey:${progressId}`,referenceId:progressId,createdAt:now});if(!reward.ok)throw new Error('Coin hunt reward failed');}
+    const coins = Math.min(1000, a.coinHunt?.collected ?? 0);
+    const credits = first && coins > 0 ? creditFirstClear(wallet, pilotId, progressId, coins, now) : 0;
     if(!first)this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1 WHERE pilot_id=? AND mission_id=?`).run(pilotId,progressId);
     this.database.prepare(`UPDATE journey_attempts SET status='COMPLETED',finished_at=?,finish_time_ms=?,first_clear_credits=?,paused_at=NULL WHERE pilot_id=? AND attempt_id=?`)
       .run(now,elapsed,credits,pilotId,attemptId);
@@ -778,14 +782,11 @@ export class JourneyAttemptStore {
         const first=this.database.prepare(`INSERT OR IGNORE INTO journey_completions
           (pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)`)
           .run(pilotId,a.missionId,attemptId,now,elapsed).changes===1;
-        if(first){
-          const reward=wallet.credit({pilotId,currency:'CREDITS',amount:mission.firstClearCredits,
-            reason:'MISSION_REWARD',idempotencyKey:`journey:${a.missionId}`,referenceId:a.missionId,createdAt:now});
-          if(!reward.ok)throw new Error('Sharpshooter reward failed');
-        }else this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
+        const credited = first ? creditFirstClear(wallet, pilotId, a.missionId, mission.firstClearCredits, now) : 0;
+        if (!first) this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
           WHERE pilot_id=? AND mission_id=?`).run(elapsed,pilotId,a.missionId);
         this.database.prepare(`UPDATE journey_attempts SET status='COMPLETED',finished_at=?,finish_time_ms=?,first_clear_credits=?
-          WHERE pilot_id=? AND attempt_id=?`).run(now,elapsed,first?mission.firstClearCredits:0,pilotId,attemptId);
+          WHERE pilot_id=? AND attempt_id=?`).run(now,elapsed,credited,pilotId,attemptId);
       }
       return this.get(pilotId,attemptId);
     });
@@ -819,14 +820,11 @@ export class JourneyAttemptStore {
         const first = this.database.prepare(`INSERT OR IGNORE INTO journey_completions
           (pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)`)
           .run(pilotId,current.missionId,attemptId,now,elapsedMs).changes === 1;
-        if (first) {
-          const reward = wallet.credit({pilotId,currency:'CREDITS',amount:journeyDallasAirportHop01.firstClearCredits,
-            reason:'MISSION_REWARD',idempotencyKey:`journey:${current.missionId}`,referenceId:current.missionId,createdAt:now});
-          if (!reward.ok) throw new Error('Airport Hop reward failed');
-        } else this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
+        const credited = first ? creditFirstClear(wallet, pilotId, current.missionId, journeyDallasAirportHop01.firstClearCredits, now) : 0;
+        if (!first) this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
           WHERE pilot_id=? AND mission_id=?`).run(elapsedMs,pilotId,current.missionId);
         this.database.prepare(`UPDATE journey_attempts SET status='COMPLETED',finished_at=?,finish_time_ms=?,first_clear_credits=?
-          WHERE pilot_id=? AND attempt_id=?`).run(now,elapsedMs,first?journeyDallasAirportHop01.firstClearCredits:0,pilotId,attemptId);
+          WHERE pilot_id=? AND attempt_id=?`).run(now,elapsedMs,credited,pilotId,attemptId);
       }
       return this.get(pilotId, attemptId);
     });
@@ -874,13 +872,8 @@ export class JourneyAttemptStore {
         const first = this.database.prepare(`INSERT OR IGNORE INTO journey_completions
           (pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)`)
           .run(pilotId, current.missionId, attemptId, now, elapsedMs).changes === 1;
-        let credited = 0;
-        if (first) {
-          const reward = wallet.credit({pilotId, currency:'CREDITS',amount:mission.firstClearCredits,
-            reason:'MISSION_REWARD',idempotencyKey:`journey:${current.missionId}`,referenceId:current.missionId,createdAt:now});
-          if (!reward.ok) throw new Error('Journey territory reward failed');
-          credited = mission.firstClearCredits;
-        } else this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
+        const credited = first ? creditFirstClear(wallet, pilotId, current.missionId, mission.firstClearCredits, now) : 0;
+        if (!first) this.database.prepare(`UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?)
           WHERE pilot_id=? AND mission_id=?`).run(elapsedMs,pilotId,current.missionId);
         this.database.prepare(`UPDATE journey_attempts SET status='COMPLETED',finished_at=?,finish_time_ms=?,first_clear_credits=?
           WHERE pilot_id=? AND attempt_id=?`).run(now,elapsedMs,credited,pilotId,attemptId);
@@ -911,9 +904,8 @@ export class JourneyAttemptStore {
       const elapsed=now-current.startedAt;
       const first=this.database.prepare(`INSERT OR IGNORE INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,?)`)
         .run(pilotId,current.missionId,attemptId,now,elapsed).changes===1;
-      let credited=0;
-      if(first){const reward=wallet.credit({pilotId,currency:'CREDITS',amount:journeyDallasMostWantedSurvival01.firstClearCredits,reason:'MISSION_REWARD',idempotencyKey:`journey:${current.missionId}`,referenceId:current.missionId,createdAt:now});if(!reward.ok)throw new Error('Survival reward failed');credited=journeyDallasMostWantedSurvival01.firstClearCredits;}
-      else this.database.prepare('UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?) WHERE pilot_id=? AND mission_id=?').run(elapsed,pilotId,current.missionId);
+      const credited = first ? creditFirstClear(wallet, pilotId, current.missionId, journeyDallasMostWantedSurvival01.firstClearCredits, now) : 0;
+      if (!first) this.database.prepare('UPDATE journey_completions SET clear_count=clear_count+1,best_time_ms=MIN(best_time_ms,?) WHERE pilot_id=? AND mission_id=?').run(elapsed,pilotId,current.missionId);
       this.database.prepare("UPDATE journey_attempts SET status='COMPLETED',finished_at=?,finish_time_ms=?,first_clear_credits=? WHERE pilot_id=? AND attempt_id=?").run(now,elapsed,credited,pilotId,attemptId);
       return this.get(pilotId,attemptId);
     });
@@ -1082,15 +1074,7 @@ export class JourneyAttemptStore {
         else this.database.prepare(`UPDATE journey_completions SET clear_count = clear_count + 1,
           best_time_ms = MIN(best_time_ms, ?) WHERE pilot_id = ? AND mission_id = ?`).run(elapsed, pilotId, mission.id);
       }
-      let credited = 0;
-      if (first) {
-        const before = wallet.balances(pilotId)?.credits ?? 0;
-        const reward = wallet.credit({ pilotId, currency: 'CREDITS', amount: mission.firstClearCredits,
-          reason: 'MISSION_REWARD', idempotencyKey: `journey:${mission.id}`,
-          referenceId: mission.id, createdAt: now });
-        if (!reward.ok) throw new Error('Journey monster reward failed');
-        credited = Math.max(0, (reward.balance ?? before) - before);
-      }
+      const credited = first ? creditFirstClear(wallet, pilotId, mission.id, mission.firstClearCredits, now) : 0;
       this.database.prepare(`UPDATE journey_attempts SET status = 'COMPLETED', monster_health = 0, monster_defeated_at = ?,
         finished_at = ?, finish_time_ms = ?, first_clear_credits = ?
         WHERE pilot_id = ? AND attempt_id = ? AND status = 'RACING'`)
@@ -1123,7 +1107,6 @@ export class JourneyAttemptStore {
         !current.lastGateAt || now - current.lastGateAt < 350)) return undefined;
       if (gateIndex === mission.gates.length - 1) {
         const finishTimeMs = now - current.startedAt!;
-        let credited = 0;
         const first = this.database.prepare(`INSERT OR IGNORE INTO journey_completions
           (pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)`)
           .run(pilotId, current.missionId, attemptId, now, finishTimeMs).changes === 1;
@@ -1131,13 +1114,7 @@ export class JourneyAttemptStore {
           best_time_ms = CASE WHEN mission_id IN (?, ?, ?, ?, ?, ?) AND COALESCE((SELECT definition_revision FROM journey_attempts
             WHERE attempt_id = journey_completions.first_attempt_id),0) < ? THEN best_time_ms ELSE MIN(best_time_ms, ?) END
           WHERE pilot_id = ? AND mission_id = ?`).run(journeyDallas01.id, journeyDallas02.id, journeyDallas03.id, journeyDallas04.id, journeyDallas05.id, journeyDallas06.id, 'courseRevision' in mission ? mission.courseRevision : 1, finishTimeMs, pilotId, current.missionId);
-        if (first) {
-          const before = wallet.balances(pilotId)?.credits ?? 0;
-          const reward = wallet.credit({ pilotId, currency: 'CREDITS', amount: mission.firstClearCredits,
-            reason: 'MISSION_REWARD', idempotencyKey: `journey:${current.missionId}`, referenceId: current.missionId, createdAt: now });
-          if (!reward.ok) throw new Error('Journey first-clear reward failed');
-          credited = Math.max(0, (reward.balance ?? before) - before);
-        }
+        const credited = first ? creditFirstClear(wallet, pilotId, current.missionId, mission.firstClearCredits, now) : 0;
         this.database.prepare(`UPDATE journey_attempts SET status = 'COMPLETED', ${current.missionId === journeyDallas01.id ? 'rookie_gate_index' : current.missionId === journeyDallas02.id ? 'lake_gate_index' : current.missionId === journeyDallas03.id ? 'ascent_gate_index' : current.missionId === journeyDallas04.id ? 'slalom_gate_index' : current.missionId === journeyDallas05.id ? 'needle_gate_index' : current.missionId === journeyDallas06.id ? 'golden_championship_gate_index' : current.missionId === journeyDallas11.id || current.missionId === journeyDallas12.id || current.missionId === journeyDallas13.id || current.missionId === journeyDallas16.id || current.missionId === journeyDallas20.id ? 'championship_gate_index' : 'gate_index'} = ?, last_gate_at = ?,
           finished_at = ?, finish_time_ms = ?, first_clear_credits = ? WHERE attempt_id = ?`)
           .run(gateIndex + 1, now, now, finishTimeMs, credited, attemptId);
@@ -1233,14 +1210,7 @@ export class JourneyAttemptStore {
         .run(pilotId, journeyDallas08.id, attemptId, now, now - (current.startedAt ?? now)).changes === 1;
       if (!first) this.database.prepare('UPDATE journey_completions SET clear_count = clear_count + 1 WHERE pilot_id = ? AND mission_id = ?')
         .run(pilotId, journeyDallas08.id);
-      let credited = 0;
-      if (first) {
-        const before = wallet.balances(pilotId)?.credits ?? 0;
-        const reward = wallet.credit({ pilotId, currency: 'CREDITS', amount: journeyDallas08.firstClearCredits,
-          reason: 'MISSION_REWARD', idempotencyKey: `journey:${journeyDallas08.id}`, referenceId: journeyDallas08.id, createdAt: now });
-        if (!reward.ok) throw new Error('Journey formation reward failed');
-        credited = Math.max(0, (reward.balance ?? before) - before);
-      }
+      const credited = first ? creditFirstClear(wallet, pilotId, journeyDallas08.id, journeyDallas08.firstClearCredits, now) : 0;
       this.database.prepare(`UPDATE journey_attempts SET status = 'COMPLETED', hold_ms = ?, hold_updated_at = NULL,
         finished_at = ?, finish_time_ms = ?, first_clear_credits = ? WHERE attempt_id = ? AND status = 'RACING'`)
         .run(holdMs, now, now - (current.startedAt ?? now), credited, attemptId);
@@ -1285,14 +1255,11 @@ export class JourneyAttemptStore {
         .run(pilotId, current.missionId, attemptId, now).changes === 1;
       if (!first) this.database.prepare('UPDATE journey_completions SET clear_count = clear_count + 1 WHERE pilot_id = ? AND mission_id = ?')
         .run(pilotId, current.missionId);
-      let credited = 0;
-      if (first) {
-        const before = wallet.balances(pilotId)?.credits ?? 0;
-        const reward = wallet.credit({ pilotId, currency: 'CREDITS', amount: current.missionId === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01.firstClearCredits : current.missionId === journeyDallas13.id ? journeyDallas13.firstClearCredits : current.missionId === journeyDallas14.id ? journeyDallas14.firstClearCredits : journeyCrossfireMission(current.missionId) ? journeyCrossfireMission(current.missionId)!.firstClearCredits : current.missionId===journeyDallas18.id ? journeyDallas18.firstClearCredits : journeyDallas17.firstClearCredits,
-          reason: 'MISSION_REWARD', idempotencyKey: `journey:${current.missionId}`, referenceId: current.missionId, createdAt: now });
-        if (!reward.ok) throw new Error('Journey Hunter reward failed');
-        credited = Math.max(0, (reward.balance ?? before) - before);
-      }
+      const mission = current.missionId === journeyDallasTerritoryDefense01.id ? journeyDallasTerritoryDefense01
+        : current.missionId === journeyDallas13.id ? journeyDallas13
+        : current.missionId === journeyDallas14.id ? journeyDallas14
+        : journeyCrossfireMission(current.missionId) ?? (current.missionId === journeyDallas18.id ? journeyDallas18 : journeyDallas17);
+      const credited = first ? creditFirstClear(wallet, pilotId, current.missionId, mission.firstClearCredits, now) : 0;
       this.database.prepare(`UPDATE journey_attempts SET status = 'COMPLETED', finished_at = ?, first_clear_credits = ?
         WHERE pilot_id = ? AND attempt_id = ? AND status = 'RACING'`).run(now, credited, pilotId, attemptId);
       return this.get(pilotId, attemptId);
@@ -1362,15 +1329,7 @@ export class JourneyAttemptStore {
       if (!first) this.database.prepare(`UPDATE journey_completions SET clear_count = clear_count + 1,
         best_time_ms = MIN(best_time_ms, ?) WHERE pilot_id = ? AND mission_id = ?`)
         .run(elapsed, pilotId, journeyDallas24.id);
-      let credited = 0;
-      if (first) {
-        const before = wallet.balances(pilotId)?.credits ?? 0;
-        const reward = wallet.credit({ pilotId, currency: 'CREDITS', amount: journeyDallas24.firstClearCredits,
-          reason: 'MISSION_REWARD', idempotencyKey: `journey:${journeyDallas24.id}`,
-          referenceId: journeyDallas24.id, createdAt: now });
-        if (!reward.ok) throw new Error('Legendary championship reward failed');
-        credited = Math.max(0, (reward.balance ?? before) - before);
-      }
+      const credited = first ? creditFirstClear(wallet, pilotId, journeyDallas24.id, journeyDallas24.firstClearCredits, now) : 0;
       this.database.prepare(`UPDATE journey_attempts SET status = 'COMPLETED', landing_grade = ?,
         landing_score = ?, finished_at = ?, finish_time_ms = ?, first_clear_credits = ?
         WHERE pilot_id = ? AND attempt_id = ? AND mission_id = ? AND status = 'RACING'

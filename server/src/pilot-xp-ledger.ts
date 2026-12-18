@@ -45,7 +45,8 @@ export class PilotXpLedger {
     CREATE INDEX IF NOT EXISTS pilot_xp_daily ON pilot_xp_ledger(pilot_id,day_id,source);
     CREATE INDEX IF NOT EXISTS pilot_xp_pair_daily ON pilot_xp_ledger(pair_key,day_id,match_id);
     INSERT OR IGNORE INTO pilot_xp_ledger(pilot_id,source,event_id,amount,day_id,awarded_at)
-      SELECT pilot_id,'MIGRATION_BASELINE','baseline',MAX(0,xp),'migration',0 FROM pilot_progression;`);
+      SELECT pilot_id,'MIGRATION_BASELINE','baseline',MAX(0,xp),'migration',0 FROM pilot_progression p
+      WHERE NOT EXISTS (SELECT 1 FROM pilot_xp_ledger x WHERE x.pilot_id=p.pilot_id AND x.source='MIGRATION_BASELINE' AND x.event_id='baseline');`);
   }
 
   award(input: XpAward): XpAwardResult {

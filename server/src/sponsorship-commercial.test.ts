@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import { SponsorshipManagementStore, HUB_PLACEMENT_ID, commercialEvidenceKeys, type CommercialEvidence } from './sponsorship-management.js';
 import { SponsorshipDelivery, sponsorDeliveryGates } from './sponsorship-delivery.js';
 const actor = 'test-host-operator';
@@ -10,7 +11,7 @@ function fixture() {
   const dir = mkdtempSync('/tmp/airport-p7-'), assets = join(dir, 'assets'), db = join(dir, 'profiles.sqlite');
   mkdirSync(assets); copyFileSync('server/src/fixtures/p3-demo.webp', join(assets,'house.webp'));
   const store = new SponsorshipManagementStore(db,{assetRoot:assets});
-  const advertiser = store.createAdvertiser({companyName:'Airport Chaos — Sponsorship QA Demo'},actor).id;
+  const advertiser = store.createAdvertiser({companyName:'Airport Chaos — Sponsorship QA Demo', website:'https://example.com'},actor).id;
   store.setAdvertiserStatus(advertiser,'APPROVED',null,actor);
   const creative = store.registerCreative({advertiserId:advertiser,assetRef:'house.webp',targetPlacementId:HUB_PLACEMENT_ID},actor).id;
   store.setCreativeStatus(creative,'APPROVED',null,actor);
@@ -56,7 +57,40 @@ test('changed public branding or artwork invalidates recorded evidence; suspende
   assert.equal(f.store.commercialReadiness(f.campaign).technical,'BLOCKED');
  }finally{f.cleanup();}
 });
-test('simulated signoff cannot operate in production; even recorded approval cannot enable production serving',()=>{
+test('paid Hub delivery requires exact, current approved evidence and a separate production switch', () => {
+  const f = fixture();
+  try {
+    const env = {
+      NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN,
+      AIRPORT_CHAOS_SPONSOR_ASSET_ROOT: '/var/data/sponsor-assets',
+      SPONSORSHIP_PAID_DELIVERY_ENABLED: 'true', SPONSORSHIP_PAID_CAMPAIGN_ID: f.campaign,
+      SPONSORSHIP_PAID_HUB_ENABLED: 'true', SPONSORSHIP_GLOBAL_PAUSE: 'false',
+      SPONSORSHIP_PAID_WORLD_ENABLED: 'true', SPONSORSHIP_ESTIMATE_EVENTS_ENABLED: 'true',
+    };
+    const delivery = new SponsorshipDelivery(f.store, sponsorDeliveryGates(env));
+    f.store.setCampaignDeliveryApproval(f.campaign, true, actor);
+    assert.equal(delivery.catalog().hub, null);
+    f.store.recordCommercialRelease(f.campaign, evidence, false, actor);
+    assert.equal(delivery.catalog().hub?.campaignId, f.campaign);
+    assert.equal(delivery.catalog().hub?.website, null);
+    assert.equal(delivery.catalog().measurementEnabled, false);
+    assert.equal(delivery.catalog(new Date(), 'ios').hub, null);
+    assert.equal(sponsorDeliveryGates(env).worldEnabled, false);
+    const links = sponsorDeliveryGates({ ...env, SPONSORSHIP_EXTERNAL_LINKS_ENABLED: 'true' });
+    assert.ok(new SponsorshipDelivery(f.store, links).catalog().hub?.website);
+    for (const overrides of [
+      { SPONSORSHIP_PAID_DELIVERY_ENABLED: undefined },
+      { SPONSORSHIP_PAID_HUB_ENABLED: undefined },
+      { SPONSORSHIP_PAID_CAMPAIGN_ID: f.advertiser },
+      { SPONSORSHIP_GLOBAL_PAUSE: undefined },
+      { AIRPORT_CHAOS_SPONSOR_ASSET_ROOT: f.assets },
+      { RENDER: 'true', RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40', RENDER_GIT_BRANCH: 'staging', AIRPORT_CHAOS_WEB_ORIGIN: STAGING_BACKEND_ORIGIN },
+    ]) assert.equal(new SponsorshipDelivery(f.store, sponsorDeliveryGates({ ...env, ...overrides })).catalog().hub, null);
+    f.store.setAdvertiserPublicInfo(f.advertiser, 'Changed after approval', true, actor);
+    assert.equal(delivery.catalog().hub, null);
+  } finally { f.cleanup(); }
+});
+test('simulated signoff cannot operate in production even when the campaign ID is explicitly supplied',()=>{
  const f=fixture(); const old=process.env.NODE_ENV, qa=process.env.AIRPORT_CHAOS_DEV_QA;
  try{
   process.env.NODE_ENV='production';process.env.AIRPORT_CHAOS_DEV_QA='1';
@@ -64,6 +98,7 @@ test('simulated signoff cannot operate in production; even recorded approval can
   process.env.NODE_ENV='test'; f.store.recordCommercialRelease(f.campaign,evidence,true,actor);
   assert.equal(f.store.commercialReadiness(f.campaign).commercial,'QA_SIMULATED');
   f.store.setCampaignDeliveryApproval(f.campaign,true,actor);
+  assert.equal(f.store.commercialReadiness(f.campaign, undefined, f.campaign).serving, 'BLOCKED');
   const gates=sponsorDeliveryGates({NODE_ENV:'production',AIRPORT_CHAOS_DEV_QA:'1',SPONSORSHIP_QA_SERVING_ENABLED:'true',SPONSORSHIP_PAID_HUB_ENABLED:'true',SPONSORSHIP_GLOBAL_PAUSE:'false',AIRPORT_CHAOS_PROFILE_DB:f.db,AIRPORT_CHAOS_SPONSOR_ASSET_ROOT:f.assets});
   assert.equal(new SponsorshipDelivery(f.store,gates).catalog().hub,null);
   assert.equal(new SponsorshipDelivery(f.store,{...gates,qaServing:true,hubEnabled:true,globalPause:true}).catalog().hub,null);

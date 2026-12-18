@@ -8,19 +8,21 @@ import { competitiveModes } from '../../shared/competitive-modes.mjs';
 const source = readFileSync('client/src/bootstrap.ts', 'utf8');
 const ast = ts.createSourceFile('bootstrap.ts', source, ts.ScriptTarget.Latest, true);
 const choose = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'chooseCity')!;
-const code = ts.transpileModule(choose.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// Match Vite's release replacement before evaluating the isolated handler in a script.
+const code = ts.transpileModule(choose.getText(ast).replaceAll('import.meta.env.DEV', 'false'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 test('Sky Duel checks Credits before bypassing city selection and opening Dallas', async () => {
   const selector = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'showSelector')!;
   const entry = source.slice(source.indexOf('function selectJourneyMode('), selector.end);
   const selectorCode = ts.transpileModule(entry, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const dallas = { id: 'dallas', status: 'available' };
-  for (const credits of [undefined, 25, 499, 500, 501]) {
+  for (const enabled of [false, true]) for (const credits of [undefined, 25, 499, 500, 501]) {
     const events: unknown[] = [];
     runInNewContext(`${selectorCode}; showSelector('', {mode:'multiplayer'});`, {
       entryState: 'HANGAR', cityJourneyMode: 'missions', selectedHomeMultiplayerMode: 'sky',
       document: { activeElement: null, body: {} }, HTMLElement: class {}, competitiveModes,
-      homeHangar: { isSkyDuelSelected: () => true },
+      homeHangar: { isSkyDuelSelected: () => true, isSkyDuelEnabled: () => enabled },
       async loadGarageProfile() {
         if (credits === undefined) throw new Error('Offline');
         return { credits };
@@ -32,7 +34,7 @@ test('Sky Duel checks Credits before bypassing city selection and opening Dallas
       chooseCity(city: unknown) { events.push(city); },
     });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(events, credits === undefined || credits < 500 ? [[500, credits]] : ['multiplayer', dallas]);
+    assert.deepEqual(events, !enabled ? [] : credits === undefined || credits < 500 ? [[500, credits]] : ['multiplayer', dallas]);
   }
 });
 
@@ -71,7 +73,7 @@ test('Single Player retains the mission journey and homepage reuses all existing
   assert.doesNotMatch(source, /function showDallasMultiplayerCards/);
 });
 
-test('Air Assault retains its direct route while unavailable Hub cards remain locked and last', () => {
+test('Air Assault retains its direct route while unavailable Hub cards stay out of the carousel', () => {
   const calls:unknown[][]=[];
   runInNewContext(`${code}; chooseCity({id:'dallas',status:'available'});`,{cityJourneyMode:'multiplayer',selectedHomeMultiplayerMode:'assault',cityJourneyLaunching:true,recordProductIntent(){},enterCity:(...args:unknown[])=>{calls.push(args);return Promise.resolve();},console});
   assert.deepEqual(calls[0]?.slice(1),['day',false,'air-assault']);
@@ -82,7 +84,8 @@ test('Air Assault retains its direct route while unavailable Hub cards remain lo
     assert.match(home, new RegExp(`id: '${mode}'.*playable: ${mode === 'sky'}`));
     if (i > 0) assert.ok(home.indexOf(`id: '${modeOrder[i - 1]}'`) < home.indexOf(`id: '${mode}'`));
   }
-  assert.match(home,/if \(!locked\) \{ audioManager\.playUiClick\(\); run\(\); \}/);
+  assert.match(home,/homeMultiplayerModes\.filter\(\(mode\): boolean => mode\.playable\)/);
+  assert.match(home,/if \(!card\.classList\.contains\('is-locked'\)\) \{ audioManager\.playUiClick\(\); run\(\); \}/);
   assert.match(home,/action\.setAttribute\('aria-disabled', 'true'\)/);
   assert.match(home,/mode.id !== 'assault'/);
 });
@@ -97,7 +100,7 @@ test('Solo Free Fly uses Sky Plains evening exploration without missions, matchm
  assert.ok(existsSync('client/public/media/hub/free-fly-card.webp'));
  const client=readFileSync('client/src/main.ts','utf8');
  assert.match(client,/!airAssaultMode && !soloExploreMode && cityWorld.ambientTrafficConfig/);
- assert.match(client,/skyDuelMode \|\| soloExploreMode \? \[\] : territoriesForCity/);
+ assert.match(client,/skyDuelMode \|\| soloExploreMode \? \[\] : navigationTerritories\(cityId\)/);
  assert.match(client,/soloExploreMode&&message.soloExploreSupported!==true/);
  assert.match(client,/if \(soloExploreMode\) \{[\s\S]*?spawnMuzzleFeedback[\s\S]*?return true;/);
 });
@@ -105,7 +108,8 @@ test('Solo Free Fly uses Sky Plains evening exploration without missions, matchm
 
 test('solo exploration omits territory-only geometry and the server gates territory and battle packets',()=>{
  const client=readFileSync('client/src/main.ts','utf8'),server=readFileSync('server/src/index.ts','utf8');
- assert.match(client,/const siegeDefenseBoundary = cityId === 'dallas' && !skyDuelMode && !soloExploreMode/);
+ assert.match(client,/function createCityTerritoryBorders\(\)\{return territoryDefinitions\.map/);
+ assert.match(client,/territoryDefinitions = soloExploreMode \? \[\] : navigationTerritories\(cityId\)/);
  assert.match(server,/function updateTerritories\(now: number\)[\s\S]*?player\.airAssaultId \|\| player\.soloExploreMode \|\| player\.portalTransit\) continue/);
  assert.match(server,/player\.soloExploreMode\)\{[\s\S]*?!soloExploreMessages\.has\(message.type\)/);
  const allowed=server.match(/const soloExploreMessages=new Set\(\[([^\]]+)\]\)/)![1];

@@ -27,7 +27,7 @@ export type PortalFlight = {
 /** Durable protocol state; wallet and historical reward eligibility stay in PlayerProfileStore. */
 export class PortalTransitionStore {
     private db: DatabaseSync;
-    constructor(path: string) { this.db = new DatabaseSync(path); this.db.exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS pilot_portal_flights (pilot_id TEXT PRIMARY KEY, state TEXT NOT NULL)'); }
+    constructor(path: string, migrationDb?: DatabaseSync) { this.db = migrationDb ?? new DatabaseSync(path); this.db.exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS pilot_portal_flights (pilot_id TEXT PRIMARY KEY, state TEXT NOT NULL)'); }
     get(pilotId: string, session?: string): PortalFlight | undefined { const row = this.db.prepare('SELECT state FROM pilot_portal_flights WHERE pilot_id=?').get(pilotId) as {
         state: string;
     } | undefined; if (!row)

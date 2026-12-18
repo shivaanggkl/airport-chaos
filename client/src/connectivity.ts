@@ -8,6 +8,7 @@ export async function monitorConnectivity(listener: ConnectivityListener, recove
   let active = true;
   let last = navigator.onLine;
   let nativeHandle: PluginListenerHandle | undefined;
+  let statusRevision = 0;
   let nativeAvailable = false;
   let nativeProbeInFlight = false;
   let offlineProbeTimer: number | undefined;
@@ -15,11 +16,12 @@ export async function monitorConnectivity(listener: ConnectivityListener, recove
   const refreshNativeStatus = async () => {
     if (!active || !nativeAvailable || nativeProbeInFlight) return;
     nativeProbeInFlight = true;
+    const revision = statusRevision;
     try {
       const status = await Network.getStatus();
       let connected = status.connected;
       if (!connected && recoveryProbe) connected = await recoveryProbe();
-      publish(connected);
+      if (revision === statusRevision) publish(connected);
     } catch { /* native listener and browser events remain authoritative */ }
     finally { nativeProbeInFlight = false; }
   };
@@ -33,6 +35,7 @@ export async function monitorConnectivity(listener: ConnectivityListener, recove
   };
   const publish = (connected: boolean) => {
     if (!active) return;
+    ++statusRevision;
     const changed = connected !== last;
     last = connected;
     updateOfflineProbe();
@@ -45,13 +48,14 @@ export async function monitorConnectivity(listener: ConnectivityListener, recove
   window.addEventListener('offline', offline);
   document.addEventListener('visibilitychange', visibilityChanged);
 
+  const revision = statusRevision;
   try {
     const status = await Network.getStatus();
     if (active) {
       nativeAvailable = true;
       let connected = status.connected;
       if (!connected && recoveryProbe) connected = await recoveryProbe();
-      publish(connected);
+      if (revision === statusRevision) publish(connected);
       nativeHandle = await Network.addListener('networkStatusChange', (next) => {
         if (next.connected) publish(true);
         else void refreshNativeStatus();

@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { validWebsite } from './sponsorship-inquiries.js';
+import { localQaEnabled, releaseEnvironment } from './release-config.js';
 
 export const commercialEvidenceKeys = ['identity','creativeRights','artwork','agreement','invoice','paymentCondition','inventory','privacyAudiencePolicy','operations','ownerGoLive'] as const;
 export type CommercialEvidence = Record<typeof commercialEvidenceKeys[number], string>;
@@ -12,6 +13,18 @@ export type CommercialEvidence = Record<typeof commercialEvidenceKeys[number], s
 export const HUB_PLACEMENT_ID = 'global-hub-spotlight';
 // These are preview defaults, never a public serving switch in P3.
 export const SPONSORSHIP_SERVING_DEFAULTS = Object.freeze({ globalPause: true, hubEnabled: false, worldEnabled: false });
+
+// Internal approval and the QA delivery switch alone never authorize a public campaign.
+export function productionHubCampaign(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const id = env.SPONSORSHIP_PAID_CAMPAIGN_ID;
+  const assets = env.AIRPORT_CHAOS_SPONSOR_ASSET_ROOT;
+  if (env.SPONSORSHIP_PAID_DELIVERY_ENABLED !== 'true' || env.SPONSORSHIP_PAID_HUB_ENABLED !== 'true' ||
+      env.SPONSORSHIP_GLOBAL_PAUSE !== 'false' || releaseEnvironment(env) !== 'production' ||
+      !id || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id) ||
+      !assets || !isAbsolute(assets) || resolve(assets) !== assets || assets === sep ||
+      /^\/(?:private\/)?tmp(?:\/|$)/.test(assets) || (env.RENDER && !assets.startsWith('/var/data/'))) return;
+  return id;
+}
 type AdvertiserStatus = 'DRAFT' | 'APPROVED' | 'SUSPENDED' | 'REJECTED';
 type CreativeStatus = 'DRAFT' | 'APPROVED' | 'REJECTED' | 'DISABLED';
 type CampaignStatus = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'PAUSED' | 'CANCELLED';
@@ -62,7 +75,7 @@ export class SponsorshipManagementStore {
   private readonly assetRoot: string;
   private readonly databasePath: string;
 
-  constructor(dbPath: string, options: { assetRoot?: string } = {}) {
+  constructor(dbPath: string, options: { assetRoot?: string } = {}, migrationDb?: DatabaseSync) {
     const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8')) as { placements: Placement[] };
     const qualification = JSON.parse(readFileSync(qualificationPath, 'utf8')) as { placements: Qualification[] };
     if (inventory.placements.length !== qualification.placements.length) fail('Placement inventory and qualification differ');
@@ -78,7 +91,7 @@ export class SponsorshipManagementStore {
     this.assetRoot = resolve(options.assetRoot ?? defaultAssetRoot);
     this.databasePath = resolve(dbPath);
     mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = new DatabaseSync(dbPath);
+    this.db = migrationDb ?? new DatabaseSync(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.db.exec(`CREATE TABLE IF NOT EXISTS sponsor_advertisers (
       id TEXT PRIMARY KEY, company_name TEXT NOT NULL, website TEXT, inquiry_id TEXT,
@@ -406,7 +419,7 @@ export class SponsorshipManagementStore {
     return createHash('sha256').update(JSON.stringify({ advertiser, startsAt: campaign.startsAt, endsAt: campaign.endsAt,
       assignments: this.listAssignments(id).map(assignment => ({ assignment, creative: this.getCreative(assignment.creativeId) })) })).digest('hex');
   }
-  commercialReadiness(id: string, at = this.now()): { technical: string; commercial: string; serving: 'BLOCKED'; blockers: string[]; simulated: boolean; currentScheduleEligible: boolean; platform: 'web' } {
+  commercialReadiness(id: string, at = this.now(), authorizedCampaign = productionHubCampaign()): { technical: string; commercial: string; serving: 'BLOCKED' | 'AUTHORIZED'; blockers: string[]; simulated: boolean; currentScheduleEligible: boolean; platform: 'web' } {
     const current = this.preview(id, at, 'hash');
     const preview = at < current.campaign.startsAt ? this.preview(id, current.campaign.startsAt, 'hash') : current;
     const blockers: string[] = [];
@@ -418,8 +431,11 @@ export class SponsorshipManagementStore {
     if (!release) blockers.push(...commercialEvidenceKeys.map(key => `MISSING_${key}`));
     else if (release.fingerprint !== this.commercialFingerprint(id)) blockers.push('RELEASE_EVIDENCE_STALE');
     const technical = preview.scheduleEligible && !blockers.some(reason => reason.startsWith('FIRST_PILOT')) ? 'READY' : 'BLOCKED';
-    return { technical, commercial: blockers.length ? 'BLOCKED' : release?.simulated ? 'QA_SIMULATED' : 'RECORDED', serving: 'BLOCKED',
-      blockers: [...blockers, 'PRODUCTION_ACTIVATION_NOT_AUTHORIZED'], simulated: release?.simulated === 1, currentScheduleEligible: current.scheduleEligible, platform: 'web' };
+    const approved = authorizedCampaign === id && release?.simulated === 0 && !blockers.length &&
+      current.campaign.deliveryApproved && current.scheduleEligible;
+    return { technical, commercial: blockers.length ? 'BLOCKED' : release?.simulated ? 'QA_SIMULATED' : 'RECORDED',
+      serving: approved ? 'AUTHORIZED' : 'BLOCKED', blockers: approved ? [] : [...blockers, 'PRODUCTION_ACTIVATION_NOT_AUTHORIZED'],
+      simulated: release?.simulated === 1, currentScheduleEligible: current.scheduleEligible, platform: 'web' };
   }
   recordCommercialRelease(id: string, evidence: CommercialEvidence, simulated: boolean, operator: string): void {
     this.transaction(() => {
@@ -432,7 +448,7 @@ export class SponsorshipManagementStore {
       const preview = this.preview(id, this.now() < campaign.startsAt ? campaign.startsAt : this.now(), 'hash');
       if (!preview.scheduleEligible || preview.assignments.length !== 1 || preview.assignments[0].assignment.placementId !== HUB_PLACEMENT_ID ||
         Date.parse(preview.campaign.endsAt) - Date.parse(preview.campaign.startsAt) !== 30 * 86400000) fail('Pilot is not technically ready');
-      if (simulated && (process.env.NODE_ENV === 'production' || process.env.RENDER_SERVICE_ID || process.env.AIRPORT_CHAOS_DEV_QA !== '1' ||
+      if (simulated && (!localQaEnabled() ||
         !/^\/(?:private\/)?tmp\//.test(this.assetRoot) || !/^\/(?:private\/)?tmp\//.test(this.databasePath))) fail('Simulated release requires isolated local QA');
       this.db.prepare('INSERT OR REPLACE INTO sponsor_commercial_releases VALUES (?,?,?,?,?,?,?)').run(id, this.commercialFingerprint(id), JSON.stringify(safe), actor, this.now(), 'web', simulated ? 1 : 0);
       this.audit('campaign', id, actor, 'COMMERCIAL_EVIDENCE_RECORDED', { simulated, platform: 'web', references: safe });

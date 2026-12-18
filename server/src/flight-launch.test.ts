@@ -160,7 +160,10 @@ test('mission startup conceals the placeholder world until the authoritative int
   assert.match(css, /content: 'PREPARING MISSION…'/);
   assert.match(main, /function beginFlightLaunchCinematic\(\)[\s\S]*?classList.remove\('launch-cinematic-pending'\)/);
   assert.match(main, /message.type === 'journeyUnavailable'\) \{\s*cancelPendingFlightLaunch\(\)/);
-  assert.match(main, /function blockProtocolConnection\(message: string\): void \{\s*if \(protocolBlocked\) return;\s*cancelPendingFlightLaunch\(\)/);
+  assert.match(main, /function blockProtocolConnection\(\): void \{\s*stopRejectedConnection\(realtimeClose.version\)/);
+  assert.match(main, /function stopRejectedConnection[\s\S]*?protocolBlocked = true;[\s\S]*?cancelPendingFlightLaunch\(\)/);
+  assert.match(main, /label: 'REFRESH GAME', run: \(\) => location.reload\(\)/);
+  assert.doesNotMatch(main, /restart server|reload\/restart server/i);
 });
 
 

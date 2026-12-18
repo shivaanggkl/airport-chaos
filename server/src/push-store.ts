@@ -29,8 +29,8 @@ const maxAge = 7 * day;
 
 export class PushStore {
   readonly db: DatabaseSync;
-  constructor(path: string, private metric: PushMetric = () => {}) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, private metric: PushMetric = () => {}, migrationDb?: DatabaseSync) {
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec(`
       PRAGMA busy_timeout=250;
       CREATE TABLE IF NOT EXISTS push_accounts(

@@ -134,6 +134,21 @@ test('steering, Fire, speed, Boost, and a nonprimary HUD tap keep independent to
   assert.deepEqual(f.controls.getSteeringInput(), { x: 0, y: 0 });
 });
 
+test('a HUD tap opens a menu without also clicking Back under the finger, including repeated taps', t => {
+  fixture(t);
+  const hud = new ControlElement();
+  let opens = 0;
+  bindGameplayTap(hud as unknown as HTMLElement, () => { opens++; });
+  for (const pointerId of [1, 2]) {
+    hud.fire('pointerdown', { pointerId, pointerType: 'touch' });
+    hud.fire('pointerup', { pointerId, pointerType: 'touch' });
+    let cancelled = false;
+    hud.fire('touchend', { cancelable: true, preventDefault() { cancelled = true; } });
+    assert.ok(cancelled, 'prevent the browser from synthesizing a click on the newly opened overlay');
+    assert.equal(opens, pointerId, 'each real tap must still open the menu once');
+  }
+});
+
 test('HUD taps ignore drags and cancellations and preserve keyboard and mouse clicks', t => {
   fixture(t);
   const hud = new ControlElement();

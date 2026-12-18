@@ -258,7 +258,7 @@ test('all five bonus entries share gameplay while retaining individual completio
   const source = readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');
   const ast = ts.createSourceFile('bootstrap.ts',source,ts.ScriptTarget.Latest,true);
   const launch = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'playJourneyMission').getText(ast);
-  const compiled = ts.transpileModule(launch,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const compiled = ts.transpileModule(launch.replaceAll('import.meta.env.DEV', 'false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   f.journey.show();
   for (const stage of bonuses) {
     const requests=[];

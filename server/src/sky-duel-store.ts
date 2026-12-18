@@ -1,11 +1,11 @@
+import { addColumn } from './database-schema.js';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { PlayerWallet } from './player-wallet.js';
+import { CREDIT_CAP, PlayerWallet, SKY_DUEL_ENTRY, SKY_DUEL_POOL } from './player-wallet.js';
 import { PilotXpLedger } from './pilot-xp-ledger.js';
+import { duelTimeoutWinner } from './sky-duel-rules.js';
 
-export const SKY_DUEL_ENTRY = 500;
-export const SKY_DUEL_POOL = 1_000;
-const CREDIT_CAP = 1_000_000;
+export { SKY_DUEL_ENTRY, SKY_DUEL_POOL };
 export type DuelOutcome = 'WIN_A' | 'WIN_B' | 'DRAW' | 'CANCELLED';
 export type DuelRecord = {
   id: string; pilotA: string; pilotB: string; status: 'RESERVED' | 'STARTED' | 'SETTLED';
@@ -29,8 +29,8 @@ export class SkyDuelStore {
   private readonly wallet: PlayerWallet;
   private readonly xpLedger: PilotXpLedger;
 
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, migrationDb?: DatabaseSync) {
+    this.db = migrationDb ?? new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.wallet = new PlayerWallet(this.db);
     this.xpLedger = new PilotXpLedger(this.db);
@@ -61,8 +61,8 @@ export class SkyDuelStore {
         completed_a INTEGER NOT NULL, completed_b INTEGER NOT NULL
       );
     `);
-    try { this.db.exec('ALTER TABLE sky_duel_matches ADD COLUMN xp_eligible_a INTEGER NOT NULL DEFAULT 0'); } catch { /* existing column */ }
-    try { this.db.exec('ALTER TABLE sky_duel_matches ADD COLUMN xp_eligible_b INTEGER NOT NULL DEFAULT 0'); } catch { /* existing column */ }
+    addColumn(this.db, 'sky_duel_matches', 'xp_eligible_a INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.db, 'sky_duel_matches', 'xp_eligible_b INTEGER NOT NULL DEFAULT 0');
   }
 
   close(): void { this.db.close(); }
@@ -126,25 +126,29 @@ export class SkyDuelStore {
     return row ? this.record(row) : undefined;
   }
 
-  settle(id: string, outcome: DuelOutcome, scoreA: number, scoreB: number, now = Date.now(), xpEligible: { a: boolean; b: boolean } = { a: false, b: false }, aiForfeit = false): DuelReceipt | undefined {
+  settle(id: string, outcome: DuelOutcome, scoreA: number, scoreB: number, now = Date.now(), xpEligible: { a: boolean; b: boolean } = { a: false, b: false }, forfeit = false): DuelReceipt | undefined {
     return this.wallet.transaction(wallet => {
       const match = this.get(id);
       if (!match) return undefined;
       if (match.status === 'SETTLED') return this.receipt(match);
       if (outcome !== 'CANCELLED' && match.status !== 'STARTED') throw new Error('Competitive result requires a started match');
-      if (aiForfeit && (outcome !== 'WIN_B' || match.pilotB !== `sky-duel-ai:${match.pilotA}`)) throw new Error('Invalid AI forfeit');
       if (!Number.isSafeInteger(scoreA) || !Number.isSafeInteger(scoreB) || scoreA < 0 || scoreB < 0) throw new Error('Invalid Sky Duel score');
-      const rankedResult = outcome === 'WIN_A' && scoreA > scoreB || outcome === 'WIN_B' && scoreB > scoreA;
+      const aiMatch = match.pilotB === `sky-duel-ai:${match.pilotA}`;
+      if (forfeit) {
+        if (outcome !== 'WIN_B' && (aiMatch || outcome !== 'WIN_A')) throw new Error('Invalid Sky Duel forfeit');
+      } else if (outcome !== 'CANCELLED' && outcome !== duelTimeoutWinner(scoreA, scoreB)) {
+        throw new Error('Sky Duel outcome conflicts with the score');
+      }
+      const rankedResult = !forfeit && !aiMatch && (outcome === 'WIN_A' || outcome === 'WIN_B');
       const activeMs = match.startedAt === null ? 0 : Math.max(0, now - match.startedAt);
       const verifiedXp = {
         a: rankedResult && xpEligible.a && (outcome === 'WIN_A' || activeMs >= 60_000 && scoreA > 0),
         b: rankedResult && xpEligible.b && (outcome === 'WIN_B' || activeMs >= 60_000 && scoreB > 0),
       };
-      const aiMatch=match.pilotB===`sky-duel-ai:${match.pilotA}`;
       // Refund only actual historic AI stakes, never create a prize from practice.
-      const aiStake=(pilotId:string)=>Number((this.db.prepare("SELECT COALESCE(SUM(amount),0) AS amount FROM wallet_transactions WHERE pilot_id=? AND reference_id=? AND direction='DEBIT' AND reason='SKY_DUEL_ENTRY'").get(pilotId,id) as {amount:number}).amount);
+      const aiStake=(pilotId:string)=>Number((this.db.prepare("SELECT COALESCE(SUM(amount),0) AS amount FROM wallet_transactions WHERE pilot_id=? AND reference_id=? AND currency='CREDITS' AND direction='DEBIT' AND reason='SKY_DUEL_ENTRY'").get(pilotId,id) as {amount:number}).amount);
       const amountA = aiMatch ? aiStake(match.pilotA) : outcome === 'WIN_A' ? SKY_DUEL_POOL : outcome === 'DRAW' || outcome === 'CANCELLED' ? SKY_DUEL_ENTRY : 0;
-      const amountB = aiMatch ? aiStake(match.pilotB) : outcome === 'WIN_B' && !aiForfeit ? SKY_DUEL_POOL : outcome === 'DRAW' || outcome === 'CANCELLED' ? SKY_DUEL_ENTRY : 0;
+      const amountB = aiMatch ? aiStake(match.pilotB) : outcome === 'WIN_B' ? SKY_DUEL_POOL : outcome === 'DRAW' || outcome === 'CANCELLED' ? SKY_DUEL_ENTRY : 0;
       const reason = aiMatch ? 'SKY_DUEL_REFUND' : outcome === 'WIN_A' || outcome === 'WIN_B' ? 'SKY_DUEL_PAYOUT' : 'SKY_DUEL_REFUND';
       if (amountA) {
         const result = wallet.credit({ pilotId: match.pilotA, currency: 'CREDITS', amount: amountA, reason, referenceId: id, idempotencyKey: `${id}:settle:a`, createdAt: now });

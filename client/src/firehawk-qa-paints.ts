@@ -9,11 +9,13 @@ export const crimsonRedGold = {
 export type FirehawkQaPaint = typeof royalBlueGold | typeof crimsonRedGold;
 
 export function firehawkQaPaintById(id: string | undefined): FirehawkQaPaint | undefined {
+  if (import.meta.env?.PROD) return;
   if (id === royalBlueGold.id) return royalBlueGold;
   if (id === crimsonRedGold.id) return crimsonRedGold;
 }
 
 export function localQaPaintParameter(key: string, location = globalThis.location): string | undefined {
+  if (import.meta.env?.PROD) return;
   if (location?.hostname !== 'localhost' && location?.hostname !== '127.0.0.1') return;
   return new URLSearchParams(location.search).get(key) ?? undefined;
 }

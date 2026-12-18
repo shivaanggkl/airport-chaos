@@ -1,3 +1,4 @@
+import { addColumn, withSavepoint } from './database-schema.js';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -5,7 +6,6 @@ const cookieName = 'airport_chaos_session';
 const guestSessionLifetimeMs = 365 * 24 * 60 * 60 * 1_000;
 const accountSessionLifetimeMs = 30 * 24 * 60 * 60 * 1_000;
 const websocketTicketLifetimeMs = 20_000;
-const pilotIdPattern = /^[a-zA-Z0-9-]{16,80}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const scryptKeyLength = 64;
 const scryptOptions = { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 } as const;
@@ -47,7 +47,7 @@ function hashToken(token: string): string { return createHash('sha256').update(t
 function cookieValue(cookieHeader: string | undefined): string | undefined {
   for (const part of (cookieHeader ?? '').split(';')) {
     const [name, ...value] = part.trim().split('=');
-    if (name === cookieName) return decodeURIComponent(value.join('='));
+    if (name === cookieName) return value.join('=');
   }
   return undefined;
 }
@@ -94,8 +94,8 @@ export class PilotSessionStore {
   private readonly database: DatabaseSync;
   private readonly dummyPasswordHash: Promise<string>;
 
-  constructor(databasePath: string) {
-    this.database = new DatabaseSync(databasePath);
+  constructor(databasePath: string, migrationDb?: DatabaseSync) {
+    this.database = migrationDb ?? new DatabaseSync(databasePath);
     this.database.exec(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS accounts (
@@ -119,11 +119,20 @@ export class PilotSessionStore {
     `);
     if (this.database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='player_profiles'").get()) {
       this.database.exec(`UPDATE player_profiles SET legacy_imported=1
-        WHERE pilot_id IN (SELECT pilot_id FROM account_profile_links)`);
+        WHERE legacy_imported=0 AND pilot_id IN (SELECT pilot_id FROM account_profile_links)`);
+      // Reserve pre-session IDs even if older software reads this database later.
+      if (migrationDb) this.database.exec(`INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at)
+        SELECT pilot_id,unixepoch()*1000 FROM player_profiles`);
     }
     this.migrateAuthIdentities();
     this.migrateSessions();
     this.database.exec(`
+      INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at)
+        SELECT pilot_id,created_at FROM pilot_sessions;
+      INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at)
+        SELECT pilot_id,linked_at FROM account_profile_links;
+      UPDATE pilot_sessions SET revoked_at=created_at WHERE revoked_at IS NULL AND account_id IS NULL
+        AND pilot_id IN (SELECT pilot_id FROM account_profile_links);
       CREATE INDEX IF NOT EXISTS pilot_sessions_expiry ON pilot_sessions(expires_at);
       CREATE INDEX IF NOT EXISTS pilot_sessions_pilot ON pilot_sessions(pilot_id);
       CREATE INDEX IF NOT EXISTS pilot_sessions_account ON pilot_sessions(account_id);
@@ -146,7 +155,7 @@ export class PilotSessionStore {
       );
       CREATE INDEX IF NOT EXISTS websocket_tickets_expiry ON websocket_tickets(expires_at);
     `);
-    try { this.database.exec('ALTER TABLE oauth_flows ADD COLUMN referral_code TEXT'); } catch { /* already migrated */ }
+    addColumn(this.database, 'oauth_flows', 'referral_code TEXT');
     // Unknown-email attempts do the same expensive password work as valid ones.
     this.dummyPasswordHash = passwordHash(randomBytes(24).toString('base64url'));
   }
@@ -158,8 +167,7 @@ export class PilotSessionStore {
     const names = new Set(columns.map((column) => column.name));
     const hasGlobalEmailUnique = /UNIQUE\s*\(\s*normalized_email\s*\)/i.test(existing.sql);
     if (names.has('provider_display_name') && names.has('provider_avatar_url') && !hasGlobalEmailUnique) return;
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       this.database.exec(`
         CREATE TABLE auth_identities_next (
           identity_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, provider TEXT NOT NULL,
@@ -173,8 +181,7 @@ export class PilotSessionStore {
         DROP TABLE auth_identities;
         ALTER TABLE auth_identities_next RENAME TO auth_identities;
       `);
-      this.database.exec('COMMIT');
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+    });
   }
 
   private migrateSessions(): void {
@@ -191,8 +198,7 @@ export class PilotSessionStore {
     const names = new Set(columns.map((column) => column.name));
     const legacyUniquePilot = /pilot_id\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(existing.sql);
     if (names.has('account_id') && names.has('revoked_at') && !legacyUniquePilot) return;
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       this.database.exec(`
         CREATE TABLE pilot_sessions_next (
           token_hash TEXT PRIMARY KEY, pilot_id TEXT NOT NULL, account_id TEXT,
@@ -204,26 +210,24 @@ export class PilotSessionStore {
         DROP TABLE pilot_sessions;
         ALTER TABLE pilot_sessions_next RENAME TO pilot_sessions;
       `);
-      this.database.exec('COMMIT');
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+    });
   }
 
-  resolveSession(cookieHeader: string | undefined, now = Date.now()): SessionIdentity | undefined {
+  resolveSession(cookieHeader: string | undefined, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     const token = cookieValue(cookieHeader);
     if (!token || !/^[A-Za-z0-9_-]{40,128}$/.test(token)) return undefined;
     const tokenHash = hashToken(token);
-    const row = this.database.prepare('SELECT token_hash,pilot_id,account_id,expires_at,revoked_at FROM pilot_sessions WHERE token_hash=?').get(tokenHash) as SessionRow | undefined;
-    if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
-    this.database.prepare('UPDATE pilot_sessions SET last_seen_at=? WHERE token_hash=?').run(now, tokenHash);
-    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash };
+    const session = this.resolveTokenHash(tokenHash, now);
+    if (session) this.database.prepare('UPDATE pilot_sessions SET last_seen_at=? WHERE token_hash=?').run(now, tokenHash);
+    return session;
   }
 
   resolve(cookieHeader: string | undefined, now = Date.now()): string | undefined { return this.resolveSession(cookieHeader, now)?.pilotId; }
 
-  resolveTokenHash(tokenHash: string, now = Date.now()): SessionIdentity | undefined {
+  resolveTokenHash(tokenHash: string, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     const row = this.database.prepare('SELECT token_hash,pilot_id,account_id,expires_at,revoked_at FROM pilot_sessions WHERE token_hash=?').get(tokenHash) as SessionRow | undefined;
     if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
-    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash };
+    return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash, expiresAt: row.expires_at };
   }
 
   issueWebSocketTicket(identity: SessionIdentity, now = Date.now()): { ticket: string; expiresAt: number } | undefined {
@@ -236,7 +240,7 @@ export class PilotSessionStore {
     return { ticket, expiresAt };
   }
 
-  consumeWebSocketTicket(ticket: string | undefined, now = Date.now()): SessionIdentity | undefined {
+  consumeWebSocketTicket(ticket: string | undefined, now = Date.now()): (SessionIdentity & { expiresAt: number }) | undefined {
     if (!ticket || !/^[A-Za-z0-9_-]{40,128}$/.test(ticket)) return undefined;
     const ticketHash = hashToken(ticket);
     this.database.exec('BEGIN IMMEDIATE');
@@ -255,15 +259,13 @@ export class PilotSessionStore {
     } catch (error) { this.database.exec('ROLLBACK'); throw error; }
   }
 
-  issue(preferredPilotId: string | undefined, existingProfile: boolean, now = Date.now()): { pilotId: string; cookie: string; migrated: boolean; expiresAt: number; tokenHash: string } {
-    let pilotId: string = randomUUID(); let migrated = false;
-    if (preferredPilotId && pilotIdPattern.test(preferredPilotId) && existingProfile) {
-      const claim = this.database.prepare('INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at) VALUES(?,?)').run(preferredPilotId, now);
-      if (claim.changes > 0) { pilotId = preferredPilotId; migrated = true; }
-    }
-    this.database.prepare('INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at) VALUES(?,?)').run(pilotId, now);
-    const issued = this.insertSession(pilotId, undefined, now, guestSessionLifetimeMs);
-    return { pilotId, cookie: issued.cookie, migrated, expiresAt: issued.expiresAt, tokenHash: issued.tokenHash };
+  // Legacy callers may still supply a cached ID. It can never prove ownership.
+  issue(_preferredPilotId: string | undefined, _existingProfile: boolean, now = Date.now()) {
+    return withSavepoint(this.database, () => {
+      const pilotId = randomUUID();
+      this.database.prepare('INSERT INTO pilot_session_migrations(pilot_id,migrated_at) VALUES(?,?)').run(pilotId, now);
+      return { pilotId, ...this.insertSession(pilotId, undefined, now, guestSessionLifetimeMs), migrated: false };
+    });
   }
 
   private insertSession(pilotId: string, accountId: string | undefined, now: number, lifetimeMs: number): { cookie: string; expiresAt: number; tokenHash: string } {
@@ -474,9 +476,8 @@ export class PilotSessionStore {
     try {
       const revoked = this.database.prepare('UPDATE pilot_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?').run(now, identity.tokenHash, now);
       if (!revoked.changes) { this.database.exec('ROLLBACK'); return { ok: false, error: 'Unable to log out.' }; }
-      const pilotId = randomUUID();
-      this.database.prepare('INSERT OR IGNORE INTO pilot_session_migrations(pilot_id,migrated_at) VALUES(?,?)').run(pilotId, now);
-      const issued = this.insertSession(pilotId, undefined, now, guestSessionLifetimeMs);
+      const issued = this.issue(undefined, false, now);
+      const { pilotId } = issued;
       this.database.exec('COMMIT');
       return { ok: true, identity: { pilotId, tokenHash: issued.tokenHash }, cookie: issued.cookie, expiresAt: issued.expiresAt };
     } catch (error) { this.database.exec('ROLLBACK'); throw error; }

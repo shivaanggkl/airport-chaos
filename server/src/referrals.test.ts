@@ -14,12 +14,17 @@ function fixture() {
 }
 
 function providerLogin(
-  profiles: PlayerProfileStore, sessions: PilotSessionStore, pilotId: string, subject: string,
+  path: string, profiles: PlayerProfileStore, sessions: PilotSessionStore, pilotId: string, subject: string,
   now: number, referralCode?: string,
 ) {
   profiles.getOrCreate(pilotId, 'Pilot');
-  const guest = sessions.issue(pilotId, true, now);
-  const session = sessions.resolveSession(`airport_chaos_session=${guest.cookie}`, now + 1)!;
+  // Seed an existing authenticated guest session for this named fixture.
+  const token = createHash('sha256').update(pilotId).digest('base64url');
+  const db = new DatabaseSync(path);
+  db.prepare(`INSERT INTO pilot_sessions(token_hash,pilot_id,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?)`)
+    .run(createHash('sha256').update(token).digest('hex'), pilotId, now, now, now + 60_000);
+  db.close();
+  const session = sessions.resolveSession(`airport_chaos_session=${token}`, now + 1)!;
   const start = sessions.beginOAuthFlow(session, 'google', 'login', 'https://game.example/callback', 'https://game.example/', now + 2, referralCode)!;
   const flow = sessions.consumeOAuthFlow(start.state, 'google', now + 3)!;
   return sessions.completeProviderAuth(flow, {
@@ -31,7 +36,7 @@ function providerLogin(
 test('new provider account gets immutable attribution; existing login and invalid codes do not', () => {
   const { path, profiles, sessions } = fixture();
   const now = Date.now();
-  assert.equal(providerLogin(profiles, sessions, 'inviter-pilot-000001', 'inviter', now).createdAccount, true);
+  assert.equal(providerLogin(path, profiles, sessions, 'inviter-pilot-000001', 'inviter', now).createdAccount, true);
   const code = profiles.referralCode('inviter-pilot-000001');
   assert.match(code, /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/);
   assert.equal(profiles.referralCode('inviter-pilot-000001'), code);
@@ -39,17 +44,17 @@ test('new provider account gets immutable attribution; existing login and invali
   assert.equal(profiles.validReferralCode('XXXXX-XXXXX'), false);
   profiles.getOrCreate('guest-only-pilot-000001', 'Guest');
   assert.equal(profiles.validReferralCode(profiles.referralCode('guest-only-pilot-000001')), false);
-  const signup = providerLogin(profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
+  const signup = providerLogin(path, profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
   assert.equal(signup.referralAttributed, true);
   const database = new DatabaseSync(path);
   const attached = database.prepare('SELECT referrer_pilot_id,status FROM pilot_referrals WHERE referred_pilot_id=?')
     .get('friend-pilot-000001') as { referrer_pilot_id: string; status: string };
   assert.deepEqual({ ...attached }, { referrer_pilot_id: 'inviter-pilot-000001', status: 'pending' });
-  const existingLogin = providerLogin(profiles, sessions, 'other-guest-000001', 'friend', now + 200, code);
+  const existingLogin = providerLogin(path, profiles, sessions, 'other-guest-000001', 'friend', now + 200, code);
   assert.equal(existingLogin.createdAccount, false);
   assert.equal(existingLogin.referralAttributed, false);
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM pilot_referrals').get()!['count'], 1);
-  const invalid = providerLogin(profiles, sessions, 'invalid-pilot-000001', 'invalid', now + 300, 'XXXXX-XXXXX');
+  const invalid = providerLogin(path, profiles, sessions, 'invalid-pilot-000001', 'invalid', now + 300, 'XXXXX-XXXXX');
   assert.equal(invalid.createdAccount, true);
   assert.equal(invalid.referralAttributed, false);
   database.close();
@@ -58,7 +63,7 @@ test('new provider account gets immutable attribution; existing login and invali
 test('legacy guest attribution cannot qualify and a new account may replace that unverified pending row', () => {
   const { path, profiles, sessions } = fixture();
   const now = Date.now();
-  providerLogin(profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
+  providerLogin(path, profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
   const code = profiles.referralCode('inviter-pilot-000001');
   profiles.getOrCreate('guest-only-pilot-000001', 'Guest Referrer');
   profiles.getOrCreate('legacy-guest-000001', 'Guest');
@@ -67,7 +72,7 @@ test('legacy guest attribution cannot qualify and a new account may replace that
     .run('legacy-guest-000001', 'guest-only-pilot-000001', now);
   assert.equal(profiles.hasPendingReferral('legacy-guest-000001'), false);
   assert.equal(profiles.qualifyReferral('legacy-guest-000001', now + 1).rewarded, false);
-  const created = providerLogin(profiles, sessions, 'legacy-guest-000001', 'new-friend', now + 100, code);
+  const created = providerLogin(path, profiles, sessions, 'legacy-guest-000001', 'new-friend', now + 100, code);
   assert.equal(created.referralAttributed, true);
   const row = database.prepare('SELECT referrer_pilot_id,attribution_version FROM pilot_referrals WHERE referred_pilot_id=?')
     .get('legacy-guest-000001') as { referrer_pilot_id: string; attribution_version: number };
@@ -79,9 +84,9 @@ test('legacy guest attribution cannot qualify and a new account may replace that
 test('qualification pays 500 and 750 exactly once with linked wallet ledger entries', () => {
   const { path, profiles, sessions } = fixture();
   const now = Date.now();
-  providerLogin(profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
+  providerLogin(path, profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
   const code = profiles.referralCode('inviter-pilot-000001');
-  providerLogin(profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
+  providerLogin(path, profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
   const first = profiles.qualifyReferral('friend-pilot-000001', now + 200);
   assert.deepEqual({ rewarded: first.rewarded, inviterRewarded: first.inviterRewarded }, { rewarded: true, inviterRewarded: true });
   assert.equal(profiles.getOrCreate('friend-pilot-000001', 'Friend').credits, 500);
@@ -103,13 +108,13 @@ test('qualification pays 500 and 750 exactly once with linked wallet ledger entr
 });
 
 test('rolling cap skips the eleventh inviter payout while preserving friend reward', () => {
-  const { profiles, sessions } = fixture();
+  const { path, profiles, sessions } = fixture();
   const now = Date.now();
-  providerLogin(profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
+  providerLogin(path, profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
   const code = profiles.referralCode('inviter-pilot-000001');
   for (let index = 0; index < 11; index += 1) {
     const pilotId = `friend-pilot-${String(index).padStart(6, '0')}`;
-    providerLogin(profiles, sessions, pilotId, `friend-${index}`, now + index * 100 + 100, code);
+    providerLogin(path, profiles, sessions, pilotId, `friend-${index}`, now + index * 100 + 100, code);
     const result = profiles.qualifyReferral(pilotId, now + index * 100 + 200);
     assert.equal(result.rewarded, true);
     assert.equal(result.inviterRewarded, index < 10);
@@ -117,7 +122,7 @@ test('rolling cap skips the eleventh inviter payout while preserving friend rewa
   }
   assert.equal(profiles.getOrCreate('inviter-pilot-000001', 'Inviter').credits, 7_500);
   assert.equal(profiles.getOrCreate('inviter-pilot-000001', 'Inviter').referral.inviterRewardsRemaining, 0);
-  providerLogin(profiles, sessions, 'friend-pilot-after-window', 'friend-after-window', now + 30 * 86_400_000 + 2_000, code);
+  providerLogin(path, profiles, sessions, 'friend-pilot-after-window', 'friend-after-window', now + 30 * 86_400_000 + 2_000, code);
   const afterWindow = profiles.qualifyReferral('friend-pilot-after-window', now + 30 * 86_400_000 + 3_000);
   assert.equal(afterWindow.inviterRewarded, true);
   assert.equal(profiles.getOrCreate('inviter-pilot-000001', 'Inviter').credits, 8_250);
@@ -126,9 +131,9 @@ test('rolling cap skips the eleventh inviter payout while preserving friend rewa
 test('wallet failure rolls back both payouts and referral completion', () => {
   const { path, profiles, sessions } = fixture();
   const now = Date.now();
-  providerLogin(profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
+  providerLogin(path, profiles, sessions, 'inviter-pilot-000001', 'inviter', now);
   const code = profiles.referralCode('inviter-pilot-000001');
-  providerLogin(profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
+  providerLogin(path, profiles, sessions, 'friend-pilot-000001', 'friend', now + 100, code);
   const database = new DatabaseSync(path);
   database.prepare('UPDATE player_profiles SET credits=1000000 WHERE pilot_id=?').run('inviter-pilot-000001');
   assert.throws(() => profiles.qualifyReferral('friend-pilot-000001', now + 200), /wallet credit failed/);

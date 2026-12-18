@@ -22,21 +22,35 @@ function fixture() {
   const dir=mkdtempSync(join(tmpdir(),'airport-hop-')),path=join(dir,'profiles.sqlite');
   const profiles=new PlayerProfileStore(path); profiles.getOrCreate('pilot','Pilot'); profiles.getOrCreate('other','Other');
   const store=new JourneyAttemptStore(path,true),db=new DatabaseSync(path),now=Date.now();
-  const start=(type='trainer')=>{const a=store.launch('pilot',type,now,mission.id);store.approach('pilot',a.attemptId,now+1);return store.startAirportHop('pilot',a.attemptId,now+2)!;};
-  return {path,profiles,store,db,now,start,close(){db.close();rmSync(dir,{recursive:true,force:true});}};
+  // Airport Hop is retired. Exercise stored attempts without opening a new mission.
+  let serial = 0;
+  function legacyAttempt(type = 'trainer') {
+    const id = `historical-hop-${++serial}`;
+    db.prepare(`INSERT INTO journey_attempts (attempt_id,pilot_id,mission_id,city_id,aircraft_type,status,created_at)
+      VALUES (?,'pilot',?,?,?,'READY',?)`).run(id, mission.id, mission.cityId, type, now);
+    return store.get('pilot', id)!;
+  }
+  const start=()=>{const a=legacyAttempt();store.approach('pilot',a.attemptId,now+1);return store.startAirportHop('pilot',a.attemptId,now+2)!;};
+  return {path,profiles,store,db,now,legacyAttempt,start,close(){db.close();rmSync(dir,{recursive:true,force:true});}};
 }
-test('M07 identity, 8-minute clock, all aircraft, one destination and isolated existing systems',()=>{
-  assert.equal(missions.journeyCatalog.length,30);assert.equal(missions.journeyCatalog[6]!.id,mission.id);
-  assert.equal(missions.journeyCatalog[7]!.id,missions.journeyDallasSharpshooter01.id);assert.equal(missions.journeyCatalog[8]!.id,missions.journeyDallas07.id);
+test('retired Airport Hop cannot launch, but legacy numbering, aircraft and the eight-minute clock survive',()=>{
+  assert.equal(missions.journeyCatalog.length,30);
+  assert.equal(missions.journeyMissionSlot(mission.id),0);
+  assert.equal(missions.journeyCatalog.some(slot=>slot.number===7),false);
+  assert.equal(missions.journeyMissionSlot(missions.journeyDallasSharpshooter01.id),8);
+  assert.equal(missions.journeyMissionSlot(missions.journeyDallas07.id),9);
   assert.equal(mission.difficulty,'MEDIUM');assert.equal(mission.firstClearCredits,750);
   const f=fixture();try{for(const type of Object.keys(aircraftFlightEnvelope)){
-    const a=f.store.launch('pilot',type,f.now,mission.id);assert.equal(a.airportHopStage,0);assert.equal(a.deadlineAt,null);
+    assert.throws(()=>f.store.launch('pilot',type,f.now,mission.id),/Journey mission is locked/);
+    const a=f.legacyAttempt(type);assert.equal(a.airportHopStage,0);assert.equal(a.deadlineAt,null);
     f.store.approach('pilot',a.attemptId,f.now+1);assert.equal(f.store.get('pilot',a.attemptId)!.deadlineAt,null);
     const started=f.store.startAirportHop('pilot',a.attemptId,f.now+12_000)!;
     assert.equal(started.deadlineAt! - started.startedAt!,480_000);assert.equal(started.aircraftType,type);
     assert.equal(missionFocusForAttempt(started)!.showAmbientAIAircraft,false);
+    assert.equal(f.store.activeSnapshot('pilot',a.attemptId),undefined);
+    f.store.abandon('pilot',a.attemptId);
   }}finally{f.close();}
-  assert.match(indexSource,/spawnAirportId = journeyAttempt\?\.missionId === journeyDallasAirportHop01.id/);
+  assert.match(indexSource,/const spawnAirportId = [^;]*journeyAttempt\?\.missionId === journeyDallasAirportHop01.id \? \(journeyAttempt.airportHopStage >= 2 \? 'love' : 'dfw'\)/);
   assert.match(clientSource,/missionAirportHopIntro[\s\S]*elapsed - 10_500[\s\S]*1_500/);
   assert.match(clientSource,/function rewardLanding[^]*?journeyDallasAirportHop01.id[^]*?return;/);
 });
@@ -72,7 +86,7 @@ test('pause, ownership, expiration, retry and abandon cannot skip the sequence',
  assert.equal(f.store.airportHopEvent('pilot',retry.attemptId,'takeoff','dfw',f.now+40),undefined);
  }finally{f.close();}
 });
-test('verified ad continuation retains Love Field checkpoint and requires a fresh departure',()=>{
+test('a verified ad cannot reopen retired Airport Hop or consume its historical checkpoint',()=>{
  const f=fixture();try{
   const a=f.start(),id=a.attemptId;
   f.store.airportHopEvent('pilot',id,'takeoff','dfw',f.now+10);
@@ -80,18 +94,26 @@ test('verified ad continuation retains Love Field checkpoint and requires a fres
   f.store.airportHopEvent('pilot',id,'takeoff','love',f.now+30);
   const failedAt=f.now+1000;
   f.store.fail('pilot',id,'CRASHED',failedAt);
-  assert.equal(f.store.saveContinuation('pilot',id,failedAt,{position:{x:0,y:500,z:0},heading:0,bots:[]}),true);
+  const checkpoint={position:{x:0,y:500,z:0},heading:0,bots:[]};
+  assert.equal(f.store.saveContinuation('pilot',id,failedAt,checkpoint),false);
+  f.db.prepare(`INSERT INTO journey_continuations(attempt_id,pilot_id,failed_at,expires_at,payload)
+    VALUES (?,'pilot',?,?,?)`).run(id,failedAt,failedAt+600_000,JSON.stringify(checkpoint));
+  assert.equal(f.store.continuation('pilot',id,failedAt+1),undefined);
   const adUnitId='ca-app-pub-3940256099942544/5224354917';
-  const ads=new RewardedAdStore(f.path,{enabled:true,ios:{enabled:false},android:{enabled:true,adUnitId},webEnabled:false,providerRewardAmount:'1'});
+  const ads=new RewardedAdStore(f.path,{enabled:true,continuationEnabled:true,ios:{enabled:false},android:{enabled:true,adUnitId},webEnabled:false,providerRewardAmount:'1'});
   const issued=ads.createAttempt('pilot','android',failedAt+1,`${id}:${failedAt}`);
   assert.ok(issued.ok);if(!issued.ok)throw Error('Ad unavailable');
   const adId=issued.attempt.attemptId;
   assert.equal(ads.grantVerifiedReward({adUnit:adUnitId,customData:adId,rewardAmount:'1',rewardItem:'reward',timestamp:failedAt+2,transactionId:'hop-continue'},failedAt+2).rewarded,true);
-  const resumed=f.store.continueAfterAd('pilot',id,adId,failedAt+3)!;
-  assert.equal(resumed.airportHopStage,2);assert.equal(resumed.deadlineAt!-(failedAt+3),mission.timeLimitMs);
+  assert.equal(f.store.continueAfterAd('pilot',id,adId,failedAt+3),undefined);
+  assert.equal(f.store.continuedByAd('pilot',id,adId),false);
+  assert.equal(f.db.prepare('SELECT consumed_at FROM journey_continuations WHERE attempt_id=?').get(id)?.consumed_at,null);
+  assert.equal(f.store.get('pilot',id)!.status,'FAILED');
+  assert.equal(f.store.get('pilot',id)!.airportHopStage,3);
   assert.equal(f.store.airportHopEvent('pilot',id,'landing','addison',failedAt+4),undefined);
-  assert.equal(f.store.airportHopEvent('pilot',id,'takeoff','love',failedAt+5)!.airportHopStage,3);
-  assert.equal(f.store.airportHopEvent('pilot',id,'landing','addison',failedAt+6)!.status,'COMPLETED');
+  assert.equal(f.store.airportHopEvent('pilot',id,'takeoff','love',failedAt+5),undefined);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM journey_completions WHERE mission_id=?').get(mission.id)?.n,0);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM wallet_transactions WHERE idempotency_key=?').get(`journey:${mission.id}`)?.n,0);
   assert.match(indexSource,/resumed.missionId === journeyDallasAirportHop01.id[\s\S]*?safeRespawnTransform/);
  }finally{f.close();}
 });
@@ -100,7 +122,7 @@ test('production runway spawn, accepted takeoff hook and single-destination guid
   const a=f.start(),airport=cityAirports.dallas.find(x=>x.id==='dfw')!;
   const player={pilotId:'pilot',aircraftType:'trainer',velocity:{x:0,z:0}};
   const context=createContext({...missions,Math,cityAirports,dallasAirportElevations:new Map([['dfw',123]]),
-   aircraftFlightEnvelope,journeyStore:f.store,player,journeyAttemptId:a.attemptId,departure:airport,currentJourney:a,
+   gameplayFlightEnvelope:()=>aircraftFlightEnvelope.trainer,journeyStore:f.store,player,journeyAttemptId:a.attemptId,departure:airport,currentJourney:a,
    stateNow:f.now+10,playerId:'p',landingReceipts:new Map([['p:dfw',f.now]]),sendJourneyState(){}});
   const spawn=indexSource.slice(indexSource.indexOf('function expectedInitialTransform('),indexSource.indexOf('\nfunction logTransformReject('));
   const takeoffStart=indexSource.indexOf('        if (journeyAttemptId && departure && currentJourney?.missionId === journeyDallasAirportHop01.id');
@@ -132,8 +154,11 @@ test('server accepted touchdown required; taxi, low pass and forged claims canno
  assert.equal(observedChampionshipTouchdown({...position,y:20},{...position,y:10},velocity,rotation,airport,0,landingEnvelope),null);
  const player={pilotId:'pilot',cityId:'dallas',aircraftType:'trainer',lifeState:'alive',hasRespawnTransform:true,lastStateAt:Date.now(),position,velocity,rotation};
  const flight=new Map([['p',{baselineY:0,airborne:true}]]),touchdowns=new Map(),messages:any[]=[];
+ // Replay a historical touchdown in the isolated handler. Current live snapshots exclude this mission.
+ assert.equal(f.store.activeSnapshot('pilot',id),undefined);
  const context=createContext({...missions,Date,Math,airportForCity:()=>airport,validLandingTelemetry:(v:any)=>v,
-  landingReceipts:new Map(),landingFlightState:flight,aircraftFlightEnvelope,playerJourneyAttempts:new Map([['p',id]]),journeyStore:f.store,
+  landingReceipts:new Map(),landingFlightState:flight,gameplayFlightEnvelope:()=>envelope,playerJourneyAttempts:new Map([['p',id]]),
+  journeyStore:{activeSnapshot:f.store.get.bind(f.store),airportHopEvent:f.store.airportHopEvent.bind(f.store)},
   championshipTouchdowns:touchdowns,isHumanPilot:()=>false,airborneMilestones:{reset(){}},flightAnalytics:new Map(),
   landingPrecisionScore:()=>1,landingGradeForScore:()=> 'ROUGH',sendToPlayer:(_:string,m:any)=>messages.push(m),sendJourneyState:(_:string,m:any)=>messages.push(m),
   sendProfile:()=>{throw Error('No completion yet');},completeLandingChaosEvent:()=>{throw Error('No ambient landing side effects');}});
@@ -182,7 +207,7 @@ test('M07 radar points to the next landing airport even before takeoff and keeps
   const airplane={position:new THREE.Vector3(100,7,200),quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,.4,0))};
   const pose=airplane.quaternion.clone();
   const context=createContext({...missions,Math,performance:{now:()=>1000},MISSION_CLEAR_DURATION_MS:4200,MISSION_CLEAR_REVEAL_MS:700,
-   missionClearStartedAt:0,journeyAttempt:{missionId:mission.id},airplane,
+   missionClearStartedAt:0,missionClearCapturePreludeMs:0,journeyAttempt:{missionId:mission.id},airplane,
    missionClearVelocity:new THREE.Vector3(0,0,-30),velocity:new THREE.Vector3(0,0,-30),currentSpeed:30,verticalSpeed:0,
    missionClearElement:{classList:{contains:()=>false,toggle(){}}},
    getTerrainHeight:()=>{throw Error('Must not apply airborne victory clearance');}});

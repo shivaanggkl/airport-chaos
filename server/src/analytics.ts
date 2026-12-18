@@ -1,3 +1,4 @@
+import { addColumn } from './database-schema.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
@@ -78,7 +79,9 @@ export function validAdminPassword(authorization: string | undefined, expectedHa
   if (!expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash) || !authorization?.startsWith('Basic ')) return false;
   try {
     const decoded = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
-    const password = decoded.slice(decoded.indexOf(':') + 1);
+    const separator = decoded.indexOf(':');
+    if (separator < 0 || separator === decoded.length - 1) return false;
+    const password = decoded.slice(separator + 1);
     const supplied = createHash('sha256').update(password).digest();
     const expected = Buffer.from(expectedHash, 'hex');
     return supplied.length === expected.length && timingSafeEqual(supplied, expected);
@@ -88,8 +91,8 @@ export function validAdminPassword(authorization: string | undefined, expectedHa
 export class AnalyticsStore {
   private readonly database: DatabaseSync;
 
-  constructor(filePath: string) {
-    this.database = new DatabaseSync(filePath);
+  constructor(filePath: string, migrationDb?: DatabaseSync) {
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS analytics_sessions (
         session_id TEXT PRIMARY KEY, pilot_id TEXT NOT NULL, environment TEXT NOT NULL, host TEXT NOT NULL,
@@ -112,9 +115,9 @@ export class AnalyticsStore {
         WHERE event_name='firehawk_restore_succeeded' AND source IS NOT NULL;
     `);
     for (const table of ['analytics_sessions', 'analytics_events']) {
-      try { this.database.exec(`ALTER TABLE ${table} ADD COLUMN platform TEXT`); } catch { /* already migrated */ }
+      addColumn(this.database, table, 'platform TEXT');
     }
-    try { this.database.exec('ALTER TABLE analytics_events ADD COLUMN journey_id TEXT'); } catch { /* already migrated */ }
+    addColumn(this.database, 'analytics_events', 'journey_id TEXT');
     this.database.exec('CREATE INDEX IF NOT EXISTS analytics_events_journey_created ON analytics_events(journey_id,created_at)');
     // Stripe was sandbox-only before event mode metadata existed.
     this.database.prepare(`UPDATE analytics_events SET metadata=json_set(COALESCE(metadata,'{}'),'$.stripeMode','test')
@@ -175,7 +178,7 @@ export class AnalyticsStore {
           context.pilotId, context.sessionId ?? null, context.environment, context.host,
           context.cityId ?? null, context.aircraftType ?? null, context.platform ?? 'unknown', context.journeyId ?? null, now,
         ).changes === 1;
-    } catch (error) { console.error('[analytics] activation write failed', error); return false; }
+    } catch { console.error('[analytics] activation write failed'); return false; }
   }
 
   flightCreditsEarned(pilotId: string, startedAt: number, endedAt: number): number {
@@ -309,7 +312,7 @@ export class AnalyticsStore {
     return `<section class="card"><h2>${label}</h2><div class="metrics">${metric('Unique Players', sessions.players)}${metric('New Accounts', newPlayers)}${metric('Sessions', sessions.sessions)}${metric('Game Starts', count('game_started'))}${metric('Avg Session Time', formatDuration(sessions.avg_ms))}${metric('Successful Landings', count('successful_landing'))}${metric('Crashes', count('crash'))}${metric('Credits Earned', (values.get('credits_earned')?.amount ?? 0).toLocaleString())}${metric('Aircraft Unlocks', count('aircraft_unlocked'))}${metric('Missions Completed', count('mission_completed'))}${metric('Territory Captures', count('territory_captured'))}</div></section>`;
   }
 
-  private safe(action: () => void): void { try { action(); } catch (error) { console.error('[analytics] write failed', error instanceof Error ? error.message : 'unknown'); } }
+  private safe(action: () => void): void { try { action(); } catch { console.error('[analytics] write failed'); } }
 }
 
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }

@@ -27,9 +27,9 @@ test('Pilot Hub routes Missions and Free Fly through separate city selection mod
   assert.match(bootstrap, /missions: \(\) => [^\n]*requestHubFly\('missions'\)/);
   assert.match(bootstrap, /multiplayer: mode => [^\n]*showSelector\('', \{ mode: 'multiplayer', preferDallas: true \}\)/);
   assert.match(bootstrap, /async function requestHubFly\(mode: CityJourneyMode = cityJourneyMode\)[\s\S]*refreshHubPilotData\(\)[\s\S]*showSelector\('', \{ mode,[\s\S]*rememberPendingHubFly\(mode\)/);
-  assert.match(bootstrap, /if \(options\.mode\) cityJourneyMode = options\.mode/);
-  assert.match(bootstrap, /if \(city\.id === 'dallas'\) \{\s*showMissionJourney\(\)/);
-  assert.match(bootstrap, /url\.searchParams\.set\(LAUNCH_MODE_PARAM, modeOverride \?\? cityJourneyMode\)/);
+  assert.match(bootstrap, /const mode = options\.mode \?\? cityJourneyMode;[\s\S]*?selectJourneyMode\(mode\)/);
+  assert.match(bootstrap, /if \(city\.id === 'dallas'\) \{\s*if \(cityJourneyMode === 'missions' && !dallasUnlocked\(\)\)[\s\S]*?showMissionJourney\(true, true, city\);\s*return;/);
+  assert.match(bootstrap, /const resolvedLaunchMode = modeOverride \?\? \(cityJourneyMode === 'multiplayer' \? 'free-fly' : cityJourneyMode\);[\s\S]*?url\.searchParams\.set\(LAUNCH_MODE_PARAM,resolvedLaunchMode\)/);
   assert.match(main, /launchMode === 'missions' && cityId === 'dallas'/);
   assert.match(bootstrap, /function resumePendingHubFly\(\)[\s\S]*hubAccount\.state !== 'account'[\s\S]*clearPendingHubFly\(\)[\s\S]*showSelector/);
   assert.match(bootstrap, /function continueHubAsGuest\(\)[\s\S]*hasPendingHubFly\(\)[\s\S]*clearPendingHubFly\(\)[\s\S]*showSelector/);
@@ -99,7 +99,7 @@ test('flight entry keeps the city visible until gameplay is ready and the launch
   const bootstrap = read('client/src/bootstrap.ts');
   const css = read('client/src/style.css');
   const game = read('client/src/main.ts');
-  assert.match(bootstrap, /await city\.loadWorld\(\);\s*await import\('\.\/main'\);\s*notifySharedMenuPreferences\(\);\s*gameRoot\.hidden = false;\s*citySelector\.hidden = true;/);
+  assert.match(bootstrap, /await city\.loadWorld\(\);\s*await import\('\.\/main'\);\s*notifySharedMenuPreferences\(\);\s*gameRoot\.hidden = false;\s*missionJourney\.hide\(\);\s*appHeader\.hide\(\);\s*citySelector\.hidden = true;/);
   assert.doesNotMatch(css, /#game-root\.launch-cinematic-pending > canvas \{ opacity: 0;/);
   assert.match(css, /#game-root\.launch-cinematic-active > :not\(canvas\)/);
   assert.match(game, /skyTokens\?: number;[\s\S]*profile\.skyTokens === undefined \|\| \(Number\.isSafeInteger\(profile\.skyTokens\)/);
@@ -222,7 +222,9 @@ test('Pilot Hub presents live Missions and Free Fly cards with integrated naviga
   assert.match(shell, /this\.rewards\.addEventListener\('click', handlers\.rewards\)/);
   assert.match(shell, /this\.avatar\.addEventListener\('click', handlers\.profile\)/);
   assert.match(css, /\.home-hangar-contextual[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(css, /\.home-hangar-missions \{ --mode-accent: #ffd66a/);
+  assert.match(css, /@import '\.\/ui-colors\.css'/);
+  assert.match(read('client/src/ui-colors.css'), /--ui-bright-gold: #ffdc43;/);
+  assert.match(css, /\.home-hangar-missions \{ --mode-accent: var\(--ui-bright-gold\);/);
   assert.match(css, /\.home-hangar-free-fly \{ --mode-accent: #49eaff/);
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 520px\)/);
   assert.match(css, /var\(--safe-area-left\)/);

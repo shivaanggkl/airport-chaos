@@ -8,6 +8,7 @@ import { ballisticShotSpeed, fireIntervalMs } from '../../shared/protocol.mjs';
 import { airAssaultManifest, airAssaultTiers } from '../../shared/air-assault.mjs';
 import { createOpponent, opponentAim, opponentReactionReady, opponentDodge, incomingOpponentThreat, hasClientOpponentOverride, type OpponentDefinition } from './opponent.js';
 import { advanceHunterFlight, hunterBallisticSolution } from './hunter-flight.js';
+import { PlayerSockets } from './player-sockets.js';
 import { AirAssaultEncounter } from './air-assault.js';
 const definition: OpponentDefinition={aircraft:'trainer',level:'MEDIUM',cityId:'dallas',position:{x:-14000,y:1000,z:-10000},rotation:{x:0,y:0,z:0},speed:400,health:150,behavior:'pursuit',ownerId:'pilot',encounterId:'test'};
 const levels=Object.keys(enemyAiLevels) as EnemyAiLevel[];
@@ -102,7 +103,10 @@ test('Air Assault alternate authored appearances use common opponents without ch
  assert.equal(encounter.enemies.length,30);
  for(const enemy of encounter.enemies){assert.equal(enemy.opponent.profile,airAssaultTiers[enemy.tier].ai);assert.equal(enemy.health,airAssaultTiers[enemy.tier].health);assert.equal(enemy.aircraftType,enemy.opponent.definition.aircraft);}
  const source=readFileSync('server/src/index.ts','utf8');
- assert.ok(source.includes("level:'LEGENDARY',cityId:'dallas'"));assert.ok(source.includes("'EASY' : 'MEDIUM'"));
+ // Sky Duel is human-only. The shared Journey spawner owns the NPC level and city.
+ assert.ok(source.includes("journeySpawn?.legendary ? 'LEGENDARY'"));
+ assert.ok(source.includes("journeySpawn?.firstContact ? 'EASY' : 'MEDIUM'"));
+ assert.ok(source.includes("cityId,position:player.position,rotation:player.rotation,speed:bot.speed,health:player.health"));
  assert.ok(source.includes('hasClientOpponentOverride(message)'));
 });
 
@@ -112,8 +116,9 @@ test('production broadcasts keep Journey actors private and suppress unrelated a
  const fn=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='broadcastToCity')!;
  const sent:Array<[string,object]>=[];
  const players=new Map<string,object>([['pilot',{cityId:'dallas'}],['other',{cityId:'dallas'}],['public',{cityId:'dallas'}],['enemy',{cityId:'dallas',isBot:true,bot:{journeyAttemptId:'a',journeyTargetPlayerId:'pilot'}}]]);
- const clients=new Set(['pilot-socket','other-socket','public-socket']);
- const context={players,server:{clients},playerSockets:new Map([['pilot-socket','pilot'],['other-socket','other'],['public-socket','public']]),
+ const playerSockets = new PlayerSockets<string>(id => players.has(id) ? 'dallas' : undefined);
+ for (const id of ['pilot', 'other', 'public']) playerSockets.set(id + '-socket', id);
+ const context={players,playerSockets,
   playerJourneyAttempts:new Map([['pilot','a'],['other','b']]),missionFocusedPlayers:new Set(['pilot','other']),
   allowedFocusedBot:(enemy:string,pilot:string)=>enemy==='enemy'&&pilot==='pilot',
   encodeSocketMessage:(m:object)=>m,sendToPlayer:(id:string,m:object)=>sent.push([id,m]),sendEncodedSocketMessage:(id:string,m:object)=>sent.push([id,m])};

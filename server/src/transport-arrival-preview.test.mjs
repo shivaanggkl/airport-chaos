@@ -3,24 +3,33 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.ts';
-import { journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
+import { journeyDallas07, journeyDallas08, journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
 import { TransportArrivalSequence } from '../../client/src/transport-arrival.ts';
+
+function captureInstructions() {
+  let mounted;
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    createElement: () => ({
+      children: [], dataset: {}, style: {}, classList: { add() {} },
+      setAttribute() {}, remove() {},
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; },
+    }),
+    createTextNode: text => ({ textContent: text }),
+    body: { append(element) { mounted = element; } },
+  } });
+  return () => mounted.children[0].children.map(row => row.children[1].textContent).join('\n');
+}
 
 test('Mission 8 arrival frames both temporary escorts and removes them on handoff', () => {
   const previousDocument = globalThis.document;
-  let alertHtml = '';
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
-    createElement: () => ({ className: '', setAttribute: () => undefined, style: { opacity: '' },
-      set innerHTML(value) { alertHtml = value; }, remove: () => undefined }),
-    body: { append: () => undefined },
-  } });
+  const instructions = captureInstructions();
   try {
     const scene = new THREE.Scene();
     const transport = new THREE.Group();
     const escorts = [new THREE.Group(), new THREE.Group()];
     const arrival = new TransportArrivalSequence(transport, () => 0, scene, escorts, journeyDallas08.name, journeyDallas08.id, journeyDallas08.timeLimitMs);
-    assert.match(alertHtml, /GIANT PLANE &amp; TWO ESCORTS|GIANT PLANE & TWO ESCORTS/);
-    assert.match(alertHtml, /Shoot Down the GIANT PLANE And Both ESCORT Planes Before Time Runs Out\./);
+    assert.equal(instructions(), 'Take off from airport\nSHOOT down 1 GIANT and 2 PLANES before time ends');
     arrival.update(2);
     assert.equal(transport.position.y,1350,'intro receives the same 50 percent altitude increase exactly once');
     const camera = new THREE.PerspectiveCamera(58, 1280 / 590, 1, 10_000);
@@ -42,26 +51,25 @@ test('Mission 8 arrival frames both temporary escorts and removes them on handof
     arrival.dispose();
     assert.ok(escorts.every(escort => !scene.children.includes(escort)));
     const briefingWithoutPreview = new TransportArrivalSequence(transport, () => 0, scene, [], journeyDallas08.name, journeyDallas08.id, journeyDallas08.timeLimitMs);
-    assert.match(alertHtml, /GIANT PLANE & TWO ESCORTS.*Shoot Down the GIANT PLANE And Both ESCORT Planes Before Time Runs Out\./);
+    assert.equal(instructions(), 'Take off from airport\nSHOOT down 1 GIANT and 2 PLANES before time ends');
     briefingWithoutPreview.dispose();
   } finally {
     Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
   }
 });
 
-test('M15-M18 screenplay objectives exactly match Journey and gameplay, with or without escort previews',()=>{
- const previousDocument=globalThis.document;let html='';
- Object.defineProperty(globalThis,'document',{configurable:true,value:{
-  createElement:()=>({className:'',setAttribute(){},style:{opacity:''},set innerHTML(value){html=value;},remove(){}}),body:{append(){}}}});
+test('Active giant screenplay objectives exactly match Journey and gameplay, with or without escort previews',()=>{
+ const previousDocument=globalThis.document;
+ const instructions = captureInstructions();
  const gameplay=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  try{
-  for(const mission of [journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12]){
+  for(const mission of [journeyDallas07,journeyDallas08,journeyDallas10,journeyDallas11,journeyDallas12]){
    const expected=missionJourneyDetails.find(detail=>detail.id===mission.id).description;
-   assert(gameplay.includes(expected),'active mission box uses the same objective');
+   assert(gameplay.includes("setMissionInstructions(journeyHudObjective, missionJourneyDetails.find(mission=>mission.id===journeyAttempt?.missionId)!.description.split("),'active mission box uses the same objective');
    for(const preview of [false,true]){
     const scene=new THREE.Scene();
     const arrival=new TransportArrivalSequence(new THREE.Group(),()=>0,scene,preview?[new THREE.Group(),new THREE.Group()]:[],mission.name,mission.id,mission.timeLimitMs);
-    assert.equal(html.match(/<p>(.*?)<\/p>/)?.[1],expected,`${mission.name}: escort preview ${preview}`);
+    assert.equal(instructions(),expected,`${mission.name}: escort preview ${preview}`);
     arrival.dispose();
    }
   }

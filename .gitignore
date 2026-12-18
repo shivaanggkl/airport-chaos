@@ -6,6 +6,14 @@ dist/
 server/data/
 *.zip
 .env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.pem
+*.key
 *.p8
 *.p12
 *.jks
@@ -26,3 +34,7 @@ server/collision-data/*.tmp
 # Native Firebase project configuration
 google-services.json
 GoogleService-Info.plist
+
+# Private database operations
+*.backups/
+*.sqlite.*

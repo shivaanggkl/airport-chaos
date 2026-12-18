@@ -57,8 +57,8 @@ const achievementKeys = Object.keys(achievementCopy);
 export class PilotProfileSummaryStore {
   private readonly database: DatabaseSync;
 
-  constructor(filePath: string) {
-    this.database = new DatabaseSync(filePath);
+  constructor(filePath: string, migrationDb?: DatabaseSync) {
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS pilot_public_profiles (

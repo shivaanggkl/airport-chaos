@@ -9,6 +9,7 @@ import WebSocket from 'ws';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PilotSessionStore } from './session-auth.js';
 import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import type { AssaultSnapshot } from '../../shared/air-assault.mjs';
 import { airAssaultRules } from '../../shared/air-assault.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
@@ -21,7 +22,7 @@ async function port() { return new Promise<number>(resolve => { const server = c
 class Client {
   packets: Packet[] = [];
   socket: WebSocket;
-  constructor(p: number, cookie: string, mode: string) { this.socket = new WebSocket(`ws://127.0.0.1:${p}/?city=dallas&launchMode=${mode}&time=day&protocol=${PROTOCOL_VERSION}`, { origin: `http://127.0.0.1:${p}`, headers: { Cookie: `airport_chaos_session=${cookie}` } }); this.socket.on('message', data => this.packets.push(JSON.parse(String(data)))); }
+  constructor(p: number, cookie: string, mode: string, resume = false) { this.socket = new WebSocket(`ws://127.0.0.1:${p}/?city=dallas&launchMode=${mode}&time=day&protocol=${PROTOCOL_VERSION}&resume=${Number(resume)}`, { origin: `http://127.0.0.1:${p}`, headers: { Cookie: `airport_chaos_session=${cookie}` } }); this.socket.on('message', data => this.packets.push(JSON.parse(String(data)))); }
   send(packet: Packet) { this.socket.send(JSON.stringify(packet)); }
   async wait(type: string, predicate: (m: Packet) => boolean = () => true, timeout = 12000): Promise<Packet> { const end = Date.now() + timeout; while (Date.now() < end) {
     const m = this.packets.find(m => m.type === type && predicate(m));
@@ -98,7 +99,7 @@ test('Real authenticated server isolates encounters, validates takeoff, freezes 
     const encounterId = active.id;
     a.socket.close();
     await sleep(150);
-    const resumed = new Client(p, identity.cookie, 'air-assault');
+    const resumed = new Client(p, identity.cookie, 'air-assault', true);
     clients.push(resumed);
     const resumedWelcome = await resumed.wait('welcome');
     assert.ok(resumedWelcome.resumeFlight);
@@ -106,6 +107,10 @@ test('Real authenticated server isolates encounters, validates takeoff, freezes 
     assert.equal(snapshot.id, encounterId);
     assert.equal(snapshot.phase, 'active');
     assert.equal(snapshot.startedAt, active.startedAt);
+    assert.equal(snapshot.deadlineAt, active.deadlineAt);
+    assert.equal(resumedWelcome.playerId, welcome.playerId);
+    assert.equal(snapshot.health, active.health);
+    assert.deepEqual(snapshot.enemies.map((enemy: Packet) => enemy.id), intro.enemies.map(enemy => enemy.id));
     assert.ok(!b.packets.some(m => m.type === 'airAssault' || m.type === 'projectileSpawn' && m.ownerId === welcome.playerId));
     resumed.send({ type: 'airAssaultExit' });
     await resumed.wait('airAssault', m => m.phase === 'finished' && m.result === 'exit');
@@ -120,6 +125,10 @@ test('Real authenticated server isolates encounters, validates takeoff, freezes 
     ground.send({type:'airAssaultCrash'});
     const crashed=await ground.wait('airAssault',m=>m.phase==='finished');
     assert.equal(crashed.result,'destroyed');assert.equal(crashed.startedAt,null);assert.equal(crashed.reward,0);
+    const expired = new Client(p, identity.cookie, 'air-assault', true);
+    clients.push(expired);
+    assert.equal(await new Promise(resolve => expired.socket.once('close', resolve)), realtimeClose.encounterUnavailable);
+    assert.equal(expired.packets.some(m => m.type === 'welcome'), false, 'a recovery cannot create another encounter');
 
   }
   finally {

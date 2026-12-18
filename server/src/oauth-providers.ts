@@ -1,3 +1,4 @@
+import { releaseEnvironment } from './release-config.js';
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type JsonWebKey } from 'node:crypto';
 
 export type OAuthProvider = 'google' | 'apple';
@@ -59,18 +60,24 @@ function privateKeyEnv(value: string | undefined): string | undefined {
 }
 
 export function providerConfig(provider: OAuthProvider, environment: NodeJS.ProcessEnv = process.env): OAuthProviderConfig | undefined {
+  if (releaseEnvironment(environment) === 'unknown' || !environment.AIRPORT_CHAOS_WEB_ORIGIN) return undefined;
+  const callback = environment.AIRPORT_CHAOS_WEB_ORIGIN + '/api/auth/oauth/' + provider + '/callback';
   if (provider === 'google') {
     const clientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
     const redirectUri = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_REDIRECT_URI);
-    if (!clientId || !redirectUri) return undefined;
-    return { provider, clientId, redirectUri, clientSecret: stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET) };
+    const clientSecret = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET);
+    if (!clientId || !clientSecret || redirectUri !== callback) return undefined;
+    return { provider, clientId, redirectUri, clientSecret };
   }
   const clientId = stringEnv(environment.AIRPORT_CHAOS_APPLE_CLIENT_ID);
   const redirectUri = stringEnv(environment.AIRPORT_CHAOS_APPLE_REDIRECT_URI);
   const teamId = stringEnv(environment.AIRPORT_CHAOS_APPLE_TEAM_ID);
   const keyId = stringEnv(environment.AIRPORT_CHAOS_APPLE_KEY_ID);
   const privateKey = privateKeyEnv(environment.AIRPORT_CHAOS_APPLE_PRIVATE_KEY);
-  if (!clientId || !redirectUri || !teamId || !keyId || !privateKey) return undefined;
+  if (!clientId || redirectUri !== callback || !teamId || !keyId || !privateKey) return undefined;
+  try {
+    if (createPrivateKey(privateKey).asymmetricKeyDetails?.namedCurve !== 'prime256v1') return undefined;
+  } catch { return undefined; }
   return { provider, clientId, redirectUri, teamId, keyId, privateKey };
 }
 
@@ -145,9 +152,10 @@ export function verifyProviderIdToken(
   if (!signatureValid) throw new Error('Provider authentication failed.');
 
   const nowSeconds = Math.floor((expected.now ?? Date.now()) / 1_000);
-  const issuerValid = provider === 'google' ? googleIssuer.has(String(claims.iss)) : claims.iss === 'https://appleid.apple.com';
+  const issuerValid = provider === 'google' ? typeof claims.iss === 'string' && googleIssuer.has(claims.iss) : claims.iss === 'https://appleid.apple.com';
   if (!issuerValid || !exactAudience(claims, expected.clientId)) throw new Error('Provider authentication failed.');
-  if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds || typeof claims.iat !== 'number' || claims.iat > nowSeconds + 60) throw new Error('Provider authentication failed.');
+  if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
+      typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 || claims.iat >= claims.exp) throw new Error('Provider authentication failed.');
   if (claims.nonce !== expected.nonce) throw new Error('Provider authentication failed.');
   if (typeof claims.sub !== 'string' || claims.sub.length < 1 || claims.sub.length > 255) throw new Error('Provider authentication failed.');
 

@@ -32,8 +32,8 @@ class PilotClient {
   private spawn?: { position: { x: number; y: number; z: number }; heading: number };
   private pose?: { position: { x: number; y: number; z: number }; heading: number };
   private combatPose?: { position: { x: number; y: number; z: number }; heading: number };
-  constructor(port: number, cookie: string, pilotId: string, private readonly autoReady = true) {
-    this.socket = new WebSocket(`ws://127.0.0.1:${port}/?city=dallas&launchMode=sky-duel&protocol=${PROTOCOL_VERSION}&pilotId=${pilotId}`,
+  constructor(port: number, cookie: string, pilotId: string, private readonly autoReady = true, resume = false) {
+    this.socket = new WebSocket(`ws://127.0.0.1:${port}/?city=dallas&launchMode=sky-duel&protocol=${PROTOCOL_VERSION}&pilotId=${pilotId}&resume=${Number(resume)}`,
       { origin: `http://127.0.0.1:${port}`, headers: { Cookie: `airport_chaos_session=${cookie}` } });
     this.socket.on('message', data => {
       try {
@@ -176,7 +176,15 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
       assert.equal(pilot.competitiveFlight, true);
       assert.equal(pilot.health, 100);
       assert.equal(pilot.maxHealth, 100);
+      assert.equal(pilot.skyDuelRecovery, undefined);
     }
+    b.send('skyDuelQueue');
+    await b.waitFor('skyDuelWaiting');
+    b.close();
+    await new Promise(resolve => b!.socket.once('close', resolve));
+    b = new PilotClient(port, signedSecond.cookie!, second.pilotId, false, true);
+    assert.equal((await b.waitFor('welcome')).skyDuelRecovery, 'unavailable');
+    assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5000);
     a.send('skyDuelQueue'); b.send('skyDuelQueue');
     const [loadingA, loadingB] = await Promise.all([a.waitFor('skyDuelLoading'), b.waitFor('skyDuelLoading')]);
     assert.equal(loadingA.playerAId, loadingB.playerAId);
@@ -193,6 +201,12 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
       'countdown waits for both clients to finish loading');
     assert.equal(a.messages.some(message => message.type === 'skyDuelState'), false,
       'the loading panel stays visible until both pilots are ready');
+    b.close();
+    await a.waitFor('skyDuelOpponentDisconnected');
+    b = new PilotClient(port, signedSecond.cookie!, second.pilotId, false, true);
+    assert.equal((await b.waitFor('welcome')).skyDuelRecovery, 'match');
+    assert.equal((await b.waitFor('skyDuelLoading')).matchId, loadingA.matchId);
+    assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 4500);
     b.send('skyDuelReady');
     await new Promise(resolveWait => setTimeout(resolveWait, 200));
     assert.equal(a.messages.some(message => message.type === 'skyDuelFound'), false,
@@ -264,6 +278,16 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     const keepState = setInterval(() => { a?.stepCombatPose(); b?.stepCombatPose(); }, 100);
     const fire = setInterval(() => a?.send('fire'), 350);
     try {
+      await b.waitFor('skyDuelState', message => Number(firstIsA ? message.scoreA : message.scoreB) === 1, 30000);
+      b.close();
+      b = new PilotClient(port, signedSecond.cookie!, second.pilotId, true, true);
+      const respawning = await b.waitFor('welcome');
+      assert.equal(respawning.lifeState, 'destroyed');
+      assert.equal(respawning.health, 0);
+      const restored = await b.waitFor('skyDuelState');
+      assert.equal(restored.endsAt, activeState.endsAt);
+      assert.equal(firstIsA ? restored.scoreA : restored.scoreB, 1);
+      positionForCombat(a, b, spawnA, spawnB);
       const respawn = await b.waitFor('skyDuelSpawn', message=>message.active===true,30000);
       assert.equal(respawn.health,100);
       assert.ok(Number(respawn.protectedUntil)-Date.now()>7500,'respawn protection is eight seconds from the server spawn');
@@ -279,6 +303,18 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     await new Promise(resolveWait => setTimeout(resolveWait, 100));
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sky_duel_receipts').get()?.count, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_transactions WHERE reason = ?').get('SKY_DUEL_PAYOUT')?.count, 1);
+
+    const device = sessions.issue(undefined, false);
+    const otherLogin = await sessions.signIn(sessions.resolveSession(`airport_chaos_session=${device.cookie}`)!,
+      'duel-first@example.com', 'a long first password');
+    assert.equal(otherLogin.ok, true);
+    const otherDevice = new PilotClient(port, otherLogin.cookie!, first.pilotId, false);
+    try {
+      assert.equal((await otherDevice.waitFor('welcome')).skyDuelRecovery, undefined);
+      otherDevice.socket.send(JSON.stringify({ type: 'skyDuelRematchReady', matchId: resultA.matchId }));
+      assert.equal((await otherDevice.waitFor('skyDuelRematchState')).available, false);
+      assert.equal(otherDevice.messages.some(m => m.type === 'skyDuelResult'), false);
+    } finally { otherDevice.close(); }
 
     a.socket.send(JSON.stringify({ type: 'skyDuelRematchReady', matchId: resultA.matchId }));
     const [readyA, readyB] = await Promise.all([
@@ -300,8 +336,11 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     assert.equal(rematchA.matchId, rematchB.matchId);
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4000);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5000);
+    await a.waitFor('skyDuelState', message => message.phase === 'launch' && message.matchId === rematchA.matchId, 18_000);
     a.send('skyDuelCancel');
     await a.waitFor('skyDuelResult', message => message.matchId === rematchA.matchId && message.outcome === 'CANCELLED');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reference_id=? AND reason='SKY_DUEL_REFUND' AND amount=500")
+      .get(String(rematchA.matchId))?.n, 2, 'both stakes return on cancellation before active play');
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4500);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5500);
 
@@ -368,6 +407,40 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     assert.equal(cancelled.outcome, 'CANCELLED', 'leaving during matchmaking cancels a newly reserved match');
     assert.equal(profiles.getOrCreate(fifth.pilotId, 'Fifth').credits, 5000);
     assert.equal(profiles.getOrCreate(sixth.pilotId, 'Sixth').credits, 5000);
+    a.close(); b.close();
+    const interrupted = async (both: boolean) => {
+      const pair = [sessions.issue(undefined, false), sessions.issue(undefined, false)];
+      for (const identity of pair) {
+        profiles.getOrCreate(identity.pilotId, 'Pilot');
+        db.prepare('UPDATE player_profiles SET credits = 5000 WHERE pilot_id = ?').run(identity.pilotId);
+      }
+      const [first, second] = pair;
+      const left = new PilotClient(port, first.cookie, first.pilotId, false);
+      const right = new PilotClient(port, second.cookie, second.pilotId, false);
+      let returned: PilotClient | undefined;
+      try {
+        await Promise.all([left.waitFor('welcome'), right.waitFor('welcome')]);
+        left.send('skyDuelQueue'); right.send('skyDuelQueue');
+        const loading = await left.waitFor('skyDuelLoading');
+        await right.waitFor('skyDuelLoading');
+        right.close();
+        await left.waitFor('skyDuelOpponentDisconnected');
+        if (both) left.close();
+        await new Promise(resolve => setTimeout(resolve, 15_050));
+        returned = new PilotClient(port, second.cookie, second.pilotId, false, true);
+        assert.equal((await returned.waitFor('welcome')).skyDuelRecovery, 'result');
+        const result = await returned.waitFor('skyDuelResult');
+        assert.equal(result.matchId, loading.matchId);
+        assert.equal(result.recovered, true);
+        assert.equal(result.outcome, both ? 'CANCELLED' : loading.pilotAId === first.pilotId ? 'WIN_A' : 'WIN_B');
+        assert.equal(profiles.getOrCreate(first.pilotId, 'Pilot').credits, both ? 5000 : 5500);
+        assert.equal(profiles.getOrCreate(second.pilotId, 'Pilot').credits, both ? 5000 : 4500);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sky_duel_receipts WHERE match_id=?').get(String(loading.matchId))?.n, 1);
+        assert.equal(returned.messages.some(m => m.type === 'skyDuelLoading' || m.type === 'skyDuelSpawn'), false);
+      } finally { left.close(); right.close(); returned?.close(); }
+    };
+    await interrupted(false);
+    await interrupted(true);
   } finally {
     a?.close(); b?.close(); child.kill('SIGTERM'); db.close();
     if (child.exitCode === null) await new Promise(resolveWait => child.once('exit', resolveWait));

@@ -37,6 +37,7 @@ export type PilotMenuOptions = {
 };
 
 export type PilotMenuActivity = {
+  type?: string;
   name: string;
   detail: string;
   meta: string;
@@ -50,7 +51,7 @@ export type PilotMenuEvent = {
   actions?: readonly PilotMenuAction[];
 };
 
-export type PilotMenuStunt = { name: string; how: string; where: string; reward: number };
+export type PilotMenuStunt = { type: string; name: string; how: string; where: string; reward: number };
 
 export type PilotMenuPlayer = {
   id?: string;
@@ -136,6 +137,7 @@ export type PilotMenuData = {
   };
   rewards?: {
     canClaim: boolean;
+    serverTime: () => number;
     notice?: string;
     state: { schedule: readonly number[]; nextDay: number; nextAmount: number; claimable: boolean; claimedDays: readonly number[]; claimCount: number; lastClaimedAt?: number; nextEligibleAt: number; serverNow: number };
     claim: (source: DOMRect) => Promise<PilotMenuAccountResult>;
@@ -548,8 +550,8 @@ export class PilotMenu {
     switch (this.activeSection) {
       case 'NOTIFICATIONS': return JSON.stringify([this.activeSection, data.notifications]);
       case 'MISSION': return JSON.stringify([this.activeSection, data.flightMission]);
-      case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.xp, data.profileSummary, data.account.notice]);
-      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.notice]);
+      case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.availableProviders, data.account.xp, data.profileSummary, data.account.notice]);
+      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.availableProviders, data.account.notice]);
       case 'MISSIONS': return JSON.stringify([this.activeSection, data.missions.activeId,
         data.missions.activeCity, data.missions.entries.map(({ id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds }) =>
           [id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds]),
@@ -571,7 +573,7 @@ export class PilotMenu {
       case 'GARAGE': return JSON.stringify([this.activeSection, data.garage.available, data.garage.reason]);
       case 'CONTROLS': return JSON.stringify([this.activeSection, data.flightPitch.inverted, data.flightPitch.touch, data.preferences.touchLayout, data.preferences.mobileLayout, data.navigation.enabled, data.preferences.graphicsQuality]);
       case 'AUDIO': return JSON.stringify([this.activeSection, data.audio.muted, data.audio.levels, data.haptics.available, data.haptics.enabled]);
-      case 'HELP': return JSON.stringify([this.activeSection, data.hints.enabled]);
+      case 'HELP': return JSON.stringify([this.activeSection, data.hints.enabled, data.city.name]);
       case 'WORLD / CITIES': return JSON.stringify([this.activeSection, data.city.name, data.intercity.routes]);
       case 'LEGAL / SUPPORT': return this.activeSection;
       case 'DATA LICENSES': return this.activeSection;
@@ -850,7 +852,7 @@ export class PilotMenu {
         profile.append(
           textElement('span', 'AIRPORT CHAOS', 'pilot-auth-brand'),
           textElement('h2', 'CHOOSE HOW TO PLAY'),
-          textElement('p', 'Sign in to protect your progress across devices', 'pilot-auth-subtitle'),
+          textElement('p', account.availableProviders.length ? 'Sign in to protect your progress across devices' : 'Sign-in is currently unavailable.', 'pilot-auth-subtitle'),
         );
         const providers = document.createElement('div'); providers.className = 'pilot-account-providers';
         for (const provider of account.availableProviders) {
@@ -870,7 +872,9 @@ export class PilotMenu {
           document.createTextNode('By continuing, you agree to our '), externalLink('Terms of Use', legalPolicyHref(legalConfig.policyRoutes.terms)),
           document.createTextNode(' and acknowledge our '), externalLink('Privacy Policy', legalPolicyHref(legalConfig.policyRoutes.privacy)), document.createTextNode('.'),
         );
-        profile.append(providers, divider, guest, guestNote, message, legal);
+        if (account.availableProviders.length) profile.append(providers, divider);
+        else guestNote.textContent = 'Guest progress is saved on this device.';
+        profile.append(guest, guestNote, message, legal);
       } else {
         profile.classList.add('pilot-profile-panel');
         const pilot = data.progression.pilotProgress;
@@ -1022,8 +1026,10 @@ export class PilotMenu {
             .finally(() => { if (logout.isConnected) logout.disabled = false; });
         } });
         actions.append(logout, notice);
-      } else identity.append(textElement('p', 'Your progress is saved on this device. Sign in to protect it.'));
-      if (this.options.appShell) {
+      } else identity.append(textElement('p', state.availableProviders.length
+        ? 'Your progress is saved on this device. Sign in to protect it.'
+        : 'Your progress is saved on this device. Sign-in is currently unavailable.'));
+      if (this.options.appShell && (state.state === 'account' || state.availableProviders.length)) {
         actions.prepend(actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'SIGN IN', intent: 'primary', run: () => this.switchTo('PROFILE') }));
       }
       account.append(identity, actions);
@@ -1175,7 +1181,7 @@ export class PilotMenu {
       const rewards = rewardSection('HOURLY REWARD', 'Claim free Credits every hour.', '/media/hub/rewards.png');
       rewards.classList.add('pilot-rewards');
       const state = data.rewards.state;
-      const remaining = Math.max(0, state.nextEligibleAt - state.serverNow - Math.max(0, Date.now() - state.serverNow));
+      const remaining = Math.max(0, state.nextEligibleAt - data.rewards.serverTime());
       const available = state.claimable || remaining === 0;
       const claimArea = document.createElement('div'); claimArea.className = 'pilot-reward-claim';
       claimArea.append(rewardImage('/media/hub/credits.avif', 'pilot-reward-claim-art'));
@@ -1214,9 +1220,9 @@ export class PilotMenu {
       claimDetails.append(status);
       rewards.append(claimArea, claim);
       if (!available) {
-        const deadline = Date.now() + remaining;
+        const deadline = performance.now() + remaining;
         this.rewardCountdownTimer = window.setInterval(() => {
-          const left = Math.max(0, deadline - Date.now());
+          const left = Math.max(0, deadline - performance.now());
           status.textContent = left > 0 ? countdown(left) : 'READY NOW';
           status.classList.toggle('is-countdown', left > 0);
           if (left === 0) {
@@ -1236,7 +1242,7 @@ export class PilotMenu {
         watch.classList.add('pilot-watch-earn');
         const state = watchData.state;
         watchRemaining = state.windowEndsAt === undefined ? Number.POSITIVE_INFINITY
-          : Math.max(0, state.windowEndsAt - state.serverNow - Math.max(0, Date.now() - state.serverNow));
+          : Math.max(0, state.windowEndsAt - data.rewards.serverTime());
         const hasCycle = state.windowStartedAt !== undefined && watchRemaining > 0;
         const completed = hasCycle ? state.maxRewards - state.remaining : 0;
         const capped = hasCycle && state.remaining <= 0;
@@ -1599,7 +1605,14 @@ export class PilotMenu {
         else help.append(textElement('p','Open Controls for the full keyboard and mouse reference.','pilot-menu-controls'));
       }
       const hints = section('Gameplay hints');
-      hints.append(textElement('p', 'Show a tip when you first use a feature. Tips never pause your flight.', 'pilot-menu-muted'));
+      const bankRun = this.options.flightMode === 'multiplayer' && data.activities.find(item => item.type === 'bank');
+      const steepTurn = data.stunts.find(item => item.type === 'invertedFlight');
+      if (bankRun && steepTurn) {
+        const tips = textElement('p', '', 'pilot-menu-muted');
+        tips.append(textElement('strong', bankRun.name), ' · ', bankRun.detail, document.createElement('br'),
+          textElement('strong', steepTurn.name), ' · ', steepTurn.how);
+        hints.append(tips);
+      } else hints.append(textElement('p', 'Show a tip when you first use a feature. Tips never pause your flight.', 'pilot-menu-muted'));
       if (this.options.appShell || flightMenu) hints.append(settingsSwitch('Show hints', data.hints.enabled, () => {
         data.hints.toggle(); hapticsManager.emit('selection');
       }));

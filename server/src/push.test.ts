@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,30 @@ import { PlayerProfileStore, weekId } from './player-profiles.js';
 import { PilotSessionStore } from './session-auth.js';
 import { clock, hour, day, screens } from './push-policy.js';
 import { PushStore } from './push-store.js';
-import type { Delivery, Provider, ProviderResult } from './push-provider.js';
+import { fcmProvider, type Delivery, type Provider, type ProviderResult } from './push-provider.js';
+
+test('push requires production, explicit activation and valid matching credentials before any worker starts', () => {
+  // Only construct the provider. No OAuth, worker, or message delivery.
+  const project = 'test-project';
+  const account = {
+    type: 'service_account', project_id: project, client_email: `sample@${project}.iam.gserviceaccount.com`,
+    private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+  const env = {
+    NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN,
+    AIRPORT_CHAOS_PUSH_ENABLED: 'true', AIRPORT_CHAOS_FCM_PROJECT: project, AIRPORT_CHAOS_FCM_CREDENTIALS: JSON.stringify(account),
+  };
+  assert.ok(fcmProvider(env));
+  for (const overrides of [
+    { AIRPORT_CHAOS_PUSH_ENABLED: undefined },
+    { NODE_ENV: 'test', AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_WEB_ORIGIN: undefined },
+    { RENDER: 'true', RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40', RENDER_GIT_BRANCH: 'staging', AIRPORT_CHAOS_WEB_ORIGIN: STAGING_BACKEND_ORIGIN },
+    { AIRPORT_CHAOS_FCM_PROJECT: 'different-project' },
+    { AIRPORT_CHAOS_FCM_CREDENTIALS: undefined },
+    { AIRPORT_CHAOS_FCM_CREDENTIALS: 'malformed JSON' },
+    { AIRPORT_CHAOS_FCM_CREDENTIALS: JSON.stringify({ ...account, private_key: 'invalid' }) },
+  ]) assert.equal(Boolean(fcmProvider({ ...env, ...overrides })), false);
+});
 
 const noon = Date.parse('2027-01-05T12:00:00Z');
 function fixture(start = noon,zone = 'UTC') {
@@ -97,6 +121,12 @@ test('N03 begins at activation, skips participation and expires',async()=>{
 test('N04 and N05 use settled wallet amounts, aggregate referrals and respect quiet hours',async()=>{
   const start = noon+10*hour;
   const f = fixture(start);
+  const link = (pilot: string) => {
+    const account = randomUUID();
+    f.db.prepare('INSERT INTO accounts VALUES(?,?,?)').run(account, start, start);
+    f.db.prepare('INSERT INTO account_profile_links VALUES(?,?,?)').run(account, pilot, start);
+  };
+  link(f.pilot);
   const prior = weekId(new Date(start-7*day));
   f.db.prepare("INSERT INTO weekly_leaderboard VALUES('dallas',?,'kills',?,'Pilot',10,?)").run(prior,f.pilot,start-7*day);
   const award = f.profiles.finalizePreviousWeeklyReward(f.pilot,start)!;
@@ -106,7 +136,9 @@ test('N04 and N05 use settled wallet amounts, aggregate referrals and respect qu
     f.profiles.getOrCreate(friend,'Friend');
     f.db.prepare("INSERT INTO pilot_referrals(referred_pilot_id,referrer_pilot_id,status,created_at,attribution_version) VALUES(?,?,'pending',?,1)")
       .run(friend,f.pilot,start);
+    assert.equal(f.profiles.qualifyReferral(friend,start).rewarded, false, 'a guest cannot settle a referral');
     if (i!==2) {
+      link(friend);
       assert.ok(f.profiles.qualifyReferral(friend,start).inviterRewarded);
       assert.ok(!f.profiles.qualifyReferral(friend,start).inviterRewarded);
     }

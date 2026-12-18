@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { NATIVE_APP_ORIGINS, PRODUCTION_BACKEND_ORIGIN, reconnectDelay, resolveTransport } from '../../shared/native-transport.mjs';
+import { NATIVE_APP_ORIGINS, PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN, reconnectDelay, resolveTransport } from '../../shared/native-transport.mjs';
 import { isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 
 test('native transport selects the build backend while web remains same-origin', () => {
@@ -12,14 +12,20 @@ test('native transport selects the build backend while web remains same-origin',
   assert.deepEqual(resolveTransport({ native: true, development: false, pageOrigin: 'https://localhost' }), {
     apiOrigin: 'https://fly.vadensoftware.com', websocketOrigin: 'wss://fly.vadensoftware.com',
   });
-  assert.deepEqual(resolveTransport({ native: true, development: false, pageOrigin: 'capacitor://localhost', nativeBackendOrigin: 'https://airport-chaos-staging.onrender.com' }), {
+  assert.deepEqual(resolveTransport({ native: true, development: false, pageOrigin: 'capacitor://localhost', staging: true }), {
     apiOrigin: 'https://airport-chaos-staging.onrender.com', websocketOrigin: 'wss://airport-chaos-staging.onrender.com',
   });
-  for (const invalid of ['http://airport-chaos-staging.onrender.com', 'https://airport-chaos-staging.onrender.com/api', 'https://user:pass@airport-chaos-staging.onrender.com']) {
+  for (const invalid of [STAGING_BACKEND_ORIGIN, 'https://localhost', 'https://unknown.example', 'http://airport-chaos-staging.onrender.com', 'https://airport-chaos-staging.onrender.com/api', 'https://user:pass@airport-chaos-staging.onrender.com']) {
     assert.throws(() => resolveTransport({ native: true, development: false, pageOrigin: 'capacitor://localhost', nativeBackendOrigin: invalid }), /HTTPS origin/);
   }
   assert.deepEqual(resolveTransport({ native: false, development: false, pageOrigin: 'https://fly.vadensoftware.com' }), {
     apiOrigin: 'https://fly.vadensoftware.com', websocketOrigin: 'wss://fly.vadensoftware.com',
+  });
+  assert.throws(() => resolveTransport({ native: true, staging: true, development: false, pageOrigin: 'capacitor://localhost',
+    nativeBackendOrigin: PRODUCTION_BACKEND_ORIGIN }), /does not match/);
+  assert.deepEqual(resolveTransport({ native: false, development: false, pageOrigin: PRODUCTION_BACKEND_ORIGIN,
+    nativeBackendOrigin: STAGING_BACKEND_ORIGIN, webSocketOverride: 'ws://localhost:8091' }), {
+    apiOrigin: PRODUCTION_BACKEND_ORIGIN, websocketOrigin: 'wss://fly.vadensoftware.com',
   });
   assert.throws(() => resolveTransport({ native: false, development: false, pageOrigin: 'http://production.example' }), /requires HTTPS/);
 });
@@ -132,7 +138,7 @@ test('iOS secure session transport pins each build to its configured backend', (
   assert.match(debug, /AIRPORT_CHAOS_BACKEND_HOST = airport-chaos-staging\.onrender\.com/);
   assert.match(project, /\/\* Release \*\/[\s\S]*AIRPORT_CHAOS_BACKEND_HOST = fly\.vadensoftware\.com/);
   const stagingSync = (JSON.parse(packageJson) as { scripts: Record<string, string> }).scripts['cap:sync:ios:staging'];
-  assert.equal(stagingSync, 'VITE_NATIVE_BACKEND_ORIGIN=https://airport-chaos-staging.onrender.com VITE_STAGING_TOKEN_STORE_PREVIEW=true npm run build:web && cap sync ios');
+  assert.equal(stagingSync, 'VITE_STAGING_TOKEN_STORE_PREVIEW=true npm run build --workspace client -- --mode staging && cap sync ios');
   assert.match(swift, /private let nativeOrigin = "capacitor:\/\/localhost"/);
   assert.match(swift, /lowerName != "set-cookie" && lowerName != "set-cookie2"/);
   assert.match(swift, /WKWebsiteDataStore\.default\(\)\.httpCookieStore\.setCookie/);
@@ -147,8 +153,8 @@ test('staging iOS keeps its player cache separate from production', () => {
   const storage = readFileSync(new URL('../../client/src/player-storage.ts', import.meta.url), 'utf8');
   const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
   const gameplay = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
-  assert.match(storage, /Capacitor\.isNativePlatform\(\) && nativeBackendOrigin/);
-  assert.match(storage, /`airport-chaos-player-v1:\$\{new URL\(nativeBackendOrigin\)\.host\}`/);
+  assert.match(storage, /Capacitor\.isNativePlatform\(\) && testingBackend/);
+  assert.match(storage, /`airport-chaos-player-v1:\$\{new URL\(apiOrigin\)\.host\}`/);
   assert.match(storage, /: 'airport-chaos-player-v1'/);
   assert.match(bootstrap, /import \{ PLAYER_STORAGE_KEY \} from '\.\/player-storage'/);
   assert.match(gameplay, /import \{ PLAYER_STORAGE_KEY \} from '\.\/player-storage'/);
@@ -158,14 +164,17 @@ test('staging Token preview cannot start a native purchase', () => {
   const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
   const garage = readFileSync(new URL('../../client/src/garage.ts', import.meta.url), 'utf8');
   const store = readFileSync(new URL('../../client/src/sky-token-store.ts', import.meta.url), 'utf8');
-  assert.match(bootstrap, /nativePurchaseProvider === 'apple' && apiOrigin === 'https:\/\/airport-chaos-staging\.onrender\.com' && import\.meta\.env\.VITE_STAGING_TOKEN_STORE_PREVIEW === 'true'/);
-  assert.match(bootstrap, /skyTokenStore\.open\([^;]+, hubAccount\.state === 'account' && !skyTokenCommerceEnabled\)/);
+  assert.match(bootstrap, /import\.meta\.env\.MODE === 'staging' && nativePurchaseProvider === 'apple' && testingBackend && import\.meta\.env\.VITE_STAGING_TOKEN_STORE_PREVIEW === 'true'/);
+  assert.match(bootstrap, /skyTokenStore\.open\([^;]+, stagingTokenStorePreview\)/);
+  assert.match(bootstrap, /skyTokenSpendingEnabled = signedIn && result\.spendingEnabled === true/);
+  assert.match(bootstrap, /skyTokenRecoveryEnabled = signedIn && result\.recoveryEnabled === true/);
   const purchaseHandler = bootstrap.slice(bootstrap.indexOf('new SkyTokenStore(async packId =>'), bootstrap.indexOf('async function refreshSkyTokenCatalog'));
-  assert.ok(purchaseHandler.indexOf("if (hubAccount.state !== 'account')") < purchaseHandler.indexOf('purchaseNativeSkyTokenPack(packId)'),
+  const signInGuard = purchaseHandler.indexOf("if (hubAccount.state !== 'account')");
+  assert.ok(signInGuard >= 0 && signInGuard < purchaseHandler.indexOf('purchaseNativeSkyTokenPack(packId, pilotId)'),
     'guest purchase clicks must require sign-in before native checkout');
-  assert.match(garage, /tokenBuy\.disabled = [^;]+this\.tokenCommercePreview/);
-  assert.match(garage, /buy\.disabled = [^;]+this\.tokenCommercePreview/);
-  assert.match(garage, /tokenBuy\.disabled = [^;]+this\.tokenCommercePreview/);
+  assert.match(purchaseHandler, /headers: pilotHeaders\(pilotId\), body: JSON.stringify\(\{ packId \}\)/);
+  assert.match(purchaseHandler, /if \(!skyTokenCheckoutEnabled \|\| stagingTokenStorePreview\) return/);
+  assert.match(garage, /buy\.hidden = owned \|\| !this\.canPayTokens\(tokenPrice\)/);
   assert.match(store, /button\.disabled = previewOnly/);
   assert.match(store, /if \(previewOnly \|\| this\.busy\) return/);
   const nativeLogin = bootstrap.slice(bootstrap.indexOf("apiUrl('/api/auth/native/complete')"), bootstrap.indexOf('const returnUrl = new URL(window.location.href)'));
@@ -208,7 +217,8 @@ test('native offline recovery probes only while connectivity remains down', () =
   assert.match(connectivity, /window\.clearInterval\(offlineProbeTimer\)/);
   assert.match(main, /apiFetch\(apiUrl\('\/api\/auth\/status'\), \{ cache: 'no-store' \}\)/);
   assert.match(main, /REALTIME_WELCOME_TIMEOUT_MS = 10_000/);
-  assert.match(main, /replaceRealtimeSocket\('Realtime handshake timed out'\)/);
+  assert.match(main, /closeRealtimeSocket\('Realtime handshake timed out'\);\s*scheduleRealtimeReconnect\(\)/);
+  assert.match(main, /immediate \? 0 : reconnectDelay\(reconnectAttempt\+\+\)/);
   assert.match(main, /window\.clearTimeout\(welcomeTimeout\)/);
 });
 
@@ -218,7 +228,7 @@ test('gameplay bootstrap is not blocked by the initial realtime ticket request',
   assert.doesNotMatch(main, /new WebSocket\(await realtimeSocketUrl\(\)\)/);
   assert.match(main, /let socket!: WebSocket/);
   assert.match(main, /const initialAccountStatus = refreshAccountStatus\(\)/);
-  assert.match(main, /setConnectionWarning\(true\);\s*void initialAccountStatus\.finally\(\(\) => replaceRealtimeSocket\('Initial connection'\)\)/);
+  assert.match(main, /if \(!networkOnline\) setConnectionWarning\(true\);\s*void initialAccountStatus\.finally\(\(\) => scheduleRealtimeReconnect\(true\)\)/);
   assert.match(bootstrap, /enterCity\(city, preset\)\.catch/);
   assert.match(bootstrap, /showSelector\('Unable to load this city\.'\)/);
 });

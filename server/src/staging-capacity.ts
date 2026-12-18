@@ -1,0 +1,197 @@
+import { chmodSync, mkdirSync, readFileSync, rmdirSync, statfsSync, statSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { releaseEnvironment, stagingWebOrigin } from './release-config.js';
+
+type Peer = { readyState: number; bufferedAmount: number };
+const modesAtZero = () => ({ 'free-fly': 0, missions: 0, 'air-assault': 0, 'sky-duel': 0 });
+type Mode = keyof ReturnType<typeof modesAtZero>;
+type Source = {
+  clients: ReadonlySet<Peer>;
+  matches(): number;
+  observe(stats?: CapacityCounters): void;
+};
+
+const cores = 0.5, memory = 512 * 1024 * 1024;
+const counts = () => ({ accepted: 0, rejected: 0, overruns: 0, sent: 0, bytes: 0, results: 0,
+  dropped: 0, lost: 0, errors: 0, locks: 0 });
+
+export class CapacityCounters {
+  private motion = new WeakMap<Peer, { mode: Mode; at: number }>();
+  counters = counts();
+  joins = 0;
+  totalResults = 0;
+  buffered = 0;
+
+  moved(peer: Peer, mode: Mode, at: number) {
+    const previous = this.motion.get(peer);
+    if (previous?.mode === mode) previous.at = at;
+    else this.motion.set(peer, { mode, at });
+    this.counters.accepted++;
+  }
+
+  activity(clients: Source['clients'], now: number, modes = modesAtZero()) {
+    let active = 0;
+    for (const peer of clients) {
+      const motion = this.motion.get(peer);
+      if (peer.readyState !== 1 || !motion || now - motion.at > 1500) continue;
+      modes[motion.mode]++;
+      active++;
+    }
+    return { players: clients.size, active, modes };
+  }
+
+  // Count actual recipient sends, including fan-out. Reconcile against client receipts.
+  frame(peer: Peer, encoded: string, message: object, sent: boolean) {
+    const m = message as { type?: string; attempt?: { status?: string }; phase?: string };
+    this.buffered = Math.max(this.buffered, peer.bufferedAmount);
+    if (!sent) {
+      if (m.type === 'state') this.counters.dropped++;
+      else this.counters.lost++;
+      return;
+    }
+    this.counters.sent++;
+    this.counters.bytes += Buffer.byteLength(encoded);
+    if (m.type === 'skyDuelResult' || (m.type === 'airAssault' && m.phase === 'finished') ||
+        (m.type === 'journeyAttempt' && (m.attempt?.status === 'COMPLETED' || m.attempt?.status === 'FAILED'))) {
+      this.counters.results++;
+      this.totalResults++;
+    }
+  }
+
+  error(error: unknown) {
+    this.counters.errors++;
+    if (error instanceof Error && /SQLITE_(BUSY|LOCKED)|database (?:table )?is (?:locked|busy)/i.test(error.message))
+      this.counters.locks++;
+  }
+}
+
+// cgroup v2 metrics supplement process usage only if the limits match this instance.
+function groupValue(name: string) {
+  try { return readFileSync('/sys/fs/cgroup/' + name, 'utf8').trim(); }
+  catch { return ''; }
+}
+
+function measure(socket: Socket, source: Source, database: string, revision: string) {
+  const stats = new CapacityCounters();
+  const run = monitorEventLoopDelay({ resolution: 10 });
+  const window = monitorEventLoopDelay({ resolution: 10 });
+  const [quota, period] = groupValue('cpu.max').split(' ').map(Number);
+  const groupCpu = () => quota / period === cores ? Number(groupValue('cpu.stat').match(/^usage_usec (\d+)/m)?.[1]) : NaN;
+  const groupRam = Number(groupValue('memory.max')) === memory;
+  let start = performance.now(), last = start, cpu = process.cpuUsage(), container = groupCpu();
+  let prior = counts(), peakRss = 0, peakContainerMemory = 0, samples = 0, sumRss = 0;
+  let activeSeconds = modesAtZero(), activeSamples = 0;
+  let reporting: NodeJS.Timeout;
+  let closed = false;
+  function stop() {
+    if (closed) return;
+    closed = true;
+    clearTimeout(expiry);
+    clearInterval(sampling);
+    clearInterval(reporting);
+    window.disable();
+    run.disable();
+    source.observe(undefined);
+  }
+  const expiry = setTimeout(() => socket.destroy(), 20 * 60_000);
+  const sampling = setInterval(() => {
+    stats.activity(source.clients, Date.now(), activeSeconds);
+    activeSamples++;
+    const rss = process.memoryUsage.rss();
+    sumRss += rss;
+    samples++;
+    peakRss = Math.max(peakRss, rss);
+    if (groupRam) peakContainerMemory = Math.max(peakContainerMemory, Number(groupValue('memory.current')));
+    if (Math.max(peakRss, peakContainerMemory) >= memory * 0.9) end({ type: 'abort' });
+  }, 1000);
+  function end(event: object) {
+    stop();
+    socket.end(JSON.stringify({ ...event, at: Date.now(), joins: stats.joins }) + '\n');
+  }
+  function report(type: 'ready' | 'reset' | 'window') {
+    try {
+      const at = Date.now(), now = performance.now(), elapsedMs = now - last;
+      const next = process.cpuUsage(), usage = groupCpu();
+      const allocation = 100 / (elapsedMs * 1000 * cores);
+      const { bsize, bavail } = statfsSync(database);
+      const delta = counts();
+      for (const key of Object.keys(delta) as (keyof typeof delta)[]) delta[key] = stats.counters[key] - prior[key];
+      const rss = process.memoryUsage.rss();
+      const event = { type, at, revision, rss, joins: stats.joins, totalResults: stats.totalResults,
+        ...stats.activity(source.clients, at), matches: source.matches(),
+        db: statSync(database).size, wal: statSync(database + '-wal', { throwIfNoEntry: false })?.size ?? 0, free: bsize * bavail,
+        ...(type === 'window' && { ...delta, elapsedMs, buffered: stats.buffered,
+          p95: window.count ? window.percentile(95) / 1e6 : null,
+          cpu: (next.user - cpu.user + next.system - cpu.system) * allocation,
+          containerCpu: (usage - container) * allocation, peakContainerMemory: peakContainerMemory || null,
+          meanRss: samples ? sumRss / samples : rss, peakRss: Math.max(peakRss, rss) }) };
+      prior = { ...stats.counters };
+      cpu = next;
+      last = now;
+      container = usage;
+      stats.buffered = peakRss = peakContainerMemory = sumRss = samples = 0;
+      window.reset();
+      if (!socket.write(JSON.stringify(event) + '\n')) socket.destroy();
+    } catch { socket.destroy(); }
+  }
+  function reset(type: 'ready' | 'reset') {
+    clearInterval(reporting);
+    stats.counters = counts();
+    activeSeconds = modesAtZero();
+    activeSamples = 0;
+    start = performance.now();
+    run.reset();
+    report(type);
+    reporting = setInterval(() => report('window'), 10_000);
+  }
+
+  socket.on('error', () => socket.destroy());
+  socket.once('close', stop);
+  socket.setEncoding('utf8');
+  let input = '';
+  socket.on('data', chunk => {
+    input += chunk;
+    if (closed || input.length > 8) return socket.destroy();
+    if (!input.includes('\n')) return;
+    if (input === 'reset\n') reset('reset');
+    else if (input === 'finish\n' && run.count) end({ type: 'summary', elapsedMs: performance.now() - start,
+      ...stats.counters, totalResults: stats.totalResults, activeSeconds, activeSamples,
+      p50: run.percentile(50) / 1e6, p95: run.percentile(95) / 1e6, p99: run.percentile(99) / 1e6 });
+    else socket.destroy();
+    input = '';
+  });
+  source.observe(stats);
+  run.enable();
+  window.enable();
+  reset('ready');
+}
+
+// Private operator IPC only. No collection without a connected reader. Never
+// reuse a pre-existing path or interrupt gameplay if diagnostics are unavailable.
+export function startStagingCapacity(source: Source, env = process.env) {
+  const revision = env.RENDER_GIT_COMMIT, database = env.AIRPORT_CHAOS_PROFILE_DB;
+  if (releaseEnvironment(env) !== 'staging' || env.RENDER_EXTERNAL_URL !== stagingWebOrigin ||
+      !revision || !/^[0-9a-f]{40}$/.test(revision) || !database) return;
+  const directory = '/tmp/airport-chaos-07b-' + process.pid;
+  const path = directory + '/metrics.sock';
+  try { mkdirSync(directory, { mode: 0o700 }); } catch { return; }
+  let reader: Socket | undefined;
+  const server = createServer(socket => {
+    if (reader) return socket.destroy();
+    reader = socket;
+    socket.once('close', () => { reader = undefined; });
+    measure(socket, source, database, revision);
+  });
+  const close = () => {
+    reader?.destroy();
+    server.close();
+    try { rmdirSync(directory); } catch { /* Never remove unrelated files. */ }
+  };
+  server.on('error', close);
+  server.listen(path, () => {
+    try { chmodSync(path, 0o600); } catch { close(); }
+  });
+  server.unref();
+  return close;
+}

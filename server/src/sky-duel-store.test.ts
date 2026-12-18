@@ -98,6 +98,68 @@ test('a concurrent wallet action cannot spend held entry Credits', () => {
   } finally { f.close(); }
 });
 
+test('a paid reservation preserves room for the full prize when another connection claims Credits', () => {
+  const f = fixture(), db = new DatabaseSync(f.path);
+  try {
+    db.exec("UPDATE player_profiles SET credits=999500 WHERE pilot_id IN ('a','b')");
+    const reserved = f.store.reserve('a', 'b');
+    assert.ok(reserved.ok);
+    const { id } = reserved.match;
+    const wallet = new PlayerWallet(db);
+    const claim = { pilotId: 'b', currency: 'CREDITS', amount: 25, reason: 'DAILY_REWARD', idempotencyKey: 'near-cap' } as const;
+    assert.equal(wallet.credit(claim).code, 'BALANCE_LIMIT');
+    assert.equal(f.store.balance('b'), 999_000);
+    f.store.start(id);
+    assert.throws(() => f.store.settle(id, 'WIN_B', 3, 1), /conflicts with the score/);
+    assert.throws(() => f.store.settle(id, 'DRAW', 1, 0), /conflicts with the score/);
+    assert.equal(f.store.get(id)?.status, 'STARTED');
+    const receipt = f.store.settle(id, 'WIN_B', 1, 3)!;
+    assert.deepEqual([receipt.balanceA, receipt.balanceB], [999_000, 1_000_000]);
+    assert.deepEqual(f.store.settle(id, 'CANCELLED', 0, 0), receipt);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wallet_transactions WHERE reference_id=?').get(id)?.n, 3);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sky_duel_receipts WHERE match_id=?').get(id)?.n, 1);
+    assert.equal(wallet.credit({ ...claim, pilotId: 'a' }).balance, 999_025, 'settlement releases unused space');
+  } finally { db.close(); f.close(); }
+});
+
+test('entry and payout failures roll back both players and an interrupted active duel refunds only once', () => {
+  const f = fixture(), db = new DatabaseSync(f.path);
+  try {
+    assert.equal(f.store.reserve('a', 'a').ok, false);
+    db.exec("UPDATE player_profiles SET credits=499 WHERE pilot_id='c'");
+    assert.deepEqual(f.store.reserve('a', 'c'), { ok: false, reason: 'INSUFFICIENT_CREDITS' });
+    db.exec(`CREATE TRIGGER fail_second_entry BEFORE INSERT ON wallet_transactions
+      WHEN NEW.reason='SKY_DUEL_ENTRY' AND NEW.pilot_id='b' BEGIN SELECT RAISE(ABORT,'second entry failed'); END;`);
+    assert.throws(() => f.store.reserve('a', 'b'), /second entry failed/);
+    assert.deepEqual([f.store.balance('a'), f.store.balance('b')], [5_000, 20_000]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='SKY_DUEL_ENTRY'").get()?.n, 0);
+    db.exec('DROP TRIGGER fail_second_entry');
+    const reserved = f.store.reserve('a', 'b');
+    assert.ok(reserved.ok);
+    const { id } = reserved.match;
+    assert.deepEqual(f.store.reserve('b', 'a'), { ok: false, reason: 'BUSY' });
+    assert.throws(() => f.store.settle(id, 'WIN_A', 3, 0), /started match/);
+    f.store.start(id);
+    db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON sky_duel_receipts BEGIN SELECT RAISE(ABORT,'receipt failed'); END;");
+    assert.throws(() => f.store.settle(id, 'WIN_A', 3, 0), /receipt failed/);
+    assert.equal(f.store.get(id)?.status, 'STARTED');
+    assert.deepEqual([f.store.balance('a'), f.store.balance('b')], [4_500, 19_500]);
+    assert.equal(f.store.rating('a').completed, 0);
+    db.exec('DROP TRIGGER fail_receipt');
+    for (const expected of [1, 0]) {
+      const reopened = new SkyDuelStore(f.path);
+      try {
+        assert.equal(reopened.refundInterrupted().length, expected);
+        assert.equal(reopened.settle(id, 'WIN_B', 0, 3)?.match.outcome, 'CANCELLED');
+        assert.deepEqual([reopened.balance('a'), reopened.balance('b')], [5_000, 20_000]);
+      } finally { reopened.close(); }
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reference_id=? AND reason='SKY_DUEL_PAYOUT'").get(id)?.n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reference_id=? AND reason='SKY_DUEL_REFUND'").get(id)?.n, 2);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sky_duel_receipts WHERE match_id=?').get(id)?.n, 1);
+  } finally { db.close(); f.close(); }
+});
+
 test('AI practice never debits entries, funds bots or pays prizes', () => {
   const f = fixture();
   const aiId = 'sky-duel-ai:a';

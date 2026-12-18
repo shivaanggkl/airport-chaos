@@ -10,11 +10,6 @@ import { recordSponsorMeasurement, setSponsorMeasurementCatalog } from './sponso
 export type BusinessRoute = 'advertise' | 'sponsors' | 'details';
 type Options = { route: BusinessRoute; sponsorId?: string; detailIntentSource?: 'HUB'; onNavigate: (route: BusinessRoute, sponsorId?: string) => void; onClose: () => void; embeddedHeader?: boolean; onRouteChange?: (route: BusinessRoute) => void };
 const email = 'support@vadensoftware.com';
-const apiBase = import.meta.env.DEV ? 'http://localhost:8091' :
-  (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:')
-    ? (import.meta.env.VITE_NATIVE_BACKEND_ORIGIN || window.location.origin)
-    : window.location.origin;
-const api = (path: string): string => new URL(path, apiBase).toString();
 
 export function mountAdvertiseExperience(root: HTMLElement, options: Options): { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } {
   const originalTitle = document.title;
@@ -311,7 +306,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     // A reply for a dismissed package must never replace another package's form.
     const version = signupVersion;
     try {
-      const response = await fetch(api('/api/sponsorship/waitlist'), {
+      const response = await fetch(sponsorshipApi('/api/sponsorship/waitlist'), {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body,
         signal: AbortSignal.timeout(12_000),
       });
@@ -329,7 +324,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     }
   });
 
-  void fetch(api('/api/sponsorship/waitlist'), { credentials: 'include', signal: AbortSignal.timeout(10_000) })
+  void fetch(sponsorshipApi('/api/sponsorship/waitlist'), { credentials: 'include', signal: AbortSignal.timeout(10_000) })
     .then(async response => response.ok && (await response.json() as { available?: boolean }).available === true)
     .catch(() => false)
     .then(enabled => { available = enabled; showAvailability(); });

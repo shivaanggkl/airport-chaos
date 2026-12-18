@@ -100,7 +100,9 @@ test('retiring the two pursuits closes old sessions without deleting earned rewa
     assert.equal(reopened.progress(pilot, id).firstAttemptId, 'receipt-' + id);
     assert.equal(reopened.launch(pilot, 'trainer', 3000, journeyDallas01.id).missionId, journeyDallas01.id);
   }
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM journey_continuations').get()?.n, 0);
+  // Migration retains historical checkpoints until expiry. They must remain inaccessible above.
+  assert.deepEqual(db.prepare('SELECT pilot_id,attempt_id FROM journey_continuations ORDER BY pilot_id DESC')
+    .all().map(row => [row.pilot_id, row.attempt_id]), records);
   assert.equal(db.prepare('SELECT SUM(credits) AS n FROM player_profiles').get()?.n, 700);
 }));
 

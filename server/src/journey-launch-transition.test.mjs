@@ -13,7 +13,7 @@ const tree = ts.createSourceFile('bootstrap.ts', source, ts.ScriptTarget.Latest,
 const functions = ['playJourneyMission', 'enterCity'].map(name => {
   const node = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
   return node.getText(tree);
-}).join('\n').replace("import('./main')", 'loadMain()');
+}).join('\n').replace("import('./main')", 'loadMain()').replaceAll('import.meta.env.DEV', 'false');
 const code = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 function setup(missionNumber, failLoading = false) {
@@ -22,7 +22,8 @@ function setup(missionNumber, failLoading = false) {
   const citySelector = { hidden: true };
   const journey = { selectedMissionId: missionJourneyStages[missionNumber - 1].id, hidden: false, hide() { this.hidden = true; } };
   const header = { hidden: false, hide() { this.hidden = true; } };
-  const root = { hidden: true };
+  const gauge = { loading: 'lazy' };
+  const root = { hidden: true, querySelectorAll: selector => selector === 'img.flight-hud-gauge-art' ? [gauge] : [] };
   const objective = { textContent: '' };
   let loads = 0, restores = 0, selectorRevealed = false;
   Object.defineProperty(citySelector, 'hidden', {
@@ -33,6 +34,7 @@ function setup(missionNumber, failLoading = false) {
     assert.equal(journey.hidden, false, 'Journey must cover world loading');
     assert.equal(header.hidden, false);
     assert.equal(root.hidden, true);
+    assert.equal(gauge.loading, 'eager', 'flight instruments load with the world while the HUD is hidden');
     await loading;
     if (failLoading) throw new Error('World unavailable');
   } };

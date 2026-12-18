@@ -23,9 +23,10 @@ function fixture(missionId:string){
 for(const mission of [journeyDallasSharpshooter01,journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05]){
  test(`${mission.name}: GET CLOSER uses the same range window and reticle checks as aircraft`,()=>{
   const {context,root,calls}=fixture(mission.id);
+  root.position.z = -COMBAT_RANGE * 2;
   assert.equal(vm.runInNewContext(code('showSharpshooterRangeFeedback')+'showSharpshooterRangeFeedback()',context),true);
-  assert.equal(calls[0]![1],9000);assert.equal(calls[0]![2],false);assert.equal(calls[0]![3],false);
-  for(const position of [new THREE.Vector3(0,0,-6000),new THREE.Vector3(0,0,-12001),new THREE.Vector3(0,0,9000),new THREE.Vector3(5000,0,-9000)]){
+  assert.equal(calls[0]![1],COMBAT_RANGE * 2);assert.equal(calls[0]![2],false);assert.equal(calls[0]![3],false);
+  for(const position of [new THREE.Vector3(0,0,-COMBAT_RANGE),new THREE.Vector3(0,0,-COMBAT_RANGE*2-1),new THREE.Vector3(0,0,COMBAT_RANGE+1),new THREE.Vector3(5000,0,-COMBAT_RANGE)]){
    root.position.copy(position);calls.length=0;
    assert.equal(vm.runInNewContext(code('showSharpshooterRangeFeedback')+'showSharpshooterRangeFeedback()',context),false);
    assert.equal(calls.length,0);

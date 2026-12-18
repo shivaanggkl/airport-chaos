@@ -43,7 +43,8 @@ test('verified target destruction completes FIRE once, including confirmation wh
   confirm();
   assert.deepEqual(timers, [850], 'late confirmation cannot complete landing');
   const source = readFileSync('client/src/main.ts', 'utf8');
-  assert.match(source, /message\.playerId===tutorialTargetId&&message\.shooterId===localPlayerId&&message\.health===0\)completeTrainingTargetHit\(\)/);
+  assert.match(source, /const localShot = message\.shooterId === localPlayerId && !incoming;/);
+  assert.match(source, /if \(localShot && message\.playerId === tutorialTargetId && message\.health === 0\) completeTrainingTargetHit\(\)/);
   assert.match(source, /step==='fire'&&screenplayTargetHitPending\)completeTrainingTargetHit\(\)/);
 });
 

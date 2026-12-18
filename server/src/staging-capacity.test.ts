@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { existsSync, statSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { createInterface } from 'node:readline';
+import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { CapacityCounters, startStagingCapacity } from './staging-capacity.js';
+
+const origin = 'https://airport-chaos-staging.onrender.com';
+const env = {
+  RENDER: 'true', NODE_ENV: 'production', RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40',
+  RENDER_GIT_BRANCH: 'staging', RENDER_GIT_COMMIT: '1'.repeat(40), RENDER_EXTERNAL_URL: origin,
+  AIRPORT_CHAOS_WEB_ORIGIN: origin, AIRPORT_CHAOS_PROFILE_DB: import.meta.filename,
+};
+const directory = '/tmp/airport-chaos-07b-' + process.pid;
+const path = directory + '/metrics.sock';
+const peer = { readyState: 1, bufferedAmount: 100 };
+
+test('only the exact staging release can start telemetry', () => {
+  const source = { clients: new Set([peer]), matches: () => 0, observe: () => assert.fail() };
+  for (const change of [{ RENDER_GIT_BRANCH: 'qa' }, { RENDER_SERVICE_ID: 'other' }, { NODE_ENV: 'test' },
+      { IS_PULL_REQUEST: 'true' }, { RENDER_EXTERNAL_URL: origin + '.invalid' }, { AIRPORT_CHAOS_WEB_ORIGIN: '' },
+      { RENDER_GIT_COMMIT: '' }]) {
+    assert.equal(startStagingCapacity(source, { ...env, ...change }), undefined);
+  }
+  assert.equal(existsSync(directory), false);
+});
+
+test('active pilots require recent motion in a mode and a connected socket', () => {
+  const stats = new CapacityCounters();
+  const idle = { ...peer }, gone = { ...peer, readyState: 3 };
+  const clients = new Set([peer, idle, gone]);
+  stats.moved(peer, 'missions', 100);
+  stats.moved(peer, 'missions', 200);
+  stats.moved(gone, 'free-fly', 200);
+  assert.deepEqual(stats.activity(clients, 1700), {
+    players: 3, active: 1, modes: { 'free-fly': 0, missions: 1, 'air-assault': 0, 'sky-duel': 0 },
+  });
+  assert.equal(stats.activity(clients, 1701).active, 0);
+});
+
+test('private telemetry has one reader, separate windows, clean reset and no persistent data', { timeout: 4000 }, async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let stats: CapacityCounters | undefined;
+  const close = startStagingCapacity({ clients: new Set([peer]), matches: () => 0, observe: s => { stats = s; } }, env);
+  assert.ok(close);
+  t.after(close);
+  const socket = createConnection(path);
+  t.after(() => socket.destroy());
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  async function read(type: string) {
+    const { value } = await lines.next();
+    assert.ok(value && !value.includes('private'));
+    const event = JSON.parse(value);
+    assert.equal(event.type, type);
+    return event;
+  }
+  const ready = await read('ready');
+  assert.equal(ready.joins, 0);
+  assert.equal(ready.revision, env.RENDER_GIT_COMMIT);
+  assert.equal(ready.db, statSync(import.meta.filename).size);
+  assert.equal(ready.wal, 0);
+  assert.ok(ready.free > 0);
+  assert.equal(statSync(directory).mode & 0o777, 0o700);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  await once(createConnection(path), 'close');
+  assert.ok(stats);
+  stats.joins++;
+  stats.frame(peer, 'private', { type: 'skyDuelResult' }, true);
+  stats.error(Error('private'));
+  socket.write('reset\n');
+  assert.equal((await read('reset')).joins, 1);
+  stats.moved(peer, 'free-fly', Date.now());
+  stats.frame(peer, 'a', { type: 'state' }, false);
+  stats.frame(peer, 'b', { type: 'airAssault', phase: 'finished' }, true);
+  stats.frame(peer, 'é', { type: 'journeyAttempt', attempt: { status: 'COMPLETED' } }, true);
+  stats.frame(peer, 'c', { type: 'skyDuelResult' }, false);
+  stats.error(Error('database is locked private'));
+  await wait(70); // real 10 ms event-loop histogram, synthetic reporting interval
+  t.mock.timers.tick(10_000);
+  const first = await read('window');
+  assert.equal(first.sent, 2);
+  assert.equal(first.joins, 1);
+  assert.equal(first.bytes, 3);
+  assert.equal(first.errors, 1);
+  assert.equal(first.locks, 1);
+  assert.equal(first.dropped, 1);
+  assert.equal(first.lost, 1);
+  assert.equal(first.buffered, 100);
+  assert.ok(first.p95 > 0 && first.peakRss > 0);
+  t.mock.timers.tick(10_000);
+  assert.equal((await read('window')).sent, 0);
+  socket.write('finish\n');
+  const summary = await read('summary');
+  assert.equal(summary.results, 2);
+  assert.equal(summary.joins, 1);
+  assert.ok(summary.activeSamples > 0);
+  assert.equal(summary.activeSeconds['free-fly'], summary.activeSamples);
+  assert.equal(summary.totalResults, 3);
+  assert.ok(summary.p99 >= summary.p95 && summary.p95 >= summary.p50 && summary.p50 > 0);
+  assert.equal(stats, undefined);
+  await once(socket, 'close');
+});

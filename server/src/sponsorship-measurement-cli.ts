@@ -1,10 +1,9 @@
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { serverConfiguration } from './release-config.js';
 import { SponsorshipManagementStore } from './sponsorship-management.js';
 import { SponsorshipReportStore } from './sponsorship-delivery.js';
 import { SponsorshipMeasurementStore, sponsorMeasurementCaveat } from './sponsorship-measurement.js';
 
-const db = process.env.AIRPORT_CHAOS_PROFILE_DB ?? resolve(fileURLToPath(new URL('../data/player-profiles.sqlite', import.meta.url)));
+const db = serverConfiguration().database;
 const management = new SponsorshipManagementStore(db, { assetRoot: process.env.AIRPORT_CHAOS_SPONSOR_ASSET_ROOT });
 const reports = new SponsorshipReportStore(db);
 const measurements = new SponsorshipMeasurementStore(db);

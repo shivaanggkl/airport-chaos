@@ -113,7 +113,7 @@ export function applyAircraftCosmetics(root: THREE.Object3D, type: AircraftType,
           material = original;
         }
         // Restore any pending Sky Duel paint before reusing the original brushed maps.
-        if (applyFirehawkTexturedPaint(material, qaPaint?.id, object.geometry.hasAttribute('uv2'))) continue;
+        if (!import.meta.env?.PROD && applyFirehawkTexturedPaint(material, qaPaint?.id, object.geometry.hasAttribute('uv2'))) continue;
         const detailed = firehawkGraySurfaceSlots.has(slot);
         if (stealthGray && color !== undefined && material instanceof THREE.MeshStandardMaterial &&
           (detailed || slot === 'AC_FIREHAWK_FIN' || slot === 'AC_FIREHAWK_RADOME')) {

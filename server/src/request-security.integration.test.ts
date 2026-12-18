@@ -1,0 +1,166 @@
+import { createHash } from 'node:crypto';
+import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { on, once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import WebSocket from 'ws';
+import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { initializeDatabase } from './database-migration.js';
+import { PlayerProfileStore } from './player-profiles.js';
+import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
+
+test('flight input limits allow normal traffic and full discovery sync, then recover after bursts', () => {
+  const budget = new RealtimeBudget();
+  const ids = Array.from({ length: 256 }, () => '\u0001'.repeat(96));
+  const sync = { type: 'profileProgress', progress: { discoveries: { dallas: ids, milwaukee: ids } } };
+  const bytes = Buffer.byteLength(JSON.stringify(sync));
+  assert.ok(bytes <= maxRealtimePayload);
+  assert.ok(validRealtimeMessage(sync, bytes));
+  assert.ok(budget.accept(bytes, 1000));
+  for (let i = 1; i < 180; i++) assert.ok(budget.accept(400, 1100));
+  assert.equal(budget.accept(400, 1200), false);
+  assert.ok(budget.accept(400, 2000));
+  assert.ok(budget.accept(maxRealtimePayload, 2100));
+  assert.ok(budget.accept(maxRealtimePayload, 2100));
+  assert.equal(budget.accept(maxRealtimePayload, 2100), false);
+  assert.equal(validRealtimeMessage({ type: 'state', position: [], rotation: {} }, 80), false);
+  assert.equal(validRealtimeMessage({ type: 'fire', targetId: {} }, 55), false);
+  assert.equal(validRealtimeMessage({ type: 'fire' }, bytes), false);
+  assert.equal(validRealtimeMessage({ type: 'profileReward', credits: 500 }, 100), false);
+});
+
+async function receivePacket(socket: WebSocket, type: string) {
+  for await (const [data] of on(socket, 'message', { close: ['close'], signal: AbortSignal.timeout(5_000) })) {
+    const packet = JSON.parse(data.toString());
+    if (packet.type === type) return packet;
+  }
+  assert.fail(`Socket closed before ${type}`);
+}
+
+test('production enforces session, request and QA boundaries even with tester flags set', { timeout: 30_000 }, async t => {
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const address = probe.address();
+  assert.ok(address && typeof address !== 'string');
+  await new Promise<void>(resolve => probe.close(() => resolve()));
+  const origin = PRODUCTION_BACKEND_ORIGIN;
+  const endpoint = `http://127.0.0.1:${address.port}`;
+  const directory = mkdtempSync(join(tmpdir(), 'airport-request-security-'));
+  const database = join(directory, 'profiles.sqlite');
+  initializeDatabase(database);
+  const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
+  const testerCode = 'synthetic-isolation-check';
+  const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
+    cwd: new URL('../../', import.meta.url),
+    env: {
+      NODE_ENV: 'production', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
+      REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
+      AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
+      AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let socket: WebSocket | undefined;
+  t.after(async () => {
+    socket?.terminate();
+    if (server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, 'exit');
+      server.kill('SIGTERM');
+      await exited;
+    }
+    rmSync(directory, { recursive: true, force: true });
+  });
+  let errors = '';
+  server.stderr.on('data', data => errors += data);
+  for await (const [data] of on(server.stdout, 'data', { close: ['end'], signal: AbortSignal.timeout(15_000) })) {
+    if (data.toString().includes('healthy and listening')) break;
+  }
+  assert.equal(server.exitCode, null, errors);
+  server.stdout.resume();
+
+  const url = `${endpoint}/api/profile?pilotId=${legacy.pilotId}`;
+  const guest = await fetch(url);
+  assert.equal(guest.status, 200);
+  const profile = await guest.json() as { pilotId: string; credits: number; testerCodeEnabled: boolean;
+    firehawkTrialEnabled: boolean; skyDuelStakesEnabled: boolean; unlockedAircraft: string[] };
+  assert.equal(profile.testerCodeEnabled, false);
+  assert.equal(profile.firehawkTrialEnabled, false);
+  assert.equal(profile.skyDuelStakesEnabled, false);
+  assert.deepEqual(profile.unlockedAircraft, ['trainer']);
+  assert.match(guest.headers.get('set-cookie')!, /; Secure/i);
+  assert.ok(profile.pilotId);
+  assert.notEqual(profile.pilotId, legacy.pilotId);
+  const cookie = guest.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  const post = (body: string, session: string, source = origin) => fetch(url, {
+    method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json' }, body,
+  });
+  const get = async <T>(path: string, source = origin): Promise<T> => {
+    const response = await fetch(endpoint + path, { headers: { Cookie: cookie, Origin: source } });
+    assert.equal(response.status, 200, path);
+    return await response.json() as T;
+  };
+  const auth = await get<{ authProviders: Record<string, boolean>; firehawkRecoveryEnabled: boolean }>('/api/auth/status');
+  assert.deepEqual(auth.authProviders, { google: false, apple: false });
+  assert.equal(auth.firehawkRecoveryEnabled, true);
+  assert.equal((await get<{ firehawkRecoveryEnabled: boolean }>('/api/auth/status', 'capacitor://localhost')).firehawkRecoveryEnabled, false);
+  assert.equal((await get<{ checkoutEnabled: boolean }>('/api/sky-tokens/catalog')).checkoutEnabled, false);
+  assert.equal((await get<{ available: boolean }>('/api/sponsorship/waitlist')).available, true);
+  assert.equal((await get<{ rewardedAds: { supported: boolean } }>('/api/rewarded-ads/status', 'capacitor://localhost')).rewardedAds.supported, false);
+  assert.equal((await post(JSON.stringify({ testerCode }), cookie)).status, 400);
+  assert.equal((await post('{}', cookie, endpoint)).status, 403);
+  assert.equal((await post('{}', '')).status, 401);
+  assert.equal((await post('{"credits":999999}', cookie)).status, 400);
+  const synced = await post('{"progress":{"credits":999999}}', cookie);
+  assert.equal(synced.status, 200);
+  assert.equal((await synced.json() as { credits: number }).credits, profile.credits);
+  assert.equal((await post('{}', cookie, 'https://untrusted.invalid')).status, 403);
+  assert.equal((await post('{', cookie)).status, 400);
+  assert.equal((await post('[]', cookie)).status, 400);
+  assert.equal((await post(JSON.stringify({ value: 'x'.repeat(16_384) }), cookie)).status, 413);
+
+  const socketUrl = `ws://127.0.0.1:${address.port}/?city=milwaukee&chaosqa=1&protocol=${PROTOCOL_VERSION}`;
+  socket = new WebSocket(socketUrl, { origin });
+  assert.equal((await once(socket, 'close', { signal: AbortSignal.timeout(5_000) }))[0], 4003);
+  socket = new WebSocket(socketUrl, { origin, headers: { Cookie: cookie } });
+  const welcome = await receivePacket(socket, 'welcome');
+  assert.equal(welcome.profile.pilotId, profile.pilotId);
+  assert.equal(welcome.profile.testerCodeEnabled, false);
+  socket.send(JSON.stringify({ type: 'redeemTesterCode', testerCode }));
+  assert.equal((await receivePacket(socket, 'testerCodeResult')).ok, false);
+  assert.deepEqual((await get<{ unlockedAircraft: string[] }>('/api/profile')).unlockedAircraft, ['trainer']);
+  socket.send('{');
+  socket.send(JSON.stringify({ type: 'unknown', credits: 999_999 }));
+  socket.send(JSON.stringify({ type: 'profileProgress', progress: {} }));
+  assert.equal((await receivePacket(socket, 'profile')).profile.credits, profile.credits);
+  const preflight = await fetch(url, { method: 'OPTIONS', headers: {
+    Origin: 'capacitor://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'X-Expected-Pilot',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers')!, /X-Expected-Pilot/i);
+  const expectedPilot = (path: string, pilotId: string, body = '{}') => fetch(endpoint + path, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': pilotId }, body,
+  });
+  assert.equal((await expectedPilot('/api/profile', 'previous-pilot', '{"purchaseAircraft":"privateJet"}')).status, 409);
+  assert.equal((await expectedPilot('/api/daily-reward', 'previous-pilot')).status, 409);
+  assert.equal((await expectedPilot('/api/sky-tokens/checkout', 'previous-pilot')).status, 409);
+  const claim = () => expectedPilot('/api/daily-reward', profile.pilotId);
+  const responses = await Promise.all([claim(), claim()]);
+  assert.deepEqual(responses.map(item => item.status).sort(), [200, 409]);
+  for (const response of responses) {
+    const result = await response.json() as { profile: { credits: number }; dailyReward?: { claimCount: number }; credits?: number };
+    assert.equal(result.profile.credits, profile.credits + 25);
+    if (response.ok) assert.equal(result.credits, 25);
+    else assert.equal(result.dailyReward?.claimCount, 1);
+  }
+  assert.equal(new PlayerProfileStore(database).walletBalances(profile.pilotId)?.credits, profile.credits + 25);
+  const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) });
+  socket.send('x'.repeat(maxRealtimePayload + 1));
+  assert.equal((await closed)[0], 1009);
+  assert.equal(await (await fetch(`${endpoint}/health`)).text(), 'ok');
+});

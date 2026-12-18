@@ -160,8 +160,23 @@ test('Survival requires airborne/fresh pilot; boundary has exactly ten seconds; 
   disconnect.encounter.disconnectedAt = now + 5000;
   disconnect.tick(now + 34999);
   assert.equal(disconnect.encounter.phase, 'active');
+  assert.equal(disconnect.encounter.canReconnect(now + 34999), true);
+  assert.equal(disconnect.encounter.canReconnect(now + 35000), false);
   disconnect.tick(now + 35000);
   assert.equal(disconnect.encounter.result, 'disconnected');
+});
+test('Disconnected Air Assault cannot resume past the encounter clock or earn survival', () => {
+  const { start, encounter, tick } = rig();
+  start();
+  tick(now + 8000);
+  assert.ok(encounter.active().length);
+  const deadline = encounter.deadlineAt!;
+  encounter.disconnectedAt = deadline - 100;
+  assert.equal(encounter.canReconnect(deadline - 1), true);
+  assert.equal(encounter.canReconnect(deadline), false);
+  tick(deadline);
+  assert.equal(encounter.result, 'disconnected');
+  assert.equal(encounter.active().length, 0);
 });
 test('Kills at/after deadline cannot overtake survival; final valid kill before deadline wins', () => {
   const r = rig();

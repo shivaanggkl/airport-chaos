@@ -397,7 +397,7 @@ export class MonsterArrivalView {
     this.mouthFire.name='monster-mouth-warning';this.mouthFire.scale.setScalar(16);this.mouthFire.visible=false;
     // World-space effect: it must never inherit the configured skeletal scale.
     scene.add(this.creature.root,this.mouthFire,this.particles.points,...this.pool.map(p=>p.group),this.beam,this.wave,this.roar);
-    void this.ready.catch((error:unknown)=>console.error('Titan creature failed to load',error));
+    void this.ready.catch((error:unknown)=>console.error('Titan creature failed to load', import.meta.env.DEV ? error : undefined));
   }
   setState(state:MonsterStateMessage):void {
     if(this.ending)return;

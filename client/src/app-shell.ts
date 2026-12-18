@@ -199,8 +199,8 @@ export class AppShellHeader {
 
   show(data: AppShellHeaderData): void {
     this.updateIdentity(data.pilotName, data.credits, data.skyTokens, data.pilotLevel);
-    this.tokenCard.disabled = data.readOnlyWallet === true;
-    this.tokenAdd.hidden = data.readOnlyWallet === true;
+    this.tokenCard.disabled = data.readOnlyWallet === true || data.tokenStoreAvailable !== true;
+    this.tokenAdd.hidden = this.tokenCard.disabled;
     this.tokenCard.dataset.storeAvailable = String(Boolean(data.tokenStoreAvailable));
     this.updateRewards(data.rewardsAvailable, data.rewardsAvailableInMs, data.rewardsCount);
     this.setBadge(this.store, this.storeIndicator, data.storeAttention, 'Store');

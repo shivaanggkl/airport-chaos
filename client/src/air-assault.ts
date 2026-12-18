@@ -88,8 +88,12 @@ export class AirAssaultUi {
       this.detail.textContent = 'TAKE OFF';
       this.options.tone(0, `assault:${state.id}:go`);
     }
-    if (state.enemies.length === 30)
+    if (state.enemies.length === 30) {
       this.roster = state.enemies;
+      // A full roster marks a fresh connection. Assets may have finished loading
+      // while offline, so repeat the idempotent ready signal without cloning again.
+      if (state.phase === 'intro' && this.readyId === state.id) this.options.send('airAssaultReady');
+    }
     this.state = state;
     this.offset = state.serverNow - Date.now();
     if (state.phase === 'intro' && this.readyId !== state.id && this.loadingId !== state.id) {

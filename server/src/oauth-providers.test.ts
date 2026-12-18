@@ -47,6 +47,7 @@ test('Google OIDC rejects invalid signature, issuer, audience, expiry, and nonce
   for (const invalid of [
     token('google', {}, other),
     token('google', { iss: 'https://attacker.example' }),
+    token('google', { iss: ['https://accounts.google.com'] }),
     token('google', { aud: 'another-client' }),
     token('google', { exp: Math.floor(now / 1_000) - 1 }),
     token('google', { nonce: 'wrong' }),

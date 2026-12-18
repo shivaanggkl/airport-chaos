@@ -1,3 +1,6 @@
+import { addColumn, withSavepoint } from './database-schema.js';
+import { localQaEnabled, testerCodeHash } from './release-config.js';
+import { trialSecretConfigured, type TrialNetworkGuard } from './trial-network-guard.js';
 import {portalRules} from '../../shared/intercity-portals.mjs';
 import { mkdirSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,7 +22,7 @@ import { routeDefinition } from '../../shared/city-registry.mjs';
 import { cityDiscoveries } from '../../shared/city-discoveries.mjs';
 import { tutorialSteps, type TutorialLessonStep, type TutorialStepStatus } from '../../shared/tutorial-flight-rules.mjs';
 import { trainingSlideIds } from '../../shared/training-slides.mjs';
-import { PlayerWallet, type WalletBalances, type WalletTransactionReason } from './player-wallet.js';
+import { PlayerWallet, SKY_TOKEN_CAP, type WalletBalances, type WalletTransactionReason } from './player-wallet.js';
 import { PilotXpLedger, type XpAward, type XpAwardResult } from './pilot-xp-ledger.js';
 
 export type AircraftType = 'trainer' | 'privateJet' | 'cargo' | 'fighter';
@@ -35,6 +38,7 @@ export type PlayerProfile = {
   economyVersion: number;
   aircraftEntitlements: string[];
   testerCodeEnabled: boolean;
+  firehawkTrialEnabled: boolean;
   fighterTrial: FighterTrialState;
   selectedAircraft: AircraftType;
   unlockedAircraft: AircraftType[];
@@ -119,8 +123,8 @@ export type ProfileProgress = {
 
 const aircraftOrder = aircraftCatalogOrder;
 const aircraftTypes = new Set<AircraftType>(aircraftOrder);
-const migratedDevCredits = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_MIGRATED_DEV_CREDITS, 1_000, 10_000);
-const legacyDevCreditThreshold = boundedConfiguredInteger(process.env.AIRPORT_CHAOS_LEGACY_DEV_CREDIT_THRESHOLD, 100_000, 1_000_000);
+const testerCodeEnabled = Boolean(testerCodeHash());
+const firehawkTrialEnabled = trialSecretConfigured(process.env.AIRPORT_CHAOS_TRIAL_IP_SECRET);
 const rewardReceiptFormatVersion = '2';
 const rewardReceiptRetentionMs = 7 * 24 * 60 * 60 * 1_000;
 const rewardReceiptPerPilotLimit = 2_048;
@@ -188,11 +192,6 @@ function parseMissionStates(value: unknown): Partial<Record<CityId, MissionCityS
   return result;
 }
 
-function boundedConfiguredInteger(value: string | undefined, fallback: number, maximum: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.min(maximum, Math.floor(parsed)) : fallback;
-}
-
 function boundedInteger(value: unknown, maximum: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(maximum, Math.floor(value)) : 0;
 }
@@ -219,7 +218,7 @@ function profileName(value: unknown, fallback: string): string {
 }
 
 export function normalizePilotName(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (typeof value !== 'string' || value.length > 256) return undefined;
   if (/[\p{Cc}\p{Cf}]/u.test(value)) return undefined;
   const name = value.normalize('NFKC').trim().replace(/\s+/g, ' ');
   const visibleLength = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)].length;
@@ -263,13 +262,6 @@ function parseOwnedAircraft(value: unknown, entitlements: readonly string[] = []
     if (entitlement && entitlements.includes(entitlement)) owned.add(type);
   }
   return aircraftOrder.filter((type) => owned.has(type));
-}
-
-function storedAircraftIncludes(value: unknown, aircraft: AircraftType): boolean {
-  try {
-    const stored = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(stored) && stored.includes(aircraft);
-  } catch { return false; }
 }
 
 function selectedOwnedAircraft(value: unknown, owned: readonly AircraftType[]): AircraftType {
@@ -367,12 +359,12 @@ export class PlayerProfileStore {
   private lastReceiptPruneAt = 0;
   private lastReceiptPruneCount = 0;
 
-  constructor(filePath: string, qaDallasUnlocked = false, localQaAircraftUnlocked = false) {
+  constructor(filePath: string, qaDallasUnlocked = false, localQaAircraftUnlocked = false, migrationDb?: DatabaseSync) {
     this.qaDallasUnlocked = qaDallasUnlocked;
     this.localQaAircraftUnlocked = localQaAircraftUnlocked;
     mkdirSync(dirname(filePath), { recursive: true });
     this.databasePath = filePath;
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS player_profiles (
@@ -543,23 +535,21 @@ export class PlayerProfileStore {
     `);
     // Existing screenplay runs included AIM at index 9. Move later saved
     // positions back one slot exactly once so FIRE and LANDING resume correctly.
-    try { this.database.exec('ALTER TABLE pilot_training_slides ADD COLUMN sequence_version INTEGER NOT NULL DEFAULT 1'); } catch { /* already migrated */ }
+    addColumn(this.database, 'pilot_training_slides', 'sequence_version INTEGER NOT NULL DEFAULT 1');
     this.database.exec('UPDATE pilot_training_slides SET slide_index=CASE WHEN slide_index>9 THEN slide_index-1 ELSE slide_index END,sequence_version=2 WHERE sequence_version=1');
-    // Existing SQLite MVP profiles predate durable ownership. SQLite has no
-    // portable ADD COLUMN IF NOT EXISTS, so tolerate the one expected error.
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN owned_aircraft TEXT NOT NULL DEFAULT '["trainer"]'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN objectives TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN mastery TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN economy_version INTEGER NOT NULL DEFAULT 0`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN aircraft_entitlements TEXT NOT NULL DEFAULT '[]'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN missions TEXT NOT NULL DEFAULT '{}'`); } catch { /* already migrated */ }
-    try { this.database.exec(`ALTER TABLE player_profiles ADD COLUMN fighter_trial TEXT NOT NULL DEFAULT '{"status":"available"}'`); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN score INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN credit_revision INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN inviter_rewarded_at INTEGER'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN inviter_wallet_transaction_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN referred_wallet_transaction_id TEXT'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_referrals ADD COLUMN attribution_version INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
+    addColumn(this.database, 'player_profiles', `owned_aircraft TEXT NOT NULL DEFAULT '["trainer"]'`);
+    addColumn(this.database, 'player_profiles', `objectives TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `mastery TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `economy_version INTEGER NOT NULL DEFAULT 0`);
+    addColumn(this.database, 'player_profiles', `aircraft_entitlements TEXT NOT NULL DEFAULT '[]'`);
+    addColumn(this.database, 'player_profiles', `missions TEXT NOT NULL DEFAULT '{}'`);
+    addColumn(this.database, 'player_profiles', `fighter_trial TEXT NOT NULL DEFAULT '{"status":"available"}'`);
+    addColumn(this.database, 'player_profiles', 'score INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'player_profiles', 'credit_revision INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'pilot_referrals', 'inviter_rewarded_at INTEGER');
+    addColumn(this.database, 'pilot_referrals', 'inviter_wallet_transaction_id TEXT');
+    addColumn(this.database, 'pilot_referrals', 'referred_wallet_transaction_id TEXT');
+    addColumn(this.database, 'pilot_referrals', 'attribution_version INTEGER NOT NULL DEFAULT 0');
     // Historical rewarded referrals already paid both pilots; preserve those
     // payouts when enforcing the new rolling inviter limit.
     this.database.exec("UPDATE pilot_referrals SET inviter_rewarded_at=rewarded_at WHERE status='rewarded' AND inviter_rewarded_at IS NULL AND referred_wallet_transaction_id IS NULL");
@@ -585,7 +575,7 @@ export class PlayerProfileStore {
       meters REAL NOT NULL DEFAULT 0 CHECK(meters>=0),
       batches_consumed INTEGER NOT NULL DEFAULT 0 CHECK(batches_consumed>=0)
     );`);
-    try { this.database.exec('ALTER TABLE player_profiles ADD COLUMN sky_token_deficit INTEGER NOT NULL DEFAULT 0 CHECK(sky_token_deficit >= 0)'); } catch { /* already migrated */ }
+    addColumn(this.database, 'player_profiles', 'sky_token_deficit INTEGER NOT NULL DEFAULT 0 CHECK(sky_token_deficit >= 0)');
     this.database.exec(`CREATE TABLE IF NOT EXISTS sky_token_purchases (
       provider TEXT NOT NULL CHECK(provider IN ('stripe','apple','google')),
       provider_transaction_id TEXT NOT NULL,
@@ -623,15 +613,26 @@ export class PlayerProfileStore {
       expires_at INTEGER NOT NULL,
       consumed_at INTEGER
     );`);
-    const tokenPurchaseColumns = this.database.prepare('PRAGMA table_info(sky_token_purchases)').all() as Array<{ name: string }>;
-    if (!tokenPurchaseColumns.some(column => column.name === 'payment_intent_id'))
-      this.database.exec('ALTER TABLE sky_token_purchases ADD COLUMN payment_intent_id TEXT');
+    addColumn(this.database, 'sky_token_purchases', 'payment_intent_id TEXT');
     this.database.exec('CREATE INDEX IF NOT EXISTS sky_token_purchases_payment_intent ON sky_token_purchases(payment_intent_id)');
+    // Only pre-v2 saves used the owned list as proof of Firehawk access.
+    // A later cached entry may survive a refund. Never derive grants from it.
+    if (migrationDb && this.database.prepare(`SELECT 1 FROM player_profiles WHERE
+        typeof(economy_version) <> 'integer' OR economy_version NOT BETWEEN 0 AND ?
+        OR json_type(owned_aircraft) IS NOT 'array' OR json_type(aircraft_entitlements) IS NOT 'array' LIMIT 1`)
+        .get(ECONOMY_VERSION)) throw new Error('Unexpected economy version or ownership data');
+    this.database.prepare(`UPDATE player_profiles SET economy_version = ?,
+      aircraft_entitlements = CASE WHEN economy_version < 2
+        AND EXISTS (SELECT 1 FROM json_each(owned_aircraft) WHERE value='fighter')
+        AND NOT EXISTS (SELECT 1 FROM json_each(aircraft_entitlements) WHERE value IN (?, 'aircraft:fighter'))
+        THEN json_insert(aircraft_entitlements, '$[#]', ?) ELSE aircraft_entitlements END
+      WHERE economy_version < ?`).run(ECONOMY_VERSION, firehawkProduct.entitlement, firehawkProduct.entitlement, ECONOMY_VERSION);
+
     // Existing aircraft owners keep a usable appearance without a new charge.
     // Historical paint ownership alone does not grant a previously unowned aircraft.
     if (this.metadata('aircraft_appearance_bundle_v1') !== 'complete') this.wallet.transaction(() => {
-      const profiles = this.database.prepare('SELECT pilot_id,owned_aircraft,aircraft_entitlements FROM player_profiles').all() as
-        Array<Pick<ProfileRow, 'pilot_id' | 'owned_aircraft' | 'aircraft_entitlements'>>;
+      const profiles = this.database.prepare('SELECT pilot_id,owned_aircraft,aircraft_entitlements FROM player_profiles').iterate() as
+        Iterable<Pick<ProfileRow, 'pilot_id' | 'owned_aircraft' | 'aircraft_entitlements'>>;
       const ownedPaints = this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?');
       const grantPaint = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
       for (const profile of profiles) {
@@ -644,28 +645,13 @@ export class PlayerProfileStore {
       }
       this.setMetadata('aircraft_appearance_bundle_v1', 'complete');
     });
-    for (const legacyRow of this.database.prepare('SELECT * FROM player_profiles WHERE economy_version < ?').all(ECONOMY_VERSION) as ProfileRow[]) {
-      const storedEconomyVersion = boundedInteger(legacyRow.economy_version, 1_000);
-      const entitlements = new Set(parseEntitlements(legacyRow.aircraft_entitlements));
-      if (storedAircraftIncludes(legacyRow.owned_aircraft, 'fighter')) entitlements.add(aircraftEntitlement('fighter')!);
-      const migratedCredits = storedEconomyVersion < 1 && legacyRow.credits >= legacyDevCreditThreshold
-        ? migratedDevCredits
-        : Math.max(0, legacyRow.credits);
-      this.wallet.transaction((wallet) => {
-        this.database.prepare('UPDATE player_profiles SET economy_version = ?, aircraft_entitlements = ? WHERE pilot_id = ?')
-          .run(ECONOMY_VERSION, JSON.stringify([...entitlements]), legacyRow.pilot_id);
-        const difference = migratedCredits - legacyRow.credits;
-        if (difference > 0) wallet.credit({ pilotId: legacyRow.pilot_id, currency: 'CREDITS', amount: difference, reason: 'MIGRATION', referenceId: `economy-v${storedEconomyVersion}` });
-        if (difference < 0) wallet.debit({ pilotId: legacyRow.pilot_id, currency: 'CREDITS', amount: -difference, reason: 'MIGRATION', referenceId: `economy-v${storedEconomyVersion}` });
-      });
-    }
     // These appearances were automatically included before fixed pricing.
     // Preserve that entitlement for profiles that already existed, once only.
     if (this.metadata('priced_existing_paints_v1') !== 'complete') this.wallet.transaction(() => {
       const now = Date.now();
       const grant = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
-      const profiles = this.database.prepare('SELECT pilot_id,aircraft_entitlements FROM player_profiles').all() as
-        Array<Pick<ProfileRow, 'pilot_id' | 'aircraft_entitlements'>>;
+      const profiles = this.database.prepare('SELECT pilot_id,aircraft_entitlements FROM player_profiles').iterate() as
+        Iterable<Pick<ProfileRow, 'pilot_id' | 'aircraft_entitlements'>>;
       for (const profile of profiles) {
         if (parseEntitlements(profile.aircraft_entitlements).includes(aircraftEntitlement('fighter')!))
           grant.run(profile.pilot_id, 'firehawk-inferno', now);
@@ -677,14 +663,14 @@ export class PlayerProfileStore {
     this.database.exec(`CREATE TRIGGER IF NOT EXISTS player_profiles_credit_revision
       AFTER UPDATE OF credits ON player_profiles WHEN NEW.credits != OLD.credits
       BEGIN UPDATE player_profiles SET credit_revision = OLD.credit_revision + 1 WHERE pilot_id = NEW.pilot_id; END`);
-    try { this.database.exec('ALTER TABLE pilot_tutorial_state ADD COLUMN evidence INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    try { this.database.exec('ALTER TABLE pilot_tutorial_state ADD COLUMN required INTEGER NOT NULL DEFAULT 0'); } catch { /* already migrated */ }
-    this.pruneRewardReceipts();
+    addColumn(this.database, 'pilot_tutorial_state', 'evidence INTEGER NOT NULL DEFAULT 0');
+    addColumn(this.database, 'pilot_tutorial_state', 'required INTEGER NOT NULL DEFAULT 0');
+    if (!migrationDb) this.pruneRewardReceipts();
     this.database.exec(`
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_pilot_created ON profile_reward_receipts (pilot_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS profile_reward_receipts_created ON profile_reward_receipts (created_at DESC);
     `);
-    this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
+    if (!migrationDb && localQaEnabled()) this.compactRewardReceiptsOnce(process.env.AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE);
   }
 
   setTutorialState(pilotId:string,status:'started'|'completed'|'skipped',now=Date.now()):PlayerProfile|undefined{
@@ -869,17 +855,50 @@ export class PlayerProfileStore {
     }catch(error){this.database.exec('ROLLBACK');throw error;}
   }
 
-  claimSeasonReward(pilotId:string,cityId:CityId,rewardId:string,now=Date.now()):{ok:boolean;reason?:string;profile?:PlayerProfile}{
-    const season=activeSeasonAt(now,cityId);const row=this.getRow(pilotId);if(!season||!row)return{ok:false,reason:'NO ACTIVE SEASON'};
-    const reward=season.rewards.find(item=>item.id===rewardId);const progress=this.seasonProgress(pilotId,cityId,now);if(!reward||!progress)return{ok:false,reason:'REWARD UNAVAILABLE',profile:this.toProfile(row)};
-    if(progress.rewards.find(item=>item.id===rewardId)?.state==='locked')return{ok:false,reason:'EARN MORE SEASON POINTS',profile:this.toProfile(row)};
-    return this.wallet.transaction((wallet)=>{const claim=this.database.prepare('INSERT OR IGNORE INTO pilot_season_claims (pilot_id,season_id,reward_id,claimed_at) VALUES (?,?,?,?)').run(pilotId,season.seasonId,rewardId,now);if(claim.changes){if(reward.type==='credits'){const amount=boundedInteger(reward.amount,100000);if(amount>0)wallet.credit({pilotId,currency:'CREDITS',amount,reason:'SEASON_REWARD',idempotencyKey:`season:${season.seasonId}:${rewardId}`,referenceId:rewardId,createdAt:now});}else if(reward.type==='cosmetic'&&reward.value&&cosmeticCatalog.some(item=>item.id===reward.value))this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics (pilot_id,cosmetic_id,acquired_at) VALUES (?,?,?)').run(pilotId,reward.value,now);}return{ok:true,profile:this.toProfile(this.getRow(pilotId)!)};});
+  claimSeasonReward(pilotId: string, cityId: CityId, rewardId: string, now = Date.now()): { ok: boolean; reason?: string; profile?: PlayerProfile } {
+    const season = activeSeasonAt(now, cityId);
+    if (!season) return { ok: false, reason: 'NO ACTIVE SEASON' };
+    return this.wallet.transaction(wallet => {
+      const row = this.getRow(pilotId);
+      const reward = season.rewards.find(item => item.id === rewardId);
+      const state = this.seasonProgress(pilotId, cityId, now)?.rewards.find(item => item.id === rewardId)?.state;
+      if (!row || !reward || !state) return { ok: false, reason: 'REWARD UNAVAILABLE' };
+      if (state === 'locked') return { ok: false, reason: 'EARN MORE SEASON POINTS', profile: this.toProfile(row) };
+      if (state === 'claimed') return { ok: true, profile: this.toProfile(row) };
+      if (reward.type === 'credits') {
+        const result = wallet.credit({ pilotId, currency: 'CREDITS', amount: reward.amount!, reason: 'SEASON_REWARD',
+          idempotencyKey: `season:${season.seasonId}:${rewardId}`, referenceId: rewardId, createdAt: now });
+        if (!result.ok || !result.applied) return { ok: false, reason: 'CREDIT REWARD UNAVAILABLE', profile: this.toProfile(row) };
+      } else if (reward.type === 'cosmetic' && reward.value && cosmeticCatalog.some(item => item.id === reward.value)) {
+        this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics (pilot_id,cosmetic_id,acquired_at) VALUES (?,?,?)').run(pilotId, reward.value, now);
+      } else return { ok: false, reason: 'REWARD UNAVAILABLE' };
+      this.database.prepare('INSERT INTO pilot_season_claims (pilot_id,season_id,reward_id,claimed_at) VALUES (?,?,?,?)')
+        .run(pilotId, season.seasonId, rewardId, now);
+      return { ok: true, profile: this.toProfile(this.getRow(pilotId)!) };
+    });
   }
 
-  claimWeeklyEventReward(pilotId:string,cityId:CityId,weeklyEventId:string,now=Date.now()):{ok:boolean;reason?:string;profile?:PlayerProfile}{
-    const season=activeSeasonAt(now,cityId);const weekly=activeWeeklyEventAt(season,now);const row=this.getRow(pilotId);
-    if(!weekly||!row||weekly.weeklyEventId!==weeklyEventId)return{ok:false,reason:'WEEKLY EVENT UNAVAILABLE',profile:row?this.toProfile(row):undefined};
-    return this.wallet.transaction((wallet)=>{const state=this.database.prepare('SELECT progress,rewarded_at FROM pilot_weekly_events WHERE pilot_id=? AND weekly_event_id=?').get(pilotId,weeklyEventId) as {progress:number;rewarded_at?:number}|undefined;if(!state||state.progress<weekly.target)return{ok:false,reason:'WEEKLY OBJECTIVE INCOMPLETE',profile:this.toProfile(row)};if(!state.rewarded_at){this.database.prepare('UPDATE pilot_weekly_events SET rewarded_at=? WHERE pilot_id=? AND weekly_event_id=?').run(now,pilotId,weeklyEventId);if(weekly.credits>0)wallet.credit({pilotId,currency:'CREDITS',amount:weekly.credits,reason:'WEEKLY_REWARD',idempotencyKey:`weekly-event:${weeklyEventId}`,referenceId:weeklyEventId,createdAt:now});this.database.prepare('UPDATE pilot_seasons SET points=MIN(100000000,points+?),updated_at=? WHERE pilot_id=? AND season_id=?').run(weekly.points,now,pilotId,season!.seasonId);}return{ok:true,profile:this.toProfile(this.getRow(pilotId)!)};});
+  claimWeeklyEventReward(pilotId: string, cityId: CityId, weeklyEventId: string, now = Date.now()): { ok: boolean; reason?: string; profile?: PlayerProfile } {
+    const season = activeSeasonAt(now, cityId);
+    const weekly = activeWeeklyEventAt(season, now);
+    if (!season || !weekly || weekly.weeklyEventId !== weeklyEventId) return { ok: false, reason: 'WEEKLY EVENT UNAVAILABLE' };
+    return this.wallet.transaction(wallet => {
+      const row = this.getRow(pilotId);
+      if (!row) return { ok: false, reason: 'PROFILE NOT FOUND' };
+      const state = this.database.prepare('SELECT progress,rewarded_at FROM pilot_weekly_events WHERE pilot_id=? AND weekly_event_id=?')
+        .get(pilotId, weeklyEventId) as { progress: number; rewarded_at: number | null } | undefined;
+      if (!state || state.progress < weekly.target) return { ok: false, reason: 'WEEKLY OBJECTIVE INCOMPLETE', profile: this.toProfile(row) };
+      if (state.rewarded_at !== null) return { ok: true, profile: this.toProfile(row) };
+      if (weekly.credits > 0) {
+        const result = wallet.credit({ pilotId, currency: 'CREDITS', amount: weekly.credits, reason: 'WEEKLY_REWARD',
+          idempotencyKey: `weekly-event:${weeklyEventId}`, referenceId: weeklyEventId, createdAt: now });
+        if (!result.ok || !result.applied) return { ok: false, reason: 'CREDIT REWARD UNAVAILABLE', profile: this.toProfile(row) };
+      }
+      this.database.prepare('UPDATE pilot_weekly_events SET rewarded_at=? WHERE pilot_id=? AND weekly_event_id=?').run(now, pilotId, weeklyEventId);
+      this.database.prepare('UPDATE pilot_seasons SET points=MIN(100000000,points+?),updated_at=? WHERE pilot_id=? AND season_id=?')
+        .run(weekly.points, now, pilotId, season.seasonId);
+      return { ok: true, profile: this.toProfile(this.getRow(pilotId)!) };
+    });
   }
 
   pruneRewardReceipts(now = Date.now()): { deleted: number; at: number } {
@@ -888,21 +907,19 @@ export class PlayerProfileStore {
     try {
       const format = this.metadata('reward_receipt_format_version');
       if (format !== rewardReceiptFormatVersion) {
-        // Receipt format v2 prefixes every currently valid receipt with its
-        // server-validated reward class. Legacy UUID/reward-* rows cannot be
-        // replayed by a protocol-compatible client and are safe to discard.
-        deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'contract:%'").run().changes);
+        // Old client IDs cannot be replayed. Server-issued receipts are durable.
+        deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'contract:%' AND reward_id NOT LIKE 'server:%'").run().changes);
         this.setMetadata('reward_receipt_format_version', rewardReceiptFormatVersion);
       }
-      deleted += Number(this.database.prepare('DELETE FROM profile_reward_receipts WHERE created_at < ?').run(now - rewardReceiptRetentionMs).changes);
+      deleted += Number(this.database.prepare("DELETE FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%' AND created_at < ?").run(now - rewardReceiptRetentionMs).changes);
       deleted += Number(this.database.prepare(`DELETE FROM profile_reward_receipts WHERE rowid IN (
         SELECT rowid FROM (
           SELECT rowid, ROW_NUMBER() OVER (PARTITION BY pilot_id ORDER BY created_at DESC, rowid DESC) AS receipt_rank
-          FROM profile_reward_receipts
+          FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%'
         ) WHERE receipt_rank > ?
       )`).run(rewardReceiptPerPilotLimit).changes);
       deleted += Number(this.database.prepare(`DELETE FROM profile_reward_receipts WHERE rowid IN (
-        SELECT rowid FROM profile_reward_receipts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
+        SELECT rowid FROM profile_reward_receipts WHERE reward_id NOT LIKE 'server:%' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
       )`).run(rewardReceiptGlobalLimit).changes);
       this.lastReceiptPruneAt = now;
       this.lastReceiptPruneCount = deleted;
@@ -944,7 +961,7 @@ export class PlayerProfileStore {
     this.setMetadata('reward_receipt_compaction_token', normalized);
   }
 
-  private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): void {
+  private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): PlayerProfile['cosmetics'] {
     const insertOwned = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
     const now = Date.now();
 
@@ -959,30 +976,37 @@ export class PlayerProfileStore {
       insertOwned.run(pilotId, defaultFirehawkAppearanceId, now);
       ownedIds.add(defaultFirehawkAppearanceId);
     }
-    const slots = aircraftOrder.map(type => `livery:${type}`);
-    this.database.prepare(`DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category NOT IN (${slots.map(() => '?').join(',')})`).run(pilotId, ...slots);
-    const readEquipped = this.database.prepare('SELECT cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category=?');
-    const equip = this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
-      ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`);
-    const remove = this.database.prepare('DELETE FROM pilot_equipped_cosmetics WHERE pilot_id=? AND category=?');
+    // Hide unavailable equipment in the live profile, retaining historical
+    // selections on disk until the owner deliberately picks a replacement.
+    const equipped: Record<string, string> = {};
+    const currentBySlot = new Map(this.database.prepare('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?')
+      .all(pilotId).map(row => [String(row.category), String(row.cosmetic_id)]));
+    const equip = this.database.prepare('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)');
     const legacyIncludedPaint: Partial<Record<AircraftType, string>> = {
       cargo: 'mammoth-sand',
     };
     for (const type of aircraftOrder) {
       const slot = `livery:${type}`;
-      const current = (readEquipped.get(pilotId, slot) as { cosmetic_id?: string } | undefined)?.cosmetic_id;
+      const current = currentBySlot.get(slot);
       const currentItem = cosmeticCatalog.find(item => item.id === current);
       const aircraftAvailable = type === 'trainer' || ownedAircraft.includes(type);
       if (aircraftAvailable && !cosmeticCatalog.some(item => item.aircraftRestriction === type && ownedIds.has(item.id))) {
         const included = legacyIncludedPaint[type];
         if (included) { insertOwned.run(pilotId, included, now); ownedIds.add(included); }
       }
-      if (aircraftAvailable && currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) continue;
+      if (!aircraftAvailable) continue;
+      if (currentItem?.aircraftRestriction === type && !isWithdrawnAppearance(currentItem.id) && ownedIds.has(currentItem.id)) {
+        equipped[slot] = currentItem.id;
+        continue;
+      }
       const fallback = fallbackLiveryIds[type] ??
         cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id;
-      if (aircraftAvailable && fallback && ownedIds.has(fallback)) equip.run(pilotId, slot, fallback);
-      else remove.run(pilotId, slot);
+      if (fallback && ownedIds.has(fallback)) {
+        equipped[slot] = fallback;
+        if (!current) equip.run(pilotId, slot, fallback);
+      }
     }
+    return { ownedIds: [...ownedIds].sort(), equipped };
   }
 
   getOrCreate(pilotId: string, pilotName: string): PlayerProfile {
@@ -1026,14 +1050,30 @@ export class PlayerProfileStore {
     return this.toProfile(row);
   }
 
+  // Purchases, trial reservations and ownership must commit on the same connection.
+  get purchaseDatabase(): DatabaseSync { return this.database; }
+
+  purchaseTransaction<T>(operation: () => T): T {
+    return this.wallet.transaction(operation);
+  }
+
   walletBalances(pilotId: string): WalletBalances | undefined {
     return this.wallet.balances(pilotId);
+  }
+
+  // Prevent starting a sale that cannot fit. A delayed payment still has to
+  // pass the atomic wallet limit when it actually settles.
+  canStartTokenPurchase(pilotId: string, accountId: string, packId: string): boolean {
+    const pack = skyTokenPack(packId);
+    return Boolean(pack && this.database.prepare(`SELECT 1 FROM player_profiles p
+      JOIN account_profile_links l ON l.pilot_id=p.pilot_id WHERE p.pilot_id=? AND l.account_id=?
+      AND p.sky_tokens + MAX(0, ? - p.sky_token_deficit) <= ?`).get(pilotId, accountId, pack.tokens, SKY_TOKEN_CAP));
   }
 
   createSkyTokenPurchaseContext(pilotId: string, accountId: string, provider: 'apple' | 'google', packId: SkyTokenPackId):
     { contextId: string; storeAccountId: string; productId: string } | undefined {
     const pack = skyTokenPack(packId);
-    if (!pack || !accountId || !this.getRow(pilotId)) return undefined;
+    if (!pack || !this.canStartTokenPurchase(pilotId, accountId, packId)) return undefined;
     const contextId = randomUUID();
     const storeAccountId = createHash('sha256').update(`airport-chaos:tokens:${contextId}`).digest('base64url');
     const now = Date.now();
@@ -1065,7 +1105,13 @@ export class PlayerProfileStore {
       }
       const row = this.getRow(input.pilotId);
       if (!row) throw new Error('PROFILE_NOT_FOUND');
-      if (input.provider !== 'stripe') {
+      if (!this.database.prepare('SELECT 1 FROM account_profile_links WHERE pilot_id=? AND account_id=?').get(input.pilotId, input.accountId))
+        throw new Error('TOKEN_PURCHASE_ACCOUNT_MISMATCH');
+      if (input.provider === 'stripe') {
+        if (!input.paymentIntentId || input.amountCents !== pack.usdCents || input.currency !== 'usd' ||
+            (input.environment !== 'test' && input.environment !== 'live')) throw new Error('INVALID_TOKEN_PAYMENT');
+        if (this.skyTokenPurchaseForPaymentIntent(input.paymentIntentId)) throw new Error('TOKEN_PAYMENT_REUSED');
+      } else {
         if (this.database.prepare('SELECT 1 FROM sky_token_revocations WHERE provider=? AND provider_transaction_id=?')
           .get(input.provider, input.transactionId)) throw new Error('TOKEN_PURCHASE_REVOKED');
         const context = this.database.prepare(`SELECT context_id,store_account_id,pilot_id,account_id,provider,pack_id,created_at,expires_at,consumed_at
@@ -1108,7 +1154,7 @@ export class PlayerProfileStore {
     });
   }
 
-  refundVerifiedSkyTokenPurchase(provider: 'stripe' | 'apple' | 'google', transactionId: string, refundedQuantity: number): { applied: boolean; profile?: PlayerProfile } {
+  refundVerifiedSkyTokenPurchase(provider: 'stripe' | 'apple' | 'google', transactionId: string, refundedQuantity: number): { applied: boolean; profile?: PlayerProfile; delta?: number } {
     return this.wallet.transaction((wallet) => {
       const purchase = this.database.prepare('SELECT pilot_id,quantity,refunded_quantity FROM sky_token_purchases WHERE provider=? AND provider_transaction_id=?')
         .get(provider, transactionId) as { pilot_id: string; quantity: number; refunded_quantity: number } | undefined;
@@ -1132,15 +1178,18 @@ export class PlayerProfileStore {
       if (delta > removed) this.database.prepare('UPDATE player_profiles SET sky_token_deficit=sky_token_deficit+? WHERE pilot_id=?').run(delta - removed, purchase.pilot_id);
       this.database.prepare(`UPDATE sky_token_purchases SET refunded_quantity=?,status=?,updated_at=? WHERE provider=? AND provider_transaction_id=?`)
         .run(refundedQuantity, refundedQuantity === purchase.quantity ? 'refunded' : 'partially_refunded', Date.now(), provider, transactionId);
-      return { applied: true, profile: this.toProfile(this.getRow(purchase.pilot_id)!) };
+      return { applied: true, profile: this.toProfile(this.getRow(purchase.pilot_id)!), delta };
     });
   }
 
-  skyTokenPurchaseForPaymentIntent(paymentIntentId: string): { transactionId: string; quantity: number; amountCents?: number } | undefined {
-    const row = this.database.prepare(`SELECT provider_transaction_id,quantity,amount_cents FROM sky_token_purchases
-      WHERE provider='stripe' AND payment_intent_id=? LIMIT 1`).get(paymentIntentId) as
-      { provider_transaction_id: string; quantity: number; amount_cents: number | null } | undefined;
-    return row ? { transactionId: row.provider_transaction_id, quantity: row.quantity, amountCents: row.amount_cents ?? undefined } : undefined;
+  skyTokenPurchaseForPaymentIntent(paymentIntentId: string) {
+    const rows = this.database.prepare(`SELECT provider_transaction_id AS transactionId,quantity,amount_cents AS amountCents,
+        pilot_id AS pilotId,account_id AS accountId,pack_id AS packId,environment
+      FROM sky_token_purchases WHERE provider='stripe' AND payment_intent_id=? LIMIT 2`).all(paymentIntentId) as Array<{
+        transactionId: string; quantity: number; amountCents: number | null; pilotId: string; accountId: string; packId: string; environment: string;
+      }>;
+    if (rows.length > 1) throw new Error('TOKEN_PAYMENT_AMBIGUOUS');
+    return rows[0];
   }
 
   skyTokenPurchaseQuantity(provider: 'apple' | 'google', transactionId: string): number | undefined {
@@ -1192,6 +1241,7 @@ export class PlayerProfileStore {
   }
 
   createFreshGuest(pilotId: string): PlayerProfile {
+    if (this.hasProfile(pilotId)) throw new Error('Guest identifier already in use');
     this.getOrCreate(pilotId, 'Pilot');
     this.database.prepare('UPDATE player_profiles SET legacy_imported = 1 WHERE pilot_id = ?').run(pilotId);
     return this.toProfile(this.getRow(pilotId)!);
@@ -1250,12 +1300,18 @@ export class PlayerProfileStore {
   }
 
   equipCosmetic(pilotId: string, cosmeticId: string): { ok: boolean; reason?: string; profile?: PlayerProfile } {
-    const row = this.getRow(pilotId); const item = cosmeticCatalog.find(entry => entry.id === cosmeticId);
-    if (!row || !item || !aircraftDisplayOrder.includes(item.aircraftRestriction as AircraftType) || isWithdrawnAppearance(item.id) || !this.database.prepare('SELECT 1 FROM pilot_cosmetics WHERE pilot_id=? AND cosmetic_id=?').get(pilotId, cosmeticId)) return { ok: false, reason: 'COSMETIC NOT OWNED' };
-    if (item.aircraftRestriction !== 'trainer' && !parseOwnedAircraft(row.owned_aircraft, parseEntitlements(row.aircraft_entitlements)).includes(item.aircraftRestriction as AircraftType)) return { ok: false, reason: 'OWN AIRCRAFT FIRST' };
-    const slot = `livery:${item.aircraftRestriction}`;
-    this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?) ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`).run(pilotId, slot, cosmeticId);
-    return { ok: true, profile: this.toProfile(row) };
+    return this.wallet.transaction(() => {
+      const row = this.getRow(pilotId);
+      const item = cosmeticCatalog.find(entry => entry.id === cosmeticId);
+      if (!row || !item || !aircraftDisplayOrder.includes(item.aircraftRestriction as AircraftType) || isWithdrawnAppearance(item.id) ||
+          !this.database.prepare('SELECT 1 FROM pilot_cosmetics WHERE pilot_id=? AND cosmetic_id=?').get(pilotId, cosmeticId))
+        return { ok: false, reason: 'COSMETIC NOT OWNED' };
+      if (!parseOwnedAircraft(row.owned_aircraft, parseEntitlements(row.aircraft_entitlements)).includes(item.aircraftRestriction as AircraftType))
+        return { ok: false, reason: 'OWN AIRCRAFT FIRST' };
+      const slot = `livery:${item.aircraftRestriction}`;
+      this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?) ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`).run(pilotId, slot, cosmeticId);
+      return { ok: true, profile: this.toProfile(row) };
+    });
   }
 
   equipProfileCosmetic(pilotId: string, category: 'premium_badge' | 'avatar_frame', cosmeticId: string | null): { ok: boolean; profile?: PlayerProfile } {
@@ -1322,7 +1378,10 @@ export class PlayerProfileStore {
         context: { rewardDay: day },
         createdAt: now,
       });
-      if (!walletResult.ok || !walletResult.applied || !walletResult.transactionId) throw new Error('Daily reward wallet credit failed');
+      if (walletResult.code === 'BALANCE_LIMIT')
+        return { profile: this.toProfile(this.getRow(pilotId)!), credits: 0, day, claimed: false, state: before };
+      if (!walletResult.ok || !walletResult.applied || walletResult.duplicate || !walletResult.transactionId)
+        throw new Error('Daily reward wallet credit failed');
       const nextDay = day % dailyRewardCredits.length + 1;
       const advanced = this.database.prepare(`UPDATE pilot_daily_rewards SET next_day=?,claim_count=?,last_claimed_at=?,updated_at=?
         WHERE pilot_id=? AND claim_count=?`).run(nextDay, claimNumber, now, now, pilotId, before.claimCount);
@@ -1402,7 +1461,10 @@ export class PlayerProfileStore {
     if (!row || row.status === 'rewarded') return { rewarded: false, inviterRewarded: false };
     return this.wallet.transaction((wallet) => {
       const current = this.database.prepare('SELECT referrer_pilot_id,status FROM pilot_referrals WHERE referred_pilot_id=? AND attribution_version=1').get(pilotId) as { referrer_pilot_id: string; status: string } | undefined;
-      if (!current || current.status === 'rewarded') return { rewarded: false, inviterRewarded: false };
+      if (!current || current.status !== 'pending' || current.referrer_pilot_id === pilotId ||
+          !this.database.prepare(`SELECT 1 FROM account_profile_links a JOIN account_profile_links b
+            ON a.account_id <> b.account_id WHERE a.pilot_id=? AND b.pilot_id=?`).get(pilotId, current.referrer_pilot_id))
+        return { rewarded: false, inviterRewarded: false };
       const recent = this.database.prepare('SELECT COUNT(*) AS count FROM pilot_referrals WHERE referrer_pilot_id=? AND inviter_rewarded_at>?')
         .get(current.referrer_pilot_id, now - 30 * 86_400_000) as { count: number };
       const referredBefore = wallet.balances(pilotId)?.credits;
@@ -1410,7 +1472,7 @@ export class PlayerProfileStore {
         pilotId, currency:'CREDITS', amount:500, reason:'REFERRAL_NEW_PLAYER',
         idempotencyKey:`referral:new:${pilotId}`, referenceId:pilotId, context:{ referrerPilotId: current.referrer_pilot_id }, createdAt:now,
       });
-      if (!referredCredit.ok || !referredCredit.transactionId || referredCredit.balance !== (referredBefore ?? -1) + 500) {
+      if (!referredCredit.ok || referredCredit.duplicate || !referredCredit.transactionId || referredCredit.balance !== (referredBefore ?? -1) + 500) {
         throw new Error('Referred-player wallet credit failed');
       }
       const inviterRewarded = recent.count < 10;
@@ -1419,7 +1481,7 @@ export class PlayerProfileStore {
         pilotId:current.referrer_pilot_id, currency:'CREDITS', amount:750, reason:'REFERRAL_INVITER',
         idempotencyKey:`referral:inviter:${pilotId}`, referenceId:pilotId, context:{ referredPilotId: pilotId }, createdAt:now,
       }) : undefined;
-      if (inviterRewarded && (!inviterCredit?.ok || !inviterCredit.transactionId || inviterCredit.balance !== (inviterBefore ?? -1) + 750)) {
+      if (inviterRewarded && (!inviterCredit?.ok || inviterCredit.duplicate || !inviterCredit.transactionId || inviterCredit.balance !== (inviterBefore ?? -1) + 750)) {
         throw new Error('Referral inviter wallet credit failed');
       }
       const changed = this.database.prepare(`UPDATE pilot_referrals SET status='rewarded',qualified_at=?,rewarded_at=?,inviter_rewarded_at=?,
@@ -1460,10 +1522,9 @@ export class PlayerProfileStore {
         ? row.selected_aircraft
         : legacy.selectedAircraft;
       const selectedAircraft = selectedOwnedAircraft(requestedAircraft, usableAircraft);
-      this.database.prepare(`UPDATE player_profiles SET pilot_name = ?, score = MAX(score, ?), selected_aircraft = ?, total_distance = ?, successful_landings = ?, discoveries = ?, legacy_imported = 1 WHERE pilot_id = ?`)
+      this.database.prepare(`UPDATE player_profiles SET pilot_name = ?, selected_aircraft = ?, legacy_imported = 1 WHERE pilot_id = ?`)
         .run(
-          assignedPilotName(legacy.pilotName ?? row.pilot_name, pilotId), boundedInteger(legacy.score, 100_000_000), selectedAircraft,
-          row.total_distance, row.successful_landings, row.discoveries, pilotId,
+          assignedPilotName(legacy.pilotName ?? row.pilot_name, pilotId), selectedAircraft, pilotId,
         );
 
       return this.toProfile(this.getRow(pilotId)!);
@@ -1535,23 +1596,36 @@ export class PlayerProfileStore {
   }
 
   equipAircraft(pilotId: string, requestedAircraft: unknown): PlayerProfile | undefined {
-    const row = this.getRow(pilotId);
-    if (!row || typeof requestedAircraft !== 'string' || !aircraftTypes.has(requestedAircraft as AircraftType)) return row ? this.toProfile(row) : undefined;
-    const profile = this.toProfile(row);
-    if (!profile.unlockedAircraft.includes(requestedAircraft as AircraftType)) return profile;
-    this.database.prepare('UPDATE player_profiles SET selected_aircraft = ? WHERE pilot_id = ?').run(requestedAircraft, pilotId);
-    return this.toProfile(this.getRow(pilotId)!);
+    return this.wallet.transaction(() => {
+      const row = this.getRow(pilotId);
+      if (!row) return undefined;
+      const profile = this.toProfile(row);
+      if (typeof requestedAircraft !== 'string' || !profile.unlockedAircraft.includes(requestedAircraft as AircraftType)) return profile;
+      this.database.prepare('UPDATE player_profiles SET selected_aircraft = ? WHERE pilot_id = ?').run(requestedAircraft, pilotId);
+      return this.toProfile(this.getRow(pilotId)!);
+    });
   }
 
-  requestFighterTrial(pilotId: string): { ok: boolean; reason?: string; profile?: PlayerProfile } {
-    const row = this.getRow(pilotId);
-    if (!row) return { ok: false, reason: 'PROFILE NOT FOUND' };
-    const profile = this.toProfile(row);
-    if (profile.unlockedAircraft.includes('fighter') && profile.fighterTrial.status === 'available') return { ok: true, profile };
-    if (profile.aircraftEntitlements.includes(aircraftEntitlement('fighter')!)) return { ok: true, profile };
-    if (profile.fighterTrial.status !== 'available') return { ok: false, reason: 'FREE TEST FLIGHT ALREADY USED', profile };
-    this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ?').run(JSON.stringify({ status: 'pending' }), pilotId);
-    return { ok: true, profile: this.toProfile(this.getRow(pilotId)!) };
+  requestFighterTrial(pilotId: string, network?: { guard: TrialNetworkGuard; id: string | undefined }): { ok: boolean; reason?: string; profile?: PlayerProfile } {
+    return this.wallet.transaction(() => {
+      const row = this.getRow(pilotId);
+      if (!row) return { ok: false, reason: 'PROFILE NOT FOUND' };
+      const profile = this.toProfile(row);
+      if (profile.aircraftEntitlements.includes(firehawkProduct.entitlement))
+        return network ? { ok: false, profile, reason: 'FIREHAWK ALREADY OWNED' } : { ok: true, profile };
+      if (profile.fighterTrial.status === 'pending') return { ok: true, profile };
+      if (profile.fighterTrial.status !== 'available') return { ok: false, reason: 'FREE TEST FLIGHT ALREADY USED', profile };
+      if (network) {
+        const decision = network.guard.authorizeNewTrial(profile.fighterTrial.status, false, network.id, Date.now(), this.database);
+        if (!decision.allowed) return { ok: false, profile, reason: decision.reason === 'used'
+          ? 'FREE TEST FLIGHT ALREADY USED ON THIS NETWORK\nTry again later or unlock Firehawk for 2,400 Sky Tokens.'
+          : 'FREE TEST FLIGHT TEMPORARILY UNAVAILABLE' };
+      }
+      const reserved = this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ?')
+        .run(JSON.stringify({ status: 'pending' }), pilotId);
+      if (reserved.changes !== 1) throw new Error('Trial reservation failed');
+      return { ok: true, profile: this.toProfile(this.getRow(pilotId)!) };
+    });
   }
 
   activateFighterTrial(pilotId: string, now = Date.now()): PlayerProfile | undefined {
@@ -1570,8 +1644,10 @@ export class PlayerProfileStore {
     if (trial.status !== 'active' || (trial.expiresAt ?? Infinity) > now) return this.toProfile(row);
     const consumed = { ...trial, status: 'consumed' } satisfies FighterTrialState;
     const permanentlyOwnsFighter = parseOwnedAircraft(row.owned_aircraft, parseEntitlements(row.aircraft_entitlements)).includes('fighter');
-    this.database.prepare('UPDATE player_profiles SET fighter_trial = ?, selected_aircraft = CASE WHEN ? = 0 AND selected_aircraft = ? THEN ? ELSE selected_aircraft END WHERE pilot_id = ?')
-      .run(JSON.stringify(consumed), permanentlyOwnsFighter ? 1 : 0, 'fighter', 'trainer', pilotId);
+    this.database.prepare(`UPDATE player_profiles SET fighter_trial = ?,
+      selected_aircraft = CASE WHEN ? = 0 AND selected_aircraft = ? THEN ? ELSE selected_aircraft END
+      WHERE pilot_id = ? AND fighter_trial = ?`)
+      .run(JSON.stringify(consumed), permanentlyOwnsFighter ? 1 : 0, 'fighter', 'trainer', pilotId, row.fighter_trial);
     return this.toProfile(this.getRow(pilotId)!);
   }
 
@@ -1579,8 +1655,8 @@ export class PlayerProfileStore {
     const row = this.getRow(pilotId); if (!row) return false;
     const trial = parseFighterTrial(row.fighter_trial);
     if (trial.status !== 'active' || (trial.expiresAt ?? Infinity) > now || trial.completedReportedAt) return false;
-    this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ?').run(JSON.stringify({ ...trial, completedReportedAt: now }), pilotId);
-    return true;
+    return this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ? AND fighter_trial = ?')
+      .run(JSON.stringify({ ...trial, completedReportedAt: now }), pilotId, row.fighter_trial).changes === 1;
   }
 
   purchaseAircraft(pilotId: string, requestedAircraft: unknown): { ok: boolean; reason?: string; profile?: PlayerProfile } {
@@ -1610,9 +1686,9 @@ export class PlayerProfileStore {
   }
 
   grantAircraftEntitlements(pilotId: string, requestedAircraft: readonly AircraftType[], source = 'legacy'): PlayerProfile | undefined {
-    const row = this.getRow(pilotId);
-    if (!row) return undefined;
     return this.wallet.transaction(() => {
+      const row = this.getRow(pilotId);
+      if (!row) return undefined;
       const entitlements = new Set(parseEntitlements(row.aircraft_entitlements));
       for (const aircraft of requestedAircraft) {
         const entitlement = aircraftEntitlement(aircraft);
@@ -1622,8 +1698,7 @@ export class PlayerProfileStore {
             .run(pilotId, entitlement, source.slice(0, 80), Date.now());
           if (aircraft === 'fighter') {
             this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)').run(pilotId, defaultFirehawkAppearanceId, Date.now());
-            this.database.prepare(`INSERT INTO pilot_equipped_cosmetics VALUES(?,?,?)
-              ON CONFLICT(pilot_id,category) DO UPDATE SET cosmetic_id=excluded.cosmetic_id`)
+            this.database.prepare('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)')
               .run(pilotId, 'livery:fighter', defaultFirehawkAppearanceId);
           }
         }
@@ -1635,39 +1710,36 @@ export class PlayerProfileStore {
   }
 
   revokeAircraftEntitlementSource(pilotId: string, aircraft: AircraftType, source: string): PlayerProfile | undefined {
-    const row = this.getRow(pilotId);
-    const entitlement = aircraftEntitlement(aircraft);
-    if (!row || !entitlement) return row ? this.toProfile(row) : undefined;
-    this.database.prepare('DELETE FROM aircraft_entitlement_sources WHERE pilot_id=? AND entitlement=? AND source=?')
-      .run(pilotId, entitlement, source.slice(0, 80));
-    const remaining = this.database.prepare('SELECT 1 FROM aircraft_entitlement_sources WHERE pilot_id=? AND entitlement=? LIMIT 1')
-      .get(pilotId, entitlement);
-    if (!remaining) {
-      const entitlements = parseEntitlements(row.aircraft_entitlements).filter(value => value !== entitlement);
-      this.database.prepare(`UPDATE player_profiles SET aircraft_entitlements=?,selected_aircraft=CASE WHEN selected_aircraft=? THEN ? ELSE selected_aircraft END WHERE pilot_id=?`)
-        .run(JSON.stringify(entitlements), aircraft, 'trainer', pilotId);
-    }
-    return this.toProfile(this.getRow(pilotId)!);
+    return this.wallet.transaction(() => {
+      const row = this.getRow(pilotId);
+      const entitlement = aircraftEntitlement(aircraft);
+      if (!row || !entitlement) return row ? this.toProfile(row) : undefined;
+      this.database.prepare('DELETE FROM aircraft_entitlement_sources WHERE pilot_id=? AND entitlement=? AND source=?')
+        .run(pilotId, entitlement, source.slice(0, 80));
+      const remaining = this.database.prepare('SELECT 1 FROM aircraft_entitlement_sources WHERE pilot_id=? AND entitlement=? LIMIT 1')
+        .get(pilotId, entitlement);
+      if (!remaining) {
+        const entitlements = parseEntitlements(row.aircraft_entitlements).filter(value => value !== entitlement);
+        this.database.prepare(`UPDATE player_profiles SET aircraft_entitlements=?,selected_aircraft=CASE WHEN selected_aircraft=? THEN ? ELSE selected_aircraft END WHERE pilot_id=?`)
+          .run(JSON.stringify(entitlements), aircraft, 'trainer', pilotId);
+      }
+      return this.toProfile(this.getRow(pilotId)!);
+    });
   }
 
   migrateFighterEntitlementSources(paid: ReadonlyArray<{ pilotId: string; stripeMode: 'test' | 'live' }>, testerPilotIds: readonly string[]): void {
     const entitlement = aircraftEntitlement('fighter')!;
     const insert = this.database.prepare(`INSERT OR IGNORE INTO aircraft_entitlement_sources (pilot_id,entitlement,source,granted_at) VALUES (?,?,?,?)`);
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
+    withSavepoint(this.database, () => {
       for (const grant of paid) insert.run(grant.pilotId, entitlement, `stripe:${grant.stripeMode}`, Date.now());
       for (const pilotId of testerPilotIds) insert.run(pilotId, entitlement, 'tester', Date.now());
-      const unresolved = this.database.prepare(`SELECT pilot_id FROM player_profiles WHERE EXISTS (
-        SELECT 1 FROM json_each(player_profiles.aircraft_entitlements) WHERE value=?
-      ) AND NOT EXISTS (
-        SELECT 1 FROM aircraft_entitlement_sources sources WHERE sources.pilot_id=player_profiles.pilot_id AND sources.entitlement=?
-      )`).all(entitlement, entitlement) as Array<{ pilot_id: string }>;
-      for (const row of unresolved) insert.run(row.pilot_id, entitlement, 'legacy', Date.now());
-      this.database.exec('COMMIT');
-    } catch (error) {
-      this.database.exec('ROLLBACK');
-      throw error;
-    }
+      this.database.prepare(`INSERT INTO aircraft_entitlement_sources(pilot_id,entitlement,source,granted_at)
+        SELECT pilot_id,?, 'legacy', ? FROM player_profiles WHERE EXISTS (
+          SELECT 1 FROM json_each(player_profiles.aircraft_entitlements) WHERE value IN (?, 'aircraft:fighter')
+        ) AND NOT EXISTS (
+          SELECT 1 FROM aircraft_entitlement_sources sources WHERE sources.pilot_id=player_profiles.pilot_id AND sources.entitlement=?
+        )`).run(entitlement, Date.now(), entitlement, entitlement);
+    });
   }
 
   // Compatibility for old callers: client-created contracts can never mint Credits.
@@ -1755,8 +1827,12 @@ export class PlayerProfileStore {
     if (!row) return {};
     const xp = this.wallet.transaction((wallet) => {
       // Gameplay helpers retain stats/XP; approved rewards use dedicated claim methods.
-      if (reason === 'ADMIN_ADJUSTMENT' && boundedInteger(credits, 100_000) > 0)
-        wallet.credit({ pilotId, currency: 'CREDITS', amount: boundedInteger(credits, 100_000), reason, referenceId });
+      if (reason === 'ADMIN_ADJUSTMENT') {
+        if (!Number.isSafeInteger(credits) || credits <= 0 || credits > 100_000) throw new Error('Invalid Credit adjustment');
+        const adjustment = wallet.credit({ pilotId, currency: 'CREDITS', amount: credits, reason, referenceId, idempotencyKey: referenceId });
+        if (!adjustment.ok) throw new Error('Credit adjustment rejected');
+        if (adjustment.duplicate) return undefined;
+      }
       this.database.prepare(`UPDATE player_profiles SET kills = kills + ?, deaths = deaths + ?, challenge_completions = challenge_completions + ?, event_completions = event_completions + ? WHERE pilot_id = ?`)
         .run(
           boundedInteger(stats?.kills, 1_000_000), boundedInteger(stats?.deaths, 1_000_000),
@@ -1836,9 +1912,9 @@ export class PlayerProfileStore {
     return this.toProfile(this.getRow(pilotId)!);
   }
 
-  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): { profile: PlayerProfile; completed: ObjectiveItem[]; bonusCredits: number } | undefined {
+  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): { cycle: ObjectiveCycleState; completed: ObjectiveItem[]; bonusCredits: number } | undefined {
     if (amount <= 0 || !Number.isFinite(amount)) return undefined;
-    return this.wallet.transaction((wallet) => {
+    return this.wallet.transaction(() => {
       const row = this.getRow(pilotId);
       if (!row) return undefined;
       const all = this.objectiveStates(row);
@@ -1846,9 +1922,9 @@ export class PlayerProfileStore {
       all[cityId] = state;
       if (activity === 'landing') {
         const capabilities = capabilitiesForCity(cityId);
-        if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { profile: this.toProfile(row), completed: [], bonusCredits: 0 };
+        if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
         const landed = new Set(state.landingAirportIds ?? []);
-        if (landed.has(airportId)) return { profile: this.toProfile(row), completed: [], bonusCredits: 0 };
+        if (landed.has(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
         landed.add(airportId);
         state.landingAirportIds = [...landed];
         amount = 1;
@@ -1865,8 +1941,11 @@ export class PlayerProfileStore {
       const bonusCredits = 0;
       if (!state.dailyBonusAwarded && state.daily.every((item) => item.completed)) state.dailyBonusAwarded = true;
       if (!state.weeklyBonusAwarded && state.weekly.every((item) => item.completed)) state.weeklyBonusAwarded = true;
-      this.database.prepare('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(JSON.stringify(all), pilotId);
-      return { profile: this.toProfile(this.getRow(pilotId)!), completed, bonusCredits };
+      const objectives = JSON.stringify(all);
+      if (objectives !== row.objectives) {
+        this.database.prepare('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(objectives, pilotId);
+      }
+      return { cycle: state, completed, bonusCredits };
     });
   }
 
@@ -1895,11 +1974,26 @@ export class PlayerProfileStore {
       .run(cityId, week, category, pilotId, profile.pilot_name, amount, now);
   }
 
-  weeklyLeaderboard(cityId: CityId, category: WeeklyLeaderboardCategory, pilotId?: string): { weekId: string; top: Array<{ pilotId: string; pilotName: string; value: number }>; localRank?: number } {
+  // A single synchronous broadcast sees the same standings. Only retain the
+  // top ten and rank lookup until the last recipient has been served.
+  weeklyLeaderboardSnapshot(cityId: CityId) {
     const week = weekId();
-    const rows = this.database.prepare('SELECT pilot_id, pilot_name, value FROM weekly_leaderboard WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC').all(cityId, week, category) as Array<{ pilot_id: string; pilot_name: string; value: number }>;
-    const index = pilotId ? rows.findIndex((row) => row.pilot_id === pilotId) : -1;
-    return { weekId: week, top: rows.slice(0, 10).map((row) => ({ pilotId: row.pilot_id, pilotName: row.pilot_name, value: row.value })), localRank: index >= 0 ? index + 1 : undefined };
+    const query = this.database.prepare(`SELECT pilot_id, pilot_name, value FROM weekly_leaderboard
+      WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC`);
+    const categories = ['stunt', 'kills', 'wantedSurvival', 'events', 'territories', 'precisionLanding', 'mastery'] as const;
+    const boards = categories.map(category => {
+      const rows = query.all(cityId, week, category) as Array<{ pilot_id: string; pilot_name: string; value: number }>;
+      const ranks = new Map<string, number>();
+      rows.forEach((row, index) => ranks.set(row.pilot_id, index + 1));
+      return { category, ranks, top: rows.slice(0, 10) };
+    });
+    return (pilotId: string, playerId: string) => boards.map(({ category, ranks, top }) => ({
+      category, weekId: week, localRank: ranks.get(pilotId),
+      top: top.map((row, index) => ({
+        pilotId: row.pilot_id === pilotId ? playerId : 'rank-' + (index + 1),
+        pilotName: row.pilot_name, value: row.value,
+      })),
+    }));
   }
 
   finalizePreviousWeeklyReward(pilotId: string, now = Date.now()): PlayerProfile['weeklyReward'] | undefined {
@@ -1919,11 +2013,13 @@ export class PlayerProfileStore {
     if (!best || !reward) return undefined;
     const badgeExpiresAt = Date.parse(`${currentWeek}T00:00:00.000Z`) + 7 * 86_400_000;
     return this.wallet.transaction((wallet) => {
-      const inserted = this.database.prepare('INSERT OR IGNORE INTO weekly_reward_claims VALUES(?,?,?,?,?,?,?,?)').run(pilotId, previousWeek, best.rank, best.category, reward.credits, reward.badge, badgeExpiresAt, now).changes;
-      if (inserted) wallet.credit({
+      const paid = wallet.credit({
         pilotId, currency: 'CREDITS', amount: reward.credits, reason: 'WEEKLY_REWARD',
         idempotencyKey: `weekly-rank:${previousWeek}`, referenceId: previousWeek, createdAt: now,
       });
+      if (!paid.ok || !paid.applied || paid.duplicate) return undefined;
+      this.database.prepare('INSERT INTO weekly_reward_claims VALUES(?,?,?,?,?,?,?,?)')
+        .run(pilotId, previousWeek, best.rank, best.category, reward.credits, reward.badge, badgeExpiresAt, now);
       return { weekId: previousWeek, rank: best.rank, category: best.category, credits: reward.credits, badge: reward.badge, badgeExpiresAt };
     });
   }
@@ -2070,10 +2166,12 @@ export class PlayerProfileStore {
     const selectedAircraft = selectedOwnedAircraft(row.selected_aircraft, unlockedAircraft);
     const encodedOwnedAircraft = JSON.stringify(permanentlyUnlocked);
     if (row.owned_aircraft !== encodedOwnedAircraft || row.selected_aircraft !== selectedAircraft) {
-      this.database.prepare('UPDATE player_profiles SET owned_aircraft = ?, selected_aircraft = ? WHERE pilot_id = ?')
-        .run(encodedOwnedAircraft, selectedAircraft, row.pilot_id);
+      // A stale profile read must not undo a purchase or an equip on a second connection.
+      this.database.prepare(`UPDATE player_profiles SET owned_aircraft = ?, selected_aircraft = ?
+        WHERE pilot_id = ? AND owned_aircraft = ? AND selected_aircraft = ? AND aircraft_entitlements = ?`)
+        .run(encodedOwnedAircraft, selectedAircraft, row.pilot_id, row.owned_aircraft, row.selected_aircraft, row.aircraft_entitlements);
     }
-    this.normalizeActiveCosmetics(row.pilot_id, permanentlyUnlocked);
+    const cosmetics = this.normalizeActiveCosmetics(row.pilot_id, permanentlyUnlocked);
     const objectives = this.objectiveStates(row);
     const mastery = parseMastery(row.mastery);
     this.ensurePilotProgression(row);
@@ -2081,12 +2179,13 @@ export class PlayerProfileStore {
       pilotId: row.pilot_id,
       pilotName: profileName(row.pilot_name, 'Pilot'),
       credits,
-      skyTokens: boundedInteger(row.sky_tokens, 1_000_000_000),
+      skyTokens: boundedInteger(row.sky_tokens, SKY_TOKEN_CAP),
       creditRevision: boundedInteger(row.credit_revision, Number.MAX_SAFE_INTEGER),
       score: boundedInteger(row.score, 100_000_000),
       economyVersion: ECONOMY_VERSION,
       aircraftEntitlements,
-      testerCodeEnabled: /^[a-f0-9]{64}$/i.test(process.env.REDSPEAR_TESTER_CODE_HASH ?? ''),
+      testerCodeEnabled,
+      firehawkTrialEnabled,
       fighterTrial,
       selectedAircraft,
       unlockedAircraft,
@@ -2111,10 +2210,7 @@ export class PlayerProfileStore {
         return reward ? { weekId: reward.week_id, rank: reward.rank, category: reward.category, credits: reward.credits, badge: reward.badge, badgeExpiresAt: reward.badge_expires_at } : undefined;
       })(),
       referral: this.referralState(row.pilot_id),
-      cosmetics: {
-        ownedIds: (this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(row.pilot_id) as Array<{ cosmetic_id: string }>).map(item => item.cosmetic_id).filter(id => cosmeticCatalog.some(item => item.id === id)),
-        equipped: Object.fromEntries((this.database.prepare('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>).map(item => [item.category, item.cosmetic_id])),
-      },
+      cosmetics,
       profileCosmetics: (() => {
         const owned = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_ownership WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
         const equipped = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_equipment WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;

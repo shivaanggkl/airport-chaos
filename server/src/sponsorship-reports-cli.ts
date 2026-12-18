@@ -1,8 +1,7 @@
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { serverConfiguration } from './release-config.js';
 import { SponsorshipReportStore } from './sponsorship-delivery.js';
 
-const path = process.env.AIRPORT_CHAOS_PROFILE_DB ?? resolve(fileURLToPath(new URL('../data/player-profiles.sqlite', import.meta.url)));
+const path = serverConfiguration().database;
 const store = new SponsorshipReportStore(path);
 const [action, ...args] = process.argv.slice(2);
 try {

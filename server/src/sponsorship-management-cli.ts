@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { serverConfiguration } from './release-config.js';
 import { SponsorshipManagementStore } from './sponsorship-management.js';
 
 const [entity, action, ...args] = process.argv.slice(2);
@@ -19,7 +18,7 @@ const usage = `Usage: sponsor <entity> <action> [arguments]
   assignment add <campaign-id> <creative-id> <placement-id> | list <campaign-id>
   assignment change <assignment-id> <creative-id> | remove <assignment-id>
   audit list [limit] [offset] | record <record-id> [limit] [offset]`;
-const dbPath = process.env.AIRPORT_CHAOS_PROFILE_DB ?? resolve(fileURLToPath(new URL('../data/player-profiles.sqlite', import.meta.url)));
+const dbPath = serverConfiguration().database;
 const store = new SponsorshipManagementStore(dbPath, { assetRoot: process.env.AIRPORT_CHAOS_SPONSOR_ASSET_ROOT });
 const actor = `host-shell:${userInfo().username}`;
 const number = (value: string | undefined, fallback: number) => value === undefined ? fallback : Number(value);

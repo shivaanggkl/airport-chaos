@@ -77,12 +77,12 @@ test('backgrounding pauses the finale, reduced motion keeps a stable camera, and
  f.listeners.get('keydown')({code:'Escape',stopImmediatePropagation(){},preventDefault(){}});assert.equal(f.completions,1);assert.equal(f.finale.active,false);
 });
 const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8'),mainTree=ts.createSourceFile('main.ts',main,ts.ScriptTarget.Latest,true);
-const flow=ts.transpileModule(mainTree.statements.filter(n=>ts.isFunctionDeclaration(n)&&['presentMonsterResult','clearDallasFinale'].includes(n.name?.text)).map(n=>n.getText(mainTree)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const flow=ts.transpileModule(mainTree.statements.filter(n=>ts.isFunctionDeclaration(n)&&['presentMonsterResult','clearDallasFinale'].includes(n.name?.text)).map(n=>n.getText(mainTree)).join('\n').replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function resultFixture(missionId='journey-dallas-19',status='COMPLETED'){
  const shown=[],instances=[],result={attemptId:'a',missionId,status};
  class FakeFinale{active=true;constructor(_renderer,_scene,_anchor,_prepare,_host,_create,_dispose,complete){this.finish=complete;instances.push(this);}dispose(){this.active=false;}}
  const ctx=vm.createContext({journeyAttempt:result,journeyDallas19:{id:'journey-dallas-19'},DallasFinale:FakeFinale,dallasFinale:undefined,dallasFinaleAttemptId:null,dallasFinaleFinishedAttemptId:null,renderer:{},scene:{},M19_DOWNTOWN:{x:0,z:0},THREE,getTerrainHeight:()=>0,flightGameRoot:{},
-  disposeAirplaneMaterials(){},createAirplane:()=>new THREE.Group(),clearHeldActions(){},mobileInput:{reset(){}},cinematicDirector:{clearPresentation(){}},journeyResultElement:{classList:{add(){}}},showJourneyResult:r=>shown.push(r),audioManager:{playOnce(){}},console});
+  disposeAirplaneMaterials(){},createAirplane:()=>new THREE.Group(),clearHeldActions(){},mobileInput:{reset(){}},cinematicDirector:{clearPresentation(){}},journeyResultElement:{classList:{add(){}}},showJourneyResult:r=>shown.push(r),audioManager:{playCue(){}},console});
  vm.runInContext(flow,ctx);return {ctx,result,shown,instances};
 }
 test('only confirmed final-mission success delays the result, and duplicate packets cannot restart the finale',()=>{
@@ -91,7 +91,7 @@ test('only confirmed final-mission success delays the result, and duplicate pack
  f.instances[0].finish();assert.equal(f.shown.length,1);assert.equal(f.ctx.dallasFinale,undefined);
  f.ctx.presentMonsterResult(f.result);assert.equal(f.instances.length,1);
  for(const [mission,status] of [['journey-dallas-23','COMPLETED'],['journey-dallas-19','FAILED']]){const g=resultFixture(mission,status);g.ctx.presentMonsterResult(g.result);assert.equal(g.instances.length,0);assert.equal(g.shown.length,1);}
- assert(main.includes('monsterView.onEndingComplete=()=>presentMonsterResult(result)'),'monster destruction must complete before the celebration starts');
+ assert(main.includes('playMonsterEnding(monsterView, message.attempt)') && main.includes('view.onEndingComplete = () => presentMonsterResult(result)'),'monster destruction must complete before the celebration starts');
 });
 test('exit and changed attempts dispose the finale without presenting a stale mission result',()=>{
  const f=resultFixture();f.ctx.presentMonsterResult(f.result);f.ctx.clearDallasFinale();assert.equal(f.instances[0].active,false);assert.equal(f.shown.length,0);

@@ -1,3 +1,4 @@
+import { addColumn, withSavepoint } from './database-schema.js';
 import { createHash, createPrivateKey, randomUUID, X509Certificate } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -10,6 +11,7 @@ import {
 import { GoogleAuth, OAuth2Client } from 'google-auth-library';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
+import { releaseEnvironment, type ReleaseEnvironment } from './release-config.js';
 
 export type NativePurchaseProvider = 'apple' | 'google';
 export type PurchaseAccount = { accountId?: string; pilotId: string };
@@ -24,6 +26,7 @@ export type VerifiedNativePurchase = {
   currency?: string;
   accountBinding?: string;
   active: boolean;
+  revoked?: boolean;
   acknowledged?: boolean;
 };
 export type NativePurchaseGrant = {
@@ -40,8 +43,12 @@ type PurchaseContextRow = {
 };
 type LedgerRow = {
   provider: NativePurchaseProvider; provider_transaction_id: string; account_id: string | null;
-  pilot_id: string; source: string; status: string;
+  pilot_id: string; source: string; status: string; environment: string;
 };
+
+function nativeEnvironment(release: ReleaseEnvironment): VerifiedNativePurchase['environment'] | undefined {
+  return release === 'production' ? 'production' : release === 'local' || release === 'staging' ? 'sandbox' : undefined;
+}
 
 const contextLifetimeMs = 30 * 60_000;
 const productIds: Record<NativePurchaseProvider, string> = {
@@ -56,9 +63,11 @@ function safeIdentifier(value: string | undefined, max = 512): value is string {
 
 export class NativePurchaseLedger {
   private readonly database: DatabaseSync;
+  private readonly environment?: VerifiedNativePurchase['environment'];
 
-  constructor(databasePath: string) {
-    this.database = new DatabaseSync(databasePath);
+  constructor(databasePath: string, env: NodeJS.ProcessEnv = process.env, sharedDb?: DatabaseSync) {
+    this.environment = nativeEnvironment(releaseEnvironment(env));
+    this.database = sharedDb ?? new DatabaseSync(databasePath);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS firehawk_purchase_contexts (
         context_id TEXT PRIMARY KEY,
@@ -101,8 +110,14 @@ export class NativePurchaseLedger {
         received_at INTEGER NOT NULL,
         PRIMARY KEY(provider,notification_id)
       );
+      CREATE TABLE IF NOT EXISTS firehawk_purchase_revocations (
+        provider TEXT NOT NULL,
+        provider_transaction_id TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY(provider,provider_transaction_id)
+      );
     `);
-    try { this.database.exec("ALTER TABLE firehawk_purchase_contexts ADD COLUMN intent TEXT NOT NULL DEFAULT 'purchase'"); } catch { /* already migrated */ }
+    addColumn(this.database, 'firehawk_purchase_contexts', "intent TEXT NOT NULL DEFAULT 'purchase'");
     this.importStripeHistory();
   }
 
@@ -138,66 +153,79 @@ export class NativePurchaseLedger {
 
   recordVerified(identity: PurchaseAccount, contextId: string, purchase: VerifiedNativePurchase, now = Date.now()): NativePurchaseGrant {
     if (!identity.accountId) return { ok: false, reason: 'ACCOUNT_REQUIRED' };
-    if (!purchase.active) return { ok: false, reason: 'PURCHASE_INACTIVE' };
+    if (!this.environment || purchase.environment !== this.environment) return { ok: false, reason: 'INVALID_CONTEXT' };
+    if (!purchase.active || purchase.revoked) return { ok: false, reason: 'PURCHASE_INACTIVE' };
     if (purchase.productId !== productIds[purchase.provider] || !safeIdentifier(purchase.providerTransactionId)) return { ok: false, reason: 'INVALID_CONTEXT' };
-    this.database.exec('BEGIN IMMEDIATE');
     try {
-      const existing = this.database.prepare(`SELECT provider,provider_transaction_id,account_id,pilot_id,source,status
-        FROM firehawk_purchase_ledger WHERE provider=? AND provider_transaction_id=?`).get(purchase.provider, purchase.providerTransactionId) as LedgerRow | undefined;
-      if (existing) {
-        if (existing.account_id !== identity.accountId || existing.pilot_id !== identity.pilotId) {
-          this.database.exec('ROLLBACK'); return { ok: false, reason: 'ACCOUNT_MISMATCH' };
-        }
-        if (existing.status !== 'active') { this.database.exec('ROLLBACK'); return { ok: false, reason: 'PURCHASE_INACTIVE' }; }
-        this.database.exec('COMMIT');
-        return { ok: true, pilotId: existing.pilot_id, source: existing.source, duplicate: true };
-      }
-      const context = this.database.prepare(`SELECT context_id,store_account_id,account_id,pilot_id,provider,intent,expires_at,consumed_at
-        FROM firehawk_purchase_contexts WHERE context_id=?`).get(contextId) as PurchaseContextRow | undefined;
-      if (!context || context.consumed_at !== null || context.expires_at <= now || context.provider !== purchase.provider ||
-          context.account_id !== identity.accountId || context.pilot_id !== identity.pilotId) {
-        this.database.exec('ROLLBACK'); return { ok: false, reason: 'INVALID_CONTEXT' };
-      }
-      let purchaseContext: PurchaseContextRow | undefined = context;
-      if (context.intent === 'restore') {
-        const bindingColumn = purchase.provider === 'apple' ? 'context_id' : 'store_account_id';
-        purchaseContext = this.database.prepare(`SELECT context_id,store_account_id,account_id,pilot_id,provider,intent,expires_at,consumed_at
-          FROM firehawk_purchase_contexts WHERE ${bindingColumn}=?`).get(purchase.accountBinding ?? '') as PurchaseContextRow | undefined;
-      }
-      const expectedBinding = purchase.provider === 'apple' ? purchaseContext?.context_id : purchaseContext?.store_account_id;
-      if (!purchaseContext || purchaseContext.intent !== 'purchase' || purchaseContext.consumed_at !== null ||
-          purchaseContext.provider !== purchase.provider || purchaseContext.account_id !== identity.accountId ||
-          purchaseContext.pilot_id !== identity.pilotId || purchase.accountBinding !== expectedBinding) {
-        this.database.exec('ROLLBACK'); return { ok: false, reason: 'INVALID_CONTEXT' };
-      }
-      const source = `${purchase.provider}:${digest(purchase.providerTransactionId).slice(0, 48)}`;
-      this.database.prepare(`INSERT INTO firehawk_purchase_ledger(
-        provider,provider_transaction_id,provider_original_id,account_id,pilot_id,entitlement,product_id,amount,currency,environment,source,status,verified_at,updated_at,revoked_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)`).run(
-        purchase.provider, purchase.providerTransactionId, purchase.providerOriginalId ?? null, identity.accountId, identity.pilotId,
-        firehawkProduct.entitlement, purchase.productId, purchase.amountCents ?? null, purchase.currency ?? null,
-        purchase.environment, source, 'active', now, now,
-      );
-      const consumed = this.database.prepare('UPDATE firehawk_purchase_contexts SET consumed_at=? WHERE context_id=? AND consumed_at IS NULL AND expires_at>?')
-        .run(now, contextId, now);
-      if (!consumed.changes) throw new Error('PURCHASE_CONTEXT_RACE');
-      if (purchaseContext.context_id !== contextId) {
-        const purchaseConsumed = this.database.prepare('UPDATE firehawk_purchase_contexts SET consumed_at=? WHERE context_id=? AND consumed_at IS NULL')
-          .run(now, purchaseContext.context_id);
-        if (!purchaseConsumed.changes) throw new Error('PURCHASE_CONTEXT_RACE');
-      }
-      this.database.exec('COMMIT');
-      return { ok: true, pilotId: identity.pilotId, source, duplicate: false };
+      return withSavepoint(this.database, () => this.recordActive(identity, contextId, purchase, now));
     } catch (error) {
-      try { this.database.exec('ROLLBACK'); } catch { /* already rolled back */ }
       if (String(error).includes('UNIQUE constraint failed')) return { ok: false, reason: 'ACCOUNT_MISMATCH' };
       throw error;
     }
   }
 
+  private recordActive(identity: PurchaseAccount, contextId: string, purchase: VerifiedNativePurchase, now: number): NativePurchaseGrant {
+    // StoreKit restore transactions may have a different ID for the same original purchase.
+    const original = purchase.provider === 'apple' ? purchase.providerOriginalId ?? purchase.providerTransactionId : null;
+    const existing = this.database.prepare(`SELECT provider,provider_transaction_id,account_id,pilot_id,source,status,environment
+      FROM firehawk_purchase_ledger WHERE provider=? AND (provider_transaction_id=? OR provider_original_id=?)`)
+      .get(purchase.provider, purchase.providerTransactionId, original) as LedgerRow | undefined;
+    if (existing) {
+      if (existing.account_id !== identity.accountId || existing.pilot_id !== identity.pilotId) {
+        return { ok: false, reason: 'ACCOUNT_MISMATCH' };
+      }
+      if (existing.provider_transaction_id !== purchase.providerTransactionId &&
+          (this.contextIntent(identity, contextId, purchase.provider, now) !== 'restore' || purchase.accountBinding === contextId))
+        return { ok: false, reason: 'INVALID_CONTEXT' };
+      if (existing.status !== 'active' || existing.environment !== this.environment) {
+        return { ok: false, reason: 'PURCHASE_INACTIVE' };
+      }
+      return { ok: true, pilotId: existing.pilot_id, source: existing.source, duplicate: true };
+    }
+    if (this.database.prepare('SELECT 1 FROM firehawk_purchase_revocations WHERE provider=? AND provider_transaction_id IN (?,?)')
+      .get(purchase.provider, purchase.providerTransactionId, original)) {
+      return { ok: false, reason: 'PURCHASE_INACTIVE' };
+    }
+    const context = this.database.prepare(`SELECT context_id,store_account_id,account_id,pilot_id,provider,intent,expires_at,consumed_at
+      FROM firehawk_purchase_contexts WHERE context_id=?`).get(contextId) as PurchaseContextRow | undefined;
+    if (!context || context.consumed_at !== null || context.expires_at <= now || context.provider !== purchase.provider ||
+        context.account_id !== identity.accountId || context.pilot_id !== identity.pilotId) {
+      return { ok: false, reason: 'INVALID_CONTEXT' };
+    }
+    let purchaseContext: PurchaseContextRow | undefined = context;
+    if (context.intent === 'restore') {
+      const bindingColumn = purchase.provider === 'apple' ? 'context_id' : 'store_account_id';
+      purchaseContext = this.database.prepare(`SELECT context_id,store_account_id,account_id,pilot_id,provider,intent,expires_at,consumed_at
+        FROM firehawk_purchase_contexts WHERE ${bindingColumn}=?`).get(purchase.accountBinding ?? '') as PurchaseContextRow | undefined;
+    }
+    const expectedBinding = purchase.provider === 'apple' ? purchaseContext?.context_id : purchaseContext?.store_account_id;
+    if (!purchaseContext || purchaseContext.intent !== 'purchase' || purchaseContext.consumed_at !== null ||
+        purchaseContext.provider !== purchase.provider || purchaseContext.account_id !== identity.accountId ||
+        purchaseContext.pilot_id !== identity.pilotId || purchase.accountBinding !== expectedBinding) {
+      return { ok: false, reason: 'INVALID_CONTEXT' };
+    }
+    const source = `${purchase.provider}:${digest(purchase.providerTransactionId).slice(0, 48)}`;
+    this.database.prepare(`INSERT INTO firehawk_purchase_ledger(
+      provider,provider_transaction_id,provider_original_id,account_id,pilot_id,entitlement,product_id,amount,currency,environment,source,status,verified_at,updated_at,revoked_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)`).run(
+      purchase.provider, purchase.providerTransactionId, purchase.providerOriginalId ?? null, context.account_id, identity.pilotId,
+      firehawkProduct.entitlement, purchase.productId, purchase.amountCents ?? null, purchase.currency ?? null,
+      purchase.environment, source, 'active', now, now,
+    );
+    const consumed = this.database.prepare('UPDATE firehawk_purchase_contexts SET consumed_at=? WHERE context_id=? AND consumed_at IS NULL AND expires_at>?')
+      .run(now, contextId, now);
+    if (!consumed.changes) throw new Error('PURCHASE_CONTEXT_RACE');
+    if (purchaseContext.context_id !== contextId) {
+      const purchaseConsumed = this.database.prepare('UPDATE firehawk_purchase_contexts SET consumed_at=? WHERE context_id=? AND consumed_at IS NULL')
+        .run(now, purchaseContext.context_id);
+      if (!purchaseConsumed.changes) throw new Error('PURCHASE_CONTEXT_RACE');
+    }
+    return { ok: true, pilotId: identity.pilotId, source, duplicate: false };
+  }
+
   recordStripePurchase(input: { transactionId: string; originalId?: string; accountId?: string; pilotId: string; mode: 'test' | 'live'; verifiedAt?: number }): void {
     const now = input.verifiedAt ?? Date.now();
-    this.database.prepare(`INSERT OR IGNORE INTO firehawk_purchase_ledger(
+    this.database.prepare(`INSERT INTO firehawk_purchase_ledger(
       provider,provider_transaction_id,provider_original_id,account_id,pilot_id,entitlement,product_id,amount,currency,environment,source,status,verified_at,updated_at,revoked_at
     ) VALUES('stripe',?,?,?,?,?,?,?,?,?,?,'active',?,?,NULL)`).run(
       input.transactionId, input.originalId ?? null, input.accountId ?? null, input.pilotId, firehawkProduct.entitlement,
@@ -205,9 +233,17 @@ export class NativePurchaseLedger {
     );
   }
 
+  transferStripePurchase(sessionId: string, mode: 'test' | 'live', pilotId: string, accountId: string): void {
+    const update = this.database.prepare(`UPDATE firehawk_purchase_ledger SET pilot_id=?,account_id=?,updated_at=?
+      WHERE provider='stripe' AND provider_transaction_id=? AND environment=? AND status='active'`)
+      .run(pilotId, accountId, Date.now(), sessionId, mode);
+    if (update.changes !== 1) throw new Error('STRIPE_RECOVERY_LEDGER_MISMATCH');
+  }
+
   recordStripeRefund(transactionId: string, refundedAt = Date.now()): void {
-    this.database.prepare("UPDATE firehawk_purchase_ledger SET status='refunded',revoked_at=?,updated_at=? WHERE provider='stripe' AND provider_transaction_id=?")
+    const update = this.database.prepare("UPDATE firehawk_purchase_ledger SET status='refunded',revoked_at=?,updated_at=? WHERE provider='stripe' AND provider_transaction_id=?")
       .run(refundedAt, refundedAt, transactionId);
+    if (update.changes !== 1) throw new Error('STRIPE_REFUND_LEDGER_MISMATCH');
   }
 
   recordNotification(provider: NativePurchaseProvider, notificationId: string, now = Date.now()): boolean {
@@ -216,32 +252,46 @@ export class NativePurchaseLedger {
       .run(provider, notificationId, now).changes > 0;
   }
 
-  revoke(provider: NativePurchaseProvider, providerTransactionId: string, now = Date.now()): { pilotId: string; source: string } | undefined {
-    const row = this.database.prepare(`SELECT pilot_id,source,status FROM firehawk_purchase_ledger
-      WHERE provider=? AND provider_transaction_id=?`).get(provider, providerTransactionId) as { pilot_id: string; source: string; status: string } | undefined;
-    if (!row || row.status !== 'active') return undefined;
-    const changed = this.database.prepare(`UPDATE firehawk_purchase_ledger SET status='revoked',revoked_at=?,updated_at=?
-      WHERE provider=? AND provider_transaction_id=? AND status='active'`).run(now, now, provider, providerTransactionId);
-    return changed.changes ? { pilotId: row.pilot_id, source: row.source } : undefined;
+  revoke(provider: NativePurchaseProvider, providerTransactionId: string, now = Date.now(), originalId?: string): { pilotId: string; source: string } | undefined {
+    if (!this.environment || !safeIdentifier(providerTransactionId)) return undefined;
+    // A refund can arrive before the device sends its first proof. Use the
+    // stable original StoreKit ID for both the marker and later restorations.
+    const original = provider === 'apple' && safeIdentifier(originalId) ? originalId : providerTransactionId;
+    this.database.prepare(`INSERT OR IGNORE INTO firehawk_purchase_revocations(provider,provider_transaction_id,recorded_at)
+      SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM firehawk_purchase_ledger WHERE provider=? AND
+        (provider_transaction_id IN (?,?) OR provider_original_id=?))`)
+      .run(provider, original, now, provider, providerTransactionId, original, provider === 'apple' ? original : null);
+    const row = this.database.prepare(`UPDATE firehawk_purchase_ledger SET status='revoked',revoked_at=?,updated_at=?
+      WHERE provider=? AND (provider_transaction_id IN (?,?) OR provider_original_id=?) AND environment=? AND status='active'
+      RETURNING pilot_id,source`)
+      .get(now, now, provider, providerTransactionId, original, provider === 'apple' ? original : null, this.environment) as { pilot_id: string; source: string } | undefined;
+    return row && { pilotId: row.pilot_id, source: row.source };
   }
 
   activeEntitlementOwners(): Array<{ pilotId: string; source: string }> {
+    if (!this.environment) return [];
     return this.database.prepare(`SELECT DISTINCT pilot_id AS pilotId,source FROM firehawk_purchase_ledger
-      WHERE entitlement=? AND status='active'`).all(firehawkProduct.entitlement) as Array<{ pilotId: string; source: string }>;
+      WHERE entitlement=? AND status='active' AND environment=CASE WHEN provider='stripe' THEN ? ELSE ? END`)
+      .all(firehawkProduct.entitlement, this.environment === 'production' ? 'live' : 'test', this.environment) as Array<{ pilotId: string; source: string }>;
   }
 
   activeNativeSourcesForPilot(pilotId: string): string[] {
+    if (!this.environment) return [];
     return (this.database.prepare(`SELECT DISTINCT source FROM firehawk_purchase_ledger
-      WHERE pilot_id=? AND provider IN ('apple','google') AND entitlement=? AND status='active'`).all(pilotId, firehawkProduct.entitlement) as Array<{ source: string }>)
+      WHERE pilot_id=? AND provider IN ('apple','google') AND entitlement=? AND status='active' AND environment=?`)
+      .all(pilotId, firehawkProduct.entitlement, this.environment) as Array<{ source: string }>)
       .map(row => row.source);
   }
 
   hasActiveSource(pilotId: string, source: string): boolean {
-    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchase_ledger WHERE pilot_id=? AND source=? AND status='active' LIMIT 1`).get(pilotId, source));
+    if (!this.environment) return false;
+    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchase_ledger WHERE pilot_id=? AND source=? AND status='active'
+      AND environment=CASE WHEN provider='stripe' THEN ? ELSE ? END LIMIT 1`)
+      .get(pilotId, source, this.environment === 'production' ? 'live' : 'test', this.environment));
   }
 
   prune(now = Date.now()): void {
-    this.database.prepare('DELETE FROM firehawk_purchase_contexts WHERE expires_at<=?').run(now - 24 * 60 * 60_000);
+    this.database.prepare("DELETE FROM firehawk_purchase_contexts WHERE expires_at<=? AND (consumed_at IS NOT NULL OR intent='restore')").run(now - 24 * 60 * 60_000);
   }
 }
 
@@ -251,10 +301,20 @@ type GoogleProductPurchase = {
   obfuscatedExternalAccountId?: string; refundableQuantity?: number;
 };
 
+export function googlePurchaseStatus({ purchaseState, refundableQuantity }: GoogleProductPurchase): { active: boolean; revoked: boolean } {
+  // Pending or unknown states must neither grant an item nor permanently revoke it.
+  return {
+    active: purchaseState === 0 && (refundableQuantity === undefined || refundableQuantity === 1),
+    revoked: purchaseState === 1 || (purchaseState === 0 && refundableQuantity === 0),
+  };
+}
+
 export class NativePurchaseVerifier {
   readonly appleEnabled: boolean;
   readonly googleEnabled: boolean;
   readonly googleRefundNotificationsEnabled: boolean;
+  private readonly expectedEnvironment?: VerifiedNativePurchase['environment'];
+  private readonly checkout: Readonly<Record<NativePurchaseProvider, boolean>>;
   private readonly appleVerifier?: SignedDataVerifier;
   private readonly appleEnvironment?: Environment;
   private readonly googleAuth?: GoogleAuth;
@@ -262,35 +322,63 @@ export class NativePurchaseVerifier {
   private readonly googlePushAudience?: string;
   private readonly googlePushServiceAccount?: string;
 
-  constructor() {
-    const environmentValue = process.env.AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT?.trim().toLowerCase();
+  constructor(env: NodeJS.ProcessEnv = process.env) {
+    const release = releaseEnvironment(env);
+    this.expectedEnvironment = nativeEnvironment(release);
+    const environmentValue = env.AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT;
     const environment = environmentValue === 'production' ? Environment.PRODUCTION : environmentValue === 'sandbox' ? Environment.SANDBOX : undefined;
-    const roots = (process.env.AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64 ?? '').split(',').map(value => value.trim()).filter(Boolean).flatMap(value => {
+    const roots = (env.AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64 ?? '').split(',').map(value => value.trim()).filter(Boolean).flatMap(value => {
       try { const root = Buffer.from(value, 'base64'); new X509Certificate(root); return [root]; }
       catch { return []; }
     });
-    const appleIdValue = Number(process.env.AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID);
-    const appAppleId = Number.isSafeInteger(appleIdValue) && appleIdValue > 0 ? appleIdValue : undefined;
-    if (environment && roots.length > 0 && (environment === Environment.SANDBOX || appAppleId)) {
+    const appleId = env.AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID ?? '';
+    const appAppleId = /^[1-9]\d*$/.test(appleId) && Number.isSafeInteger(Number(appleId)) ? Number(appleId) : undefined;
+    if (environment && environmentValue === this.expectedEnvironment && roots.length > 0 && (environment === Environment.SANDBOX || appAppleId)) {
       this.appleEnvironment = environment;
       this.appleVerifier = new SignedDataVerifier(roots, true, environment, 'com.vadensoftware.airportchaos', appAppleId);
     }
     this.appleEnabled = Boolean(this.appleVerifier);
 
-    const serviceAccountValue = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
-    if (serviceAccountValue) {
+    const serviceAccountEmail = /^[\w.-]+@[a-z0-9.-]+\.gserviceaccount\.com$/;
+    const serviceAccountValue = env.AIRPORT_CHAOS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
+    if (this.expectedEnvironment && serviceAccountValue) {
       try {
-        const credentials = JSON.parse(serviceAccountValue) as { client_email?: string; private_key?: string };
-        if (credentials.client_email && credentials.private_key) {
-          createPrivateKey(credentials.private_key);
-          this.googleAuth = new GoogleAuth({ credentials, scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
+        const { type, client_email, private_key } = JSON.parse(serviceAccountValue);
+        if (type === 'service_account' && typeof client_email === 'string' && serviceAccountEmail.test(client_email) &&
+            typeof private_key === 'string' && createPrivateKey(private_key).asymmetricKeyType === 'rsa') {
+          this.googleAuth = new GoogleAuth({ credentials: { client_email, private_key }, scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
         }
       } catch { /* disabled rather than accepting malformed credentials */ }
     }
     this.googleEnabled = Boolean(this.googleAuth);
-    this.googlePushAudience = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE;
-    this.googlePushServiceAccount = process.env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT;
+    const audience = env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE;
+    const account = env.AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT;
+    if (this.expectedEnvironment && env.AIRPORT_CHAOS_WEB_ORIGIN &&
+        audience === `${env.AIRPORT_CHAOS_WEB_ORIGIN}/api/store/google/notifications` && account && serviceAccountEmail.test(account)) {
+      this.googlePushAudience = audience;
+      this.googlePushServiceAccount = account;
+    }
     this.googleRefundNotificationsEnabled = this.googleEnabled && Boolean(this.googlePushAudience && this.googlePushServiceAccount);
+
+    // Neither store guarantees sandbox billing before purchase. Keep test
+    // releases limited to verified sandbox recovery, even with sales flags set.
+    const commerce = release === 'production' && env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'true';
+    this.checkout = {
+      apple: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED === 'true' && this.appleEnabled,
+      google: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED === 'true' && this.googleRefundNotificationsEnabled,
+    };
+  }
+
+  skyTokenCheckoutEnabled(provider: NativePurchaseProvider): boolean {
+    return this.checkout[provider] === true;
+  }
+
+  private googleEnvironment({ purchaseType }: GoogleProductPurchase): VerifiedNativePurchase['environment'] {
+    // Standard Play purchases omit purchaseType. Type 0 is a license tester.
+    const environment = purchaseType === 0 ? 'sandbox' : 'production';
+    if (environment !== this.expectedEnvironment || (purchaseType !== undefined && ![0, 1, 2].includes(purchaseType)))
+      throw new Error('GOOGLE_PURCHASE_ENVIRONMENT_INVALID');
+    return environment;
   }
 
   async verifyApple(signedTransaction: string): Promise<VerifiedNativePurchase> {
@@ -323,6 +411,9 @@ export class NativePurchaseVerifier {
         !Number.isFinite(transaction.purchaseDate)) throw new Error('APPLE_TOKEN_PURCHASE_INVALID');
     const currency = typeof transaction.currency === 'string' ? transaction.currency.toLowerCase() : undefined;
     const amountCents = Number.isSafeInteger(transaction.price) ? Math.round(transaction.price! / 10) : undefined;
+    // Other storefronts may use local currencies and regional prices.
+    if (transaction.storefront === 'USA' && currency === 'usd' && transaction.price !== undefined &&
+        transaction.price !== skyTokenPacks[packId].usdCents * 10) throw new Error('APPLE_TOKEN_PRICE_MISMATCH');
     return { provider: 'apple', providerTransactionId: transaction.transactionId,
       productId: transaction.productId!, environment: this.appleEnvironment === Environment.PRODUCTION ? 'production' : 'sandbox',
       purchasedAt: transaction.purchaseDate!, amountCents, currency, accountBinding: transaction.appAccountToken,
@@ -345,9 +436,9 @@ export class NativePurchaseVerifier {
         !safeIdentifier(purchase.orderId, 256) || !Number.isFinite(Number(purchase.purchaseTimeMillis))) throw new Error('GOOGLE_PURCHASE_INVALID');
     return {
       provider: 'google', providerTransactionId: digest(purchaseToken), providerOriginalId: purchase.orderId,
-      productId: purchase.productId, environment: purchase.purchaseType === 0 ? 'sandbox' : 'production',
+      productId: purchase.productId, environment: this.googleEnvironment(purchase),
       purchasedAt: Number(purchase.purchaseTimeMillis), accountBinding: purchase.obfuscatedExternalAccountId,
-      active: purchase.purchaseState === 0 && (purchase.refundableQuantity === undefined || purchase.refundableQuantity > 0),
+      ...googlePurchaseStatus(purchase),
       acknowledged: purchase.acknowledgementState === 1,
     };
   }
@@ -359,9 +450,9 @@ export class NativePurchaseVerifier {
     if (purchase.productId !== productId || (purchase.quantity ?? 1) !== 1 || ![0, 1].includes(purchase.consumptionState ?? -1) ||
         !safeIdentifier(purchase.orderId, 256) || !Number.isFinite(Number(purchase.purchaseTimeMillis))) throw new Error('GOOGLE_TOKEN_PURCHASE_INVALID');
     return { provider: 'google', providerTransactionId: digest(purchaseToken), productId,
-      environment: purchase.purchaseType === 0 ? 'sandbox' : 'production', purchasedAt: Number(purchase.purchaseTimeMillis),
+      environment: this.googleEnvironment(purchase), purchasedAt: Number(purchase.purchaseTimeMillis),
       accountBinding: purchase.obfuscatedExternalAccountId,
-      active: purchase.purchaseState === 0 && (purchase.refundableQuantity === undefined || purchase.refundableQuantity > 0), packId };
+      ...googlePurchaseStatus(purchase), packId };
   }
 
   async acknowledgeGoogle(purchaseToken: string): Promise<void> {
@@ -396,28 +487,28 @@ export class NativePurchaseVerifier {
   }
 }
 
-export function googleNotificationToken(body: unknown): string | undefined {
+function googleOneTimeProduct(body: unknown): { purchaseToken: string; productId: string } | undefined {
   const message = body && typeof body === 'object' ? (body as { message?: { data?: unknown } }).message : undefined;
   if (!message || typeof message.data !== 'string' || message.data.length > 32_000) return undefined;
   try {
-    const decoded = JSON.parse(Buffer.from(message.data, 'base64').toString('utf8')) as { oneTimeProductNotification?: { purchaseToken?: unknown; sku?: unknown } };
+    const decoded = JSON.parse(Buffer.from(message.data, 'base64').toString('utf8')) as {
+      packageName?: unknown; oneTimeProductNotification?: { purchaseToken?: unknown; sku?: unknown };
+    };
     const notification = decoded.oneTimeProductNotification;
-    return notification?.sku === firehawkProduct.googleProductId && typeof notification.purchaseToken === 'string' ? notification.purchaseToken : undefined;
+    if (decoded.packageName !== 'com.vadensoftware.airportchaos' || typeof notification?.sku !== 'string' ||
+        typeof notification.purchaseToken !== 'string' || notification.purchaseToken.length < 20 || notification.purchaseToken.length > 4096) return undefined;
+    return { purchaseToken: notification.purchaseToken, productId: notification.sku };
   } catch { return undefined; }
 }
 
+export function googleNotificationToken(body: unknown): string | undefined {
+  const notice = googleOneTimeProduct(body);
+  return notice?.productId === firehawkProduct.googleProductId ? notice.purchaseToken : undefined;
+}
+
 export function googleSkyTokenNotification(body: unknown): { purchaseToken: string; productId: string } | undefined {
-  const message = body && typeof body === 'object' ? (body as { message?: { data?: unknown } }).message : undefined;
-  if (!message || typeof message.data !== 'string' || message.data.length > 32_000) return undefined;
-  try {
-    const decoded = JSON.parse(Buffer.from(message.data, 'base64').toString('utf8')) as
-      { oneTimeProductNotification?: { purchaseToken?: unknown; sku?: unknown } };
-    const notification = decoded.oneTimeProductNotification;
-    const productId = notification?.sku;
-    if (typeof productId !== 'string' || !Object.values(skyTokenPacks).some(pack => pack.googleProductId === productId) ||
-        typeof notification?.purchaseToken !== 'string') return undefined;
-    return { purchaseToken: notification.purchaseToken, productId };
-  } catch { return undefined; }
+  const notice = googleOneTimeProduct(body);
+  return notice && Object.values(skyTokenPacks).some(pack => pack.googleProductId === notice.productId) ? notice : undefined;
 }
 
 export function googleVoidedPurchaseNotification(body: unknown): string | undefined {

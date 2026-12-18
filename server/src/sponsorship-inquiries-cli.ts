@@ -1,5 +1,4 @@
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { serverConfiguration } from './release-config.js';
 import { SponsorshipInquiryStore } from './sponsorship-inquiries.js';
 
 const [command, id, nextStatus] = process.argv.slice(2);
@@ -9,7 +8,7 @@ if (!['list', 'view', 'status'].includes(command ?? '') ||
   console.error('Usage: inquiries list [limit] | view <id> | status <id> CONTACTED|CLOSED|SPAM');
   process.exitCode = 2;
 } else {
-  const dbPath = process.env.AIRPORT_CHAOS_PROFILE_DB ?? resolve(fileURLToPath(new URL('../data/player-profiles.sqlite', import.meta.url)));
+  const dbPath = serverConfiguration().database;
   const store = new SponsorshipInquiryStore(dbPath);
   try {
     if (command === 'list') {

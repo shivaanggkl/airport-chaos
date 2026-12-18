@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
-import { journeyDallas08, journeyDallas09 } from '../../shared/journey-mission.mjs';
+import { seedJourneyPrerequisites } from '../test-support/journey.js';
+import { journeyDallas08, journeyDallas09, journeyDallas10 } from '../../shared/journey-mission.mjs';
 import { transportCourse, transportFootprintRadius, transportPose, transportRouteLength } from '../../shared/giant-incoming.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { missionFocusForAttempt } from '../../shared/mission-focus.mjs';
@@ -108,7 +109,7 @@ test('reinforcements can defend after their entry grace even if both initial esc
   assert.equal(rearGuardShooter(fire, 13_000, [false, false, true, true]), 3);
 });
 
-test('Mission 9 unlock, first clear, replay, timeout and wallet remain server-owned', () => {
+test('Retired three-escort mission stays locked, four-escort unlock, first clear, replay, timeout and wallet remain server-owned', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-reinforcements-test-'));
   const path = join(directory, 'profiles.sqlite');
   const setup = new DatabaseSync(path);
@@ -120,45 +121,48 @@ test('Mission 9 unlock, first clear, replay, timeout and wallet remain server-ow
     const fixture = new DatabaseSync(path);
     for (const pilot of ['pilot', 'capped']) fixture.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,?)')
       .run(pilot, journeyDallas08.id, 'mission-08-clear', 500, 0);
+    assert.throws(() => store.launch('pilot', 'trainer', 1_000, journeyDallas09.id), /locked/);
+    for (const pilot of ['pilot', 'capped']) seedJourneyPrerequisites(fixture, pilot, journeyDallas10.id);
     fixture.close();
-    const first = store.launch('pilot', 'trainer', 1_000, journeyDallas09.id);
+    const first = store.launch('pilot', 'trainer', 1_000, journeyDallas10.id);
     assert.equal(first.monsterHealth, 2_000);
     assert.equal(missionFocusForAttempt(first), null);
     assert.equal(store.approach('pilot', first.attemptId)?.status, 'APPROACH');
     assert.ok(missionFocusForAttempt(store.get('pilot', first.attemptId)));
     assert.equal(store.hitTransport('pilot', first.attemptId, 1_500, 25), undefined);
-    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 262_000);
+    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 242_000);
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'bluejay', 1)?.targetId, 'bluejay');
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'replacement', 1), undefined);
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'mammoth', 2)?.secondaryTargetId, 'mammoth');
     assert.equal(store.hitTransport('pilot', first.attemptId, 3_000, 1_300)?.monsterHealth, 700);
     assert.equal(store.hitTransport('pilot', first.attemptId, 3_100, 700)?.status, 'RACING');
     store.assignRearGuardEscort('pilot',first.attemptId,'third',3);
-    for(const id of ['bluejay','mammoth'])assert.equal(store.recordRearGuardKill('pilot',first.attemptId,id,3_110)?.status,'RACING');
+    store.assignRearGuardEscort('pilot',first.attemptId,'fourth',4);
+    for(const id of ['bluejay','mammoth','fourth'])assert.equal(store.recordRearGuardKill('pilot',first.attemptId,id,3_110)?.status,'RACING');
     assert.equal(store.recordRearGuardKill('pilot',first.attemptId,'bluejay',3_111),undefined);
     assert.equal(new JourneyAttemptStore(path).recordRearGuardKill('pilot',first.attemptId,'third',3_112)?.status,'COMPLETED');
     assert.equal(store.hitTransport('pilot', first.attemptId, 3_200, 25), undefined);
-    assert.equal(store.progress('pilot', journeyDallas09.id).completed, true);
-    const replay = store.launch('pilot', 'trainer', 10_000, journeyDallas09.id);
+    assert.equal(store.progress('pilot', journeyDallas10.id).completed, true);
+    const replay = store.launch('pilot', 'trainer', 10_000, journeyDallas10.id);
     store.approach('pilot', replay.attemptId);
     store.startGiantIncoming('pilot', replay.attemptId, 11_000);
-    for(const ordinal of [1,2,3] as const){
+    for(const ordinal of [1,2,3,4] as const){
       store.assignRearGuardEscort('pilot',replay.attemptId,`escort-${ordinal}`,ordinal);
       assert.equal(store.recordRearGuardKill('pilot',replay.attemptId,`escort-${ordinal}`,11010)?.status,'RACING');
     }
     assert.equal(store.hitTransport('pilot', replay.attemptId, 1_001_000, 2_000), undefined);
     assert.equal(store.hitTransport('pilot', replay.attemptId, 11_100, 2_000)?.firstClearCredits, 0);
-    const capped = store.launch('capped', 'trainer', 20_000, journeyDallas09.id);
+    const capped = store.launch('capped', 'trainer', 20_000, journeyDallas10.id);
     store.approach('capped', capped.attemptId);
     store.startGiantIncoming('capped', capped.attemptId, 21_000);
-    for(const ordinal of [1,2,3] as const){
+    for(const ordinal of [1,2,3,4] as const){
       store.assignRearGuardEscort('capped',capped.attemptId,`escort-${ordinal}`,ordinal);
       assert.equal(store.recordRearGuardKill('capped',capped.attemptId,`escort-${ordinal}`,21010)?.status,'RACING');
     }
     assert.equal(store.hitTransport('capped', capped.attemptId, 21_100, 2_000)?.firstClearCredits, 50);
     const check = new DatabaseSync(path);
-    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'pilot'").get() as {credits:number}).credits, 1_050);
-    assert.equal((check.prepare('SELECT COUNT(*) AS count FROM wallet_transactions WHERE pilot_id = ? AND reference_id = ?').get('pilot', journeyDallas09.id) as {count:number}).count, 1);
+    assert.equal((check.prepare("SELECT credits FROM player_profiles WHERE pilot_id = 'pilot'").get() as {credits:number}).credits, 1_150);
+    assert.equal((check.prepare('SELECT COUNT(*) AS count FROM wallet_transactions WHERE pilot_id = ? AND reference_id = ?').get('pilot', journeyDallas10.id) as {count:number}).count, 1);
     check.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

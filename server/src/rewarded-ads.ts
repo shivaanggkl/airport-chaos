@@ -10,6 +10,7 @@ import {
   type RewardedAdAttemptStatus,
 } from '../../shared/rewarded-ads.mjs';
 import { PlayerWallet } from './player-wallet.js';
+import { localQaEnabled } from './release-config.js';
 
 export type RewardedAdPlatform = 'ios' | 'android';
 export type RewardedAdClientEvent = 'started' | 'qualified' | 'closed' | 'failed';
@@ -17,6 +18,7 @@ export type RewardedAdClientEvent = 'started' | 'qualified' | 'closed' | 'failed
 type PlatformConfiguration = Readonly<{ enabled: boolean; adUnitId?: string }>;
 export type RewardedAdConfiguration = Readonly<{
   enabled: boolean;
+  continuationEnabled?: boolean;
   ios: PlatformConfiguration;
   android: PlatformConfiguration;
   webEnabled: false;
@@ -26,6 +28,7 @@ export type RewardedAdConfiguration = Readonly<{
 
 export type RewardedAdStatus = Readonly<{
   supported: boolean;
+  continuationEnabled: boolean;
   provider?: 'ADMOB';
   platform?: RewardedAdPlatform;
   rewardCredits: number;
@@ -92,15 +95,18 @@ function configuredAdUnit(value: string | undefined, fallback?: string): string 
 }
 
 export function rewardedAdConfiguration(environment: NodeJS.ProcessEnv = process.env): RewardedAdConfiguration {
-  const development = environment.NODE_ENV !== 'production' && !environment.RENDER_SERVICE_ID && environment.AIRPORT_CHAOS_DEV_QA === '1';
-  // P8 is test-only until audience, provider and owner release approval exist.
-  const enabled = development && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ENABLED, development);
-  const iosAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID, development ? iosTestAdUnit : undefined);
-  const androidAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_ANDROID_REWARDED_AD_UNIT_ID, development ? androidTestAdUnit : undefined);
+  // Both native providers currently accept only their platform's debug test unit.
+  const qa = localQaEnabled(environment) && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ENABLED, false);
+  const iosAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID, qa ? iosTestAdUnit : undefined);
+  const androidAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_ANDROID_REWARDED_AD_UNIT_ID, qa ? androidTestAdUnit : undefined);
+  const iosEnabled = qa && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED, true) && iosAdUnit === iosTestAdUnit;
+  const androidEnabled = qa && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ANDROID_ENABLED, true) && androidAdUnit === androidTestAdUnit;
+  const enabled = iosEnabled || androidEnabled;
   return {
     enabled,
-    ios: { enabled: enabled && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED, true) && iosAdUnit === iosTestAdUnit, adUnitId: iosAdUnit },
-    android: { enabled: enabled && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ANDROID_ENABLED, true) && androidAdUnit === androidTestAdUnit, adUnitId: androidAdUnit },
+    continuationEnabled: enabled && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED, false),
+    ios: { enabled: iosEnabled, adUnitId: iosEnabled ? iosAdUnit : undefined },
+    android: { enabled: androidEnabled, adUnitId: androidEnabled ? androidAdUnit : undefined },
     webEnabled: false,
     providerRewardAmount: environment.AIRPORT_CHAOS_ADMOB_REWARD_AMOUNT?.trim() || '1',
     providerRewardItem: environment.AIRPORT_CHAOS_ADMOB_REWARD_ITEM?.trim() || undefined,
@@ -119,9 +125,9 @@ export class RewardedAdStore {
   private readonly database: DatabaseSync;
   private readonly wallet: PlayerWallet;
 
-  constructor(filePath: string, readonly configuration = rewardedAdConfiguration()) {
+  constructor(filePath: string, readonly configuration = rewardedAdConfiguration(), migrationDb?: DatabaseSync) {
     mkdirSync(dirname(filePath), { recursive: true });
-    this.database = new DatabaseSync(filePath);
+    this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.wallet = new PlayerWallet(this.database);
     this.database.exec(`
@@ -171,26 +177,38 @@ export class RewardedAdStore {
     if (!columns.some(column => column.name === 'continuation_consumed_at')) this.database.exec('ALTER TABLE rewarded_ad_attempts ADD COLUMN continuation_consumed_at INTEGER');
   }
 
+  continuationEnabled(platform: RewardedAdPlatform): boolean {
+    return this.configuration.continuationEnabled === true && this.platformConfiguration(platform)?.enabled === true;
+  }
+
   status(pilotId: string, platform: RewardedAdPlatform, now = Date.now()): RewardedAdStatus {
     if (!this.platformConfiguration(platform)?.enabled || !this.profileExists(pilotId)) return this.unsupported(platform, now);
     return this.wallet.transaction(() => this.statusWithinTransaction(pilotId, platform, now));
   }
 
-  createAttempt(pilotId: string, platform: RewardedAdPlatform, now = Date.now(), continuationKey?: string): { ok: true; attempt: RewardedAdAttempt; status: RewardedAdStatus } | { ok: false; code: 'UNSUPPORTED' | 'CLAIM_REQUIRED' | 'LIMIT_REACHED' | 'ACTIVE_ATTEMPT' | 'CHECKPOINT_UNAVAILABLE'; status: RewardedAdStatus } {
+  private checkpointExpiry(pilotId: string, key: string, now: number): number | undefined {
+    const checkpoint = this.database.prepare(`SELECT c.expires_at FROM journey_continuations c JOIN journey_attempts j ON j.attempt_id=c.attempt_id
+      WHERE c.pilot_id=? AND j.pilot_id=c.pilot_id AND c.attempt_id || ':' || c.failed_at=? AND c.consumed_at IS NULL AND c.expires_at>?
+      AND j.status='FAILED' AND j.finished_at=c.failed_at
+      AND NOT EXISTS (SELECT 1 FROM journey_attempts other WHERE other.pilot_id=c.pilot_id
+        AND other.attempt_id<>c.attempt_id AND other.status IN ('READY','APPROACH','RACING'))`).get(pilotId, key, now) as { expires_at: number } | undefined;
+    return checkpoint?.expires_at;
+  }
+
+  createAttempt(pilotId: string, platform: RewardedAdPlatform, now = Date.now(), continuationKey?: string): { ok: true; attempt: RewardedAdAttempt; status: RewardedAdStatus } | { ok: false; code: 'UNSUPPORTED' | 'CLAIM_REQUIRED' | 'LIMIT_REACHED' | 'BALANCE_LIMIT' | 'ACTIVE_ATTEMPT' | 'CHECKPOINT_UNAVAILABLE'; status: RewardedAdStatus } {
     const platformConfig = this.platformConfiguration(platform);
-    if (!platformConfig?.enabled || !platformConfig.adUnitId || !this.profileExists(pilotId)) {
+    if (!platformConfig?.enabled || !platformConfig.adUnitId || !this.profileExists(pilotId) ||
+        (continuationKey !== undefined && !this.continuationEnabled(platform))) {
       return { ok: false, code: 'UNSUPPORTED', status: this.unsupported(platform, now) };
     }
     const adUnitId = platformConfig.adUnitId;
-    return this.wallet.transaction(() => {
+    return this.wallet.transaction(wallet => {
       const current = this.statusWithinTransaction(pilotId, platform, now);
-      if (continuationKey) {
-        const checkpoint = this.database.prepare(`SELECT 1 FROM journey_continuations c JOIN journey_attempts j ON j.attempt_id=c.attempt_id
-          WHERE c.pilot_id=? AND c.attempt_id || ':' || c.failed_at=? AND c.consumed_at IS NULL AND c.expires_at>?
-          AND j.status='FAILED' AND j.finished_at=c.failed_at
-          AND NOT EXISTS (SELECT 1 FROM journey_attempts other WHERE other.pilot_id=c.pilot_id
-            AND other.attempt_id<>c.attempt_id AND other.status IN ('READY','APPROACH','RACING'))`).get(pilotId, continuationKey, now);
-        if (!checkpoint) return { ok: false as const, code: 'CHECKPOINT_UNAVAILABLE' as const, status: current };
+      let expiresAt = now + REWARDED_AD_ATTEMPT_LIFETIME_MS;
+      if (continuationKey !== undefined) {
+        const expiry = this.checkpointExpiry(pilotId, continuationKey, now);
+        if (!expiry) return { ok: false as const, code: 'CHECKPOINT_UNAVAILABLE' as const, status: current };
+        expiresAt = Math.min(expiresAt, expiry);
         const prior = this.database.prepare(`SELECT * FROM rewarded_ad_attempts WHERE pilot_id=? AND continuation_key=?
           AND platform=? AND ad_unit_id=? AND status IN ('CREATED','AD_STARTED','PENDING_VERIFICATION','REWARDED')
           AND expires_at>? AND continuation_consumed_at IS NULL ORDER BY created_at DESC LIMIT 1`)
@@ -201,8 +219,12 @@ export class RewardedAdStore {
       if (!continuationKey && current.windowStartedAt === undefined) return { ok: false as const, code: 'CLAIM_REQUIRED' as const, status: current };
       if (!continuationKey && current.remaining <= 0) return { ok: false as const, code: 'LIMIT_REACHED' as const, status: current };
       if (current.activeAttempt) return { ok: false as const, code: 'ACTIVE_ATTEMPT' as const, status: current };
+      if (!continuationKey) {
+        const balance = wallet.balances(pilotId)?.credits;
+        if (balance === undefined || balance + current.rewardCredits > wallet.creditLimit(pilotId, balance + current.rewardCredits))
+          return { ok: false as const, code: 'BALANCE_LIMIT' as const, status: current };
+      }
       const attemptId = randomUUID();
-      const expiresAt = now + REWARDED_AD_ATTEMPT_LIFETIME_MS;
       this.database.prepare(`INSERT INTO rewarded_ad_attempts
         (attempt_id,pilot_id,provider,platform,ad_unit_id,status,created_at,expires_at,window_started_at,updated_at,continuation_key)
         VALUES(?,?,'ADMOB',?,?,'CREATED',?,?,?,?,?)`).run(
@@ -241,15 +263,17 @@ export class RewardedAdStore {
       this.expireAttempts(pilotId, now);
       const current = this.attempt(attemptId)!;
       const reward = current.wallet_transaction_id
-        ? this.database.prepare('SELECT amount FROM wallet_transactions WHERE transaction_id=?').get(current.wallet_transaction_id) as { amount: number } | undefined
+        ? this.database.prepare("SELECT amount FROM wallet_transactions WHERE transaction_id=? AND pilot_id=? AND reference_id=? AND reason='REWARDED_AD'")
+          .get(current.wallet_transaction_id, pilotId, attemptId) as { amount: number } | undefined
         : undefined;
-      return { attemptStatus: current.status, rewardCredits: reward?.amount, status: this.statusWithinTransaction(pilotId, current.platform, now) };
+      return { attemptStatus: current.status, rewardCredits: current.continuation_key ? 0 : reward?.amount, status: this.statusWithinTransaction(pilotId, current.platform, now) };
     });
   }
 
   grantVerifiedReward(reward: VerifiedAdMobReward, now = Date.now()): { ok: boolean; duplicate: boolean; rewarded: boolean; pilotId?: string; attemptId?: string; platform?: RewardedAdPlatform; rewardCredits?: number; code?: string } {
     const timestamp = normalizeProviderTimestamp(reward.timestamp);
-    if (!referencePattern.test(reward.customData) || !referencePattern.test(reward.transactionId) || !Number.isSafeInteger(timestamp)) {
+    if (!referencePattern.test(reward.customData) || !referencePattern.test(reward.transactionId) ||
+        !referencePattern.test(`rewarded-ad:${reward.transactionId}`) || !Number.isSafeInteger(timestamp) || timestamp <= 0) {
       return { ok: false, duplicate: false, rewarded: false, code: 'INVALID_CALLBACK' };
     }
     return this.wallet.transaction((wallet) => {
@@ -258,24 +282,28 @@ export class RewardedAdStore {
       if (prior) {
         const existing = this.attempt(prior.attempt_id);
         const matches = existing?.attempt_id === reward.customData && existing.provider_transaction_id === reward.transactionId;
-        return { ok: Boolean(matches), duplicate: true, rewarded: existing?.status === 'REWARDED', pilotId: existing?.pilot_id, attemptId: existing?.attempt_id, platform: existing?.platform, code: matches ? undefined : 'TRANSACTION_MISMATCH' };
+        if (!matches) return { ok: false, duplicate: true, rewarded: false, code: 'TRANSACTION_MISMATCH' };
+        return { ok: true, duplicate: true, rewarded: existing.status === 'REWARDED', pilotId: existing.pilot_id, attemptId: existing.attempt_id, platform: existing.platform };
       }
 
       const attempt = this.attempt(reward.customData);
       if (!attempt || attempt.provider !== 'ADMOB') return { ok: false, duplicate: false, rewarded: false, code: 'UNKNOWN_ATTEMPT' };
       const platformConfig = this.platformConfiguration(attempt.platform);
-      if (!this.configuration.enabled || !platformConfig?.enabled || !platformConfig.adUnitId ||
+      if (!platformConfig?.enabled || !platformConfig.adUnitId ||
+          (attempt.continuation_key && !this.continuationEnabled(attempt.platform)) ||
           !providerAdUnitMatches(attempt.ad_unit_id, reward.adUnit) || attempt.ad_unit_id !== platformConfig.adUnitId ||
           reward.rewardAmount !== this.configuration.providerRewardAmount ||
           (this.configuration.providerRewardItem && reward.rewardItem !== this.configuration.providerRewardItem)) {
         return { ok: false, duplicate: false, rewarded: false, pilotId: attempt.pilot_id, attemptId: attempt.attempt_id, code: 'PROVIDER_MISMATCH' };
       }
-      if (!['CREATED', 'AD_STARTED', 'PENDING_VERIFICATION'].includes(attempt.status) || now > attempt.expires_at ||
-          timestamp < attempt.created_at - callbackClockToleranceMs || timestamp > attempt.expires_at || timestamp > now + callbackClockToleranceMs) {
+      if (!['CREATED', 'AD_STARTED', 'PENDING_VERIFICATION'].includes(attempt.status) || now >= attempt.expires_at ||
+          timestamp < attempt.created_at - callbackClockToleranceMs || timestamp >= attempt.expires_at || timestamp > now + callbackClockToleranceMs) {
         return { ok: false, duplicate: false, rewarded: false, pilotId: attempt.pilot_id, attemptId: attempt.attempt_id, code: 'ATTEMPT_NOT_ELIGIBLE' };
       }
 
       if (attempt.continuation_key) {
+        if (!this.checkpointExpiry(attempt.pilot_id, attempt.continuation_key, now))
+          return { ok: false, duplicate: false, rewarded: false, code: 'CHECKPOINT_UNAVAILABLE' };
         this.database.prepare(`INSERT INTO rewarded_ad_provider_transactions(provider,transaction_id,attempt_id,received_at) VALUES('ADMOB',?,?,?)`)
           .run(reward.transactionId, attempt.attempt_id, now);
         this.database.prepare("UPDATE rewarded_ad_attempts SET status='REWARDED',provider_transaction_id=?,verified_at=?,updated_at=? WHERE attempt_id=?")
@@ -304,7 +332,9 @@ export class RewardedAdStore {
         context: { provider: 'ADMOB', platform: attempt.platform, adUnit: attempt.ad_unit_id },
         createdAt: now,
       });
-      if (!walletResult.ok || !walletResult.applied || !walletResult.transactionId) throw new Error('Rewarded ad wallet grant failed');
+      if (walletResult.code === 'BALANCE_LIMIT') return { ok: false, duplicate: false, rewarded: false, code: 'BALANCE_LIMIT' };
+      if (!walletResult.ok || !walletResult.applied || !walletResult.transactionId || walletResult.committedAmount !== credits)
+        throw new Error('Rewarded ad wallet grant failed');
 
       this.database.prepare(`INSERT INTO rewarded_ad_provider_transactions(provider,transaction_id,attempt_id,received_at)
         VALUES('ADMOB',?,?,?)`).run(reward.transactionId, attempt.attempt_id, now);
@@ -324,11 +354,12 @@ export class RewardedAdStore {
   }
 
   private platformConfiguration(platform: RewardedAdPlatform): PlatformConfiguration | undefined {
+    if (!this.configuration.enabled) return undefined;
     return platform === 'ios' ? this.configuration.ios : platform === 'android' ? this.configuration.android : undefined;
   }
 
   private unsupported(platform: RewardedAdPlatform, now: number): RewardedAdStatus {
-    return { supported: false, platform, rewardCredits: rewardedAdCredits[0]!, rewardCreditsByStep: rewardedAdCredits, maxRewards: REWARDED_AD_MAX_REWARDS, remaining: 0, serverNow: now };
+    return { supported: false, continuationEnabled: false, platform, rewardCredits: rewardedAdCredits[0]!, rewardCreditsByStep: rewardedAdCredits, maxRewards: REWARDED_AD_MAX_REWARDS, remaining: 0, serverNow: now };
   }
 
   private profileExists(pilotId: string): boolean {
@@ -351,19 +382,22 @@ export class RewardedAdStore {
   }
 
   private windowState(pilotId: string, now: number): { startedAt?: number; count: number } {
-    const row = this.database.prepare('SELECT last_claimed_at FROM pilot_daily_rewards WHERE pilot_id=?').get(pilotId) as { last_claimed_at?: number } | undefined;
+    const row = this.database.prepare(`SELECT r.last_claimed_at FROM pilot_daily_rewards r JOIN pilot_daily_reward_claims c
+      ON c.pilot_id=r.pilot_id AND c.claimed_at=r.last_claimed_at WHERE r.pilot_id=?`).get(pilotId) as { last_claimed_at?: number } | undefined;
     const startedAt = row?.last_claimed_at;
     if (!Number.isSafeInteger(startedAt) || now < startedAt! || now >= startedAt! + REWARDED_AD_WINDOW_MS) return { count: 0 };
     return { startedAt, count: this.completedCount(pilotId, startedAt!) };
   }
 
   private statusWithinTransaction(pilotId: string, platform: RewardedAdPlatform, now: number): RewardedAdStatus {
+    if (!this.platformConfiguration(platform)?.enabled) return this.unsupported(platform, now);
     this.expireAttempts(pilotId, now);
     const window = this.windowState(pilotId, now);
     const active = this.database.prepare(`SELECT attempt_id,status,expires_at FROM rewarded_ad_attempts
       WHERE pilot_id=? AND status IN (${activeAttemptStatuses}) ORDER BY created_at DESC LIMIT 1`).get(pilotId) as { attempt_id: string; status: RewardedAdAttemptStatus; expires_at: number } | undefined;
     return {
       supported: true,
+      continuationEnabled: this.continuationEnabled(platform),
       provider: 'ADMOB',
       platform,
       rewardCredits: rewardedAdCredits[window.count] ?? 0,
@@ -424,7 +458,7 @@ export class AdMobSsvVerifier {
     const rewardItem = parameters.get('reward_item') ?? '';
     const timestampText = parameters.get('timestamp') ?? '';
     const transactionId = parameters.get('transaction_id') ?? '';
-    if (!adUnit || !customData || !rewardAmount || !timestampText || !transactionId || !/^\d+$/.test(timestampText)) throw new Error('Incomplete callback');
+    if (!adUnit || !customData || !rewardAmount || !rewardItem || !timestampText || !transactionId || !/^\d+$/.test(timestampText)) throw new Error('Incomplete callback');
     const timestamp = Number(timestampText);
     if (!Number.isSafeInteger(timestamp)) throw new Error('Invalid callback timestamp');
     return { adUnit, customData, rewardAmount, rewardItem, timestamp, transactionId };

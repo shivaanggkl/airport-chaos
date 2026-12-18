@@ -90,6 +90,12 @@ function distanceToBounds(position: THREE.Vector3, entry: ManifestEntry): number
   return Math.hypot(position.x - x, position.z - z);
 }
 
+function distanceBand(distance: number): number {
+  return distance <= ranges.near + desiredMargin ? 0
+    : distance <= ranges.mid + desiredMargin ? 1
+      : distance <= ranges.far + desiredMargin ? 2 : 3;
+}
+
 function isAhead(position: THREE.Vector3, direction: THREE.Vector3, entry: ManifestEntry): boolean {
   if (direction.lengthSq() < 0.0001) return false;
   const centerX = (entry.minX + entry.maxX) * 0.5;
@@ -258,8 +264,12 @@ export class DallasChunkStreamer {
     this.evict(position);
   }
 
+  private fetchCapacity(): number {
+    return Math.min(this.maxConcurrency, 8 - this.buildQueue.length - Number(Boolean(this.building)));
+  }
+
   private pump(): void {
-    while (this.alive && this.activeRequests.size < this.maxConcurrency && this.activeRequests.size + this.buildQueue.length + Number(Boolean(this.building)) < 8 && this.queue.length) {
+    while (this.alive && this.activeRequests.size < this.fetchCapacity() && this.queue.length) {
       const entry = this.queue.shift()!;
       const key = this.keyFor(entry);
       if ((!this.desired.has(key) && !this.needsVisibleReplacement(entry, this.lastPosition)) || this.loaded.has(key)) {
@@ -407,14 +417,11 @@ export class DallasChunkStreamer {
 
   private priorityScore(entry: ManifestEntry, position: THREE.Vector3): number {
     const distance = distanceToBounds(position, entry);
-    const distanceBand = distance <= ranges.near + desiredMargin ? 0
-      : distance <= ranges.mid + desiredMargin ? 1
-        : distance <= ranges.far + desiredMargin ? 2 : 3;
     const aheadPenalty = isAhead(position, this.preloadDirection, entry) ? 0 : 1;
     // LOD is deliberately the first sort key: an available NEAR replacement
     // always beats a MID/FAR request, even when a fast aircraft has moved far
     // enough that the older request is marginally closer.
-    return lodLoadPriority[entry.lod] * 100_000_000 + distanceBand * 10_000_000 + aheadPenalty * 1_000_000 + distance;
+    return lodLoadPriority[entry.lod] * 100_000_000 + distanceBand(distance) * 10_000_000 + aheadPenalty * 1_000_000 + distance;
   }
 
   private sortQueue(entries: ManifestEntry[], position: THREE.Vector3): void {
@@ -427,18 +434,26 @@ export class DallasChunkStreamer {
 
   private cancelLowerPriorityFetches(position: THREE.Vector3): void {
     if (!this.queue.length || !this.activeRequests.size) return;
-    const bestQueued = this.queue[0];
-    const bestScore = this.priorityScore(bestQueued, position);
-    for (const request of [...this.activeRequests.values()].sort((a, b) => this.priorityScore(b.entry, position) - this.priorityScore(a.entry, position))) {
+    // Reserve free and already-aborting slots first. Each additional cancellation
+    // must admit a distinct, higher-priority request from the sorted queue.
+    const active = [...this.activeRequests.values()].filter(request => !request.controller.signal.aborted);
+    let next = this.fetchCapacity() - active.length;
+    if (next >= this.queue.length) return;
+    for (const request of active.sort((a, b) => this.priorityScore(b.entry, position) - this.priorityScore(a.entry, position))) {
+      const queued = this.queue[next];
+      if (!queued || this.priorityScore(request.entry, position) <= this.priorityScore(queued, position)) break;
       const requestDistance = distanceToBounds(position, request.entry);
-      const requestScore = this.priorityScore(request.entry, position);
       // Preserve a just-in-time coarse bootstrap for the immediate area; it is
       // the only possible visible fallback. Older/outside work yields a slot
       // when a local NEAR/MID replacement arrives.
       const bootstrapCritical = request.entry.lod === 'far' && requestDistance <= ranges.near + desiredMargin && !this.hasVisibleFallback(request.entry.id, position);
-      if (bootstrapCritical || request.entry.lod === 'near' || request.controller.signal.aborted || requestScore <= bestScore) continue;
+      if (bootstrapCritical || request.entry.lod === 'near') continue;
+      // Small distance or heading changes should only reorder waiting work.
+      if (request.entry.lod === queued.lod && distanceBand(requestDistance) === distanceBand(distanceToBounds(position, queued)) &&
+          (this.desired.has(this.keyFor(request.entry)) || this.needsVisibleReplacement(request.entry, position))) continue;
       this.abortedFetches += 1;
       request.controller.abort();
+      next += 1;
     }
   }
 

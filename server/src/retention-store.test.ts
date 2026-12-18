@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,9 +28,12 @@ test('daily flight plan is compact, solo-achievable, and reward progress is idem
   assert.equal(plan.daily.some(item => item.activity === 'kill'), false);
   const task = plan.daily.find(item => item.activity !== 'landing')!;
   const first = db.recordObjectiveActivity('daily-plan', 'dallas', task.activity, task.target)!;
-  const credits = first.profile.credits;
+  const persisted = db.getOrCreate('daily-plan', 'Daily Pilot');
+  assert.deepEqual(first.cycle, persisted.objectives.dallas);
+  assert.equal(first.completed.some(item => item.id === task.id), true);
   const repeat = db.recordObjectiveActivity('daily-plan', 'dallas', task.activity, task.target)!;
-  assert.equal(repeat.profile.credits, credits);
+  assert.equal(db.getOrCreate('daily-plan', 'Daily Pilot').credits, persisted.credits);
+  assert.deepEqual(repeat.cycle, first.cycle);
   assert.equal(repeat.completed.length, 0);
 });
 
@@ -110,7 +113,7 @@ test('legacy cosmetic ids remain stored but are hidden and invalid equipped slot
   assert.equal(profile.cosmetics.equipped['livery:trainer'], 'bluejay-royal-sky');
 });
 
-test('Chaos Event reward and active-event persistence are reconnect idempotent', () => {
+test('Chaos Event completion persists once without reactivating retired Credits', () => {
   const db = store(); db.getOrCreate('chaos-pilot', 'Chaos Pilot');
   db.saveActiveChaosEvent('chaos-pilot', { id:'event-1', type:'cargoRush', cityId:'dallas', startedAt:1_000, expiresAt:Date.now()+60_000, target:{ targetAirportId:'executive' } });
   db.updateChaosEventProgress('chaos-pilot', 'event-1', 1);
@@ -118,7 +121,69 @@ test('Chaos Event reward and active-event persistence are reconnect idempotent',
   const first = db.awardServerRewardOnce('chaos-pilot', 'chaos-event:event-1', 240, { eventCompletions:1 });
   const repeat = db.awardServerRewardOnce('chaos-pilot', 'chaos-event:event-1', 240, { eventCompletions:1 });
   assert.equal(first.awarded, true); assert.equal(repeat.awarded, false);
-  assert.equal(repeat.profile?.credits, 240); assert.equal(repeat.profile?.eventCompletions, 1);
+  assert.equal(first.profile?.credits, 0);
+  assert.equal(repeat.profile?.credits, 0);
+  assert.equal(repeat.profile?.eventCompletions, 1);
+  assert.equal(db.purchaseDatabase.prepare("SELECT count(*) n FROM wallet_transactions WHERE pilot_id='chaos-pilot'").get()!.n, 0);
   db.finishChaosEvent('chaos-pilot', 'event-1', 'completed', { airportId:'executive' });
   assert.equal(db.activeChaosEvent('chaos-pilot'), undefined);
+});
+
+test('a full wallet defers hourly, seasonal, weekly and ranking claims without consuming receipts', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'claim-cap-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const path = join(dir, 'profiles.sqlite');
+  const store = new PlayerProfileStore(path);
+  const db = new DatabaseSync(path);
+  const now = Date.UTC(2026,8,2);
+  store.getOrCreate('pilot', 'Pilot');
+  for (let n = 0; n < 5; n++) store.recordSeasonActivity('pilot', 'dallas', 'landing', 'landing:' + n, 1, now);
+  const weekly = store.seasonProgress('pilot', 'dallas', now)!.weeklyEvent!;
+  assert.equal(weekly.completed, true);
+  store.recordWeeklyLeaderboard('pilot', 'dallas', 'kills', 10);
+  const nextWeek = Date.now() + 7 * 86400000;
+  db.exec('UPDATE player_profiles SET credits=999990');
+  assert.equal(store.claimDailyReward('pilot', now)?.claimed, false);
+  assert.equal(store.claimSeasonReward('pilot', 'dallas', 'launch-100', now).ok, false);
+  assert.equal(store.claimWeeklyEventReward('pilot', 'dallas', weekly.weeklyEventId, now).ok, false);
+  assert.equal(store.finalizePreviousWeeklyReward('pilot', nextWeek), undefined);
+  for (const table of ['wallet_transactions', 'wallet_idempotency_receipts', 'pilot_season_claims', 'pilot_daily_reward_claims', 'weekly_reward_claims'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get()?.n, 0);
+  assert.equal(store.walletBalances('pilot')?.credits, 999990);
+  db.exec('UPDATE player_profiles SET credits=0');
+  const reopened = new PlayerProfileStore(path);
+  assert.equal(reopened.claimDailyReward('pilot', now)?.credits, 25);
+  assert.equal(reopened.claimSeasonReward('pilot', 'dallas', 'launch-100', now).ok, true);
+  assert.equal(reopened.claimWeeklyEventReward('pilot', 'dallas', weekly.weeklyEventId, now).ok, true);
+  assert.equal(reopened.finalizePreviousWeeklyReward('pilot', nextWeek)?.credits, 1000);
+  assert.equal(reopened.walletBalances('pilot')?.credits, 25 + 500 + 300 + 1000);
+  assert.equal(db.prepare('SELECT count(*) n FROM wallet_transactions').get()?.n, 4);
+  db.close();
+});
+
+test('one weekly snapshot serves every rank without sharing pilot identities or stale standings', () => {
+  const db = store();
+  for (let rank = 1; rank <= 12; rank++) {
+    db.getOrCreate('internal-' + rank, 'Pilot ' + rank);
+    db.recordWeeklyLeaderboard('internal-' + rank, 'dallas', 'kills', 13 - rank);
+  }
+  const snapshot = db.weeklyLeaderboardSnapshot('dallas');
+  const leader = snapshot('internal-1', 'session-A');
+  assert.equal(leader.length, 7);
+  assert.equal(leader.find(board => board.category === 'kills')?.top[0].pilotId, 'session-A');
+  const second = snapshot('internal-2', 'session-B').find(board => board.category === 'kills')!;
+  assert.equal(second.localRank, 2);
+  assert.equal(second.top[0].pilotId, 'rank-1');
+  assert.equal(second.top[1].pilotId, 'session-B');
+  assert.equal(JSON.stringify(second).includes('internal-'), false);
+  assert.equal(leader.find(board => board.category === 'kills')?.top[0].pilotId, 'session-A');
+  db.recordWeeklyLeaderboard('internal-12', 'dallas', 'kills', 50);
+  const last = snapshot('internal-12', 'session-C').find(board => board.category === 'kills')!;
+  assert.equal(last.localRank, 12);
+  assert.equal(last.top.length, 10);
+  assert.ok(last.top.every((entry, index) => entry.pilotId === 'rank-' + (index + 1)));
+  assert.equal(db.weeklyLeaderboardSnapshot('dallas')('internal-12', 'session-C')
+    .find(board => board.category === 'kills')?.localRank, 1);
+  assert.ok(db.weeklyLeaderboardSnapshot('milwaukee')('internal-1', 'session-A')
+    .every(board => board.localRank === undefined && board.top.length === 0));
 });

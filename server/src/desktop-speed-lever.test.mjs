@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cruiseThrottleStops } from '../../shared/flight-control-rules.mjs';
+import { mobileThrottleStops } from '../../shared/mobile-input-rules.mjs';
 import { MobileInputControls } from '../../client/src/mobile-input.ts';
 
 const classes = () => {
@@ -43,6 +43,7 @@ test('desktop lever does not override keyboard throttle until dragged, and keybo
   assert.equal(input.getThrottleTarget(), undefined);
   const handlers = {};
   const lever = {
+    dataset: { throttle: '0' }, closest: () => null,
     addEventListener: (name, fn) => { handlers[name] = fn; },
     getBoundingClientRect: () => ({ top: 100, height: 150 }),
     setPointerCapture() {}, classList: { add() {}, remove() {} },
@@ -52,41 +53,42 @@ test('desktop lever does not override keyboard throttle until dragged, and keybo
     globalThis.window = { addEventListener() {} };
     input.apply = () => {};
     input.bindThrottle(lever);
-    handlers.pointerdown({ preventDefault() {}, pointerId: 1, clientY: 175 });
+    handlers.pointerdown({ preventDefault() {}, pointerId: 1, clientY: 175, target: lever });
     const selected = input.getThrottleTarget();
     assert(selected > 0 && selected < 1);
     input.syncFlightState(.5, 100, false);
     assert.equal(input.getThrottleTarget(), selected);
     input.syncFlightState(.6, 100, false, true);
     assert.equal(input.getThrottleTarget(), undefined);
-    const mobile = controls(true); mobile.setThrottleState(.75);
+    const mobile = controls(true); mobile.setThrottleState(mobileThrottleStops[2]);
+    mobile.syncFlightState(.75, 100, false);
+    assert.equal(mobile.getThrottleTarget(), mobileThrottleStops[2]);
     mobile.syncFlightState(.75, 100, false, true);
-    assert.equal(mobile.getThrottleTarget(), .75);
+    assert.equal(mobile.getThrottleTarget(), undefined, 'keyboard input also takes over on hybrid devices');
   } finally { saved ? Object.defineProperty(globalThis, 'window', saved) : delete globalThis.window; }
 });
 
 
-test('runway Boost selects and retains FAST; airborne Boost preserves the previous cruise setting on desktop and touch', () => {
+test('Boost leaves the selected FAST or CRUISE setting intact on desktop and touch', () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'window');
   try {
     globalThis.window = { addEventListener() {} };
-    for (const touch of [false, true]) for (const onGround of [false, true]) {
+    for (const touch of [false, true]) for (const stop of [2, 3]) {
       const input = controls(touch), handlers = {}, notifications = [], actions = [];
-      const lever = {
-        dataset: { throttle: '0' },
+      const boost = {
+        dataset: { available: 'true' },
         addEventListener(name, fn) { handlers[name] = fn; },
-        getBoundingClientRect: () => ({ top: 0, height: 100 }),
         setPointerCapture() {}, hasPointerCapture: () => false,
         classList: { add() {}, remove() {} },
       };
-      input.onGround = onGround;
+      const expected = mobileThrottleStops[stop];
+      input.throttleTarget = expected;
       input.apply = held => actions.push(held);
       input.onThrottleInput = throttle => notifications.push(throttle);
-      input.bindThrottle(lever);
-      handlers.pointerdown({ preventDefault() {}, pointerId: 1, clientY: 8 });
-      const expected = onGround ? cruiseThrottleStops[3] : 0;
+      input.bindBoost(boost);
+      handlers.pointerdown({ preventDefault() {}, pointerId: 1 });
       assert.equal(input.getThrottleTarget(), expected);
-      assert.equal(notifications.at(-1), expected);
+      assert.deepEqual(notifications, []);
       assert.deepEqual(actions.at(-1), ['boost']);
       handlers.pointerup({ pointerId: 1 });
       assert.equal(input.getThrottleTarget(), expected);

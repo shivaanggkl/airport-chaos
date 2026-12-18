@@ -1,15 +1,16 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { resolveTransport } from '../../shared/native-transport.mjs';
+import { PRODUCTION_BACKEND_ORIGIN, resolveTransport, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
 const transport = resolveTransport({
   native: Capacitor.isNativePlatform(),
-  development: import.meta.env.DEV,
-  pageOrigin: window.location.origin,
-  webSocketOverride: import.meta.env.VITE_WS_URL,
-  nativeBackendOrigin: import.meta.env.VITE_NATIVE_BACKEND_ORIGIN,
+  development: import.meta.env?.DEV === true,
+  staging: import.meta.env?.MODE === 'staging',
+  pageOrigin: globalThis.location?.origin ?? PRODUCTION_BACKEND_ORIGIN,
+  webSocketOverride: import.meta.env?.DEV ? import.meta.env.VITE_WS_URL : undefined,
 });
 
 export const apiOrigin = transport.apiOrigin;
+export const testingBackend = import.meta.env?.DEV === true || apiOrigin === STAGING_BACKEND_ORIGIN;
 const useIosNativeHttp = Capacitor.getPlatform() === 'ios';
 type SecureSessionResponse = { status: number; url: string; headers: Record<string, string>; body: string };
 const SecureSessionHttp = registerPlugin<{ request(options: {
@@ -20,12 +21,15 @@ export function apiUrl(path: string): URL {
   return new URL(path, apiOrigin);
 }
 
+export class RealtimeSessionExpired extends Error {}
+
 export async function realtimeUrl(): Promise<URL> {
   const url = new URL(transport.websocketOrigin);
   if (!useIosNativeHttp) return url;
   const response = await apiFetch('/api/realtime-ticket', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
   });
+  if (response.status === 401) throw new RealtimeSessionExpired();
   const result = await response.json() as { ticket?: string };
   if (!response.ok || !result.ticket || !/^[A-Za-z0-9_-]{40,128}$/.test(result.ticket)) {
     throw new Error('Unable to authorize realtime connection.');

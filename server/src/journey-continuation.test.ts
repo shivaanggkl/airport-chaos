@@ -11,7 +11,7 @@ import { JourneyAttemptStore } from './journey-attempts.js';
 import { RewardedAdStore, type RewardedAdConfiguration } from './rewarded-ads.js';
 
 const adUnitId = 'ca-app-pub-3940256099942544/5224354917';
-const configuration: RewardedAdConfiguration = { enabled: true, ios: { enabled: false }, android: { enabled: true, adUnitId }, webEnabled: false, providerRewardAmount: '1' };
+const configuration: RewardedAdConfiguration = { enabled: true, continuationEnabled: true, ios: { enabled: false }, android: { enabled: true, adUnitId }, webEnabled: false, providerRewardAmount: '1' };
 
 test('all retained missions continue only after a bound verified ad, preserving progress and capping bonus time', () => {
   const directory = mkdtempSync(join(tmpdir(), 'journey-continuation-'));
@@ -60,6 +60,7 @@ test('all retained missions continue only after a bound verified ad, preserving 
       assert.equal(journeys.continueAfterAd('pilot', ready.attemptId, adId, failedAt + 4), undefined, 'client qualification is not proof');
       const reward = { adUnit: adUnitId, customData: adId, rewardAmount: '1', rewardItem: 'reward', timestamp: failedAt + 4, transactionId: `verified-${index}` };
       assert.equal(ads.grantVerifiedReward(reward, failedAt + 4).rewarded, true);
+      assert.equal(ads.attemptStatus('pilot', adId, failedAt + 4)?.rewardCredits, 0);
       const recoveredReward = ads.createAttempt('pilot','android',failedAt+5,key);
       assert.ok(recoveredReward.ok && recoveredReward.attempt.attemptId===adId,'verified video recovered without another ad');
       assert.equal(journeys.continueAfterAd('other', ready.attemptId, adId, failedAt + 5), undefined);
@@ -94,7 +95,20 @@ test('expired and unsupported checkpoints cannot grant continuation', () => {
     journeys.fail('pilot',a.attemptId,'CRASHED',2000);
     assert.equal(ads.createAttempt('pilot','android',2001,`${a.attemptId}:2000`).ok,false,'no checkpoint, no ad');
     journeys.saveContinuation('pilot',a.attemptId,2000,{});
+    const disabled = new RewardedAdStore(path, { ...configuration, continuationEnabled: false });
+    const key = `${a.attemptId}:2000`;
+    assert.equal(disabled.createAttempt('pilot','android',2001,key).ok,false);
+    const created = ads.createAttempt('pilot','android',2001,key);
+    if (!created.ok) assert.fail(created.code);
+    const adId = created.attempt.attemptId;
+    assert.equal(created.attempt.expiresAt, 602000);
+    assert.equal(disabled.grantVerifiedReward({ adUnit: adUnitId, customData: adId, rewardAmount: '1',
+      rewardItem: 'reward', timestamp: 2002, transactionId: 'disabled' }, 2002).rewarded, false);
+    assert.equal(journeys.continueAfterAd('pilot',a.attemptId,adId,2003),undefined);
     assert.equal(journeys.continuation('pilot',a.attemptId,602000),undefined);
+    assert.equal(ads.grantVerifiedReward({ adUnit: adUnitId, customData: adId, rewardAmount: '1',
+      rewardItem: 'reward', timestamp: 602000, transactionId: 'expired' }, 602000).rewarded, false);
+    assert.equal(ads.status('pilot', 'android', 602000).activeAttempt, undefined);
     assert.equal(ads.createAttempt('pilot','android',602000,`${a.attemptId}:2000`).ok,false,'expired checkpoint, no ad');
     journeys.discardContinuation('pilot',a.attemptId);
     assert.equal(journeys.continuation('pilot',a.attemptId,2001),undefined,'abandonment clears eligibility');

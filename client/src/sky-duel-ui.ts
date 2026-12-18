@@ -275,7 +275,7 @@ export class SkyDuelUi {
   }
 
   setWelcome(pilotId: string, credits: number, skyTokens: number, paidEnabled: boolean, _aiPracticeEnabled: boolean,
-    pilot: PilotPresentation): void {
+    pilot: PilotPresentation, recovery?: 'match' | 'result' | 'unavailable'): void {
     this.localPilotId = pilotId;
     this.balance = credits;
     this.skyTokens = skyTokens;
@@ -285,6 +285,22 @@ export class SkyDuelUi {
     this.headerElement.querySelector<HTMLElement>('.app-shell-wallet')!.hidden = false;
     if (this.pendingResultAckMatchId && !document.hidden && this.send('skyDuelResultSeen', this.pendingResultAckMatchId))
       this.pendingResultAckMatchId = '';
+    if (recovery) {
+      window.clearTimeout(this.queueTimer);
+      this.autoQueue = false;
+      this.abandonedSearch = false;
+      this.queuedAt = 0;
+      this.pendingState = undefined;
+      // A reconnected search is no longer queued. Never silently spend a second entry.
+      if (recovery === 'unavailable') {
+        this.matchId = this.playerAId = this.playerBId = '';
+        this.protectedUntil = 0;
+        this.statsHeader.setOpponentGuidance('');
+        this.showEntry();
+        this.notify('Sky Duel ended. Play again when ready.');
+      }
+      return;
+    }
     if (this.matchId || this.phase === 'active') return;
     if (document.hidden) this.leaveBackgroundedSearch();
     if (this.abandonedSearch) { this.send('skyDuelCancel'); this.showEntry(); return; }
@@ -327,7 +343,7 @@ export class SkyDuelUi {
     this.resultPilots.replaceChildren(this.pilotIdentity(this.localPilot, Boolean(this.localPilotId)));
     this.resultPilots.hidden = !this.localPilotId;
     this.heading.textContent = 'SKY DUEL';
-    this.copy.textContent = 'The QA server needs the Sky Duel update.';
+    this.copy.textContent = 'Sky Duel is temporarily unavailable.';
     this.actions.replaceChildren(this.button('BACK TO MULTIPLAYER', this.back, 'secondary'));
   }
 
@@ -522,7 +538,8 @@ export class SkyDuelUi {
         };
       }
       const isA = this.localPilotId === message.pilotA;
-      const settledBalance = isA ? message.balanceA : message.balanceB;
+      // Welcome carries the current wallet, which may have changed since settlement.
+      const settledBalance = message.recovered ? this.balance : isA ? message.balanceA : message.balanceB;
       this.balance = settledBalance ?? this.balance;
       const won = isA ? message.outcome === 'WIN_A' : message.outcome === 'WIN_B';
       audioManager.cancelAudioScope(roundWinAudioScope);
