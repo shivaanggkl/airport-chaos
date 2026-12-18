@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { journeyDallas14, journeyDallas15 } from '../../shared/journey-mission.mjs';
+import { journeyDallasTwinHunters01, journeyDallas15 } from '../../shared/journey-mission.mjs';
 import { missionFocusForAttempt } from '../../shared/mission-focus.mjs';
 import { projectileDamageForAircraft } from '../../shared/protocol.mjs';
 import { aceDamageAuthorized } from './journey-ace.js';
@@ -19,15 +19,15 @@ function fixture() {
   return { directory, path, store: new JourneyAttemptStore(path) };
 }
 
-test('Displayed M9 preserves its prerequisite, assigns one target, and credits first clear once', () => {
+test('Hot Pursuit preserves its prerequisite, assigns one target, and credits first clear once', () => {
   const { directory, path, store } = fixture();
   try {
-    assert.equal(journeyDallas15.bossHealth, 200);
+    assert.equal(journeyDallas15.bossHealth, 300);
     assert.equal(journeyDallas15.firstClearCredits, 1_950);
     assert.throws(() => store.launch('pilot', 'trainer', 1_000, journeyDallas15.id), /locked/);
     const database = new DatabaseSync(path);
     for (const pilot of ['pilot', 'capped']) database.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES (?,?,?,?,0)')
-      .run(pilot, journeyDallas14.id, `${pilot}-m14`, 500);
+      .run(pilot, journeyDallasTwinHunters01.id, `${pilot}-m14`, 500);
     const first = store.launch('pilot', 'trainer', 2_000, journeyDallas15.id);
     assert.equal(store.approach('pilot', first.attemptId)?.status, 'APPROACH');
     assert.equal(store.completeHunter('pilot', first.attemptId, 'ace', 2_100), undefined);
@@ -36,7 +36,7 @@ test('Displayed M9 preserves its prerequisite, assigns one target, and credits f
     assert.equal(store.completeHunter('other', first.attemptId, 'ace', 2_400), undefined);
     assert.equal(store.completeHunter('pilot', first.attemptId, 'wrong-ace', 2_400), undefined);
     assert.equal(store.get('pilot',first.attemptId).startedAt,null);
-    assert.equal(store.startPursuit('pilot',first.attemptId,2400).deadlineAt,302400);
+    assert.equal(store.startPursuit('pilot',first.attemptId,2400).deadlineAt,182400);
     const result = store.completeHunter('pilot', first.attemptId, 'ace', 2_500);
     assert.equal(result?.status, 'COMPLETED');
     assert.equal(result.firstClearCredits, 1_950);
@@ -73,10 +73,10 @@ test('boss damage requires the assigned active flight and cannot be forged by an
 
 test('Ace uses the shooter aircraft damage and suppresses ordinary kill Credits', () => {
   const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
-  assert.equal(journeyDallas15.bossHealth / projectileDamageForAircraft('trainer'), 8);
+  assert.equal(journeyDallas15.bossHealth / projectileDamageForAircraft('trainer'), 12);
   assert.match(source, /victim\.health -= damageDealt/);
   assert.match(source, /victim\.bot\?\.journeyAce[\s\S]*?aceDamageAuthorized/);
   assert.match(source, /linkedAttempt\.missionId === journeyDallas15\.id[\s\S]*?journeyStore\.completeHunter/);
-  assert.match(source, /const killReward = campaignTargetDefeat \? \{ \.\.\.baseKillReward, credits: 0 \}/);
+  assert.match(source, /const killReward = [^;]*campaignTargetDefeat \? \{ \.\.\.baseKillReward, credits: 0 \}/);
   assert.match(source, /if \(victim\.bot\?\.journeyAttemptId\) removeBot\(victimId\)/);
 });

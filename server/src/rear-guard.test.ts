@@ -5,17 +5,17 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { journeyDallas07, journeyDallas08, journeyDallas12 } from '../../shared/journey-mission.mjs';
-import { transportCourse, transportPose, transportRouteLength, transportRouteForMission } from '../../shared/giant-incoming.mjs';
+import { transportCourse, transportPose, transportFootprintRadius, transportRouteForMission } from '../../shared/giant-incoming.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { missionFocusForAttempt } from '../../shared/mission-focus.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { seedJourneyPrerequisites } from '../test-support/journey.js';
 import { createRearGuardFireState, finalInterceptEscortsCleared, rearGuardShooter, rearGuardShotResolved, rearGuardTakeoff } from './rear-guard-fire.js';
 
-test('Rear Guard uses the compact transport corridor and a true 4:20 escape', () => {
+test('Rear Guard uses the compact transport corridor and a 4:15 deadline', () => {
   assert.equal(journeyDallas08.name, 'GIANT PLANE & TWO ESCORTS');
   assert.equal(journeyDallas08.startAirportId, journeyDallas07.startAirportId);
-  assert.equal(journeyDallas08.timeLimitMs, 260_000);
+  assert.equal(journeyDallas08.timeLimitMs, 255_000);
   assert.equal(journeyDallas08.bossHealth, 2_000);
   assert.equal(journeyDallas08.escortCount, 2);
   assert.equal(journeyDallas08.escortHealth, 300);
@@ -23,9 +23,11 @@ test('Rear Guard uses the compact transport corridor and a true 4:20 escape', ()
   assert.deepEqual(journeyDallas08.escortLiveries, ['bluejay-royal-sky', 'bluejay-royal-blue-gold']);
   assert.deepEqual({ x: transportPose(0).x, z: transportPose(0).z }, transportCourse.start);
   const end = transportPose(journeyDallas08.timeLimitMs, 900, journeyDallas08.timeLimitMs,journeyDallas08.id);
-  assert.ok(Math.abs(end.x - transportCourse.end.x) < 0.001);
-  assert.ok(Math.abs(end.z - transportCourse.end.z) < 0.001);
-  assert.ok(transportRouteForMission(journeyDallas08.id).length / (journeyDallas08.timeLimitMs / 1000) < aircraftFlightEnvelope.trainer.maxSpeed);
+  assert.ok(end.x + transportFootprintRadius < transportCourse.exitX);
+  assert.ok(end.velocity.x < 0, 'Giant already turned back into Dallas');
+  const speed = transportRouteForMission(journeyDallas08.id).length / 260;
+  assert.ok(Math.abs(Math.hypot(end.velocity.x,end.velocity.z) - speed) < 1e-6);
+  assert.ok(speed < aircraftFlightEnvelope.trainer.maxSpeed);
 });
 
 test('escort bursts wait for takeoff, alternate, space shots, and never speed up after a kill', () => {
@@ -85,15 +87,18 @@ test('a locked Mission 8 escort uses the shared hit and confirmed tracer paths',
   assert.doesNotMatch(assistedShot, /journeyRearGuardEscort[^\n]*return false/);
   assert.match(assistedShot, /applyCombatHit\(playerId, targetId,/);
   const projectile = server.slice(server.indexOf('function createProjectile('), server.indexOf('function broadcastProjectileStates('));
-  assert.match(projectile, /const direction = normalize\(rotateLocalYxz\(\{ x: aim\.x, y: aim\.y, z: -1 \}, transform\.rotation\)\)/);
+  assert.match(projectile, /const \{ position, direction \} = muzzleTransform\(transform, aim, gameplayAircraftType\(player\)\)/);
+  assert.match(server, /direction: normalize\(rotateLocalYxz\(aim \? localFiringDirection\(aim,/);
   assert.doesNotMatch(projectile, /ballisticInterceptDirection/);
 
   const client = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
   const muzzleFeedback = client.slice(client.indexOf('function spawnMuzzleFeedback('), client.indexOf('function createAssistedShotMesh('));
-  assert.match(muzzleFeedback, /predicted\.mesh\.visible = !predicted\.predictedTargetId/);
+  assert.match(muzzleFeedback, /predicted\.predictedTargetId = targetId/);
+  assert.match(muzzleFeedback, /predicted\.mesh\.visible = true/);
   assert.doesNotMatch(muzzleFeedback, /ballisticInterceptDirection/);
   const confirmedVisual = client.slice(client.indexOf('function addAssistedShot('), client.indexOf('function spawnImpactFeedback('));
-  assert.match(confirmedVisual, /visibleCombatTargetPosition\(message\.targetId\)/);
+  assert.match(confirmedVisual, /const mesh = predictedProjectile\?\.mesh \?\?/);
+  assert.match(confirmedVisual, /assistedShotDirection\.copy\(message\.targetPosition\)\.sub\(origin\)/);
 });
 
 test('Mission 8 unlock, two assigned escorts, transport defeat, timeout and first reward are authoritative', () => {
@@ -114,7 +119,7 @@ test('Mission 8 unlock, two assigned escorts, transport defeat, timeout and firs
     assert.equal(store.approach('pilot', first.attemptId)?.status, 'APPROACH');
     assert.ok(missionFocusForAttempt(store.get('pilot', first.attemptId)));
     assert.equal(store.hitTransport('pilot', first.attemptId, 1_500, 25), undefined);
-    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 262_000);
+    assert.equal(store.startGiantIncoming('pilot', first.attemptId, 2_000)?.deadlineAt, 257_000);
     assert.equal(store.assignRearGuardEscort('other', first.attemptId, 'escort-1', 1), undefined);
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'escort-1', 1)?.targetId, 'escort-1');
     assert.equal(store.assignRearGuardEscort('pilot', first.attemptId, 'replacement', 1), undefined);

@@ -38,7 +38,7 @@ function fixture(unlocked=true, definition=mission){
 }
 test('Capture 3 Territories keeps its gameplay slot and spawn and unlocks after Double Threat',()=>{
  assert.equal(catalog.journeyCatalog.filter(item=>item.id===mission.id).length,1);assert.equal(catalog.journeyMissionSlot(mission.id),21);assert.equal(catalog.journeyMissionSlot(catalog.journeyDallasAceIntercept01.id),20);
- assert.equal(mission.timeLimitMs,360000);assert.equal(mission.firstClearCredits,2250);assert.equal(mission.captureDurationMs,15000);
+ assert.equal(mission.timeLimitMs,270000);assert.equal(mission.firstClearCredits,2250);assert.equal(mission.captureDurationMs,15000);
  assert.deepEqual(mission.owners.map(({name,territoryId})=>[name,territoryId]),
   [['Noodle','las-colinas'],['Patty','love-field'],['Goop','downtown']]);
  assert.deepEqual(mission.opponentNames.slice(3),['Pickle','Boop']);
@@ -128,10 +128,19 @@ test('pause, durable reconnect, timeout, failure, fresh retry and verified conti
  const f=fixture();try{
  const a=f.start();for(let n=0;n<Math.ceil(mission.captureDurationMs/400);n++)f.tick(a);for(let n=0;n<10;n++)f.tick(a);
  const before=f.store.get('pilot',a.attemptId);assert.equal(before.captureStage,1);assert.equal(before.captureMs,4000);
- const flight={position:{x:-15500,y:1000,z:-24000},rotation:{x:0,y:-1.5,z:0},velocity:{x:650,y:0,z:0},health:100,updatedAt:f.now};
+ const competition=before.captureFlight.competition;
+ competition.opponents=mission.opponentNames.map((name,slot)=>({
+  id:`bot:journey:${a.attemptId}:capture:${slot}`,name,role:slot<3?'owner':'attacker',health:0,goal:slot%3,
+  aircraft:mission.owners[slot]?.aircraft??'fighter',level:slot<3?'HARD':'EASY',
+  position:{x:0,y:500,z:0},velocity:{x:0,y:0,z:100},rotation:{x:0,y:0,z:0},
+  respawnRemainingMs:(slot<3?mission.guardianRespawnMs:mission.hunterRespawnMs)-1234,respawnUpdatedAt:f.now,
+ }));
+ const remaining=attempt=>attempt.captureFlight.competition.opponents.map(enemy=>enemy.respawnRemainingMs);
+ const flight={competition,position:{x:-15500,y:1000,z:-24000},rotation:{x:0,y:-1.5,z:0},velocity:{x:650,y:0,z:0},health:100,updatedAt:f.now};
  f.store.saveCaptureFlight('pilot',a.attemptId,flight);f.store.pause('pilot',a.attemptId,f.now);
  assert.equal(f.store.advanceTerritoryCapture('pilot',a.attemptId,true,f.now+400),undefined);
  const reopened=new JourneyAttemptStore(f.path,true),restored=reopened.get('pilot',a.attemptId);assert.equal(restored.captureStage,1);assert.equal(restored.captureMs,4000);assert.equal(restored.captureFlight.position.x,flight.position.x);assert.equal(restored.captureFlight.competition.territories.at(-1).ownerId,'pilot');
+ assert.deepEqual(remaining(restored),[88766,88766,88766,73766,73766]);
  const resume=reopened.resume('pilot',a.attemptId,f.now+10000).attempt;assert.equal(resume.deadlineAt,before.deadlineAt+10000);
  assert.equal(reopened.advanceTerritoryCapture('other',a.attemptId,true,f.now+10400),undefined);
  const failed=reopened.fail('pilot',a.attemptId,'CRASHED',f.now+11000);assert.equal(failed.failureReason,'CRASHED');
@@ -140,6 +149,7 @@ test('pause, durable reconnect, timeout, failure, fresh retry and verified conti
  const receipt=ads.createAttempt('pilot','android',f.now+12000,`${a.attemptId}:${failed.finishedAt}`).attempt;
  assert.equal(ads.grantVerifiedReward({transactionId:'capture-three-continuation',customData:receipt.attemptId,adUnit:'5224354917',rewardAmount:'1',timestamp:f.now+13000,keyId:'test'},f.now+13000).ok,true);
  const continued=reopened.continueAfterAd('pilot',a.attemptId,receipt.attemptId,f.now+14000);assert.equal(continued.captureStage,1);assert.equal(continued.captureMs,4000);
+ assert.deepEqual(remaining(continued),remaining(restored));
  assert.equal(reopened.continueAfterAd('pilot',a.attemptId,receipt.attemptId,f.now+14001),undefined);
  reopened.fail('pilot',a.attemptId,'TIME_UP',continued.deadlineAt);const retry=f.start();assert.equal(retry.captureStage,0);assert.equal(retry.captureMs,0);assert.equal(retry.captureFlight,undefined);
  assert.equal(f.store.advanceTerritoryCapture('pilot',retry.attemptId,true,retry.deadlineAt),undefined);

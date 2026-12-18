@@ -24,33 +24,28 @@ export function createSharpshooterTarget(stage:number, position:Point, heading:n
   const x=fixed?.x??position.x-Math.sin(angle)*distance,z=fixed?.z??position.z-Math.cos(angle)*distance;
   // Include the complete moving sweep and circular face, not only its center.
   let floor=-Infinity;
-  const sweep=fixed?.moving?450+mission.targetRadius:370;
-  for(const offset of [-sweep,0,sweep])for(const cross of [-220,0,220])
-    floor=Math.max(floor,clearanceAt(x+Math.cos(angle)*offset-Math.sin(angle)*cross,z-Math.sin(angle)*offset-Math.cos(angle)*cross));
+  const amplitude = fixed ? (fixed.moving ? 450 : 0) : stage === 2 ? 150 : 0;
+  const radius = definition.targetRadius;
+  const sweep = amplitude + radius;
+  const intervals = Math.ceil(sweep / radius);
+  for (let i = -intervals; i <= intervals; i++) {
+    const offset = sweep * i / intervals;
+    for (const cross of [-radius, 0, radius]) {
+      floor = Math.max(floor, clearanceAt(x + Math.cos(angle)*offset - Math.sin(angle)*cross,
+        z - Math.sin(angle)*offset - Math.cos(angle)*cross));
+    }
+  }
   const altitude = fixed ? fixed.altitude ?? 1000 : position.y + placement!.altitude;
-  return {stage,x,y:Math.max(altitude,floor+mission.targetRadius+150),z,heading:angle,activatedAt:elapsedMs,...(fixed?{motionAmplitude:fixed.moving?450:0,motionPeriodMs:10000}:{})};
+  return {stage,x,y:Math.max(altitude,floor+mission.targetRadius+150),z,heading:angle,activatedAt:elapsedMs,...(fixed?{motionAmplitude:amplitude,motionPeriodMs:10000}:{})};
 }
 
 /** Build the full set once, before the attempt saves its target anchors. */
 export function createSharpshooterTargets(missionId: string, position: Point, heading: number,
-  clearanceAt: (x: number, z: number) => number, legacyTarget?: SharpshooterTarget, random = Math.random): SharpshooterTarget[] {
+  clearanceAt: (x: number, z: number) => number, legacyTarget?: SharpshooterTarget): SharpshooterTarget[] {
   const definition = journeySharpshooterMission(missionId);
   if (!definition) throw new Error('Unknown target mission');
-  const targets = Array.from({ length: definition.targetCount }, (_, stage) =>
+  return Array.from({ length: definition.targetCount }, (_, stage) =>
     legacyTarget?.stage === stage ? legacyTarget : createSharpshooterTarget(stage, position, heading, 0, clearanceAt, missionId));
-  if (legacyTarget || (missionId !== journeyDallasSharpshooter03.id && missionId !== journeyDallasSharpshooter04.id &&
-      missionId !== journeyDallasSharpshooter05.id)) return targets;
-
-  // Draw stages without replacement, keeping the original order for radar and hit tracking.
-  // Each target clears its entire sweep and sits at least one diameter above the last.
-  const remaining = targets.slice();
-  let minimum = 0;
-  while (remaining.length) {
-    const [target] = remaining.splice(Math.floor(random() * remaining.length), 1);
-    target.y = Math.max(target.y, minimum) + Math.floor(random() * 100);
-    minimum = target.y + 2 * definition.targetRadius;
-  }
-  return targets;
 }
 
 /** Existing swept solver rejects misses; the face-plane contact then matches

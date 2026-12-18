@@ -154,14 +154,15 @@ test('capture, contest, death, reconnect, rewards, records, and notices retain t
   assert.match(server, /missionSignal\(playerId, \{ type: 'disconnect'/);
   assert.match(server, /recordObjectiveActivity\(playerId, 'territoryCapture'\)/);
   assert.match(server, /updatePersonalRecord\(player\.pilotId, 'most_territories', controlledTerritoryIds\(playerId, player\.cityId\)\.size/);
-  assert.match(main, /message\.kind === 'exit' \? `LEFT \$\{territory\.displayName\.toUpperCase\(\)\}`[\s\S]*?`ENTERED \$\{territory\.displayName\.toUpperCase\(\)\}`/);
+  assert.match(main, /message\.type === 'territoryNotice'[\s\S]*?territoryDefinition\(message\.territoryId\)[\s\S]*?message\.kind === 'enter' \|\| message\.kind === 'exit'\)\) pulseTerritoryBoundary\(territory\.id\)/);
+  assert.match(main, /message\.kind === 'underAttack'[\s\S]*?territory\.displayName\.toUpperCase\(\)\} UNDER ATTACK/);
 });
 
 test('Map, Radar, Players/Territories panel, and world walls share stable territory IDs and bounds', () => {
   const main = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
   const map = readFileSync(new URL('../../client/src/world-map.ts', import.meta.url), 'utf8');
   assert.match(main, /function drawRadarTerritories[\s\S]*?definition\.bounds/);
-  assert.match(main, /territories: territoryDefinitions\.filter[\s\S]*?\.map[\s\S]*?id: definition\.id,[\s\S]*?bounds: definition\.bounds/);
+  assert.match(main, /territories:[^;]+territoryDefinitions\.filter\([^;]+\.map\([\s\S]*?id:\s*definition\.id,[^;]+bounds:\s*definition\.bounds/);
   assert.match(main, /const territories = territoryDefinitions\.map[\s\S]*?ownedByYou:/);
   assert.match(main, /new THREE\.Mesh\(createTerritoryWallGeometry\(definition\), territoryWallMaterial\)/);
   assert.match(map, /territory\.bounds\.minX[\s\S]*territory\.bounds\.maxZ/);

@@ -9,16 +9,18 @@ const ast = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true)
 const functions = ['journeyAdRecoveryPending', 'continueJourneyWithAd'].map(name =>
   ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)!.getText(ast)).join('\n');
 const code = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-function fixture(lostResponses: number) {
+function fixture(lostResponses: number, onGround = false) {
   const button = { disabled: false }, notice = { textContent: '' };
   const hidden = new Set<string>();
-  const pose = { position: { x: 10, y: 900, z: 20 }, rotation: { x: 0, y: 1, z: 0 }, velocity: { x: 40, y: 0, z: 30 } };
+  const pose = { onGround, position: { x: 10, y: 900, z: 20 }, rotation: { x: 0, y: 1, z: 0 }, velocity: onGround ? {x:0,y:0,z:0} : { x: 40, y: 0, z: 30 } };
   const requests: string[] = [];
   let applied = 0;
   const context = createContext({
     journeyAttempt: { attemptId: 'mission', finishedAt: 100, status: 'FAILED', canContinueAfterAd: true },
     pendingJourneyAd: { attemptId: 'mission', failureKey: 'mission:100', adAttemptId: 'receipt' },
     journeyAdBusy: false, crashed: true, runStarted: false, onGround: true, localLifeState: 'destroyed',
+    journeyDallasAirportHop01:{id:'journey-dallas-airport-hop-01'},
+    throttle:1, takeoffRollMeters:200, mobileInput:{setThrottleState(value:number){assert.equal(value,0);}},
     heading: 0, pitch: 0, roll: 0, currentSpeed: 0, verticalSpeed: 0,
     rewardedAdProvider: { discard: async () => {}, load: () => { throw Error('must not replay ad'); } },
     journeyResultElement: { querySelector: (selector: string) => selector.includes('notice') ? notice : button,
@@ -65,6 +67,16 @@ test('repeated lost responses leave recovery retryable even after RACING arrives
   assert.equal(f.context.crashed, false);
   assert.equal(f.applied(), 1);
   assert.equal(f.requests.some(path => path.endsWith('journey-attempt')), false);
+});
+
+test('a pre-takeoff continuation stays on the runway after a lost response and resets both throttles', async () => {
+  const f = fixture(1, true);
+  await f.context.continueJourneyWithAd();
+  assert.equal(f.context.onGround, true);
+  assert.equal(f.context.currentSpeed, 0);
+  assert.equal(f.context.takeoffRollMeters, 0);
+  assert.equal(f.context.throttle, 0);
+  assert.equal(f.applied(), 1);
 });
 
 test('a receipt from another mission cannot enable recovery for an active mission', async () => {

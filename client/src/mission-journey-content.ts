@@ -20,12 +20,13 @@ const missions = [journeyDallasMostWantedSurvival01,journeyDallasCaptureThree01,
 // Copy follows the active win conditions in shared/journey-mission.mjs and the
 // authoritative Journey attempt handlers. Mission titles, rewards, and clocks
 // always come from the live definitions above.
+const pursuitHint = 'Catch it before it escapes or time runs out.';
 const descriptions: Readonly<Record<(typeof missions)[number]['id'], string>> = {
   'journey-dallas-most-wanted-survival-01':'Stay alive for 2 minutes to win',
   'journey-dallas-territory-domination-01': territoryDominationInstructions.join('\n'),
   'journey-dallas-territory-hold-01': territoryHoldInstructions.join('\n'),
   'journey-dallas-capture-three-01': captureThreeInstructions.join('\n'),
-  'journey-dallas-ace-intercept-01': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
+  'journey-dallas-ace-intercept-01': `Take off and shoot down the Firehawk.\n${pursuitHint}`,
   'journey-dallas-territory-defense-01': territoryDefenseInstructions.join('\n'),
   'journey-dallas-twin-hunters-01': 'Take off from airport\nSHOOT down 2 PLANES before time ends',
   'journey-dallas-coin-hunt-01': 'Collect as many COINS as possible before time ends',
@@ -48,7 +49,7 @@ const descriptions: Readonly<Record<(typeof missions)[number]['id'], string>> = 
   'journey-dallas-12': 'Take off from airport\nDestroy 2 wings and 1 engine of GIANT\nDestroy 2 PLANES before time ends',
   'journey-dallas-13': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
   'journey-dallas-14': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
-  'journey-dallas-15': 'Take off from airport\nSHOOT down 1 PLANE before time ends',
+  'journey-dallas-15': `Take off and shoot down the Mammoth.\n${pursuitHint}`,
   'journey-dallas-16': 'Take off from airport\nSHOOT down 2 PLANES before time ends',
   'journey-dallas-17': 'Take off from airport\nSHOOT down 3 PLANE before time ends',
   'journey-dallas-18': 'Take off from airport\nSHOOT down 4 PLANES before time ends',

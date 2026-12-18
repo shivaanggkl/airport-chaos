@@ -1,7 +1,7 @@
 import {dallasMissionBuildings} from './dallas-building-occlusion.js';
 import {forEachBuilding,type BuildingSource} from './collision-buildings.js';
 import { readFileSync } from 'node:fs';
-import { transportPose, transportGunMounts, transportTuning, transportTurnRadius, transportFootprintRadius, transportFootprintForMission, transportScaleForMission, type TransportPoint as Point, type TransportPose } from '../../shared/giant-incoming.mjs';
+import { transportPose, transportGunMounts, transportHatchEntry, transportTuning, transportTurnRadius, transportFootprintRadius, transportFootprintForMission, transportScaleForMission, type TransportPoint as Point, type TransportPose } from '../../shared/giant-incoming.mjs';
 import { AIM_ENVELOPE, COMBAT_RANGE, ballisticShotSpeed } from '../../shared/protocol.mjs';
 import { journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12 } from '../../shared/journey-mission.mjs';
 import { segmentBlockedByBuildings } from './monster-arrival.js';
@@ -170,17 +170,13 @@ export function transportFortressImpact(a:Point,b:Point,before:CollisionPose,aft
     for(let i=0;i<2;i++)if(turretHits[i]!<=first+1e-5){first=turretHits[i]!;component=i===0?'left':'right';}
     // The recess is accessible only through the rear aperture, never through fuselage sides.
     const {hatch,coreLocal,coreRadius}=journeyDallas11;
-    const entranceZ=hatch.z+.15;
-    if(coreExposed && from[2]!>to[2]! && from[2]!>=entranceZ && to[2]!<=entranceZ){
-        const entrance=Math.max(0,(entranceZ-from[2]!)/(to[2]!-from[2]!));
-        const x=from[0]!+(to[0]!-from[0]!)*entrance, y=from[1]!+(to[1]!-from[1]!)*entrance;
-        if(entrance>=0 && entrance<=1 && Math.abs(x)<hatch.width/2-.1 && y>hatch.bottom+.05 && y<hatch.bottom+hatch.height-.05){
-            const center=[coreLocal.x,coreLocal.y,coreLocal.z], d=sub(to,from), o=sub(from,center), A=dot(d,d), B=2*dot(o,d), C=dot(o,o)-coreRadius**2;
-            const discriminant=B*B-4*A*C;
-            if(discriminant>=0 && A>0){const hit=C<=0?0:(-B-Math.sqrt(discriminant))/(2*A);
-                // The open bay replaces the closed rear shell along this narrow shot corridor.
-                if(hit>=entrance && hit<=1 && body>=entrance-1e-5 && (hit<first || component==='armor')){first=hit;component='core';}
-            }
+    const entrance=coreExposed ? transportHatchEntry(from,to,hatch) : undefined;
+    if(entrance!==undefined){
+        const center=[coreLocal.x,coreLocal.y,coreLocal.z], d=sub(to,from), o=sub(from,center), A=dot(d,d), B=2*dot(o,d), C=dot(o,o)-coreRadius**2;
+        const discriminant=B*B-4*A*C;
+        if(discriminant>=0 && A>0){const hit=C<=0?0:(-B-Math.sqrt(discriminant))/(2*A);
+            // The open bay replaces the closed rear shell along this narrow shot corridor.
+            if(hit>=entrance && hit<=1 && body>=entrance-1e-5 && (hit<first || component==='armor')){first=hit;component='core';}
         }
     }
     return Number.isFinite(first)?{component,point:{x:a.x+(b.x-a.x)*first,y:a.y+(b.y-a.y)*first,z:a.z+(b.z-a.z)*first}}:undefined;

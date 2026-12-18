@@ -13,7 +13,6 @@ export class TerritoryCaptureBar {
 
   constructor(private readonly root: HTMLElement) {
     this.hint.className = 'territory-capture-hint';
-    this.hint.textContent = 'Defeat the owner to finish capturing.';
     this.hint.hidden = true;
     this.content.className = 'live-territory-status';
     this.content.innerHTML = '<span class="live-territory-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="10"/><circle cx="16" cy="16" r="4"/><path d="M16 1v8m0 14v8M1 16h8m14 0h8"/></svg><span>✓</span></span><span class="live-territory-label"></span><progress class="live-territory-progress" max="100" aria-label="Territory capture progress"></progress><strong class="live-territory-percent"></strong>';
@@ -22,16 +21,17 @@ export class TerritoryCaptureBar {
     this.percent = this.content.querySelector('.live-territory-percent')!;
   }
 
-  show(name: string, progress: number, captured: boolean, blockedByOwner = false, contested = false, rivalFirst = false): void {
-    const percent = captured ? 100 : Math.floor(Math.max(0, Math.min(100, progress)));
-    const signature = `${name}:${percent}:${captured}:${blockedByOwner}:${contested}:${rivalFirst}`;
+  show(name: string, progress: number, captured: boolean, blockingOwner?: string, contested = false, rivalFirst = false): void {
+    const percent = captured ? 100 : Math.floor(Math.max(0, Math.min(99, progress)));
+    const signature = `${name}:${percent}:${captured}:${blockingOwner}:${contested}:${rivalFirst}`;
     if (this.root.firstElementChild !== this.content) this.root.replaceChildren(this.content, this.hint);
     this.root.classList.add('is-mission-capture');
     this.root.classList.remove('hidden', 'is-holding');
     if (signature === this.signature) return;
     this.signature = signature;
-    this.hint.hidden = captured || !(blockedByOwner || contested || rivalFirst);
-    this.hint.textContent = rivalFirst ? 'Rival arrived first. Defeat them to capture.' : contested ? 'Rival inside. Capture is paused.' : 'Defeat the owner to finish capturing.';
+    this.hint.textContent = captured ? '' : blockingOwner ? `Defeat ${blockingOwner} to take this zone.`
+      : rivalFirst ? 'Rival arrived first. Defeat them to capture.' : contested ? 'Rival inside. Capture is paused.' : '';
+    this.hint.hidden = !this.hint.textContent;
     this.root.classList.toggle('is-captured', captured);
     this.progress.value = percent;
     this.progress.hidden = captured;

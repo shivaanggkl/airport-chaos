@@ -4,7 +4,7 @@ import { cityDisplayNames } from './city-display-names.mjs';
 import { dallasDisplayNames as airportName } from './dallas-display-names.mjs';
 import { sharpshooterPlacements, doubleTroublePlacements, precisionFirePlacements, targetMasterPlacements } from './sharpshooter-target.mjs';
 import { territoriesForCity } from './city-territories.mjs';
-import { transportTuning, transportLockParts } from './giant-incoming.mjs';
+import { transportTuning } from './giant-incoming.mjs';
 import { remoteAircraftScale } from './remote-aircraft-visual-rules.mjs';
 import { addisonClimbGates } from './city-challenges.mjs';
 import { cityAirports } from './city-airports.mjs';
@@ -16,16 +16,12 @@ const baseJourneyDallas01 = Object.freeze({
   id: 'journey-dallas-01',
   cityId: 'dallas',
   name: 'ROOKIE RUSH',
-  courseRevision: 4,
+  courseRevision: 5,
   objective: 'Fly through 10 Golden Gates before time runs out.',
   chapter: 'GOLDEN GATES',
-  timeLimitMs: 60_000, // 3:00 after the single Dallas world-scale conversion.
+  timeLimitMs: 120_000, difficulty: 'EASY',
   firstClearCredits: 250,
-  airborneSpawn: Object.freeze({ x: -23_774.425306686753, z: -24_500, altitude: 840, heading: -2.3160829596050476, speed: 650 }),
-  // The extended straight approach stays within Dallas and faces gate one.
-  // The unchanged gate course ends beside the Trinity.
   gates: Object.freeze([
-    // Give the player a 78 km opening approach at the current aircraft speeds.
     { x: -4668, z: -6868, altitude: 840, radius: 340 },
     { x: -3340, z: -5760, altitude: 845, radius: 335 },
     { x: -1580, z: -4165, altitude: 850, radius: 330 },
@@ -39,18 +35,12 @@ const baseJourneyDallas01 = Object.freeze({
   ]),
 });
 
-// Match M1's player-controlled opening distance, before the single Dallas scale conversion.
-const rookieRushOpeningDistance = Math.hypot(
-  baseJourneyDallas01.gates[0].x - baseJourneyDallas01.airborneSpawn.x,
-  baseJourneyDallas01.gates[0].z - baseJourneyDallas01.airborneSpawn.z,
-);
-
 const baseJourneyDallas02 = Object.freeze({
   id: 'journey-dallas-02', cityId: 'dallas', name: 'LAKE RACER',
   objective: 'Fly through 10 Golden Gates before time runs out.',
   courseRevision: 2,
-  chapter: 'GOLDEN GATES', firstClearCredits: 350, timeLimitMs: 60_000, // 3:00 after Dallas scaling.
-  airborneSpawn: Object.freeze({ x: 1629 - rookieRushOpeningDistance, z: -15_441, altitude: 770, heading: -Math.PI / 2, speed: 650 }),
+  chapter: 'GOLDEN GATES', firstClearCredits: 350, timeLimitMs: 180_000,
+  airborneSpawn: Object.freeze({ x: 1629 - 25_998.90213066698, z: -15_441, altitude: 770, heading: -Math.PI / 2, speed: 650 }),
   // Two broad opposing bends pass along White Rock Lake's western approach.
   gates: Object.freeze([
     { x: 1629, z: -15441, altitude: 770, radius: 320 },
@@ -66,15 +56,11 @@ const baseJourneyDallas02 = Object.freeze({
   ]),
 });
 
-// Match M1/M2 opening distance while staying inside the Dallas boundary.
-const ascentApproachZ = 1 * Math.sqrt(rookieRushOpeningDistance ** 2 - 20300 ** 2);
-
 const baseJourneyDallas03 = Object.freeze({
   id: 'journey-dallas-03', cityId: 'dallas', name: 'GOLDEN ASCENT',
   objective: 'Fly through 10 Golden Gates before time runs out.',
-  courseRevision: 2,
-  chapter: 'GOLDEN GATES', timeLimitMs: 60_000, firstClearCredits: 450, // 3:00 after Dallas scaling.
-  airborneSpawn: Object.freeze({ x: -24500, z: -20000 + ascentApproachZ, altitude: 700, heading: Math.atan2(-20300, ascentApproachZ), speed: 650 }),
+  courseRevision: 3,
+  chapter: 'GOLDEN GATES', timeLimitMs: 135_000, difficulty: 'EASY', firstClearCredits: 450,
   // Broad North Dallas arc: gates 1–5 climb, then gates 6–10 descend.
   gates: Object.freeze([
     { x: -4200, z: -20000, altitude: 700, radius: 310 },
@@ -90,15 +76,11 @@ const baseJourneyDallas03 = Object.freeze({
   ]),
 });
 
-// Match M1/M2 opening distance while staying inside the Dallas boundary.
-const slalomApproachZ = -1 * Math.sqrt(rookieRushOpeningDistance ** 2 - 12200 ** 2);
-
 const baseJourneyDallas04 = Object.freeze({
   id: 'journey-dallas-04', cityId: 'dallas', name: 'DOWNTOWN SLALOM',
   objective: 'Fly through 10 Golden Gates before time runs out.',
-  courseRevision: 2,
-  chapter: 'GOLDEN GATES', firstClearCredits: 500, timeLimitMs: 60_000, // 3:00 after Dallas scaling.
-  airborneSpawn: Object.freeze({ x: -24500, z: 1000 + slalomApproachZ, altitude: 850, heading: Math.atan2(-12200, slalomApproachZ), speed: 650 }),
+  courseRevision: 3,
+  chapter: 'GOLDEN GATES', firstClearCredits: 500, timeLimitMs: 120_000, difficulty: 'EASY',
   // Alternating 30-degree turns cross the western approach, Trinity and Downtown.
   gates: Object.freeze([
     { x: -12300, z: 1000, altitude: 850, radius: 325 },
@@ -114,15 +96,11 @@ const baseJourneyDallas04 = Object.freeze({
   ]),
 });
 
-// Match M1/M2 opening distance while staying inside the Dallas boundary.
-const needleApproachZ = 1 * Math.sqrt(rookieRushOpeningDistance ** 2 - 10000 ** 2);
-
 const baseJourneyDallas05 = Object.freeze({
   id: 'journey-dallas-05', cityId: 'dallas', name: 'NEEDLE RUSH',
   objective: 'Fly through 10 Golden Gates before time runs out.',
-  courseRevision: 2,
-  chapter: 'GOLDEN GATES', timeLimitMs: 60_000, firstClearCredits: 600, // 3:00 after Dallas scaling.
-  airborneSpawn: Object.freeze({ x: -24500, z: -11500 + needleApproachZ, altitude: 730, heading: Math.atan2(-10000, needleApproachZ), speed: 650 }),
+  courseRevision: 3,
+  chapter: 'GOLDEN GATES', timeLimitMs: 120_000, difficulty: 'MEDIUM', firstClearCredits: 600,
   // Las Colinas to Trinity: gradual bends keep the shrinking openings easy to line up.
   gates: Object.freeze([
     { x: -14500, z: -11500, altitude: 730, radius: 300 },
@@ -138,15 +116,11 @@ const baseJourneyDallas05 = Object.freeze({
   ]),
 });
 
-// Match M1/M2 opening distance while staying inside the Dallas boundary.
-const championshipApproachZ = -1 * Math.sqrt(rookieRushOpeningDistance ** 2 - 19820 ** 2);
-
 const baseJourneyDallas06 = Object.freeze({
   id: 'journey-dallas-06', cityId: 'dallas', name: 'GOLDEN CHAMPIONSHIP',
   objective: 'Fly through 10 Golden Gates before time runs out.',
-  courseRevision: 2,
-  chapter: 'GOLDEN GATES', timeLimitMs: 60_000, firstClearCredits: 750, // 3:00 after Dallas scaling.
-  airborneSpawn: Object.freeze({ x: 24820, z: -8000 + championshipApproachZ, altitude: 780, heading: Math.atan2(19820, championshipApproachZ), speed: 650 }),
+  courseRevision: 3,
+  chapter: 'GOLDEN GATES', timeLimitMs: 120_000, difficulty: 'HARD', firstClearCredits: 750,
   // White Rock to Trinity and Executive: broad curves, alternating turns, then a precise finish.
   gates: Object.freeze([
     { x: 5000, z: -8000, altitude: 780, radius: 300 },
@@ -164,14 +138,14 @@ const baseJourneyDallas06 = Object.freeze({
 
 const baseJourneyDallas07 = Object.freeze({
   id: 'journey-dallas-07', cityId: 'dallas', name: 'GIANT PLANE',
-  chapter: 'SKY SIEGE', timeLimitMs: 260_000, firstClearCredits: 850,
+  chapter: 'SKY SIEGE', timeLimitMs: 210_000, difficulty: 'MEDIUM', firstClearCredits: 850,
   startAirportId: 'dfw', gates: Object.freeze([]), bossHealth: transportTuning.health,
 });
 
 const baseJourneyDallas08 = Object.freeze({
   id: 'journey-dallas-08', cityId: 'dallas', name: 'GIANT PLANE & TWO ESCORTS',
   chapter: 'SKY ADVENTURES', firstClearCredits: 950,
-  startAirportId: 'dfw', timeLimitMs: 260_000, bossHealth: transportTuning.health,
+  startAirportId: 'dfw', timeLimitMs: 255_000, difficulty: 'MEDIUM', bossHealth: transportTuning.health,
   escortHealth: 300, escortCount: 2, escortScale: remoteAircraftScale, escortFireDelayMs: 5_000,
   escortAircraft: Object.freeze(['trainer', 'trainer']),
   escortLiveries: Object.freeze([bluejayRoyalSkyId, bluejayRoyalBlueGoldId]),
@@ -207,7 +181,7 @@ const baseJourneyDallas09 = Object.freeze({
 
 const baseJourneyDallas10 = Object.freeze({
   id: 'journey-dallas-10', cityId: 'dallas', name: 'GIANT PLANE & FOUR ESCORTS',
-  chapter: 'SKY ADVENTURES', timeLimitMs: 260_000, firstClearCredits: 1_150,
+  chapter: 'SKY ADVENTURES', timeLimitMs: 240_000, difficulty: 'VERY HARD', firstClearCredits: 1_150,
   startAirportId: 'dfw', bossHealth: transportTuning.health,
   escortCount: 4, escortScale: remoteAircraftScale,
   escortHealth: Object.freeze([175, 225, 175, 225]),
@@ -215,13 +189,13 @@ const baseJourneyDallas10 = Object.freeze({
   escortLiveries: Object.freeze(['nightowl-sunset-red', 'mammoth-sand', 'nightowl-standard', 'mammoth-desert-sand']),
   escortFireDelayMs: 5_000, escortBurstIntervalMs: 6_000,
   escortShotSpacingMs: 250, escortShotDamage: 10,
-  gunBurstIntervalMs: 3_000, gunWarningMs: 1_000,
-  gunShotSpacingMs: 250, gunShotDamage: 20, gunProjectileSpeed: 6_000, gunTrackingRate: 3.2,
+  gunBurstIntervalMs: 3_000, gunWarningMs: 1_250,
+  gunShotSpacingMs: 250, gunShotDamage: 15, gunProjectileSpeed: 6_000, gunTrackingRate: 3.2,
 });
 
 const baseJourneyDallas11 = Object.freeze({
   id: 'journey-dallas-11', cityId: 'dallas', name: 'ARMORED GIANT PLANE',
-  chapter: 'SKY ADVENTURES', timeLimitMs: 260_000, firstClearCredits: 1_250,
+  chapter: 'SKY ADVENTURES', timeLimitMs: 240_000, difficulty: 'HARD', firstClearCredits: 1_250,
   startAirportId: 'dfw', turretHealth: 250, coreHealth: 1_500,
   hatch: Object.freeze({ z: 22.05, bottom: -0.45, width: 3.85, height: 3.35 }),
   coreLocal: Object.freeze({ x: 0, y: 1.2, z: 21.2 }), coreRadius: 0.9,
@@ -231,7 +205,7 @@ const baseJourneyDallas11 = Object.freeze({
 
 const baseJourneyDallas12 = Object.freeze({
   id: 'journey-dallas-12', cityId: 'dallas', name: 'ARMORED GIANT PLANE & TWO ESCORTS',
-  chapter: 'SKY ADVENTURES', timeLimitMs: 260_000, firstClearCredits: 1_500,
+  chapter: 'SKY ADVENTURES', timeLimitMs: 260_000, difficulty: 'VERY HARD', firstClearCredits: 1_500,
   startAirportId: 'dfw', turretHealth: baseJourneyDallas11.turretHealth, coreHealth: 1_750,
   escortCount: 2, escortScale: baseJourneyDallas10.escortScale,
   escortHealth: Object.freeze([175, 225]),
@@ -251,7 +225,7 @@ const baseJourneyDallas12 = Object.freeze({
 const firstContactDfw = { x: -22_800, z: -13_600 };
 const baseJourneyDallas13 = Object.freeze({
   id: 'journey-dallas-13', cityId: 'dallas', name: 'FIRST CONTACT',
-  chapter: 'SKY HUNTERS', timeLimitMs: 60_000, firstClearCredits: 1_650,
+  chapter: 'SKY HUNTERS', timeLimitMs: 180_000, firstClearCredits: 1_650,
   startAirportId: 'dfw', enemyAircraft: 'privateJet', enemyLivery: 'nightowl-sunset-red',
   enemyHealth: 150, enemyAltitude: 800, aggressionDistance: 3_500,
   patrolRadius: 1_500, cruiseSpeed: 400,
@@ -263,17 +237,17 @@ const baseJourneyDallas13 = Object.freeze({
 
 const baseJourneyDallas14 = Object.freeze({
   id: 'journey-dallas-14', cityId: 'dallas', name: 'SURPRISE ATTACK',
-  chapter: 'SKY HUNTERS', timeLimitMs: 60_000, firstClearCredits: 1_800,
+  chapter: 'SKY HUNTERS', timeLimitMs: 180_000, difficulty: 'EASY', firstClearCredits: 1_800,
   startAirportId: 'love', enemyAircraft: 'trainer', enemyLivery: bluejayCrimsonRedGoldId,
   enemyHealth: 300, enemyAltitude: 800, aggressionDistance: 10_000,
-  patrolRadius: 1_500, cruiseSpeed: 460, warningMs: 3_000, rearApproachMs: 18_000,
+  patrolRadius: 1_500, cruiseSpeed: 460, warningMs: 5_000, rearApproachMs: 18_000,
   // Trailing Love Field’s northbound departure, 16 km from the airport center.
   enemySpawn: Object.freeze({ x: -5_140 - 600, z: -7_780 + Math.sqrt((16_000 / 3) ** 2 - 600 ** 2) }),
 });
 
 const baseJourneyDallas15 = Object.freeze({
   id: 'journey-dallas-15', cityId: 'dallas', name: 'HOT PURSUIT',
-  chapter: 'SKY HUNTERS', firstClearCredits: 1_950, timeLimitMs: 60_000,
+  chapter: 'SKY HUNTERS', firstClearCredits: 1_950, timeLimitMs: 180_000, difficulty: 'MEDIUM',
   startAirportId: 'addison', bossName: 'ESCAPING MAMMOTH', bossHealth: 300,
   enemyAircraft: 'cargo', enemyLivery: 'mammoth-sand', enemyAltitude: 800,
   enemySpawn: Object.freeze({x:-23_000 / DALLAS_WORLD_SCALE,z:-74_000 / DALLAS_WORLD_SCALE}), cruiseSpeed: 420, threatDistance: 10_000, arrivalRadius: 650,
@@ -288,7 +262,7 @@ const baseJourneyDallas15 = Object.freeze({
 // Two independently flying opponents share permission to initiate shots.
 const baseJourneyDallas16 = Object.freeze({
   id:'journey-dallas-16',cityId:'dallas',name:'DOUBLE THREAT',chapter:'SKY HUNTERS',
-  firstClearCredits:2_100,startAirportId:'love',timeLimitMs: 60_000,enemyHealth:300,aggressionDistance:8_000 / DALLAS_WORLD_SCALE,
+  firstClearCredits:2_100,startAirportId:'love',timeLimitMs: 210_000, difficulty: 'HARD',enemyHealth:300,aggressionDistance:8_000 / DALLAS_WORLD_SCALE,
   enemies:Object.freeze([
     Object.freeze({aircraft:'privateJet',livery:'nightowl-sunset-red',x:-65_000 / DALLAS_WORLD_SCALE,z:-53_500 / DALLAS_WORLD_SCALE,altitude:750}),
     Object.freeze({aircraft:'trainer',livery:bluejayRoyalSkyId,x:-57_000 / DALLAS_WORLD_SCALE,z:-51_000 / DALLAS_WORLD_SCALE,altitude:900}),
@@ -299,36 +273,37 @@ const baseJourneyDallas16 = Object.freeze({
 // A heavy, aggressive opponent uses the same single-enemy combat lifecycle.
 const baseJourneyDallas17 = Object.freeze({
   id: 'journey-dallas-17', cityId: 'dallas', name: 'IRON HUNTER', chapter: 'SKY HUNTERS', firstClearCredits: 2_250,
-  startAirportId: 'love', timeLimitMs: 60_000, enemyAircraft: 'cargo', enemyLivery: 'mammoth-desert-sand', enemyHealth: 300,
+  startAirportId: 'love', timeLimitMs: 240_000, difficulty: 'VERY HARD', enemyAircraft: 'cargo', enemyLivery: 'mammoth-desert-sand', enemyHealth: 300,
   enemyAltitude: 800, aggressionDistance: 6_000 / DALLAS_WORLD_SCALE, patrolRadius: 2_000, cruiseSpeed: 400,
   enemySpawn: Object.freeze({ x: -10_500 / DALLAS_WORLD_SCALE, z: 16_000 / DALLAS_WORLD_SCALE }),
+  maxSimultaneousShooters: 2,
   enemies: Object.freeze([
     Object.freeze({ aircraft: 'cargo', livery: 'mammoth-desert-sand', name: 'ARMORED MAMMOTH', level: 'VERY_HARD', health: 300, x: -10_500 / DALLAS_WORLD_SCALE, z: 16_000 / DALLAS_WORLD_SCALE, altitude: 800 }),
-    Object.freeze({ aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'VERY_HARD', health: 300, x: -9_300 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 850 }),
-    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'VERY_HARD', health: 200, x: -11_700 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 750 }),
+    Object.freeze({ aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'HARD', health: 300, x: -9_300 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 850 }),
+    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'HARD', health: 200, x: -11_700 / DALLAS_WORLD_SCALE, z: 15_200 / DALLAS_WORLD_SCALE, altitude: 750 }),
   ]),
 });
 
 // Chapter 2 finale; weapon pacing and damage are private to this encounter.
 const baseJourneyDallas18 = Object.freeze({
   id: 'journey-dallas-18', cityId: 'dallas', name: 'FINAL SHOWDOWN', chapter: 'SKY HUNTERS', firstClearCredits: 2_400,
-  startAirportId: 'love', timeLimitMs: 60_000, enemyAircraft: 'fighter', enemyLivery: 'firehawk-stealth-gray', enemyHealth: 300,
+  startAirportId: 'love', timeLimitMs: 270_000, difficulty: 'LEGENDARY', enemyAircraft: 'fighter', enemyLivery: 'firehawk-stealth-gray', enemyHealth: 300,
   enemyAltitude: 900, aggressionDistance: 8_000 / DALLAS_WORLD_SCALE, patrolRadius: 2_500, cruiseSpeed: 600,
   enemySpawn: Object.freeze({ x: -47_500 / DALLAS_WORLD_SCALE, z: -48_000 / DALLAS_WORLD_SCALE }),
+  maxSimultaneousShooters: 2,
   enemies: Object.freeze([
     Object.freeze({ aircraft: 'fighter', livery: 'firehawk-stealth-gray', name: 'LEGENDARY FIREHAWK 1', level: 'LEGENDARY', health: 300, x: -47_500 / DALLAS_WORLD_SCALE, z: -48_000 / DALLAS_WORLD_SCALE, altitude: 900 }),
     Object.freeze({ aircraft: 'fighter', livery: 'firehawk-stealth-gray', name: 'LEGENDARY FIREHAWK 2', level: 'LEGENDARY', health: 300, x: -45_500 / DALLAS_WORLD_SCALE, z: -47_000 / DALLAS_WORLD_SCALE, altitude: 950 }),
     Object.freeze({ aircraft: 'privateJet', livery: 'nightowl-sunset-red', name: 'NIGHTOWL', level: 'VERY_HARD', health: 200, x: -49_500 / DALLAS_WORLD_SCALE, z: -46_600 / DALLAS_WORLD_SCALE, altitude: 850 }),
-    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'LEGENDARY', health: 200, x: -47_500 / DALLAS_WORLD_SCALE, z: -45_600 / DALLAS_WORLD_SCALE, altitude: 800 }),
+    Object.freeze({ aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'VERY_HARD', health: 200, x: -47_500 / DALLAS_WORLD_SCALE, z: -45_600 / DALLAS_WORLD_SCALE, altitude: 800 }),
   ]),
   enemyDamage: 20, shotIntervalMs: 750, burstShots: 2, burstPauseMs: 2_000,
 });
 
-// Monster timers resolve to 6:00; M19/M20 use real milliseconds below.
 const baseJourneyDallas19 = Object.freeze({
   id: 'journey-dallas-19', cityId: 'dallas', name: 'FINAL MONSTER BATTLE',
   chapter: 'LEGENDARY SKIES', firstClearCredits: 4_000, startAirportId:'love', runwayStart:true,
-  prepareMs: 0, timeLimitMs: 120_000, bossHealth: 10_000,
+  prepareMs: 0, timeLimitMs: 360_000, difficulty: 'LEGENDARY', bossHealth: 6_000, maxVolleyDamage: 75,
   monster: Object.freeze({ x: -5_500, z: -2_400, height: 1920 }),
   airborneSpawn: Object.freeze({ x: -7_500, z: -3_555, altitude: 850, heading: -2.094, speed: 110 }),
 });
@@ -349,7 +324,7 @@ const baseJourneyDallas20 = Object.freeze({
 const baseJourneyDallas21 = Object.freeze({
   id: 'journey-dallas-21', cityId: 'dallas', name: 'MONSTER HUNT',
   chapter: 'LEGENDARY SKIES', firstClearCredits: 2_850,
-  startAirportId: 'love', prepareMs:0,timeLimitMs:120000,bossHealth:900,monster:baseJourneyDallas20.monster,airborneSpawn:baseJourneyDallas20.airborneSpawn,
+  startAirportId: 'love', prepareMs:0,timeLimitMs: 360_000,bossHealth:900,monster:baseJourneyDallas20.monster,airborneSpawn:baseJourneyDallas20.airborneSpawn,
   // Compatibility metadata for historical territory records only.
   alphaTerritoryId: 'addison', bravoTerritoryId: 'dallas-executive',
   captureMs: 6_000, transferMs: 120_000,
@@ -357,7 +332,7 @@ const baseJourneyDallas21 = Object.freeze({
 
 const baseJourneyDallas22 = Object.freeze({
   id:'journey-dallas-22',cityId:'dallas',name:'MONSTER SHOWDOWN',chapter:'LEGENDARY SKIES',firstClearCredits:3000,
-  startAirportId:'love',runwayStart:true,prepareMs:0,timeLimitMs:120000,bossHealth:1100,
+  startAirportId:'love',runwayStart:true,prepareMs:0,timeLimitMs: 360_000,bossHealth:1100,
   monster:baseJourneyDallas20.monster,airborneSpawn:baseJourneyDallas19.airborneSpawn,
   // Compatibility fields never advance the retired landing objective.
   finishAirportId:'dfw',approachRestartZ:-23400,gates:Object.freeze([]),
@@ -366,7 +341,7 @@ const baseJourneyDallas22 = Object.freeze({
 const baseJourneyDallas23 = Object.freeze({
   id: 'journey-dallas-23', cityId: 'dallas', name: 'MONSTER PURSUIT',
   chapter: 'LEGENDARY SKIES', firstClearCredits: 3_150, startAirportId: 'love',
-  prepareMs:0,timeLimitMs:120000,bossHealth:3000,monster:baseJourneyDallas20.monster,airborneSpawn:baseJourneyDallas20.airborneSpawn,
+  prepareMs:0,timeLimitMs: 270_000, difficulty: 'HARD', bossHealth:3000, maxVolleyDamage: 50,monster:baseJourneyDallas20.monster,airborneSpawn:baseJourneyDallas20.airborneSpawn,
   // Compatibility metadata only; no aircraft or repair-heart objectives remain.
   hunterHealth: 200, heartId: 'mission-23-repair-heart', heartRadius: 115,
   hunterTwoDelayMs: 2_500,
@@ -386,11 +361,9 @@ const baseJourneyDallas24 = Object.freeze({
 
 // Mission coordinates are authored against the unscaled Dallas source map.
 // Keep aircraft speed, handling, and model-local geometry unchanged.
-// M13–M18 combat deadlines are already real milliseconds, independent of map scale.
+// All deadlines are authored in real milliseconds, independent of city scale.
 const scaleDallasJourney = mission => Object.freeze({
   ...mission,
-  // M19/M20 deadlines are real milliseconds, independent of world scale.
-  ...(mission.timeLimitMs === undefined || transportLockParts(mission.id).length > 0 || mission.id === baseJourneyDallas25.id || mission.id === baseJourneyDallas20.id ? {} : { timeLimitMs: mission.timeLimitMs * DALLAS_WORLD_SCALE }),
   ...(mission.airborneSpawn ? { airborneSpawn: Object.freeze({ ...scaleDallasPoint(mission.airborneSpawn), altitude: mission.airborneSpawn.altitude * DALLAS_WORLD_SCALE }) } : {}),
   ...(mission.gates ? { gates: Object.freeze(mission.gates.map(gate => Object.freeze({ ...scaleDallasPoint(gate), altitude: gate.altitude * DALLAS_WORLD_SCALE, radius: gate.radius * DALLAS_WORLD_SCALE }))) } : {}),
   ...(mission.leaderRoute ? { leaderRoute: Object.freeze(mission.leaderRoute.map(scaleDallasPoint)) } : {}),
@@ -400,12 +373,24 @@ const scaleDallasJourney = mission => Object.freeze({
   ...(mission.monster ? { monster: Object.freeze(scaleDallasPoint(mission.monster)) } : {}),
   ...Object.fromEntries(['enemyAltitude', 'aggressionDistance', 'patrolRadius', 'threatDistance', 'arrivalRadius', 'approachRestartZ'].filter(key => mission[key] !== undefined).map(key => [key, key === 'aggressionDistance' ? Math.max(COMBAT_RANGE, mission[key] * DALLAS_WORLD_SCALE) : mission[key] * DALLAS_WORLD_SCALE])),
 });
-export const journeyDallas01 = scaleDallasJourney(baseJourneyDallas01);
+// Project back from the scaled first ring along the original course bearing.
+// Gate heights are terrain-relative. The server resolves absolute Y at the ring.
+function goldenRingCourse(source, heading) {
+  const course = scaleDallasJourney(source);
+  const first = course.gates[0];
+  const distance = 8_000;
+  return Object.freeze({ ...course, airborneSpawn: Object.freeze({
+    x: first.x + Math.sin(heading) * distance,
+    z: first.z + Math.cos(heading) * distance,
+    altitude: first.altitude, heading, speed: 650,
+  }) });
+}
+export const journeyDallas01 = goldenRingCourse(baseJourneyDallas01, -2.3160829596050476);
 export const journeyDallas02 = scaleDallasJourney(baseJourneyDallas02);
-export const journeyDallas03 = scaleDallasJourney(baseJourneyDallas03);
-export const journeyDallas04 = scaleDallasJourney(baseJourneyDallas04);
-export const journeyDallas05 = scaleDallasJourney(baseJourneyDallas05);
-export const journeyDallas06 = scaleDallasJourney(baseJourneyDallas06);
+export const journeyDallas03 = goldenRingCourse(baseJourneyDallas03, -0.8959487656980586);
+export const journeyDallas04 = goldenRingCourse(baseJourneyDallas04, -2.6531507206946348);
+export const journeyDallas05 = goldenRingCourse(baseJourneyDallas05, -0.3948087145670358);
+export const journeyDallas06 = goldenRingCourse(baseJourneyDallas06, 2.2746716745100377);
 export const journeyDallas07 = scaleDallasJourney(baseJourneyDallas07);
 export const journeyDallas08 = scaleDallasJourney(baseJourneyDallas08);
 export const journeyDallas09 = scaleDallasJourney(baseJourneyDallas09);
@@ -486,7 +471,8 @@ const territoryGoop = Object.freeze({territoryId:'downtown',aircraft:'privateJet
 const territoryNose = Object.freeze({territoryId:'trinity-corridor',aircraft:'cargo',name:'Nose',initiallyOwned:false});
 const territoryPickle = 'Pickle';
 const territoryBoop = 'Boop';
-const territoryRivalRespawnMs = 10_000;
+const journeyCaptureDurationMs = 15_000;
+export const journeyCaptureBlockedPercent = 95;
 
 function territoryCaptureObjective(count) {
   return count === 1
@@ -495,14 +481,15 @@ function territoryCaptureObjective(count) {
 }
 
 export const journeyDallasTerritoryDefense01 = Object.freeze({
-  id:'journey-dallas-territory-defense-01', cityId:'dallas', name:'CAPTURE 2 TERRITORIES', difficulty:'MEDIUM',
-  objective:territoryCaptureObjective(2), territoryId:'las-colinas',
+  id:'journey-dallas-territory-defense-01', cityId:'dallas', name:'CAPTURE 2 TERRITORIES', objective:territoryCaptureObjective(2), territoryId:'las-colinas',
   territoryIds:Object.freeze(['las-colinas', 'love-field']),
-  holdDurationMs:0, opponentCount:4, opponentRespawnMs:territoryRivalRespawnMs,
+  holdDurationMs:0, opponentCount:4,
+  guardianLevel: 'EASY', hunterLevels: Object.freeze(['EASY', 'HARD']),
+  guardianRespawnMs: 60_000, hunterRespawnMs: 45_000,
   opponentNames:Object.freeze([territoryNoodle.name, territoryPatty.name, territoryPickle, territoryBoop]),
   owners:Object.freeze([territoryNoodle, territoryPatty]),
-  runwayStart:true, startAirportId:'dfw', captureDurationMs:30000,
-  defenseDurationMs:60000, enemyCaptureDurationMs:60000, timeLimitMs:304000, firstClearCredits:1700,
+  runwayStart:true, startAirportId:'dfw', captureDurationMs:journeyCaptureDurationMs,
+  defenseDurationMs:60000, enemyCaptureDurationMs:60000, timeLimitMs: 225_000, difficulty: 'HARD', firstClearCredits:1700,
   airborneSpawn:Object.freeze({x:-47000,z:-28050,altitude:900,heading:-Math.PI/2,speed:650}),
   enemyAircraft:'privateJet', enemyLivery:'nightowl-sunset-red', enemyHealth:300,
   enemySpawn:Object.freeze({x:-22000,z:-28050}), enemyAltitude:1000, cruiseSpeed:420, aggressionDistance: COMBAT_RANGE, fireDelayMs:0,
@@ -510,10 +497,9 @@ export const journeyDallasTerritoryDefense01 = Object.freeze({
 
 // Already-scaled Dallas coordinates; shared by spawn, HUD and authoritative combat.
 export const journeyDallasTwinHunters01 = Object.freeze({
-  id: 'journey-dallas-twin-hunters-01', cityId: 'dallas', name: 'TWIN HUNTERS', difficulty: 'MEDIUM',
-  objective: 'Shoot down both enemy aircraft before time runs out!',
+  id: 'journey-dallas-twin-hunters-01', cityId: 'dallas', name: 'TWIN HUNTERS', objective: 'Shoot down both enemy aircraft before time runs out!',
   runwayStart: true, startAirportId: 'love',
-  timeLimitMs: 242_000, firstClearCredits: 1500, enemyHealth: 300, aggressionDistance: COMBAT_RANGE,
+  timeLimitMs: 240_000, difficulty: 'MEDIUM', firstClearCredits: 1500, enemyHealth: 300, aggressionDistance: COMBAT_RANGE,
   airborneSpawn: Object.freeze({x: -27000, z: -40000, altitude: 1100, heading: Math.PI, speed: 650}),
   enemies: Object.freeze([
     Object.freeze({aircraft: 'trainer', livery: bluejayRoyalSkyId, name: 'BLUEJAY', level: 'MEDIUM', fireDelayMs: 6000, x: -28900, z: -35700, altitude: 100}),
@@ -526,43 +512,39 @@ export function journeyCrossfireMission(missionId) {
 
 const captureTerritory = territoriesForCity('dallas').find(territory => territory.id === 'las-colinas');
 export const journeyDallasCoinHunt01 = Object.freeze({
-  id: 'journey-dallas-coin-hunt-01', cityId: 'dallas', name: `${cityDisplayNames.dallas.toUpperCase()} COIN HUNT`, difficulty: 'MEDIUM',
-  objective: 'Fly through as many golden coins as you can!',
-  timeLimitMs: 124_000, firstClearCredits: 1000, coinCount: 1000,
+  id: 'journey-dallas-coin-hunt-01', cityId: 'dallas', name: `${cityDisplayNames.dallas.toUpperCase()} COIN HUNT`, objective: 'Fly through as many golden coins as you can!',
+  timeLimitMs: 120_000, difficulty: 'BONUS', firstClearCredits: 1000, coinCount: 1000,
   creditsPerCoin: 1, pickupRadius: 260,
   airborneSpawn: Object.freeze({ x:10102.53,z:-37059.03, altitude:1100, heading:-2.397, speed:1200 }),
 });
 
 export const journeyDallasSharpshooter01 = Object.freeze({
-  id: 'journey-dallas-sharpshooter-01', cityId: 'dallas', name: 'SKY SHARPSHOOTER', difficulty: 'MEDIUM',
-  objective: 'SHOOT down 6 TARGETS',
-  timeLimitMs: 180_000, firstClearCredits: 800, targetHealth: 25, targetCount: sharpshooterPlacements.length, targetRadius: 220,
+  id: 'journey-dallas-sharpshooter-01', cityId: 'dallas', name: 'SKY SHARPSHOOTER', objective: 'SHOOT down 6 TARGETS',
+  timeLimitMs: 150_000, difficulty: 'EASY', firstClearCredits: 800, targetHealth: 25, targetCount: sharpshooterPlacements.length, targetRadius: 220,
   airborneSpawn: Object.freeze({x: cityAirports.dallas.find(a => a.id === 'love').x,
     z: cityAirports.dallas.find(a => a.id === 'love').z, altitude: 800, heading: 0, speed: 180}),
 });
 export const journeyDallasSharpshooter02 = Object.freeze({
   ...journeyDallasSharpshooter01,
   id: 'journey-dallas-sharpshooter-02', name: 'MOVING TARGETS',
+  timeLimitMs: 255_000, difficulty: 'EASY',
   objective: 'SHOOT down 6 TARGETS', firstClearCredits: 950,
 });
 export const journeyDallasSharpshooter03 = Object.freeze({
   ...journeyDallasSharpshooter01,
-  id: 'journey-dallas-sharpshooter-03', name: 'DOUBLE TROUBLE', difficulty: 'HARD',
-  objective: 'SHOOT down 8 TARGETS',
-  targetCount: doubleTroublePlacements.length, timeLimitMs: 360_000, firstClearCredits: 1_100,
+  id: 'journey-dallas-sharpshooter-03', name: 'DOUBLE TROUBLE', objective: 'SHOOT down 8 TARGETS',
+  targetCount: doubleTroublePlacements.length, timeLimitMs: 270_000, difficulty: 'MEDIUM', firstClearCredits: 1_100,
 });
 export const journeyDallasSharpshooter04 = Object.freeze({
   ...journeyDallasSharpshooter01,
-  id: 'journey-dallas-sharpshooter-04', name: 'PRECISION FIRE', difficulty: 'HARD',
-  objective: 'SHOOT down 10 TARGETS',
-  targetCount: precisionFirePlacements.length, timeLimitMs: 195_000, firstClearCredits: 1_250,
+  id: 'journey-dallas-sharpshooter-04', name: 'PRECISION FIRE', objective: 'SHOOT down 10 TARGETS',
+  targetCount: precisionFirePlacements.length, timeLimitMs: 240_000, difficulty: 'HARD', firstClearCredits: 1_250,
   airborneSpawn: Object.freeze({x:-60000,z:-6000,altitude:1000,heading:-0.55,speed:180}),
 });
 export const journeyDallasSharpshooter05 = Object.freeze({
   ...journeyDallasSharpshooter01,
-  id: 'journey-dallas-sharpshooter-05', name: 'TARGET MASTER', difficulty: 'VERY HARD',
-  objective: 'SHOOT down 12 TARGETS',
-  targetCount: targetMasterPlacements.length, timeLimitMs: 540_000, firstClearCredits: 1_500,
+  id: 'journey-dallas-sharpshooter-05', name: 'TARGET MASTER', objective: 'SHOOT down 12 TARGETS',
+  targetCount: targetMasterPlacements.length, timeLimitMs: 450_000, difficulty: 'MEDIUM', firstClearCredits: 1_500,
 });
 export function journeySharpshooterMission(id) {
   return id === journeyDallasSharpshooter01.id ? journeyDallasSharpshooter01
@@ -579,14 +561,15 @@ export const journeyDallasAirportHop01 = Object.freeze({
 });
 
 export const journeyDallasCapture01 = Object.freeze({
-  id: 'journey-dallas-capture-01', cityId: 'dallas', name: 'CAPTURE 1 TERRITORY', difficulty: 'EASY',
-  runwayStart: true, startAirportId: 'dfw',
+  id: 'journey-dallas-capture-01', cityId: 'dallas', name: 'CAPTURE 1 TERRITORY', runwayStart: true, startAirportId: 'dfw',
   objective: territoryCaptureObjective(1),
-  territoryId: captureTerritory.id, territoryIds: Object.freeze(['las-colinas']), captureDurationMs: 30_000,
-  holdDurationMs: 0, opponentRespawnMs: territoryRivalRespawnMs, opponentCount: 2,
+  territoryId: captureTerritory.id, territoryIds: Object.freeze(['las-colinas']), captureDurationMs: journeyCaptureDurationMs,
+  holdDurationMs: 0, opponentCount: 2,
+  guardianLevel: 'EASY', hunterLevels: Object.freeze(['EASY']),
+  guardianRespawnMs: 30_000, hunterRespawnMs: 30_000,
   opponentNames: Object.freeze([territoryNoodle.name, territoryPickle]),
   owners: Object.freeze([territoryNoodle]),
-  timeLimitMs: 180_000, firstClearCredits: 500,
+  timeLimitMs: 150_000, difficulty: 'MEDIUM', firstClearCredits: 500,
   airborneSpawn: Object.freeze({x: captureTerritory.bounds.minX - 15_000, z: captureTerritory.center.z,
     altitude: 800, heading: -Math.PI / 2, speed: 650}),
 });
@@ -595,7 +578,7 @@ export const journeyDallasCapture01 = Object.freeze({
 export const journeyDallasAceIntercept01 = Object.freeze({
   id: 'journey-dallas-ace-intercept-01', cityId: 'dallas', name: 'ACE INTERCEPT',
   runwayStart: true, startAirportId: 'dfw',
-  chapter: 'SKY COMMANDER', difficulty: 'HARD', timeLimitMs: 260_000, firstClearCredits: 2_150,
+  chapter: 'SKY COMMANDER', timeLimitMs: 240_000, difficulty: 'HARD', firstClearCredits: 2_150,
   objective: 'Destroy the enemy Firehawk!', enemyAircraft: 'fighter', enemyLivery: 'firehawk-stealth-gray',
   enemyHealth: 350, escapeHealth: 175, fireDelayMs: 6_000, aggressionDistance: COMBAT_RANGE,
   dogfightRadius: 10_000, cruiseSpeed: 650, escapeCruiseSpeed: 750, escapeMaxSpeed: 850, arrivalRadius: 650,
@@ -610,15 +593,18 @@ export const journeyDallasAceIntercept01 = Object.freeze({
 const dallasMultiTerritoryDefaults = Object.freeze({
   cityId: 'dallas',
   runwayStart: true, startAirportId: 'dfw',
-  chapter: 'SKY COMMANDER', difficulty: 'HARD', timeLimitMs: 360_000, holdDurationMs: 0, captureDurationMs: 15_000,
+  chapter: 'SKY COMMANDER', holdDurationMs: 0, captureDurationMs: journeyCaptureDurationMs,
   airborneSpawn: Object.freeze({x: -58_000, z: -28_050, altitude: 900, heading: -Math.PI / 2, speed: 650}),
 });
 
 export const journeyDallasCaptureThree01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-capture-three-01', name: 'CAPTURE 3 TERRITORIES', firstClearCredits: 2250,
+  timeLimitMs: 270_000, difficulty: 'HARD',
   objective: territoryCaptureObjective(3),
-  opponentRespawnMs: 15_000, opponentCount: 5,
+  opponentCount: 5,
+  guardianLevel: 'HARD', hunterLevels: Object.freeze(['EASY', 'EASY']),
+  guardianRespawnMs: 90_000, hunterRespawnMs: 75_000,
   territoryIds: Object.freeze([...journeyDallasTerritoryDefense01.territoryIds, 'downtown']),
   owners: Object.freeze([territoryNoodle, territoryPatty, territoryGoop]),
   opponentNames: Object.freeze([territoryNoodle.name, territoryPatty.name, territoryGoop.name, territoryPickle, territoryBoop]),
@@ -627,9 +613,12 @@ export const journeyDallasCaptureThree01 = Object.freeze({
 export const journeyDallasTerritoryHold01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-territory-hold-01', name: 'CAPTURE 4 TERRITORIES',
+  timeLimitMs: 330_000, difficulty: 'VERY HARD',
   territoryIds: Object.freeze([...journeyDallasCaptureThree01.territoryIds, 'trinity-corridor']),
   objective: territoryCaptureObjective(4),
-  firstClearCredits: 2500, opponentRespawnMs: 15_000, opponentCount: 6,
+  firstClearCredits: 2500, opponentCount: 6,
+  guardianLevel: 'HARD', hunterLevels: Object.freeze(['HARD', 'HARD']),
+  guardianRespawnMs: 135_000, hunterRespawnMs: 105_000,
   owners: Object.freeze([...journeyDallasCaptureThree01.owners, territoryNose]),
   opponentNames: Object.freeze([territoryNoodle.name, territoryPatty.name, territoryGoop.name, territoryNose.name, territoryPickle, territoryBoop]),
 });
@@ -638,7 +627,9 @@ export const journeyDallasTerritoryDomination01 = Object.freeze({
   ...dallasMultiTerritoryDefaults,
   id: 'journey-dallas-territory-domination-01', name: 'CAPTURE 6 TERRITORIES',
   objective: territoryCaptureObjective(6),
-  timeLimitMs: 540000, firstClearCredits: 3000, holdDurationMs: 0, opponentRespawnMs: 84_000, opponentCount: 9,
+  timeLimitMs: 450_000, difficulty: 'VERY HARD', firstClearCredits: 3000, holdDurationMs: 0, opponentCount: 9,
+  guardianLevel: 'HARD', hunterLevels: Object.freeze(['HARD', 'HARD', 'HARD']),
+  guardianRespawnMs: 225_000, hunterRespawnMs: 180_000,
   opponentNames: dallasDominationPilotNames,
   ownershipColors: Object.freeze({pilot: '#39d353', opponents: Object.freeze(['#ef5350','#f6a623','#a777ef','#4d8ffa','#f06eaa','#ffd54f'])}),
   territoryIds: Object.freeze(['love-field','trinity-corridor','white-rock','las-colinas','downtown','addison']),

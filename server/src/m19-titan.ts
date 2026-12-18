@@ -5,7 +5,7 @@ import { SpeciesRegistry, standardAbilities, type Species, type Vec } from './ti
 import { TitanEncounter, type Snapshot, type Environment, type Threat } from './titan/engine.js';
 import { m19Model, m19ModelPoint, m19LegacyYaw } from '../../shared/m19-titan-model.mjs';
 import { monsterGeometry } from '../../shared/monster-arrival-geometry.mjs';
-import { journeyDallas19 } from '../../shared/journey-mission.mjs';
+import { journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
 import { nearbyMotionBuildings, monsterMotionClear, segmentBlockedByBuildings, type MonsterEncounter as Legacy } from './monster-arrival.js';
 const h = journeyDallas19.monster.height;
 const joints: Species['joints'] = Object.fromEntries(Object.entries(m19Model.anchors).map(([key, p]) => [key, { bone: m19Model.bones[key], aimWeight: key === 'neck' ? m19Model.neckAimWeight : undefined, position: { x: p[0] * h, y: p[1] * h, z: p[2] * h }, reach: 440, angularSpeed: 5, foot: key.startsWith('foot'), gaitPhase: key.endsWith('right') ? .5 : 0 }]));
@@ -103,6 +103,7 @@ export type M19Encounter = {
     z: number;
     damageSequence: number;
     damageEventSequence: number;
+    volleyDamage: Map<number, number>;
     events: Snapshot['events'];
     fireballAudio: { id: string; type: 'release' | 'impact'; position: Vec }[];
     disposed: boolean;
@@ -215,7 +216,7 @@ export function createM19Encounter(attemptId: string, playerId: string, startedA
     const pos = { x: probe.x, y: ground(probe.x, probe.z), z: probe.z };
     const yaw = binding?.spawnYaw ?? Math.atan2(journeyDallas19.airborneSpawn.x - pos.x, journeyDallas19.airborneSpawn.z - pos.z);
     const engine = new TitanEncounter(attemptId, species, pos, env, { health, yaw });
-    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, events: [], fireballAudio: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, pilotTargetRadius: binding?.pilotTargetRadius, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
+    return { attemptId, playerId, pilotId: playerId, startedAt, lastTickAt: startedAt, lastBroadcastAt: 0, contactAt: 0, lastDamageAt: 0, hitSequence: 0, engine, frame: engine.snapshot(), x: pos.x, z: pos.z, damageSequence: 0, damageEventSequence: 0, volleyDamage: new Map(), events: [], fireballAudio: [], disposed: false, cityStrikeIndex: 0, roamBoundary: env.roamBoundary, pilotTargetRadius: binding?.pilotTargetRadius, environmentDamage:binding?.environmentDamage??true, debris, projectileIds: new Set(), destroyedSites: new Set() };
 }
 export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: number, now: number, threats: readonly Threat[] = [], pilotAirborne = true) {
     const dt = Math.min(.1, Math.max(0, (now - e.lastTickAt) / 1000));
@@ -224,6 +225,12 @@ export function stepM19(e: M19Encounter, position: Vec, velocity: Vec, radius: n
         return;
     const downtown = e.roamBoundary;
     const drBoss = e.engine.species.id === 'pursuit-warlord' || e.engine.species.id === 'final-warlord';
+    // A volley may span ticks and overlap the next attack. Retire its budget
+    // only after processing the frame containing its last live projectile.
+    if (e.volleyDamage.size) {
+        for (const serial of e.volleyDamage.keys())
+            if (!e.engine.hasLiveAttack(serial)) e.volleyDamage.delete(serial);
+    }
     const attackingCity = drBoss && downtown !== undefined &&
         (!pilotAirborne || Math.hypot(position.x - downtown.x, position.z - downtown.z) > (e.pilotTargetRadius ?? downtown.radius));
     const site = monsterDamageSites[e.cityStrikeIndex % monsterDamageSites.length]!;
@@ -283,7 +290,17 @@ export function permittedM19Damage(e: M19Encounter, event: Snapshot['events'][nu
         return 0;
     e.damageEventSequence = sequence;
     const perFireball=event.type==='projectile'&&event.ability==='fireball-barrage'&&event.amount===25&&['pursuit-warlord','final-warlord'].includes(e.engine.species.id);
-    if (!perFireball && now - e.lastDamageAt < 100)
+    if (perFireball) {
+        const serial = Number(event.attackId?.split(':').at(-1));
+        if (!Number.isSafeInteger(serial) || serial <= 0 || event.attackId !== `${e.attemptId}:attack:${serial}`) return 0;
+        const mission = e.engine.species.id === 'pursuit-warlord' ? journeyDallas23 : journeyDallas19;
+        const damage = (e.volleyDamage.get(serial) ?? 0) + event.amount!;
+        if (damage > mission.maxVolleyDamage) return 0;
+        e.volleyDamage.set(serial, damage);
+        // Contact is independent and has its own engine cooldown.
+        return event.amount!;
+    }
+    if (now - e.lastDamageAt < 100)
         return 0;
     // Body contact has its own one-second engine cooldown; it must not consume the punch cooldown.
     const contact = !bodyContact && !['projectile', 'beam'].includes(event.type);

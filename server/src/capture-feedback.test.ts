@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as THREE from 'three';
+import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import {TerritoryCaptureBar} from '../../client/src/territory-capture-bar.ts';
 import {CityTerritoriesPanel} from '../../client/src/players-panel.ts';
 
@@ -27,12 +28,12 @@ test('the shared capture bar explains the 95% block and clears the hint on captu
  const previous=globalThis.document;(globalThis as any).document={createElement:()=>new Element()};
  try{
   const root=new Element(),bar=new TerritoryCaptureBar(root as unknown as HTMLElement);
-  bar.show('LAS COLINAS',95,false,true);
-  const hint=root.children[1];assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Defeat the owner to finish capturing.');
+  bar.show('LAS COLINAS',95,false,'Noodle');
+  const hint=root.children[1];assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Defeat Noodle to take this zone.');
   bar.show('LAS COLINAS',95,false);assert.equal(hint.hidden,true,'owner death clears the explanation even before percentage changes');
-  bar.show('LAS COLINAS',95,false,true);bar.show('LAS COLINAS',100,true);assert.equal(hint.hidden,true);
-  bar.show('LAS COLINAS',95,false,true);bar.showHold('LAS COLINAS','0:01','0:30');assert.equal(hint.hidden,true);
-  bar.show('LAS COLINAS',95,false,true);bar.hide();assert.equal(hint.hidden,true);
+  bar.show('LAS COLINAS',95,false,'Noodle');bar.show('LAS COLINAS',100,true);assert.equal(hint.hidden,true);
+  bar.show('LAS COLINAS',95,false,'Noodle');bar.showHold('LAS COLINAS','0:01','0:30');assert.equal(hint.hidden,true);
+  bar.show('LAS COLINAS',95,false,'Noodle');bar.hide();assert.equal(hint.hidden,true);
  }finally{globalThis.document=previous;}
 });
 
@@ -68,13 +69,13 @@ test('M5’s final capture finishes its shared animation before mission-clear re
  function node(){const names=new Set<string>();return {setAttribute(){},querySelector:()=>({textContent:''}),classList:{add:(...items:string[])=>items.forEach(item=>names.add(item)),remove:(...items:string[])=>items.forEach(item=>names.delete(item)),contains:(item:string)=>names.has(item),toggle:(item:string,on:boolean)=>on?names.add(item):names.delete(item)}};}
  let now=1000,results=0,stops=0;
  const attempt={attemptId:'final',missionId:missions.journeyDallasTerritoryDomination01.id,status:'COMPLETED'};
- const ctx=vm.createContext({...missions,THREE,performance:{now:()=>now},missionClearAttemptId:null,missionClearStartedAt:null,missionClearCapturePreludeMs:0,
+ const ctx=vm.createContext({...missions,journeyCategorySlot,THREE,performance:{now:()=>now},missionClearAttemptId:null,missionClearStartedAt:null,missionClearCapturePreludeMs:0,
   competitiveCaptureHandoff:{active:{id:'addison',until:3800}},territoryCaptureCelebrationMs:2800,MISSION_CLEAR_DURATION_MS:4200,MISSION_CLEAR_REVEAL_MS:700,
   missionClearDirection:new THREE.Vector3(),missionClearLevel:new THREE.Quaternion(),missionClearVelocity:new THREE.Vector3(),missionClearCruiseVelocity:new THREE.Vector3(),cameraWorldUp:new THREE.Vector3(0,1,0),
   airplane:new THREE.Object3D(),velocity:new THREE.Vector3(0,0,-100),currentSpeed:100,verticalSpeed:0,
   clearHeldActions(){},mobileInput:{reset(){}},boostActive:false,runStarted:true,resetCameraPointers(){},cameraOrbitRecenterAt:0,
   cinematicDirector:{clearPresentation(){}},journeyResultElement:node(),journeyCatalog:[{id:attempt.missionId,title:'Capture 6 Territories'}],missionClearElement:node(),flightGameRoot:node(),
-  journeyAttempt:attempt,missionCaptureBar:{stopCelebration(){stops++;}},audioManager:{playReward(){}},getTerrainHeight:()=>0,showJourneyResult(){results++;}});
+  journeyAttempt:attempt,missionCaptureBar:{stopCelebration(){stops++;}},audioManager:{playResult(){}},getTerrainHeight:()=>0,showJourneyResult(){results++;}});
  vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
  ctx.beginMissionClear(attempt);assert.equal(ctx.missionClearCapturePreludeMs,2800);
  assert.equal(ctx.flightGameRoot.classList.contains('territory-capture-celebrating'),true);
@@ -87,12 +88,12 @@ test('capture feedback distinguishes a neutral contest from the 95% owner block 
  const previous=globalThis.document;(globalThis as any).document={createElement:()=>new Element()};
  try{
   const root=new Element(),bar=new TerritoryCaptureBar(root as unknown as HTMLElement);
-  bar.show('WHITE ROCK',0,false,false,true);
+  bar.show('WHITE ROCK',0,false,undefined,true);
   const hint=root.children[1];assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Rival inside. Capture is paused.');
   bar.show('WHITE ROCK',2,false);assert.equal(hint.hidden,true);
-  bar.show('WHITE ROCK',95,false,true);assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Defeat the owner to finish capturing.');
-  bar.show('WHITE ROCK',50,false,false,true);assert.equal(hint.textContent,'Rival inside. Capture is paused.');
-  bar.show('WHITE ROCK',0,false,false,false,true);assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Rival arrived first. Defeat them to capture.');
+  bar.show('WHITE ROCK',95,false,'Bop');assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Defeat Bop to take this zone.');
+  bar.show('WHITE ROCK',50,false,undefined,true);assert.equal(hint.textContent,'Rival inside. Capture is paused.');
+  bar.show('WHITE ROCK',0,false,undefined,false,true);assert.equal(hint.hidden,false);assert.equal(hint.textContent,'Rival arrived first. Defeat them to capture.');
   bar.show('WHITE ROCK',100,true);assert.equal(hint.hidden,true);
  }finally{globalThis.document=previous;}
 });

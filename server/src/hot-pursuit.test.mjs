@@ -1,5 +1,5 @@
 import {journeyDallasAceIntercept01,journeyDallasTerritoryDefense01} from '../../shared/journey-mission.mjs';
-import {journeyDallasTwinHunters01,journeyCrossfireMission,journeyMissionOrder,journeyDallas16,journeyDallas18} from '../../shared/journey-mission.mjs';
+import {journeyDallasTwinHunters01,journeyCrossfireMission,journeyDallas16,journeyDallas18} from '../../shared/journey-mission.mjs';
 import {journeyDallas17} from '../../shared/journey-mission.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -23,7 +23,7 @@ import {JourneyAttemptStore} from './journey-attempts.js';
 import {aceDamageAuthorized} from './journey-ace.js';
 const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
 function runtime(names,context){const ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');const ctx=vm.createContext({journeyDallasTwinHunters01,journeyDallasAceIntercept01,journeyDallasTerritoryDefense01,journeyCrossfireMission,journeyDallas16,journeyDallas18,journeyDallas17,...context});vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);return ctx;}
-function fixture(){const dir=mkdtempSync(join(tmpdir(),'hot-pursuit-')),path=join(dir,'p.sqlite'),db=new DatabaseSync(path);db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0)");const store=new JourneyAttemptStore(path);db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot',journeyMissionOrder[journeyMissionOrder.indexOf(mission.id)-1],'old-predecessor',1);return{dir,db,store,path};}
+function fixture(){const dir=mkdtempSync(join(tmpdir(),'hot-pursuit-')),path=join(dir,'p.sqlite'),db=new DatabaseSync(path);db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0)");const store=new JourneyAttemptStore(path);db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)').run('pilot',journeyDallasTwinHunters01.id,'old-predecessor',1);return{dir,db,store,path};}
 
 test('M9 identity, twelve hits, Addison distance and 55km route remain inside authored mission airspace',()=>{
  assert.equal(journeyMissionSlot(mission.id),11);assert.equal(mission.name,'HOT PURSUIT');assert.equal(mission.bossHealth/projectileDamageForAircraft('trainer'),12);
@@ -33,7 +33,7 @@ test('M9 identity, twelve hits, Addison distance and 55km route remain inside au
  assert.ok(length>=45000&&length<=65000);assert.ok(aircraftFlightEnvelope.trainer.maxSpeed>mission.cruiseSpeed*1.8);
 });
 
-test('M9 factory creates one escaping Mammoth at Hard difficulty with 300 HP',()=>{
+test('M9 factory creates one escaping Mammoth at Medium difficulty with 300 HP',()=>{
  const players=new Map();
  const ctx=runtime(['createBot'],{journeyDallas13,journeyDallas14,journeyDallas15:mission,
   createOpponent,players,nextBotSerial:1,botNames:['Hunter'],botPersonalities:['hunter'],
@@ -45,7 +45,7 @@ test('M9 factory creates one escaping Mammoth at Hard difficulty with 300 HP',()
  const enemy=players.get(id);
  assert.equal(players.size,1);assert.equal(enemy.aircraftType,'cargo');assert.equal(enemy.displayName,'ESCAPING MAMMOTH');
  assert.equal(enemy.health,300);assert.ok(enemy.bot.journeyPursuit);
- assert.equal(enemy.bot.opponent.definition.level,'HARD');assert.equal(skyHuntersDifficulty[9],'HARD');
+ assert.equal(enemy.bot.opponent.definition.level,'MEDIUM');assert.equal(skyHuntersDifficulty[9],'HARD');
  assert.equal(enemy.bot.opponent.definition.behavior,'objective');assert.equal(enemy.bot.opponent.definition.personality,'defensive');
  for(const aircraft of ['trainer','cargo','privateJet','fighter']){
   assert.equal(projectileDamageForAircraft(aircraft),25);assert.equal(enemy.health/projectileDamageForAircraft(aircraft),12);
@@ -57,8 +57,8 @@ test('real heavy-aircraft integration completes the escape, with bounded defensi
  const enemy={position,rotation:{x:0,y:Math.atan2(position.x-first.x,position.z-first.z),z:0},velocity:{x:0,y:0,z:0},aircraftType:'cargo'};
  const motion={speed:420,bankControl:0,combatTurnSign:1},progress={index:0,previous:{...position},remaining:0,escaped:false};
  const target={position:{x:position.x+1000,y:1000,z:position.z-1000},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:0},aircraftType:'trainer'};
- const ai=createOpponent({aircraft:'cargo',livery:mission.enemyLivery,level:'HARD',cityId:'dallas',position,rotation:enemy.rotation,speed:420,health:200,behavior:'objective',personality:'defensive'});
- assert.equal(ai.profile,enemyAiLevels.HARD);
+ const ai=createOpponent({aircraft:'cargo',livery:mission.enemyLivery,level:mission.difficulty,cityId:'dallas',position,rotation:enemy.rotation,speed:420,health:mission.bossHealth,behavior:'objective',personality:'defensive'});
+ assert.equal(ai.profile,enemyAiLevels.MEDIUM);
  let seconds=0,breaks=0;
  for(;seconds<180&&!progress.escaped;seconds+=.05){
   pursuitProgress(enemy.position,progress);
@@ -69,12 +69,12 @@ test('real heavy-aircraft integration completes the escape, with bounded defensi
   const previous={...position};advanceHunterFlight(enemy,motion,{...plan.waypoint,...goal},plan.cruise,.05,()=>100);
   assert.ok(Math.hypot(position.x-previous.x,position.z-previous.z)>10);assert.ok(motion.speed<=450);assert.ok(position.y>100);assert.ok(insideJourneyHunterArena(position));
  }
- assert.ok(progress.escaped);assert.ok(seconds>80&&seconds<150);assert.ok(breaks>0);t.diagnostic(`Physical escape ${seconds.toFixed(1)}s; HARD defensive flight remains outbound`);
+ assert.ok(progress.escaped);assert.ok(seconds>80&&seconds<150);assert.ok(breaks>0);t.diagnostic(`Physical escape ${seconds.toFixed(1)}s; MEDIUM defensive flight remains outbound`);
 });
 
 test('takeoff clock, timeout, old-attempt invalidation and preserved completion receipts',()=>{
  const f=fixture();try{const a=f.store.launch('pilot','trainer',1000,mission.id);f.store.approach('pilot',a.attemptId);f.store.assignHunter('pilot',a.attemptId,'enemy');assert.equal(f.store.get('pilot',a.attemptId).startedAt,null);assert.equal(f.store.completeHunter('pilot',a.attemptId,'enemy',2000),undefined);assert.equal(f.store.startPursuit('outsider',a.attemptId,2000),undefined);assert.equal(f.store.startPursuit('pilot',a.attemptId,2000).deadlineAt,182000);assert.equal(f.store.startPursuit('pilot',a.attemptId,3000),undefined);assert.equal(f.store.completeHunter('pilot',a.attemptId,'enemy',182000),undefined);f.store.fail('pilot',a.attemptId,'TIME_UP',182000);assert.equal(f.store.completeHunter('pilot',a.attemptId,'enemy',301000),undefined);
- const old=f.store.launch('pilot','trainer',400000,mission.id);f.db.prepare('UPDATE journey_attempts SET definition_revision=0 WHERE attempt_id=?').run(old.attemptId);new JourneyAttemptStore(f.path);assert.equal(f.store.get('pilot',old.attemptId).failureReason,'MISSION_UPDATED');assert.equal(f.store.progress('pilot',journeyMissionOrder[journeyMissionOrder.indexOf(mission.id)-1]).completed,true);
+ const old=f.store.launch('pilot','trainer',400000,mission.id);f.db.prepare('UPDATE journey_attempts SET definition_revision=0 WHERE attempt_id=?').run(old.attemptId);new JourneyAttemptStore(f.path);assert.equal(f.store.get('pilot',old.attemptId).failureReason,'MISSION_UPDATED');assert.equal(f.store.progress('pilot',journeyDallasTwinHunters01.id).completed,true);
  }finally{f.db.close();rmSync(f.dir,{recursive:true,force:true});}
 });
 

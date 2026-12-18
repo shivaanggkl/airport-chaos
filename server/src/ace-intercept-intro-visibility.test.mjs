@@ -13,7 +13,7 @@ const update = main.slice(start, end);
 function visible(number, assigned, active = true) {
  const plane = {}, other = {};
  const remote = { isBot: true, lifeState: 'alive', playerId: 'bot', plane };
- const context = vm.createContext({ remote, missionCombatIntroPath: { missionNumber: number, opponent: assigned ? plane : other },
+ const context = vm.createContext({ journeyAttempt:{missionId:'journey-dallas-ace-intercept-01'},journeyDallasTerritoryDomination01:{id:'journey-dallas-territory-domination-01'}, remote, missionCombatIntroPath: { missionNumber: number, opponent: assigned ? plane : other },
   flightLaunchState: active ? 'active' : 'idle', transportEscortInactive: () => false,
   missionFocus: { showAmbientAIAircraft: true }, unrelatedFocusedBot: () => false });
  vm.runInContext(update, context);

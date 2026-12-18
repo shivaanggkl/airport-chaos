@@ -19,6 +19,7 @@ export const transportTuning: Readonly<{
     scale: number;
     altitudeMultiplier: number;
     health: number;
+    journeyRouteMs: number;
     durationMs: number;
     speed: number;
     separation: number;
@@ -37,6 +38,8 @@ export const transportTurnRadius: number;
 export const transportCourse: Readonly<{ start: {x:number;z:number}; whiteRock: {x:number;z:number}; end: {x:number;z:number}; exitX:number }>;
 export function transportRouteForMission(missionId?: string): typeof transportCourse & Readonly<{length:number}>;
 export function transportPose(elapsedMs: number, altitude?: number, durationMs?: number, missionId?: string): TransportPose;
+export function transportHatchEntry(from: readonly number[], to: readonly number[],
+    hatch: { z: number; bottom: number; width: number; height: number }): number | undefined;
 export function transportSpawn(groundHeight?: number): {
     position: TransportPoint;
     heading: number;

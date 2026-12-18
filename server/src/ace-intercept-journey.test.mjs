@@ -9,6 +9,8 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {journeyCategorySlot,journeyPursuitSlots,journeyCategorySlots} from '../../shared/journey-categories.mjs';
+import {missionJourneyDetails} from '../../client/src/mission-journey-content.ts';
 import * as missions from '../../shared/journey-mission.mjs';
 import {journeyDallasAceIntercept01 as mission} from '../../shared/journey-mission.mjs';
 import {aceInterceptIntroText} from '../../shared/ace-intercept.mjs';
@@ -42,10 +44,19 @@ function initial(){const position={...mission.enemySpawn,y:1300};delete position
 function launched(f,now=Date.now()){
  const a=f.store.launch('pilot','trainer',now,mission.id);f.store.approach('pilot',a.attemptId);f.store.assignFirstContact('pilot',a.attemptId,'enemy');f.store.saveAceIntercept('pilot',a.attemptId,'enemy',initial());return f.store.get('pilot',a.attemptId);
 }
-test('M20 replaces only slot 20 with the specified unscaled configuration and intro',()=>{
- assert.equal(missions.journeyCatalog.length,30);assert.equal(missions.journeyMissionSlot(mission.id),20);
+test('Ace Intercept retains legacy slot 20 and follows Hot Pursuit as the second optional mission',()=>{
+ assert.equal(missions.journeyCatalog.length,32);
+ assert.equal(journeyCategorySlots.length+journeyPursuitSlots.length,34);
+ assert.deepEqual(journeyPursuitSlots.map(slot=>slot.id),[missions.journeyDallas15.id,mission.id]);
+ assert.equal(journeyCategorySlot(mission.id).unlockAfterId,missions.journeyDallas15.id);
+ for(const {id} of journeyPursuitSlots){
+  const detail=missionJourneyDetails.find(entry=>entry.id===id);
+  assert.equal(detail.timeLimit,id===mission.id?'4:00':'3:00');
+  assert.match(detail.description,/Catch it before it escapes or time runs out\./);
+ }
+ assert.equal(missions.journeyMissionSlot(mission.id),20);
  assert.equal(missions.journeyMissionSlot(missions.journeyDallas15.id),11);assert.equal(missions.journeyMissionSlot(missions.journeyDallas16.id),17);
- assert.equal(mission.timeLimitMs,260000);assert.equal(mission.firstClearCredits,2150);assert.equal(mission.enemyHealth,350);
+ assert.equal(mission.timeLimitMs,240000);assert.equal(mission.firstClearCredits,2150);assert.equal(mission.enemyHealth,350);
  assert.equal(mission.enemyLivery,'firehawk-stealth-gray');assert.equal(mission.difficulty,'HARD');
  assert.deepEqual(mission.escapeRoute,[{x:-6000,z:-12000},{x:10000,z:-2000},{x:25000,z:16000},{x:38000,z:43000}]);
  assert.equal(mission.runwayStart,true);assert.equal(mission.startAirportId,'dfw');
@@ -57,7 +68,7 @@ test('M20 replaces only slot 20 with the specified unscaled configuration and in
  vm.runInContext(source.slice(start,end)+'\nglobalThis.selectedAirport=spawnAirportId;',context);
  assert.equal(context.selectedAirport,'dfw');
  assert.ok(aircraftFlightEnvelope.trainer.maxSpeed>mission.escapeMaxSpeed);
- assert.deepEqual([0,2000,5000,8000].map(aceInterceptIntroText),['ACE INTERCEPT','A dangerous Firehawk has entered Dallas airspace!','Intercept and destroy the enemy!','Watch out — this pilot fights back!']);
+ assert.deepEqual([0,2000,5000,8000].map(aceInterceptIntroText),['ACE INTERCEPT','A dangerous Firehawk has entered Sky Plains airspace!','Intercept and destroy the enemy!','Watch out — this pilot fights back!']);
  assert.ok(missionFocusForAttempt({missionId:mission.id,status:'RACING'}));
 });
 test('factory creates one assigned Firehawk at safe exact coordinates, HARD AI and 350 HP',()=>{
@@ -119,40 +130,73 @@ test('GO clock, checkpoint persistence, pause, authority, deadline and idempoten
  }finally{f.close();}
 });
 
+test('Ace departure delay survives a pause and checkpoint reload without restarting',()=>{
+ const f=fixture();try{
+  const now=Date.now(),a=launched(f,now);
+  f.store.startFirstContact('pilot',a.attemptId,now+1000);
+  const airport=cityAirports.dallas.find(airport=>airport.id===mission.startAirportId);
+  const position={x:airport.x+1200,y:220,z:airport.z};
+  const pilot={pilotId:'pilot',position,lastAcceptedPosition:position,rotation:{y:0},velocity:{x:0,y:0,z:300},health:100};
+  const createEnemy=state=>({...state,lifeState:'alive',bot:{speed:state.speed,journeyAceIntercept:state,journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',nextFireAt:0,attackFireAfter:0}});
+  const players=new Map([['owner',pilot],['enemy',createEnemy(initial())]]);
+  const ctx=runtime(['provokeJourneyHunter','skyHunterDepartureReady','checkpointAceIntercept'],{
+   players,cityAirports,journeyStore:f.store,playerJourneyAttempts:new Map([['owner',a.attemptId]]),
+   playerJourneyRunwayPrep:new Set(['owner']),playerJourneyDfwTakeoff:new Set(['owner']),botTerrainHeight:()=>100,
+   beginHunterApproach:()=>{},sendJourneyState:()=>{}});
+  const provoke=t=>ctx.provokeJourneyHunter('owner',pilot,'enemy',now+t);
+  provoke(12000);assert.equal(players.get('enemy').bot.journeyProvoked,undefined);
+  ctx.playerJourneyRunwayPrep.clear();provoke(13000);
+  const saved=f.store.get('pilot',a.attemptId).aceIntercept;
+  assert.equal(saved.tookOff,true);assert.equal(saved.safeDepartureElapsedMs,12000);
+  assert.equal(players.get('enemy').bot.nextFireAt,now+19000);
+  f.store.pause('pilot',a.attemptId,now+14000);
+  ctx.journeyStore=new JourneyAttemptStore(f.path,true);
+  const resumed=ctx.journeyStore.resume('pilot',a.attemptId,now+18000).attempt;
+  players.set('enemy',createEnemy(resumed.aceIntercept));
+  position.y=150;provoke(19000);
+  assert.equal(players.get('enemy').bot.nextFireAt,now+23000);
+ }finally{f.close();}
+});
+
 test('actual combat applies fourteen validated hits, enforces intro and fire delay, wins once and rejects escape/timeout hits',()=>{
  const f=fixture();try{
  const now=Date.now(),a=launched(f,now),state=initial();state.updatedAt=now;
  const pilot={pilotId:'pilot',entityType:'player',cityId:'dallas',lifeState:'alive',isBot:false,health:100,score:0,aircraftType:'trainer',position:{x:-20000,y:1300,z:-25000},lastAcceptedPosition:{x:-20000,y:1300,z:-25000},rotation:{x:0,y:-.432,z:0},velocity:{x:0,y:0,z:650}};
- const enemy={entityType:'player',cityId:'dallas',lifeState:'alive',isBot:true,score:0,health:350,spawnProtectedUntil:0,aircraftType:'fighter',position:{...state.position},rotation:{...state.rotation},velocity:{...state.velocity},bot:{speed:650,journeyFirstContact:true,journeyAceIntercept:state,journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',journeyProvoked:true}};
+ const enemy={entityType:'player',cityId:'dallas',lifeState:'alive',isBot:true,score:0,health:350,spawnProtectedUntil:0,aircraftType:'fighter',position:{...state.position},rotation:{...state.rotation},velocity:{...state.velocity},bot:{speed:650,journeyFirstContact:true,journeyAceIntercept:state,journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',nextFireAt:0,attackFireAfter:0}};
  const players=new Map([['owner',pilot],['enemy',enemy]]),packets=[];
- const ctx=runtime(['applyCombatHit','transportEscortHealth','checkpointAceIntercept'],{players,journeyStore:f.store,playerJourneyAttempts:new Map([['owner',a.attemptId]]),playerJourneyRunwayPrep:new Set(),
+ const ctx=runtime(['applyCombatHit','transportEscortHealth','checkpointAceIntercept','provokeJourneyHunter','skyHunterDepartureReady'],{players,cityAirports,playerJourneyDfwTakeoff:new Set(),botTerrainHeight:()=>100,journeyStore:f.store,playerJourneyAttempts:new Map([['owner',a.attemptId]]),playerJourneyRunwayPrep:new Set(),
   runwayCombatProtected:()=>false,focusedBotInteractionExcluded:()=>false,tutorialCombatPairAllowed:()=>true,sameCombatContext:()=>true,insideJourneyHunterArena,
-  botKillRewardMultiplier:.1,stabilityDiagnosticsEnabled:false,airportRepairStays:new Map(),sendToPlayer:(_id,p)=>packets.push(p),sendJourneyState:()=>{},provokeJourneyHunter:()=>{},
+  botKillRewardMultiplier:.1,stabilityDiagnosticsEnabled:false,airportRepairStays:new Map(),sendToPlayer:(_id,p)=>packets.push(p),sendJourneyState:()=>{},beginHunterApproach:()=>{},
   markPlayerDestroyed:(_id,p)=>p.lifeState='destroyed',isHumanPilot:()=>false,persistScore:()=>{},broadcastToCity:()=>assert.fail('mission actor leaked'),
   broadcastLeaderboard(){},removeBot:id=>players.delete(id),updateKing(){},cityKings:new Map(),handleWantedDestruction(){},challengeForPlayer:()=>undefined,
   recordOpponentHit,recordOpponentDamage,maxHealthForAircraft:()=>100,failPlayerJourney:(_id,reason,time)=>f.store.fail('pilot',ctx.playerJourneyAttempts.get('owner'),reason,time)});
  assert.equal(ctx.applyCombatHit('owner','enemy','dallas',now+5000,25),false,'intro blocks all damage');
  f.store.startFirstContact('pilot',a.attemptId,now+10000);
- assert.equal(ctx.applyCombatHit('enemy','owner','dallas',now+15999,25),false,'enemy cannot fire before GO + 6 seconds');
+ ctx.provokeJourneyHunter('owner',pilot,'enemy',now+17000);
+ assert.equal(enemy.bot.journeyProvoked,undefined);
+ ctx.playerJourneyDfwTakeoff.add('owner');
+ ctx.provokeJourneyHunter('owner',pilot,'enemy',now+18000);
+ assert.equal(enemy.bot.journeyFirstFireAt,now+24000);
+ assert.equal(ctx.applyCombatHit('enemy','owner','dallas',now+23999,25),false,'enemy cannot fire before safe departure + 6 seconds');
  assert.equal(pilot.health,100);
  for(let hit=1;hit<=14;hit++){
-  assert.equal(ctx.applyCombatHit('owner','enemy','dallas',now+10000+hit*500,25),true);
+  assert.equal(ctx.applyCombatHit('owner','enemy','dallas',now+18000+hit*500,25),true);
   assert.equal(enemy.health,350-hit*25);
   if(hit===7)assert.equal(state.phase,'ESCAPE');
  }
  assert.equal(f.store.get('pilot',a.attemptId).status,'COMPLETED');assert.equal(f.store.get('pilot',a.attemptId).firstClearCredits,2150);assert.equal(players.has('enemy'),false);
- assert.equal(ctx.applyCombatHit('owner','enemy','dallas',now+18000,25),false);
+ assert.equal(ctx.applyCombatHit('owner','enemy','dallas',now+26000,25),false);
  assert.equal(packets.filter(p=>p.type==='damage').length,14);
  for(const reason of ['ENEMY_ESCAPED','TIME_UP']){
-  const retry=launched(f,now+20000);f.store.startFirstContact('pilot',retry.attemptId,now+21000);ctx.playerJourneyAttempts.set('owner',retry.attemptId);
+  const retry=launched(f,now+30000);f.store.startFirstContact('pilot',retry.attemptId,now+31000);ctx.playerJourneyAttempts.set('owner',retry.attemptId);
   enemy.health=25;enemy.lifeState='alive';enemy.bot.journeyAttemptId=retry.attemptId;enemy.bot.journeyAceIntercept=initial();
   if(reason==='ENEMY_ESCAPED'){
    enemy.position={...mission.escapeRoute.at(-1),y:1300};enemy.bot.journeyAceIntercept.phase='ESCAPE';Object.assign(enemy.bot.journeyAceIntercept.route,{index:3,previous:{...enemy.position}});
   }else enemy.position={...state.position};
   players.set('enemy',enemy);
-  assert.equal(ctx.applyCombatHit('owner','enemy','dallas',reason==='TIME_UP'?now+261000:now+22000,25),false);
+  assert.equal(ctx.applyCombatHit('owner','enemy','dallas',reason==='TIME_UP'?now+271000:now+32000,25),false);
   assert.equal(enemy.health,25);
-  if(reason==='TIME_UP')f.store.fail('pilot',retry.attemptId,reason,now+261000);
+  if(reason==='TIME_UP')f.store.fail('pilot',retry.attemptId,reason,now+271000);
   assert.equal(f.store.get('pilot',retry.attemptId).failureReason,reason);
  }
  }finally{f.close();}
@@ -165,7 +209,7 @@ test('the ten-second screenplay and skip use the assigned actors without moving 
  for(const elapsed of [0,2000,5000,8000,10000]){intro.sample(elapsed,position,target,chase,look);assert.deepEqual(enemy.position,start);assert.deepEqual(player.position,playerStart);}
  assert.deepEqual(position,chase);assert.deepEqual(target,look);assert.equal(intro.opponent,enemy);
 });
-test('M20 verified continuation preserves escape phase, health, waypoint and pose, without extra credits',()=>{
+test('Ace Intercept verified continuation preserves escape phase, health, waypoint and pose, without extra credits',()=>{
  const f=fixture();try{
  const now=Date.now(),a=launched(f,now);f.store.startFirstContact('pilot',a.attemptId,now+1000);
  const state=initial();updateAceIntercept(state,150,state.position);state.route.index=2;state.updatedAt=now+2000;

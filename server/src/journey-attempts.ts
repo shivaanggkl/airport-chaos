@@ -442,6 +442,12 @@ export class JourneyAttemptStore {
       .run(journeyDallas11.id);
     this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING') AND final_phase IS NULL")
       .run(journeyDallas12.id);
+    // Existing M27 checkpoints can still have more HP than the new boss maximum.
+    // Leave completed runs and damage below the new maximum intact.
+    this.database.prepare(`UPDATE journey_attempts SET monster_health=?
+      WHERE mission_id=? AND monster_health>? AND (status IN ('READY','APPROACH','RACING')
+        OR (status='FAILED' AND attempt_id IN (SELECT attempt_id FROM journey_continuations WHERE consumed_at IS NULL)))`)
+      .run(journeyDallas19.bossHealth, journeyDallas19.id, journeyDallas19.bossHealth);
     // Old Mission 9 Heart attempts cannot resume under the transport rules.
     // Historical completions and rewards remain keyed to the same mission ID.
     this.database.prepare("UPDATE journey_attempts SET status = 'ABANDONED', failure_reason = 'MISSION_UPDATED' WHERE mission_id = ? AND status IN ('READY','APPROACH','RACING') AND monster_health IS NULL")
@@ -520,7 +526,8 @@ export class JourneyAttemptStore {
     const row = this.database.prepare('SELECT first_attempt_id, best_time_ms FROM journey_completions WHERE pilot_id = ? AND mission_id = ?')
       .get(pilotId, missionId) as { first_attempt_id: string; best_time_ms: number } | undefined;
     if (!row) return { completed: false };
-    const bestTimeMs = missionId === journeyDallas02.id ? this.lakeRacerBestTime(pilotId)
+    const bestTimeMs = missionId === journeyDallas01.id ? this.rookieRushBestTime(pilotId)
+      : missionId === journeyDallas02.id ? this.lakeRacerBestTime(pilotId)
       : missionId === journeyDallas03.id ? this.goldenAscentBestTime(pilotId)
       : missionId === journeyDallas04.id ? this.downtownSlalomBestTime(pilotId)
       : missionId === journeyDallas05.id ? this.needleRushBestTime(pilotId)

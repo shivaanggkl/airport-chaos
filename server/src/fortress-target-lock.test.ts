@@ -7,7 +7,7 @@ import ts from 'typescript';
 import * as THREE from 'three';
 import { aircraftPresentationMuzzleSockets } from '../../shared/aircraft-presentation-scale.mjs';
 import { segmentBlockedByBuildings } from './monster-arrival.js';
-import { journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13 } from '../../shared/journey-mission.mjs';
+import { journeySharpshooterMission, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13 } from '../../shared/journey-mission.mjs';
 import { transportPose, transportLockParts } from '../../shared/giant-incoming.mjs';
 import { AIM_ENVELOPE, COMBAT_RANGE, aimGoal, biasAim, stepAim, insideDynamicLock, ballisticShotSpeed, projectileDamageForAircraft, fireIntervalMs, aimTargetScore, AIM_SWITCH_MARGIN } from '../../shared/protocol.mjs';
 import { transportFortressAimTarget, transportFortressTarget, transportFortressImpact, transportImpact } from './giant-incoming.js';
@@ -35,7 +35,7 @@ function fixture(missionId: string=journeyDallas11.id) {
     beginReinforcementWave:(attempt:unknown)=>reinforcementChecks.push(attempt),players:new Map([['pilot',owner]]),sendToPlayer:(_id:string,packet:any)=>packets.push(packet),sendJourneyState:()=>{},
     canFire:(p:any,at:number)=>at-(p.lastFireAt??-Infinity)>=fireIntervalMs(p.aircraftType),COMBAT_RANGE,AIM_ENVELOPE,AIM_SWITCH_MARGIN,aimTargetScore,journeyDallas07,journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas11,journeyDallas12,
     playerJourneyAttempts:new Map([['pilot','owned']]),transportEncounters:new Map([['owned',encounter]]),journeyStore:store,
-    combatTransformFreshMs:500,transportPose,transportLockParts,transportFortressAimTarget,transportFortressTarget,transportFortressImpact,transportImpact,
+    combatTransformFreshMs:500,journeySharpshooterMission,transportPose,transportLockParts,transportFortressAimTarget,transportFortressTarget,transportFortressImpact,transportImpact,
     aircraftPresentationMuzzleSockets,normalize,transportBuildings:[],segmentBlockedByBuildings,dallasTerrain:{elevationAt:()=>0},biasAim,aimGoal,stepAim,insideDynamicLock,ballisticShotSpeed,
     rotateLocalYxz,forwardDirection:(t:any)=>rotateLocalYxz({x:0,y:0,z:-1},t.rotation).normalize(),
     dot:(a:any,b:any)=>a.x*b.x+a.y*b.y+a.z*b.z,closestLockTarget:()=>undefined,validDynamicTarget:()=>undefined,
@@ -121,12 +121,14 @@ test('component selection respects range, vertical aim and living health at the 
 
 test('client presents server-selected component locks and fires the identical validated aim sample',()=>{
   assert.match(client,/componentTarget && !candidate && transportView/);
-  assert.match(client,/selectedCombatTarget\?\.locked \? selectedCombatTarget.remote.playerId : componentLock \? serverLockedTargetId/);
+  assert.match(client,/selectedCombatTarget\?\.locked \? selectedCombatTarget.remote.playerId : componentLock\|\|bullseyeLock\|\|monsterLock \? serverLockedTargetId/);
   assert.match(server,/targetId.startsWith\('transport:'\)\) return createFortressAssistedShot/);
   assert.match(client,/const locked = serverLockedTargetId === componentTarget/);
   assert.match(client,/combatAimBlend\(previousAimReceivedAt, serverAimReceivedAt, performance.now\(\),\s*freshAim && serverAimTargetId !== null && serverAimTargetId === serverLockedTargetId\)/);
   assert.match(client,/side==='core'\?'ENGINE':`\$\{side.toUpperCase\(\)\} WING`/);
   assert.match(client,/aimSample: visualAimToId \? combatShotAimSample\(visualAimFromId, visualAimToId, visualAimBlend\)/);
+  assert.match(client,/transportView\?\.engineApproachBlocked\(airplane\.position\)/);
+  assert.match(client,/Get behind the Giant to hit the engine\./);
   assert.match(view,/if\(orientation\)forward.applyQuaternion\(orientation\)/);
   assert.match(client,/transportView.fortressComponentPosition\(side,transportView.fortressTargetPosition\)/);
   assert.match(view,/if\(part===authoritativeSide\)\{side=part;break;\}/);
@@ -268,7 +270,7 @@ test('an aimed giant outside weapon range shows GET CLOSER feedback without gran
   assert.equal(vm.runInContext('showTransportRangeFeedback()',context),false,'behind-camera targets do not show a false cue');
   context.journeyAttempt.status='FAILED';
   assert.equal(vm.runInContext('showTransportRangeFeedback()',context),false);
-  assert.match(client,/if \(candidate \|\| !showMonsterRangeFeedback\(\) && !showTransportRangeFeedback\(\)\) showTargetRangeFeedback/);
+  assert.match(client,/if \(candidate \|\| !showSharpshooterRangeFeedback\(\) && !showMonsterRangeFeedback\(\) && !showTransportRangeFeedback\(\)\) showTargetRangeFeedback/);
 });
 
 

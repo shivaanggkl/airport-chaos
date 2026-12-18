@@ -4,6 +4,9 @@ import { pursuitProgress, type PursuitProgress } from './hot-pursuit.js';
 import type { BoostReserve } from './boost-validation.js';
 
 export type AceInterceptState = {
+  tookOff?: boolean;
+  // The attempt's GO timestamp shifts on resume. Elapsed mission time stays fixed.
+  safeDepartureElapsedMs?: number;
   pilot?: {position:{x:number;y:number;z:number}; heading:number; speed:number; health:number;boostReserve?:BoostReserve};
   displayRemaining?: number;
   phase: 'DOGFIGHT' | 'ESCAPE'; health: number; route: PursuitProgress;

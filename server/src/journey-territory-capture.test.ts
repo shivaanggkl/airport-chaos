@@ -1,5 +1,5 @@
 import { seedJourneyPrerequisites } from '../test-support/journey.js';
-import {journeyDallasTerritoryDefense01,journeyDallasTerritoryDomination01,journeyCompetitiveCaptureMission} from '../../shared/journey-mission.mjs';
+import {journeyCaptureBlockedPercent,journeyDallasTerritoryDomination01,journeyCompetitiveCaptureMission} from '../../shared/journey-mission.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
@@ -40,15 +40,15 @@ function fixture() {
  return {path,profiles,store,db,now,start,close:()=>{db.close();rmSync(directory,{recursive:true,force:true});}};
 }
 
-test('Territory M1 keeps its identity, reward and DFW runway start with a 30-second capture',()=>{
+test('Territory M1 keeps its identity, reward and DFW runway start with a 15-second capture',()=>{
  const slot=journeyCategorySlot(mission.id)!;
  assert.equal(slot.categoryId,'territory-missions');assert.equal(slot.categoryNumber,1);assert.equal(slot.implementation,'playable');
- assert.equal(mission.difficulty,'EASY');assert.equal(mission.timeLimitMs,180000);assert.equal(mission.firstClearCredits,500);
- assert.equal(mission.captureDurationMs,30000);
+ assert.equal(mission.difficulty,'MEDIUM');assert.equal(mission.timeLimitMs,150000);assert.equal(mission.firstClearCredits,500);
+ assert.equal(mission.captureDurationMs,15000);
  assert.deepEqual(mission.opponentNames,['Noodle','Pickle']);
  assert.equal(mission.owners[0],journeyDallasTerritoryDefense01.owners[0]);
  assert.equal(mission.owners[0].territoryId,'las-colinas');
- assert.equal(mission.opponentRespawnMs,10_000);
+ assert.equal(mission.guardianRespawnMs,30_000);assert.equal(mission.hunterRespawnMs,30_000);
  assert.equal(mission.startAirportId,'dfw');
  assert.equal(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,dallasElevationAt),undefined);
  assert.equal(authorizedJourneyAirborneSpawn({missionId:mission.id,status:'READY'},mission,dallasElevationAt),undefined);
@@ -57,7 +57,7 @@ test('Territory M1 keeps its identity, reward and DFW runway start with a 30-sec
 });
 
 const tick=(state:CaptureCompetition,inside:boolean,now:number)=>advanceCaptureCompetition(
- state,[{id:'pilot',alive:true,territoryId:inside?target.id:undefined}],now,true,true,mission.captureDurationMs,1);
+ state,[{id:'pilot',alive:true,territoryId:inside?target.id:undefined}],now,true,true,mission.captureDurationMs);
 
 test('Territory M1 raider claims neutral territory and can steal it; hunter cannot capture',()=>{
  const opponents:CaptureOpponent[]=mission.opponentNames.map((id,slot)=>({id,role:slot?'attacker':'owner',aircraft:slot?'fighter':'privateJet',
@@ -66,14 +66,15 @@ test('Territory M1 raider claims neutral territory and can steal it; hunter cann
  const [raider,hunter]=opponents;
  const actor=(id:string,alive=true)=>({id,alive,territoryId:target.id});
  const step=(actors:ReturnType<typeof actor>[],count=1)=>{
-  for(let i=0;i<count;i++)advanceCaptureCompetition(state,actors,state.updatedAt+400,true,true,mission.captureDurationMs,1);
+  for(let i=0;i<count;i++)advanceCaptureCompetition(state,actors,state.updatedAt+400,true,true,mission.captureDurationMs);
  };
  const zone=state.territories[0]!;
  step([actor(hunter!.id)],75);assert.equal(zone.ownerId,undefined);
  step([actor(raider!.id),actor(hunter!.id)],75);assert.equal(zone.ownerId,raider!.id);
  step([actor('pilot'),actor(raider!.id)],75);
- assert.equal(zone.captureMs,30000);assert.equal(zone.ownerId,raider!.id);
- step([actor('pilot'),actor(raider!.id,false)]);assert.equal(zone.ownerId,'pilot');
+ assert.equal(zone.captureMs,14_250);assert.equal(zone.ownerId,raider!.id);
+ step([actor('pilot'),actor(raider!.id,false)]);assert.equal(zone.captureMs,14_650);
+ step([actor('pilot')]);assert.equal(zone.ownerId,'pilot');
  raider!.health=100;
  step([actor(raider!.id)],75);assert.equal(zone.ownerId,raider!.id);
 });
@@ -130,6 +131,7 @@ test('Territory M1 live launch keeps the pilot grounded and sends airborne rival
  const origin=`http://127.0.0.1:${port}`;
  const session=new PilotSessionStore(f.path).issue(undefined,false,f.now);
  f.profiles.getOrCreate(session.pilotId,'Pilot');
+ seedJourneyPrerequisites(f.db,session.pilotId,mission.id,f.now);
  f.db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(f.now,f.now,session.pilotId);
  const cookies={Cookie:`airport_chaos_session=${session.cookie}`};
  const child=spawn(process.execPath,['--import','tsx','server/src/index.ts'],{
@@ -191,19 +193,19 @@ test('existing boundaries, movement and capture ceiling determine eligibility',(
  assert.equal(territoryCaptureFlightEligible(target,{...p,y:100+territoryCaptureCeilingAgl},100,650,true),true);
 });
 
-test('30 valid seconds capture once, first-clear credit is exactly 500; replay and duplicate ticks cannot duplicate rewards',()=>{
+test('15 valid seconds capture once, first-clear credit is exactly 500; replay and duplicate ticks cannot duplicate rewards',()=>{
  const f=fixture();try{
  const initial=f.profiles.getOrCreate('pilot','Pilot').credits;
  for(let replay=0;replay<2;replay++){
   const a=f.start(),state=newCaptureCompetition([],a.startedAt!,mission.territoryIds);let result=a;
-  for(let i=1;i<=75;i++){
-  tick(state,true,a.startedAt!+i*400);
-  result=f.store.advanceTerritoryCapture('pilot',a.attemptId,true,a.startedAt!+i*400,false,state)!;
-  if(i<75)assert.equal(result.status,'RACING','capture requires the full 30 seconds');
- }
-  assert.equal(result.status,'COMPLETED');assert.equal(result.captureStage,1);assert.equal(result.finishTimeMs,30000);
+  for(let elapsed=300;elapsed<=15_000;elapsed+=300){
+   tick(state,true,a.startedAt!+elapsed);
+   result=f.store.advanceTerritoryCapture('pilot',a.attemptId,true,a.startedAt!+elapsed,false,state)!;
+   if(elapsed<15_000)assert.equal(result.status,'RACING','capture requires the full 15 seconds');
+  }
+  assert.equal(result.status,'COMPLETED');assert.equal(result.captureStage,1);assert.equal(result.finishTimeMs,15000);
   assert.equal(result.firstClearCredits,replay===0?500:0);
-  assert.equal(f.store.advanceTerritoryCapture('pilot',a.attemptId,true,a.startedAt!+30400,false,state),undefined);
+  assert.equal(f.store.advanceTerritoryCapture('pilot',a.attemptId,true,a.startedAt!+15400,false,state),undefined);
  }
  assert.equal(f.profiles.getOrCreate('pilot','Pilot').credits,initial+500);
  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM journey_completions WHERE mission_id=?').get(mission.id)!.n,1);
@@ -216,7 +218,7 @@ test('capture stops on pause and invalid updates, resets on leaving, and rejects
  assert.equal(f.store.advanceTerritoryCapture('pilot',ready.attemptId,true,f.now+400),undefined);
  f.store.approach('pilot',ready.attemptId,f.now);const a=f.store.startTerritoryCapture('pilot',ready.attemptId,f.now+400)!;let time=a.startedAt!;
  const state=newCaptureCompetition([],time,mission.territoryIds);
- assert.equal(a.deadlineAt,time+180000);
+ assert.equal(a.deadlineAt,time+150000);
  assert.equal(f.store.advanceTerritoryCapture('other',a.attemptId,true,time+400),undefined);
  for(let i=0;i<10;i++){
   tick(state,true,time+=400);f.store.advanceTerritoryCapture('pilot',a.attemptId,true,time,false,state);
@@ -324,7 +326,7 @@ test('Territory M1 plays the three confirmed progress sounds and one capture fin
  const start=main.indexOf('const captureAudioMilestones'),end=main.indexOf('function applyTerritoryState(',start);
  runInContext(ts.transpileModule(main.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  let previous={attemptId:'m1',status:'RACING',captureMs:0};
- for(const captureMs of [7499,7500,7500,14999,15000,22500,30000]){
+ for(const captureMs of [3749,3750,3750,7499,7500,11250,15000]){
   const current={...previous,captureMs};
   context.presentSingleTerritoryCaptureAudio(previous,current);
   previous=current;
@@ -363,7 +365,7 @@ test('Territory M2 plays progress and capture cues for both zones, including the
 test('Territory M1 panel displays authoritative rival ownership and a separate intro demonstration',()=>{
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  let now=0,online=true,rows:any[]=[];
- const context=createContext({journeyCompetitiveCaptureMission,territoryDisplayName:()=> 'LAS COLINAS',journeyMode:true,
+ const context=createContext({journeyCompetitiveCaptureMission,journeyCaptureBlockedPercent,territoryDisplayName:()=> 'LAS COLINAS',journeyMode:true,
   journeyAttempt:{missionId:mission.id,status:'APPROACH'},journeyDallasCapture01:mission,territoryDefinitions:territoriesForCity('dallas'),
   displayedTerritoryState:(id:string)=>context.journeyAttempt.captureTerritories?.find((item:{id:string})=>item.id===id),
   neutralTerritoryColor:'#f4f7ff',localPlayerId:'pilot',journeyPaused:false,
@@ -375,7 +377,7 @@ test('Territory M1 panel displays authoritative rival ownership and a separate i
  const render=()=>{runInContext('updateTerritoryPanel()',context);assert.equal(rows.length,1);return rows[0];};
  assert.equal(render().name,'LAS COLINAS');assert.equal(render().statusLabel,'UNASSIGNED');
  const capture={id:target.id,capturingPlayerId:'pilot',captureProgress:45,contested:false};
- context.journeyAttempt={missionId:mission.id,status:'RACING',captureMs:13_500};
+ context.journeyAttempt={missionId:mission.id,status:'RACING',captureMs:6_750};
  assert.equal(render().statusLabel,'CAPTURING 45%');
  context.journeyAttempt.captureTerritories=[capture];
  assert.equal(render().statusLabel,'CAPTURING 45%');assert.equal(render().color,'#f4f7ff');
@@ -395,9 +397,9 @@ test('Territory M1 panel displays authoritative rival ownership and a separate i
  context.journeyPaused=false;online=false;assert.equal(render().statusLabel,'UNASSIGNED');
  context.journeyAttempt={missionId:journeyDallas03.id,status:'RACING'};
  assert.equal(render().name,'GLOBAL OWNER');
- const captureStart=main.indexOf('if (journeyAttempt.missionId === journeyDallasCapture01.id) {',main.indexOf('function updateJourneyHud('));
+ const captureStart=main.indexOf('if (territoryCaptureMission) {',main.indexOf('function updateJourneyHud('));
  const captureBranch=main.slice(captureStart,main.indexOf('const segments =',captureStart));
- assert.match(captureBranch,/journeyHudEnemy.hidden = true/);
+ assert.match(captureBranch,/journeyHudEnemy\]\)if\(item\)item\.hidden=true/);
  assert.doesNotMatch(captureBranch,/--enemy-health/);
  assert.match(main,/territoryCaptureElement.classList.add\('hidden'\)/);
 });

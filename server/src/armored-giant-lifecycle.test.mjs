@@ -57,7 +57,7 @@ test('server no longer simulates or collides with a destroyed M18 giant while li
   for (const remaining of [null,'monsterHealth','fortressLeftHealth','fortressRightHealth']) {
     const stepped = [], attempt = remaining ? {...active,[remaining]:25} : active;
     const ctx = vm.createContext({...missions,pausedJourneyAttempts:new Set(),transportEncounters:new Map([['attempt',{attemptId:'attempt',playerId:'pilot'}]]),
-      players:new Map([['pilot',{pilotId:'pilot'}]]),journeyStore:{get:()=>attempt},stepped});
+      players:new Map([['pilot',{pilotId:'pilot'}]]),journeyStore:{activeSnapshot:()=>attempt},stepped});
     vm.runInContext(ts.transpileModule(tick,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'\nupdateTransportEncounters(1234);',ctx);
     assert.equal(stepped.length, remaining ? 1 : 0);
   }

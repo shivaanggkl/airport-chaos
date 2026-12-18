@@ -15,7 +15,7 @@ import { seedJourneyPrerequisites } from '../test-support/journey.js';
 for(const mission of [journeyDallasSharpshooter02,journeyDallasSharpshooter03,journeyDallasSharpshooter04,journeyDallasSharpshooter05]){
 const spawn={x:mission.airborneSpawn.x,y:mission.airborneSpawn.altitude,z:mission.airborneSpawn.z};
 const placements=mission===journeyDallasSharpshooter02?movingTargetPlacements:mission===journeyDallasSharpshooter03?doubleTroublePlacements:mission===journeyDallasSharpshooter04?precisionFirePlacements:targetMasterPlacements;
-const expected=mission===journeyDallasSharpshooter02?{number:2,count:6,moving:4,time:180000,reward:950}:mission===journeyDallasSharpshooter03?{number:3,count:8,moving:6,time:360000,reward:1100}:mission===journeyDallasSharpshooter04?{number:4,count:10,moving:8,time:195000,reward:1250}:{number:5,count:12,moving:12,time:540000,reward:1500};
+const expected=mission===journeyDallasSharpshooter02?{number:2,count:6,moving:4,time:255000,reward:950}:mission===journeyDallasSharpshooter03?{number:3,count:8,moving:6,time:270000,reward:1100}:mission===journeyDallasSharpshooter04?{number:4,count:10,moving:8,time:240000,reward:1250}:{number:5,count:12,moving:12,time:450000,reward:1500};
 const targets=()=>createSharpshooterTargets(mission.id,spawn,.7,()=>50);
 
 test(`${mission.name} has its mapped anchors and correct moving/stationary split`,()=>{
@@ -41,24 +41,14 @@ test(`${mission.name} has its mapped anchors and correct moving/stationary split
  assert.ok(missionFocusForAttempt({missionId:mission.id,status:'RACING'}));
 });
 
-test(`${mission.name} assigns safe heights once per attempt`,()=>{
- const layout=(draw:number)=>createSharpshooterTargets(mission.id,spawn,.7,()=>1500,undefined,()=>draw);
- const first=layout(0),second=layout(.999);
- const original=placements.map((_,stage)=>createSharpshooterTarget(stage,spawn,.7,0,()=>1500,mission.id));
- if(mission===journeyDallasSharpshooter02){
-  assert.deepEqual(first,original);
-  assert.deepEqual(second,original);
-  return;
- }
- assert.notDeepEqual(first.map(t=>t.y),second.map(t=>t.y));
- for(const list of [first,second]){
-  for(const [stage,t] of list.entries()){
-   assert.ok(t.y>=original[stage]!.y);
-   assert.deepEqual({...t,y:original[stage]!.y},original[stage]);
-  }
-  const heights=list.map(t=>t.y).sort((a,b)=>a-b);
-  for(let i=1;i<heights.length;i++)assert.ok(heights[i]!-heights[i-1]!>=2*mission.targetRadius);
- }
+test(`${mission.name} uses reproducible designed altitudes and clears the full sweep`,()=>{
+ const first=targets();
+ assert.deepEqual(targets(),first);
+ assert.deepEqual(first.map(t=>t.y),placements.map(p=>'altitude' in p?p.altitude:1000));
+ const raised=createSharpshooterTargets(mission.id,spawn,.7,
+   (x,z)=>Math.abs(x-first[0]!.x-350)<=mission.targetRadius&&z===first[0]!.z?3200:50);
+ assert.equal(raised[0]!.y,3200+mission.targetRadius+150);
+ assert.deepEqual(raised.slice(1),first.slice(1));
 });
 
 test(`${mission.name} clears scenery and uses the same physical face-hit validation`,()=>{

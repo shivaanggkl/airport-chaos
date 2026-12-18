@@ -14,6 +14,7 @@ import {createShowdownWarlordEncounter} from './showdown-warlord.js';
 import {createPursuitWarlordEncounter} from './pursuit-warlord.js';
 import {createFinalWarlordEncounter} from './final-warlord.js';
 import {createTransportEncounter} from './giant-incoming.js';
+import {seedJourneyPrerequisites} from '../test-support/journey.js';
 
 // Exercise the production coordinator with private encounter fixtures, not a second recovery implementation.
 const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
@@ -43,8 +44,10 @@ test('Territory M2–M4 ignore old rival checkpoints without the current competi
   }
 });
 
-test('Golden Gates recovery uses the next accepted objective for all six races',()=>{
-  for (const mission of [missions.journeyDallas01,missions.journeyDallas02,missions.journeyDallas03,missions.journeyDallas04,missions.journeyDallas05,missions.journeyDallas06]) {
+test('Golden Rings recovery uses the next accepted objective for all five courses and rejects retired Lake Racer',()=>{
+  const retired=fixture();
+  assert.equal(retired.api.captureJourneyRecovery('owner',{attemptId:'a',missionId:missions.journeyDallas02.id,gateIndex:4},5000,false),undefined);
+  for (const mission of [missions.journeyDallas01,missions.journeyDallas03,missions.journeyDallas04,missions.journeyDallas05,missions.journeyDallas06]) {
     const f=fixture(),a={attemptId:'a',missionId:mission.id,gateIndex:4};
     const recovery=f.api.captureJourneyRecovery('owner',a,5000,false);
     assert.ok(recovery); assert.ok(Math.abs(Math.hypot(recovery.position.x-mission.gates[4].x,recovery.position.z-mission.gates[4].z)-1800)<.001);
@@ -67,23 +70,28 @@ test('hunter recovery retains damaged survivors, skips dead aircraft and require
 });
 
 test('giant recovery retains turret damage and firing clocks without stale projectiles',()=>{
-  const f=fixture(),a={attemptId:'a',missionId:missions.journeyDallas10.id,startedAt:1000,rearGuardKills:15};
-  const e=createTransportEncounter('a','owner',1000,1500,260000,true,false,a.missionId);
-  e.fortressTurrets=[0,42];e.nextBurstAt=9000;
+  const f=fixture(),a={attemptId:'a',missionId:missions.journeyDallas11.id,startedAt:1000,rearGuardKills:0};
+  const e=createTransportEncounter('a','owner',1000,1500,260000,false,true,a.missionId);
+  e.fortressTurrets=[0,42];e.nextBurstAt=242000;
   f.transportEncounters.set('a',e);
-  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000,false)));
+  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,241000,false)));
+  const pose=transportPose(240000,e.altitude,e.durationMs,a.missionId);
+  assert.ok(Math.abs(Math.hypot(recovery.position.x-pose.x,recovery.position.z-pose.z)-2500)<1e-6,
+    'timeout checkpoint follows the live position on the return leg');
   f.transportEncounters.clear();f.api.restoreJourneyRecovery('owner',a,recovery);
   const restored=f.transportEncounters.get('a');
-  assert.deepEqual(restored.fortressTurrets,[0,42]); assert.equal(restored.nextBurstAt,9000);assert.equal(restored.shots.length,0);
+  assert.deepEqual(restored.fortressTurrets,[0,42]); assert.equal(restored.nextBurstAt,242000);assert.equal(restored.shots.length,0);
 });
 
 test('monster recovery preserves live health, location and attack clock through serialization',()=>{
   const f=fixture(),a={attemptId:'a',missionId:missions.journeyDallas23.id,startedAt:1000,finishedAt:5000,monsterHealth:137};
   const e=createPursuitWarlordEncounter('a','owner',1000,()=>100,[],137);
+  e.engine.restoreCheckpoint({...e.engine.checkpoint(), serial:3, eventSerial:19});
   f.monsterEncounters.set('a',e);
   const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000,false)));
   f.monsterEncounters.clear();f.api.restoreJourneyRecovery('owner',a,recovery);
   assert.deepEqual(f.monsterEncounters.get('a').engine.checkpoint(),e.engine.checkpoint());
+  assert.equal(f.monsterEncounters.get('a').damageEventSequence,19);
   assert.equal(f.monsterEncounters.get('a').lastTickAt,5000);
 });
 
@@ -95,32 +103,38 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
   const {PROTOCOL_VERSION}=await import('../../shared/protocol.mjs');
   const {PlayerProfileStore}=await import('./player-profiles.js');const {PilotSessionStore}=await import('./session-auth.js');
   const {JourneyAttemptStore}=await import('./journey-attempts.js');const {RewardedAdStore}=await import('./rewarded-ads.js');
-  const dir=mkdtempSync('/private/tmp/airport-chaos-continuation-'),path=dir+'.sqlite';
+  const dir=mkdtempSync(join(tmpdir(),'airport-chaos-continuation-')),path=join(dir,'profiles.sqlite');
   const profiles=new PlayerProfileStore(path),sessions=new PilotSessionStore(path),journeys=new JourneyAttemptStore(path,true);
   const adUnitId='ca-app-pub-3940256099942544/1712485313';
   const ads=new RewardedAdStore(path,{enabled:true,ios:{enabled:true,adUnitId},android:{enabled:false},webEnabled:false,providerRewardAmount:'1'});
   const db=new DatabaseSync(path),now=Date.now(),fixtures:any[]=[],sockets:any[]=[];
   let child:ReturnType<typeof spawn>|undefined;
   try {
-    for(const mission of [missions.journeyDallasCapture01,missions.journeyDallas01,missions.journeyDallas13,missions.journeyDallas07,missions.journeyDallas23]) {
+    for(const mission of [missions.journeyDallasCapture01,missions.journeyDallas01,missions.journeyDallas14,missions.journeyDallas07,missions.journeyDallas23,missions.journeyDallas19]) {
       const session=sessions.issue(undefined,false,now);profiles.getOrCreate(session.pilotId,'Pilot');
+      seedJourneyPrerequisites(db,session.pilotId,mission.id,now-5000);
       db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(now,now,session.pilotId);
       const a=journeys.launch(session.pilotId,'trainer',now-4000,mission.id);
       db.prepare("UPDATE journey_attempts SET status='RACING',started_at=?,deadline_at=?,monster_health=137,target_id=?,rookie_gate_index=2 WHERE attempt_id=?")
-        .run(now-3000,now+100000,mission.id===missions.journeyDallas13.id?'enemy:'+a.attemptId:null,a.attemptId);
+        .run(now-3000,now+100000,mission.id===missions.journeyDallas14.id?'enemy:'+a.attemptId:null,a.attemptId);
       const f=fixture();
-      if(mission.id===missions.journeyDallas13.id) {
-        f.players.set('enemy:'+a.attemptId,{health:75,lifeState:'alive',aircraftType:'privateJet',displayName:'NIGHTOWL',
+      if(mission.id===missions.journeyDallas14.id) {
+        f.players.set('enemy:'+a.attemptId,{health:75,lifeState:'alive',aircraftType:mission.enemyAircraft,displayName:'BLUEJAY',
           position:{x:-20000,y:2000,z:-20000},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:-100},
-          bot:{journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',journeyFirstContact:true,journeyContactOrdinal:1,
+          bot:{journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',journeyFirstContact:true,journeySurpriseAttack:true,journeyContactOrdinal:1,
             personality:'hunter',phase:'cruise',route:[{x:-20000,y:2000,z:-30000}],routeIndex:0,speed:100,desiredSpeed:100,
             nextDecisionAt:now,nextFireAt:now+1000,respawnAt:0,homeAirportIndex:0,combatPhaseUntil:0,combatWaypointRefreshAt:0,
             attackFireAfter:0,combatTurnSign:1,bankControl:0,blindZoneEscapeUntil:0}});
       }
       if(mission.id===missions.journeyDallas07.id) f.transportEncounters.set(a.attemptId,createTransportEncounter(a.attemptId,'owner',now-3000,2000,mission.timeLimitMs,true,false,mission.id));
       if(mission.id===missions.journeyDallas23.id) f.monsterEncounters.set(a.attemptId,createPursuitWarlordEncounter(a.attemptId,'owner',now-3000,()=>100,[],137));
+      if(mission.id===missions.journeyDallas19.id) {
+        f.monsterEncounters.set(a.attemptId,createFinalWarlordEncounter(a.attemptId,'owner',now-3000,()=>100,[]));
+        db.prepare('UPDATE journey_attempts SET monster_health=8500 WHERE attempt_id=?').run(a.attemptId);
+      }
       const active=journeys.get(session.pilotId,a.attemptId)!;
       const checkpoint=f.api.captureJourneyRecovery('owner',active,now,false);assert.ok(checkpoint);
+      if(mission.id===missions.journeyDallas19.id) checkpoint.monster.state.health=8500; // Previous 10,000 HP version.
       journeys.fail(session.pilotId,a.attemptId,'CRASHED',now);assert.equal(journeys.saveContinuation(session.pilotId,a.attemptId,now,checkpoint),true);
       const issued=ads.createAttempt(session.pilotId,'ios',now+1,`${a.attemptId}:${now}`);assert.ok(issued.ok);if(!issued.ok)throw Error('fixture ad');
       // Verified receipt fixture: native video callbacks are never simulated in the running server.
@@ -129,9 +143,11 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     }
     const captureSession=sessions.issue(undefined,false,now);
     profiles.getOrCreate(captureSession.pilotId,'Pilot');
+    seedJourneyPrerequisites(db,captureSession.pilotId,missions.journeyDallasCapture01.id,now-5000);
     db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(now,now,captureSession.pilotId);
     const retiredSession=sessions.issue(undefined,false,now);
     profiles.getOrCreate(retiredSession.pilotId,'Pilot');
+    db.prepare("UPDATE pilot_tutorial_state SET status='completed',updated_at=?,completed_at=? WHERE pilot_id=?").run(now,now,retiredSession.pilotId);
     db.prepare(`INSERT INTO journey_attempts(attempt_id,pilot_id,mission_id,city_id,aircraft_type,status,created_at,definition_revision)
       VALUES('retired-ws',?,'journey-dallas-25','dallas','trainer','RACING',?,2)`).run(retiredSession.pilotId,now);
     const probe=createServer();await new Promise<void>(r=>probe.listen(0,'127.0.0.1',r));
@@ -155,15 +171,16 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     const waitFor=async(predicate:()=>boolean)=>{const until=Date.now()+5000;while(!predicate()&&Date.now()<until)await new Promise(r=>setTimeout(r,25));assert.ok(predicate(),JSON.stringify(captureMessages));};
     await waitFor(()=>captureMessages.some(m=>m.type==='journeyAttempt'));
     const welcome=captureMessages.find(m=>m.type==='welcome');
-    assert.ok(welcome.airborneSpawn);assert.equal(welcome.airborneSpawn.heading,missions.journeyDallasCapture01.airborneSpawn.heading);
+    assert.equal(welcome.spawnAirportId,missions.journeyDallasCapture01.startAirportId);
+    assert.ok(Number.isFinite(welcome.runwaySpawn?.heading));assert.equal(welcome.airborneSpawn,undefined);
     assert.equal(journeys.get(captureSession.pilotId,captureAttempt.attemptId)!.deadlineAt,null);
     captureSocket.send(JSON.stringify({type:'journeyCountdownComplete',attemptId:captureAttempt.attemptId}));
     await waitFor(()=>captureMessages.some(m=>m.type==='journeyAttempt'&&m.attempt.status==='RACING'));
     const started=journeys.get(captureSession.pilotId,captureAttempt.attemptId)!;
-    assert.equal(started.deadlineAt!-started.startedAt!,240000);assert.equal(started.captureMs,0);
+    assert.equal(started.deadlineAt!-started.startedAt!,150000);assert.equal(started.captureMs,0);
     const abandoned=await fetch(`http://127.0.0.1:${port}/api/journey/dallas/mission-capture-01/abandon`,{method:'POST',headers:captureHeaders,body:JSON.stringify({attemptId:captureAttempt.attemptId})});
     assert.equal(abandoned.status,200);captureSocket.close();
-    for (const internal of ['25','20','21','22','24']) {
+    for (const internal of ['25','20','21','22','24','02','13']) {
       const denied=await fetch(`http://127.0.0.1:${port}/api/journey/dallas/mission-${internal}/launch`, {
         method:'POST',headers:{Origin:'capacitor://localhost',Cookie:`airport_chaos_session=${retiredSession.cookie}`,'Content-Type':'application/json'},body:'{}'});
       assert.equal(denied.status,403,`retired mission ${internal}`);
@@ -191,7 +208,10 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
       const response=await post();assert.equal(response.status,200,await response.clone().text());
       const resumed=await response.json() as any;assert.equal(resumed.health,resumed.maxHealth);assert.ok(resumed.resumeFlight.position.y>300);
       const duplicate=await post();assert.equal(duplicate.status,200,'lost-response retry is idempotent');
-      assert.equal(journeys.get(f.session.pilotId,f.attemptId)!.status,'RACING');
+      const restored=journeys.get(f.session.pilotId,f.attemptId)!;
+      assert.equal(restored.status,'RACING');
+      if(restored.missionId===missions.journeyDallas19.id) assert.equal(restored.monsterHealth,6000);
+      if(restored.missionId===missions.journeyDallas23.id) assert.equal(restored.monsterHealth,137);
       assert.ok(messages.some(m=>m.type==='journeyAttempt'&&m.attempt.status==='RACING'));
       socket.close();
     }
@@ -199,6 +219,5 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     for(const socket of sockets)socket.close();child?.kill('SIGTERM');
     if(child&&child.exitCode===null)await new Promise(r=>child!.once('exit',r));
     db.close();rmSync(dir,{recursive:true,force:true});
-    for(const suffix of ['', '-wal', '-shm'])rmSync(path+suffix,{force:true});
   }
 });

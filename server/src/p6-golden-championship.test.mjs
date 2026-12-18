@@ -8,11 +8,12 @@ import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as THREE from 'three';
-import {journeyDallas01,journeyDallas06,journeyMissionOrder,journeyGateCrossing,journeyGatePlane} from '../../shared/journey-mission.mjs';
+import {journeyDallas06,journeyDallas12,journeyGateCrossing,journeyGatePlane} from '../../shared/journey-mission.mjs';
 import * as controls from '../../shared/flight-control-rules.mjs';
 import {mobileIdleBrakeRequested} from '../../shared/mobile-input-rules.mjs';
 import {aircraftDefinitions} from '../../client/src/aircraft.js';
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
+import {seedJourneyPrerequisites} from '../test-support/journey.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
 import {validateClientTransform} from './transform-validation.js';
 import {missionJourneyDetails} from '../../client/src/mission-journey-content.js';
@@ -30,13 +31,13 @@ const courseLength=mission=>{const points=coursePoints(mission);return points.sl
 
 function simulateCourse(mission,type,throttleTarget){
  const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true),fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='updateFlight');assert(fn);
- const s=mission.airborneSpawn,airplane=new THREE.Group(),e=aircraftDefinitions[type],dt=1/60;
- airplane.position.set(s.x,ground(s.x,s.z)+s.altitude,s.z);airplane.rotation.set(0,s.heading,0,'YXZ');
+ const s=authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,ground),airplane=new THREE.Group(),e=aircraftDefinitions[type],dt=1/60;
+ airplane.position.copy(s.position);airplane.rotation.set(0,s.heading,0,'YXZ');
  let input={x:0,y:0},elapsed=0,index=0,travelled=0,missedGateCrossings=0;
  const no=()=>{},fail=()=>assert.fail('unexpected crash/landing in the airborne course');
  const sandbox={...controls,THREE,Math,Number,console,mobileIdleBrakeRequested,airplane,currentAircraft:e,aircraftType:type,velocity:new THREE.Vector3(-Math.sin(s.heading)*s.speed,0,-Math.cos(s.heading)*s.speed),forward:new THREE.Vector3(),liftDirection:new THREE.Vector3(),sideSlip:new THREE.Vector3(),heldActions:new Set(),throttle:throttleTarget,currentSpeed:s.speed,verticalSpeed:0,heading:s.heading,pitch:0,roll:0,onGround:false,crashed:false,portalInTransit:false,guidedTutorialActive:false,activeWeatherZone:undefined,cityEvent:undefined,combatLockState:'NONE',speedBrakeStrength:0,boostActive:false,boostMeter:100,boostVisualStrength:0,smoothedTouchSteering:{x:0,y:0},yawControlStrength:0,bankControlStrength:0,pitchControlStrength:0,takeoffThrustBlend:1,speedBonus:0,flightState:'FLYING',performance:{now:()=>elapsed*1000},groundPlaneY:(x,z)=>ground(x,z)+1.2,getLandingAssistAirport:()=>null,getAirportAtPosition:()=>null,updateLocalWeather:no,updateAirborneProgress:no,hitsWorldObstacle:()=>false,beginCrashPresentation:fail,endRun:fail,evaluateLanding:fail,setFlightState:no,mobileInput:{getThrottleTarget:()=>throttleTarget,getSteeringInput:()=>input,getPitchInverted:()=>false},moveToward:(x,y,d)=>x<y?Math.min(y,x+d):Math.max(y,x-d),smoothstep01:x=>x*x*(3-2*x)};
  const context=vm.createContext(sandbox);vm.runInContext(ts.transpileModule(fn.getText(ast).replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
- let lastHeading=s.heading;
+ let lastHeading=s.heading,firstRing;
  while(elapsed<mission.timeLimitMs/1000&&index<10){
   const g=mission.gates[index],p=airplane.position,targetHeading=Math.atan2(-(g.x-p.x),-(g.z-p.z)),error=Math.atan2(Math.sin(targetHeading-context.heading),Math.cos(targetHeading-context.heading));
   const turnRate=Math.atan2(Math.sin(context.heading-lastHeading),Math.cos(context.heading-lastHeading))/dt;lastHeading=context.heading;
@@ -48,16 +49,17 @@ function simulateCourse(mission,type,throttleTarget){
   const crossed=journeyGateCrossing(before,p,index,ground(g.x,g.z),mission);
   const plane=journeyGatePlane(mission,index),signed=v=>(v.x-g.x)*plane.normalX+(v.z-g.z)*plane.normalZ;
   if(signed(before)*signed(p)<0&&crossed!=='VALID')missedGateCrossings++;
-  if(crossed==='VALID')index++;
+  if(crossed==='VALID'){if(index===0)firstRing=elapsed;index++;}
  }
- return {elapsed,index,travelled,missedGateCrossings};
+ return {elapsed,index,firstRing,travelled,missedGateCrossings};
 }
 
 for(const mission of [journeyDallas06]) {
 const points=coursePoints(mission),length=courseLength(mission);
-test(`${mission.name} controlled 75% Bluejay clears all gates without Boost with 20s margin`,t=>{
- const run=simulateCourse(mission,'trainer',.75);
- t.diagnostic(`${mission.name} route ${(length/1000).toFixed(3)} km; Bluejay ${run.elapsed.toFixed(2)}s; ${mission.timeLimitMs/1000-run.elapsed}s remaining; ${(run.travelled/1000).toFixed(2)} km flown; ${run.missedGateCrossings} misses`);
+test(`${mission.name} Cruise Bluejay clears all gates without Boost with 20s margin`,t=>{
+ const run=simulateCourse(mission,'trainer',controls.cruiseThrottleStops[2]);
+ assert(Math.abs(run.firstRing-8)<1, `first ring at ${run.firstRing}s`);
+ t.diagnostic(`${mission.name} route ${(length/1000).toFixed(3)} km; first ring ${run.firstRing.toFixed(2)}s; Bluejay ${run.elapsed.toFixed(2)}s; ${mission.timeLimitMs/1000-run.elapsed}s remaining; ${(run.travelled/1000).toFixed(2)} km flown; ${run.missedGateCrossings} misses`);
  assert.equal(run.index,10);assert(run.elapsed>=60);assert(run.elapsed<=mission.timeLimitMs/1000-20);
  assert(run.travelled<length*1.15,'continuous route without missed-gate recovery loops');
  assert.equal(run.missedGateCrossings,0,'every gate is cleared on the first crossing');
@@ -65,22 +67,22 @@ test(`${mission.name} controlled 75% Bluejay clears all gates without Boost with
 
 test(`${mission.name} full openings and corridors clear terrain, mapped buildings and the rendered authored skyline`,async()=>{
  const {loadMonsterDistrictBuildings}=await import('./monster-arrival.js');
- const {generateDallasSkyline}=await import('../../shared/dallas-skyline.mjs');
+ const {generateDallasSkyline,inDallasCore}=await import('../../shared/dallas-skyline.mjs');
  const world=await import('../../client/src/dallas-world.js');
- const blocks=loadMonsterDistrictBuildings().map(b=>({x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2,radius:Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)/2,top:b.top}));
+ const blocks=Array.from(loadMonsterDistrictBuildings(),b=>({x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2,radius:Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)/2,top:b.top}));
  const add=(x,z,w,d,h)=>blocks.push({x:x*S,z:z*S,radius:Math.hypot(w,d)*S/2,top:ground(x*S,z*S)+h*S});
  for(const b of generateDallasSkyline(world.airports,[]))add(b.x,b.z,b.width,b.depth,b.height+24);
  // Collect the existing authored landmark positions from the real renderer.
  // Conservative solid envelopes include crowns/podiums; no rendering or new asset is needed.
  const text=readFileSync(new URL('../../client/src/dallas-world.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('world.ts',text,ts.ScriptTarget.Latest,true),fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='addDallasSkyline');
  const scene=new THREE.Scene(),obstacles=[],material=new THREE.MeshBasicMaterial();
- const context=vm.createContext({THREE,dallasLandmarks,landmarkBounds,landmarkMaterials:{glassBlue:material,glassDark:material,glassGreen:material,steel:material},getTerrainHeight:(x,z)=>ground(x*S,z*S)/S,dallasLocations:world.dallasLocations,addReunionTower:()=>add(-1120,130,56,56,171),addSteppedTower:(_scene,_obs,x,z,w,d,h)=>add(x,z,w*1.2,d*1.2,h),addSignatureTower:(_scene,_obs,x,z,w,d,h)=>add(x,z,w*1.5,d*1.5,h+50)});
- vm.runInContext(ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);context.addDallasSkyline(scene,obstacles);
+ const context=vm.createContext({THREE,inDallasCore,dallasLandmarks,landmarkBounds,landmarkMaterials:{glassBlue:material,glassDark:material,glassGreen:material,steel:material},getTerrainHeight:(x,z)=>ground(x*S,z*S)/S,dallasLocations:world.dallasLocations,addReunionTower:()=>add(-1120,130,56,56,171),addSteppedTower:(_scene,_obs,x,z,w,d,h)=>add(x,z,w*1.2,d*1.2,h),addSignatureTower:(_scene,_obs,x,z,w,d,h)=>add(x,z,w*1.5,d*1.5,h+50)});
+ vm.runInContext(ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);context.addDallasSkyline(scene,scene,obstacles);
  for(const b of obstacles)add(b.x,b.z,b.halfX*2,b.halfZ*2,b.height);
  for(const o of scene.children)o.geometry?.dispose();material.dispose();
  let roof=Infinity,terrain=Infinity;
  for(let i=1;i<points.length;i++){
-  const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,l=distance(a,b),ay=ground(a.x,a.z)+a.altitude,by=ground(b.x,b.z)+b.altitude,r=b.radius*.92;
+  const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,l=distance(a,b),ay=(i===1?ground(b.x,b.z):ground(a.x,a.z))+a.altitude,by=ground(b.x,b.z)+b.altitude,r=b.radius*.92;
   for(let step=0;step<=Math.ceil(l/125);step++){
    const u=step/Math.ceil(l/125),x=a.x+dx*u,z=a.z+dz*u,y=ay+(by-ay)*u;
    for(const side of [-b.radius,0,b.radius])terrain=Math.min(terrain,y-ground(x-dz/l*side,z+dx/l*side)-r);
@@ -92,8 +94,8 @@ test(`${mission.name} full openings and corridors clear terrain, mapped building
 
 
 test('Golden Championship route connects White Rock, Trinity and Executive with a precise finish',()=>{
- assert(length>=162000&&length<=164000);assert.equal(mission.timeLimitMs,180000);assert.equal(mission.gates.length,10);
- assert(Math.abs(distance(points[0],points[1])-Math.hypot(journeyDallas01.gates[0].x-journeyDallas01.airborneSpawn.x,journeyDallas01.gates[0].z-journeyDallas01.airborneSpawn.z))<1e-6);
+ assert(length>=92000&&length<=94000);assert.equal(mission.timeLimitMs,120000);assert.equal(mission.gates.length,10);
+ assert(Math.abs(distance(points[0],points[1])-8000)<1e-6);
  const turns=[];
  for(let i=2;i<points.length;i++){
   const a=points[i-2],b=points[i-1],c=points[i];
@@ -107,7 +109,7 @@ test('Golden Championship route connects White Rock, Trinity and Executive with 
  assert(mission.gates.every(g=>g.radius>=205*S),'comfortable Bluejay openings');
  assert(points.every(p=>Math.abs(p.x)+(p.radius??0)<25000*S&&Math.abs(p.z)+(p.radius??0)<25000*S));
  const spawn=authorizedJourneyAirborneSpawn({missionId:mission.id,status:'APPROACH'},mission,ground);
- assert.equal(spawn.position.y,ground(spawn.position.x,spawn.position.z)+mission.airborneSpawn.altitude);
+ assert.equal(spawn.position.y,ground(points[1].x,points[1].z)+points[1].altitude);
  assert.equal(spawn.speed,650);assert(distance(mission.gates[0],{x:5200*S,z:-8500*S})<3000);
  assert(mission.gates.some(g=>distance(g,{x:-4100*S,z:2300*S})<1000));
  assert(distance(mission.gates.at(-1),{x:-6700*S,z:10600*S})<3000);
@@ -117,7 +119,7 @@ test('Golden Championship route connects White Rock, Trinity and Executive with 
 
 }
 
-test('M6 keeps authoritative deadlines, ordered gates, retry and one-time rewards across course revisions',()=>{
+test('M22 keeps authoritative deadlines, ordered gates, retry and one-time rewards across course revisions',()=>{
  const dir=mkdtempSync(join(tmpdir(),'p6-course-')),path=join(dir,'profile.sqlite'),db=new DatabaseSync(path);
  db.exec("CREATE TABLE player_profiles(pilot_id TEXT PRIMARY KEY,credits INTEGER NOT NULL,sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES('pilot',0,0),('other',0,0)");
  try {
@@ -144,10 +146,12 @@ test('M6 keeps authoritative deadlines, ordered gates, retry and one-time reward
     return store.get('pilot',a.attemptId);
    };
    const before=db.prepare("SELECT credits FROM player_profiles WHERE pilot_id='pilot'").get().credits;
-   const first=finish(1000);assert.equal(first.firstClearCredits,750);
+   seedJourneyPrerequisites(db,'pilot',mission.id);
    const gated=new JourneyAttemptStore(path);
-   assert.equal(gated.canAccessMission('pilot',journeyMissionOrder[6]),true);
-   assert.equal(gated.canAccessMission('other',journeyMissionOrder[6]),false);
+   assert.equal(gated.canAccessMission('pilot',journeyDallas12.id),false);
+   const first=finish(1000);assert.equal(first.firstClearCredits,750);
+   assert.equal(gated.canAccessMission('pilot',journeyDallas12.id),true);
+   assert.equal(gated.canAccessMission('other',journeyDallas12.id),false);
    assert.equal(finish(30000).firstClearCredits,0);
    assert.equal(db.prepare("SELECT credits FROM player_profiles WHERE pilot_id='pilot'").get().credits,before+mission.firstClearCredits);
    // Previous-course clears still unlock missions and retain their historical time/receipt.
@@ -181,7 +185,8 @@ test('M6 keeps authoritative deadlines, ordered gates, retry and one-time reward
    assert.equal(new JourneyAttemptStore(path,true).get('other',stale.attemptId).failureReason,'MISSION_UPDATED');
    assert.equal(store.launch('other','trainer',800000,mission.id).gateIndex,0);
    const detail=missionJourneyDetails.find(m=>m.id===mission.id);
-   assert.equal(detail.description,mission.objective);assert.equal(detail.timeLimit,'3:00');
+   assert.equal(mission.objective,'Fly through 10 Golden Gates before time runs out.');
+   assert.equal(detail.description,'Fly through 10 RINGS before time ends');assert.equal(detail.timeLimit,'2:00');
   }
  } finally {db.close();rmSync(dir,{recursive:true,force:true});}
 });

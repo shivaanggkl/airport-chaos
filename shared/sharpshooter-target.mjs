@@ -24,14 +24,14 @@ export const movingTargetPlacements = Object.freeze([
 
 // Mission 3 follows the reference's clockwise Dallas route. Targets 4 and 7 stay fixed.
 export const doubleTroublePlacements = Object.freeze([
-  {label:`NORTH ${place.lasColinas}`,x:-13500,z:-11000,moving:true},
-  {label:`SOUTH OF ${place.addison}`,x:-2500,z:-16100,moving:true},
-  {label:place.eastLake,x:6000,z:-8500,moving:true},
-  {label:`EAST ${cityDisplayNames.dallas.toUpperCase()}`,x:4800,z:-2500,moving:false},
-  {label:`SOUTHEAST ${cityDisplayNames.dallas.toUpperCase()}`,x:6500,z:6000,moving:true},
-  {label:`EAST OF ${place.executive}`,x:-1000,z:10000,moving:true},
-  {label:place.riverBend,x:-10000,z:4000,moving:false},
-  {label:place.westDistrict,x:-16000,z:-2500,moving:true},
+  {label:`NORTH ${place.lasColinas}`,x:-13500,z:-11000,altitude:1050,moving:true},
+  {label:`SOUTH OF ${place.addison}`,x:-2500,z:-16100,altitude:1550,moving:true},
+  {label:place.eastLake,x:6000,z:-8500,altitude:2050,moving:true},
+  {label:`EAST ${cityDisplayNames.dallas.toUpperCase()}`,x:4800,z:-2500,altitude:1250,moving:false},
+  {label:`SOUTHEAST ${cityDisplayNames.dallas.toUpperCase()}`,x:6500,z:6000,altitude:1850,moving:true},
+  {label:`EAST OF ${place.executive}`,x:-1000,z:10000,altitude:1100,moving:true},
+  {label:place.riverBend,x:-10000,z:4000,altitude:2250,moving:false},
+  {label:place.westDistrict,x:-16000,z:-2500,altitude:1450,moving:true},
 ].map(point => Object.freeze(scaleDallasPoint(point))));
 
 // Mission 4: clockwise route from Irving; targets 3 and 8 stay fixed.

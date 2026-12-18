@@ -9,7 +9,7 @@ const whiteRock = territories.find(t => t.id === 'white-rock');
 const bodyLockParts = Object.freeze(['body']);
 const fortressLockParts = Object.freeze(['left', 'right', 'core']);
 const noLockParts = Object.freeze([]);
-// Displayed M9/M13/M18/M22/M24/M28 use historical IDs 07–12.
+// Giant battles use historical IDs 07–12.
 export function transportLockParts(missionId) {
     switch (missionId) {
         case 'journey-dallas-07': case 'journey-dallas-08':
@@ -90,29 +90,32 @@ function cityTransportPose(route,distance,speed,altitude,missionId) {
 }
 
 const speed = .9 * .65 * throttleSpeedTarget(.5, aircraftFlightEnvelope.trainer);
-// Failure is tied to the complete airframe clearing Dallas, not the former fixed timer.
+// Journey flight speed is independent of the attempt clock and any continuation.
 export const transportTuning = Object.freeze({ scale, health: 2000, altitudeMultiplier: 1.5,
-    durationMs: Math.ceil(transportRouteLength / speed * 1000), speed,
+    journeyRouteMs: 260_000, durationMs: Math.ceil(transportRouteLength / speed * 1000), speed,
     separation: 1200, warningMs: 1000, burstIntervalMs: 6000, shotSpacingMs: 250,
     shotDamage: 10, yawArc: 70 * Math.PI / 180, pitchArc: 45 * Math.PI / 180 });
 export function transportPose(elapsedMs, altitude = 900, durationMs = transportTuning.durationMs, missionId) {
     const route = transportRouteForMission(missionId);
     if(cityTransportMissions.has(missionId)) {
-        const travelSpeed=route===compactRoute?route.length/(durationMs/1000)
-            :durationMs===transportTuning.durationMs?speed:transportRouteLength/(durationMs/1000);
-        return cityTransportPose(route,Math.max(0,Math.min(elapsedMs,durationMs))/1000*travelSpeed,travelSpeed,altitude,missionId);
-    }
-    if(route === compactRoute){
-        const travelSpeed=route.length/(durationMs/1000);
-        const distance=Math.max(0,Math.min(route.length,elapsedMs/1000*travelSpeed));
-        return {...(missionId==='journey-dallas-10'?{missionId}:{}),scale:transportScaleForMission(missionId),x:route.start.x+dx/norm*distance,y:altitude,z:route.start.z+dz/norm*distance,
-            yaw:Math.atan2(-dx,-dz),roll:0,velocity:{x:dx/norm*travelSpeed,y:0,z:dz/norm*travelSpeed}};
+        const travelSpeed=route.length/(transportTuning.journeyRouteMs/1000);
+        // Continue along the return leg within the full terrain-checked corridor.
+        const elapsed=Math.max(0,Math.min(elapsedMs,transportTuning.durationMs));
+        return cityTransportPose(route,elapsed/1000*travelSpeed,travelSpeed,altitude,missionId);
     }
     const travelSpeed = durationMs === transportTuning.durationMs ? speed : transportRouteLength / (durationMs / 1000);
     const distance = Math.max(0, Math.min(transportRouteLength, elapsedMs / 1000 * travelSpeed));
     return { ...(missionId==='journey-dallas-10'?{missionId}:{}), scale: transportScaleForMission(missionId), x: start.x + dx / norm * distance, y: altitude, z: start.z + dz / norm * distance,
         yaw: Math.atan2(-dx, -dz), roll: 0,
         velocity: { x: dx / norm * travelSpeed, y: 0, z: dz / norm * travelSpeed } };
+}
+/** Fraction where a shot crosses the open rear hatch, in unscaled model coordinates. */
+export function transportHatchEntry(from, to, hatch) {
+    const entranceZ=hatch.z+.15;
+    if (from[2]<=to[2] || from[2]<entranceZ || to[2]>entranceZ) return undefined;
+    const t=(entranceZ-from[2])/(to[2]-from[2]);
+    const x=from[0]+(to[0]-from[0])*t, y=from[1]+(to[1]-from[1])*t;
+    return Math.abs(x)<hatch.width/2-.1 && y>hatch.bottom+.05 && y<hatch.bottom+hatch.height-.05 ? t : undefined;
 }
 export function transportSpawn(groundHeight = 0) {
     const airport = cityAirports.dallas.find(a => a.id === 'dfw');

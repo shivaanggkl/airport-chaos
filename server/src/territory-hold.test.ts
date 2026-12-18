@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import {journeyDallasCapture01,journeyDallasTerritoryDefense01,journeyDallasCaptureThree01,journeyDallasTerritoryHold01 as mission,journeyDallasTerritoryDomination01} from '../../shared/journey-mission.mjs';
 import {journeyCategorySlot} from '../../shared/journey-categories.mjs';
-import {newCaptureCompetition,advanceCaptureCompetition,advanceCaptureRespawn,type CaptureOpponent} from './capture-competition.js';
+import {newCaptureCompetition,advanceCaptureCompetition,advanceCaptureRespawn,captureRespawnDelay,type CaptureOpponent} from './capture-competition.js';
 import {territoryHoldInstructions,missionJourneyDetails} from '../../client/src/mission-journey-content.ts';
 const source=readFileSync('server/src/index.ts','utf8'),ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const fn=(name:string)=>ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)!.getText(ast);
@@ -14,13 +14,13 @@ const enemy=(i:number):CaptureOpponent=>({id:`enemy-${i}`,aircraft:'trainer',lev
 
 test('M4 uses four assigned guardians, two hunters and 15-second captures',()=>{
  assert.equal(journeyCategorySlot(mission.id)?.categoryId,'territory-missions');assert.equal(journeyCategorySlot(mission.id)?.categoryNumber,4);
- assert.equal(mission.timeLimitMs,360000);assert.equal(mission.firstClearCredits,2500);assert.equal(mission.holdDurationMs,0);
+ assert.equal(mission.timeLimitMs,330000);assert.equal(mission.firstClearCredits,2500);assert.equal(mission.holdDurationMs,0);
  assert.equal(mission.captureDurationMs,15_000);assert.equal(mission.opponentCount,6);
  assert.deepEqual(mission.owners.slice(0,3),journeyDallasCaptureThree01.owners);
  assert.deepEqual(mission.owners[3],{territoryId:'trinity-corridor',aircraft:'cargo',name:'Nose',initiallyOwned:false});
  assert.deepEqual(mission.opponentNames,['Noodle','Patty','Goop','Nose','Pickle','Boop']);
  assert.deepEqual(mission.territoryIds,['las-colinas','love-field','downtown','trinity-corridor']);
- const detail=missionJourneyDetails.find(d=>d.id===mission.id)!;assert.equal(detail.description,territoryHoldInstructions.join('\n'));assert.equal(detail.timeLimit,'6:00');
+ const detail=missionJourneyDetails.find(d=>d.id===mission.id)!;assert.equal(detail.description,territoryHoldInstructions.join('\n'));assert.equal(detail.timeLimit,'5:30');
  assert.doesNotMatch(detail.description,/respawn|aggressive|hunter|10 seconds/i);
 });
 
@@ -38,25 +38,33 @@ test('a live initial owner must be defeated before its territory can be stolen',
  assert.equal(state.territories[0]!.ownerId,'enemy-0');
 });
 
-test('M1–M2 rivals respawn after ten active seconds and M3–M4 rivals after fifteen',()=>{
- for(const definition of [journeyDallasCapture01,journeyDallasTerritoryDefense01,journeyDallasCaptureThree01,mission]){
-  const delay=definition.opponentRespawnMs;
-  assert.equal(delay,definition.id===mission.id||definition.id===journeyDallasCaptureThree01.id?15_000:10_000);
-  for(const savedDelay of [delay,84_000]){
-   const e=enemy(0);e.health=0;e.respawnRemainingMs=savedDelay;e.respawnUpdatedAt=1000;
-   assert.equal(advanceCaptureRespawn(e,1100,true,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
-   assert.equal(advanceCaptureRespawn(e,50100,false,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
-   assert.equal(advanceCaptureRespawn(e,100100,true,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
-   let now=100100;
-   const fullTicks=Math.floor((delay-101)/400);
-   for(let i=0;i<fullTicks;i++)assert.equal(advanceCaptureRespawn(e,now+=400,true,delay),false);
-   const remaining=delay-100-fullTicks*400;
-   assert.equal(e.respawnRemainingMs,remaining);
-   assert.equal(advanceCaptureRespawn(e,now+remaining-1,true,delay),false);
-   assert.equal(advanceCaptureRespawn(e,now+remaining,true,delay),true);
+test('guardian and hunter respawn delays count active time from defeat in all five missions',()=>{
+ for(const [definition,guardianMs,hunterMs] of [
+   [journeyDallasCapture01,30_000,30_000],
+   [journeyDallasTerritoryDefense01,60_000,45_000],
+   [journeyDallasCaptureThree01,90_000,75_000],
+   [mission,135_000,105_000],
+   [journeyDallasTerritoryDomination01,225_000,180_000],
+ ] as const){
+  for(const role of ['owner','attacker'] as const){
+   const e=enemy(0);e.health=0;e.role=role;e.respawnUpdatedAt=1000;
+   const delay=captureRespawnDelay(definition,e);
+   assert.equal(delay,role==='owner'?guardianMs:hunterMs);
+   for(const savedDelay of [undefined,delay,delay+84_000]){
+    e.respawnUpdatedAt=1000;e.respawnRemainingMs=savedDelay;
+    assert.equal(advanceCaptureRespawn(e,1100,true,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
+    assert.equal(advanceCaptureRespawn(e,50100,false,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
+    assert.equal(advanceCaptureRespawn(e,100100,true,delay),false);assert.equal(e.respawnRemainingMs,delay-100);
+    let now=100100;
+    const fullTicks=Math.floor((delay-101)/400);
+    for(let i=0;i<fullTicks;i++)assert.equal(advanceCaptureRespawn(e,now+=400,true,delay),false);
+    const remaining=delay-100-fullTicks*400;
+    assert.equal(e.respawnRemainingMs,remaining);
+    assert.equal(advanceCaptureRespawn(e,now+remaining-1,true,delay),false);
+    assert.equal(advanceCaptureRespawn(e,now+remaining,true,delay),true);
+   }
   }
  }
- assert.equal(journeyDallasTerritoryDomination01.opponentRespawnMs,84_000);
 });
 
 test('a capture opponent respawns at DFW even when Love Field is nearer',()=>{

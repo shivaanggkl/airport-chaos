@@ -36,12 +36,15 @@ test('live authenticated M08: intro has no deadline; real rounds hit all six pri
   socket.on('message',b=>packets.push(JSON.parse(String(b))));
   const welcome=await wait(p=>p.type==='welcome');assert.ok(welcome.airborneSpawn);
   const approach=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='APPROACH');assert.equal(approach.attempt.deadlineAt,null);
-  const position=welcome.airborneSpawn.position;let velocity={x:0,y:0,z:0};let heading=welcome.airborneSpawn.heading,pitch=0,sequence=0;
+  const position={...welcome.airborneSpawn.position};let velocity={x:0,y:0,z:0};let heading=welcome.airborneSpawn.heading,pitch=0,sequence=0;
   const send=(message:any)=>socket!.send(JSON.stringify(message));
   const state=()=>send({type:'state',position,rotation:{x:pitch,y:heading,z:0},aircraftType:'trainer',stateSequence:++sequence,velocity});
   heartbeat=setInterval(state,50);state();
+  // Let normal spawn protection expire during the intro, before the first lock at GO.
+  await wait(p=>p.type==='playerState'&&p.playerId===welcome.playerId&&p.lifeState==='alive');
+  assert.equal(store.get(identity.pilotId,attempt.attemptId)!.deadlineAt,null);
   send({type:'journeyCountdownComplete',attemptId:attempt.attemptId});
-  const racing=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='RACING');assert.equal(racing.attempt.deadlineAt-racing.attempt.startedAt,180000);
+  const racing=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='RACING');assert.equal(racing.attempt.deadlineAt-racing.attempt.startedAt,150000);
   assert.equal(racing.attempt.sharpshooter.targets.length,6);
   for(const [count,stage]of [0,1,3,5,2,4].entries()){
    const current=await wait(p=>p.type==='journeyAttempt'&&p.attempt.sharpshooter?.destroyed===count&&p.attempt.status==='RACING');
@@ -52,7 +55,7 @@ test('live authenticated M08: intro has no deadline; real rounds hit all six pri
     heading+=Math.max(-.015,Math.min(.015,desired-heading));
     pitch+=Math.max(-.015,Math.min(.015,desiredPitch-pitch));state();await sleep(30);
    }heading=desired;pitch=desiredPitch;state();
-   // The farther targets require normal flight into the unchanged 6 km weapon range.
+   // The farther targets require normal flight into the shared 9 km weapon range.
    while(Math.hypot(t.x-position.x,t.y-position.y,t.z-position.z)>4500){
     const dx=t.x-position.x,dy=t.y-position.y,dz=t.z-position.z,length=Math.hypot(dx,dy,dz);
     velocity={x:dx/length*500,y:dy/length*500,z:dz/length*500};
@@ -65,13 +68,17 @@ test('live authenticated M08: intro has no deadline; real rounds hit all six pri
     heading=Math.atan2(-(pose.x-position.x),-(pose.z-position.z));
     pitch=Math.atan2(pose.y-position.y,Math.hypot(pose.x-position.x,pose.z-position.z));state();
     const targetId=`bullseye:${attempt.attemptId}:${stage}`;
-    if(stage===0){send({type:'lock',targetId});await wait(p=>p.type==='lockState'&&p.targetId===targetId);}
+    if(stage===0){send({type:'lock',targetId,aimHorizontal:0,aimVertical:0});await wait(p=>p.type==='lockState'&&p.targetId===targetId);}
     send({type:'fire',clientShotId:`stage-${stage}-${round}`,targetId:stage===0?targetId:undefined});await sleep(220);
     if(packets.some(p=>p.type==='journeyAttempt'&&p.attempt.sharpshooter?.destroyed===count+1))break;
    }
-   await wait(p=>p.type==='journeyAttempt'&&p.attempt.sharpshooter?.destroyed===count+1);
+   const hit=await wait(p=>p.type==='journeyAttempt'&&p.attempt.sharpshooter?.destroyed===count+1);
+   assert.equal(hit.attempt.status,count+1===mission.targetCount?'COMPLETED':'RACING');
+   assert.ok(!hit.attempt.sharpshooter.targets.some((target:any)=>target.stage===stage));
   }
   const completed=await wait(p=>p.type==='journeyAttempt'&&p.attempt.status==='COMPLETED');
+  assert.ok(completed.attempt.finishedAt<racing.attempt.deadlineAt);
+  assert.equal(completed.attempt.finishTimeMs,completed.attempt.finishedAt-racing.attempt.startedAt);
   assert.equal(completed.attempt.firstClearCredits,800);assert.deepEqual(completed.attempt.sharpshooter.targets,[]);
   assert.ok(packets.filter(p=>p.type==='projectileRemove'&&p.impactPosition).length>=2);
   assert.ok(packets.some(p=>p.type==='assistedShot'&&p.targetId===`bullseye:${attempt.attemptId}:0`),'existing assisted-shot contract hits locked bullseye');

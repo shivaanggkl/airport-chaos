@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import ts from 'typescript';
 import { territoriesForCity } from '../../shared/city-territories.mjs';
-import { journeyDallasCapture01 as mission } from '../../shared/journey-mission.mjs';
+import { journeyDallasCapture01 as mission, journeyCompetitiveCaptureMission, journeyDallasTerritoryDefense01 } from '../../shared/journey-mission.mjs';
 
 const source = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
 const territory = territoriesForCity('dallas').find(item => item.id === mission.territoryId)!;
@@ -22,6 +22,8 @@ test('M05 radar fits the actual capture boundary from approach and inside, with 
   const player = { position: { x: mission.airborneSpawn.x, z: mission.airborneSpawn.z } };
   const context = createContext({ radarRange: 3000, territoryDefinitions: [territory],
     focusedTerritoryTargetId: () => territory.id, journeyDallasCapture01: mission,
+    journeyAttempt: null, journeyCompetitiveCaptureMission, journeyDallasTerritoryDefense01,
+    displayedTerritoryState:(id:string)=>context.territoryState.get(id),
     radarCanvas: { width: 180 }, radarContext: canvas, airplane: player,
     territoryState: new Map(), neutralTerritoryColor: '#ffffff' });
   const rangeStart = source.indexOf('  radarRange = 3000;', source.indexOf('function updateRadar('));
@@ -74,6 +76,13 @@ test('M05 radar fits the actual capture boundary from approach and inside, with 
       assert.ok(markerX*(dx*-direction.z+dz*direction.x)+markerY*-(dx*direction.x+dz*direction.z)>0,
         'marker points toward the territory for every bearing');
     }
+  }
+  context.journeyAttempt = {missionId:mission.id};
+  for (const position of [mission.airborneSpawn, territory.center, {x:territory.bounds.minX+50,z:territory.center.z}]) {
+    Object.assign(player.position,position);
+    points.length=0;
+    runInContext('setRange(); drawRadarTerritories(direction, focusedTerritoryTargetId())',context);
+    assert.ok(points.length>=4 && points.every(point=>Math.hypot(point.x-90,point.y-90)<77),'live Journey range fits the entire capture boundary');
   }
   context.focusedTerritoryTargetId = () => null;
   runInContext('setRange()', context);

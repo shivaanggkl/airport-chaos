@@ -104,7 +104,10 @@ test('staging-era Journey rows and progress survive the additive mission schema 
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas13.id).completed, true);
     assert.equal(store.get('existing-pilot', 'old-attempt')?.missionId, catalog.journeyDallas13.id);
     assert.equal(store.get('existing-pilot', 'old-rookie')?.gateIndex, 4);
-    assert.equal(store.progress('existing-pilot', catalog.journeyDallas01.id).bestTimeMs, 49000);
+    assert.equal(store.progress('existing-pilot', catalog.journeyDallas01.id).bestTimeMs, undefined);
+    const history = new DatabaseSync(path, { readOnly: true });
+    assert.equal(history.prepare('SELECT best_time_ms FROM journey_completions WHERE first_attempt_id=?').get('old-rookie').best_time_ms, 49000);
+    history.close();
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas06.id).completed, true);
     assert.equal(store.progress('existing-pilot', catalog.journeyDallas06.id).bestTimeMs, undefined);
     assert.equal(store.get('existing-pilot', 'old-championship-flight')?.status, 'ABANDONED');

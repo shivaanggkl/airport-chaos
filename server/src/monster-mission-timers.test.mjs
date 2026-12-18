@@ -8,10 +8,10 @@ import { JourneyAttemptStore } from './journey-attempts.js';
 import * as missions from '../../shared/journey-mission.mjs';
 import { missionJourneyDetails } from '../../client/src/mission-journey-content.ts';
 
-for (const missionId of missions.journeyMissionOrder.slice(18)) test(`${missionId}: six-minute Journey timer matches the authoritative deadline and retry`, () => {
-  const mission = Object.values(missions).find(value => value?.id === missionId);
-  assert.equal(mission.timeLimitMs, 360_000);
-  assert.equal(missionJourneyDetails[missions.journeyMissionSlot(missionId) - 1].timeLimit, '6:00');
+for (const [mission, duration, display] of [[missions.journeyDallas23,270_000,'4:30'],[missions.journeyDallas19,360_000,'6:00']]) test(`${mission.name}: Journey timer matches the authoritative deadline and retry`, () => {
+  const missionId = mission.id;
+  assert.equal(mission.timeLimitMs, duration);
+  assert.equal(missionJourneyDetails.find(detail => detail.id === missionId).timeLimit, display);
   const directory = mkdtempSync(join(tmpdir(), 'monster-timer-'));
   try {
     const path = join(directory, 'profiles.sqlite'), database = new DatabaseSync(path);
@@ -22,7 +22,7 @@ for (const missionId of missions.journeyMissionOrder.slice(18)) test(`${missionI
       const launched = store.launch('pilot', 'trainer', now, missionId);
       store.approach('pilot', launched.attemptId, now + 1);
       const active = store.startMonsterArrival('pilot', launched.attemptId, now + 2);
-      assert.equal(active.deadlineAt, now + 2 + 360_000);
+      assert.equal(active.deadlineAt, now + 2 + duration);
       return active;
     }
     const first = start(1000);
