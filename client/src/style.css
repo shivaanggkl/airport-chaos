@@ -1256,14 +1256,29 @@ body:has(.app-shell-header:not([hidden])) .garage-card {
 .pilot-menu-navigation button { flex: none; white-space: nowrap; }
 .pilot-menu-navigation button.active { color: var(--ac-text-primary); background: var(--ui-gradient-selected); border-color: var(--ac-cyan-highlight); box-shadow: inset 0 0 0 1px rgb(111 230 255 / 30%), 0 0 13px rgb(53 214 255 / 18%); }
 .pilot-menu-navigation-action.pilot-menu-danger { margin-left: auto; }
-.flight-decision-overlay { position: fixed; inset: 0; z-index: 1900; display: grid; place-items: center; padding: max(18px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); background: rgb(4 16 31 / 58%); }
+.flight-decision-overlay {
+  position: fixed; inset: 0; z-index: 1900;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+  padding: max(12px, var(--safe-area-top)) max(12px, var(--safe-area-right)) max(12px, var(--safe-area-bottom)) max(12px, var(--safe-area-left));
+  background: rgb(3 19 44 / 68%);
+}
 .flight-decision-overlay[hidden] { display: none; }
-.flight-decision-card { width: min(460px, 100%); max-height: 92dvh; overflow: auto; padding: clamp(18px, 3vw, 28px); color: #eaf8ff; background: rgb(16 37 54 / 96%); border: 1px solid #486274; border-radius: 16px; box-shadow: 0 18px 54px rgb(0 0 0 / 38%), inset 0 0 0 1px rgb(56 215 244 / 12%); text-align: center; }
-.flight-decision-card h2 { margin: 0 0 12px; font-size: clamp(21px, 3vw, 28px); color: #eaf8ff; }
-.flight-decision-card p { margin: 0 0 20px; font-size: clamp(15px, 2vw, 17px); line-height: 1.45; }
-.flight-decision-card p { white-space: pre-line; }
-.flight-decision-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.flight-decision-actions .entry-button { min-height: 44px; min-width: 132px; }
+.flight-decision-card.hub-info-dialog { position: static; width: min(500px, 100%); max-height: 100%; }
+.flight-decision-card.hub-info-dialog header { padding-inline: 12px; min-height: clamp(48px, 13dvh, 62px); }
+.flight-decision-card p {
+  margin: 0; padding: var(--hub-info-padding); white-space: pre-line; text-wrap: balance;
+  font: 650 clamp(15px, 2vw, 18px)/1.4 var(--font-body); font-variant-numeric: tabular-nums;
+}
+.flight-decision-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-inline: var(--hub-info-padding); }
+.flight-decision-actions .context-action {
+  --context-action-size: clamp(14px, 1.9vw, 17px);
+  flex: 1 1 136px; padding: 8px; line-height: 1.15; text-wrap: balance;
+}
+.flight-decision-secondary, .flight-decision-danger {
+  --context-action-background: linear-gradient(#fff, #e8f4fa);
+  --context-action-color: var(--menu-card-ink);
+}
+.flight-decision-danger { --context-action-color: #b51f2e; --context-action-border: #e03843; }
 .pilot-menu-web-promotion { opacity: .85; }
 .pilot-menu-web-promotion a { color: var(--ui-gold); overflow-wrap: anywhere; }
 .pilot-menu-control-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; margin: 12px 0; }
@@ -5154,9 +5169,6 @@ body:has(.app-shell-header.is-page:not([hidden])) .pilot-menu-card.is-pilot-prof
 .pilot-profile-achievement small { color: var(--menu-panel-muted); font: 800 11px/1.1 var(--font-display); }
 .pilot-menu-card.is-pilot-profile .pilot-account-message { min-height: 0; margin: 0 !important; padding: 2px 4px; color: #147451 !important; }
 .pilot-menu-card.is-pilot-profile .pilot-account-message.error { color: #a62138 !important; }
-.pilot-settings-account { display: grid; gap: 8px; max-width: 520px; margin-inline: auto; }
-.pilot-settings-account > strong { color: #f2f8ff; overflow-wrap: anywhere; }
-.pilot-settings-account > button { justify-self: start; min-height: 44px; }
 @media (max-width: 950px) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
   .pilot-menu-card.is-pilot-profile { height: calc(var(--profile-available-height) - var(--profile-title-height)); max-height: calc(var(--profile-available-height) - var(--profile-title-height)); padding: 6px 8px; }
   .pilot-menu-card.is-pilot-profile .pilot-profile-panel { gap: 8px; }
@@ -5892,332 +5904,284 @@ body:has(.app-shell-header.is-page:not([hidden])) .pilot-menu-overlay.is-rewards
   .pilot-menu-card.is-hub-rewards .pilot-ad-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Hub Settings reuses the context title, Store tabs, and one horizontally navigable content frame. */
-.pilot-menu-overlay.is-hub-settings {
-  --settings-top-padding: max(8px, var(--safe-area-top));
-  --settings-heading-size: clamp(22px, 3vw, 34px);
-  --settings-body-size: clamp(14px, 1.75vw, 20px);
-  padding: var(--settings-top-padding) max(12px, var(--safe-area-right)) max(10px, var(--safe-area-bottom)) max(12px, var(--safe-area-left));
-  background: var(--menu-background);
-  isolation: isolate;
+/* The hub and in-flight menus share the same landscape frame and controls. */
+.pilot-menu-overlay:is(.is-hub-settings, .is-flight-menu-overlay) {
+  --settings-gap: clamp(7px, 2dvh, 14px);
+  --settings-pad: clamp(12px, 2.5vw, 32px);
+  --settings-title: clamp(17px, min(2.4vw, 5dvh), 26px);
+  --settings-body: clamp(13px, min(1.82vw, 3.8dvh), 18px);
+  --settings-action: clamp(13px, min(1.75vw, 3.8dvh), 18px);
+  --settings-button: clamp(42px, 10.5dvh, 54px);
+  --settings-back: clamp(44px, 11.6dvh, 54px);
+  grid-template: min(100%, 540px) / min(100%, 1080px); place-content: center;
+  padding: max(8px, var(--safe-area-top)) max(14px, var(--safe-area-right))
+    max(10px, var(--safe-area-bottom)) max(14px, var(--safe-area-left));
 }
+.pilot-menu-overlay.is-hub-settings { background: var(--menu-background); isolation: isolate; }
 .pilot-menu-overlay.is-hub-settings::before {
   position: absolute; z-index: -1; inset: -28px;
   background: var(--menu-background); filter: blur(12px); pointer-events: none; content: '';
 }
+.pilot-menu-overlay.is-flight-menu-overlay {
+  z-index: 92; background: rgb(4 20 39 / 55%); backdrop-filter: blur(7px);
+}
+.pilot-menu-overlay:is(.is-hub-settings, .is-flight-menu-overlay) > button.context-back.page-back {
+  grid-area: 1 / 1; place-self: start; position: relative; inset: auto;
+  width: var(--settings-back); height: var(--settings-back);
+  min-width: 0; min-height: 0; max-width: none; max-height: none;
+}
 .pilot-menu-card.is-settings {
-  display: grid; grid-template: "header" auto "navigation" auto "content" minmax(0, 1fr) / minmax(0, 1fr);
-  gap: 0; width: min(1120px, 100%); height: 100%; max-height: 100%; min-height: 0;
-  padding: 0; border: 0; background: transparent; box-shadow: none; backdrop-filter: none;
+  grid-area: 1 / 1; display: grid; grid-template: "header" auto "navigation" auto "content" minmax(0, 1fr) / minmax(0, 1fr);
+  gap: var(--settings-gap); width: 100%; height: 100%; max-height: 100%; min-height: 0;
+  padding: 0; border: 0; background: transparent; box-shadow: none; backdrop-filter: none; color: var(--menu-card-ink);
 }
 .pilot-menu-card.is-settings > header {
-  grid-area: header; justify-content: center;
-  min-height: max(clamp(86px, 14dvh, 96px), calc(var(--page-back-top) + 54px + 4px - var(--settings-top-padding)));
-  margin: 0 0 6px; padding: 0; border: 0;
+  grid-area: header; position: relative; justify-content: center; min-height: var(--settings-back);
+  margin: 0; padding: 0; border: 0;
 }
-.pilot-menu-card.is-settings > header .pilot-menu-kicker,
-.pilot-menu-card.is-settings > header .pilot-menu-header-actions { display: none; }
+.pilot-menu-card.is-settings > header :is(.pilot-menu-kicker, .pilot-menu-header-actions) { display: none; }
+.pilot-menu-card.is-settings > header .context-winged-title { display: inline-flex; font-size: clamp(22px, min(3.35vw, 7dvh), 40px); line-height: 1.12; }
+.pilot-menu-card.is-settings [hidden] { display: none !important; }
+.pilot-menu-card.is-settings button { filter: none; }
+.pilot-setting-icon {
+  flex: none; width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 2.1;
+  stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+}
 .pilot-menu-card.is-settings > .pilot-settings-tabs {
-  grid-area: navigation; display: flex; flex-direction: row; gap: 0; width: 100%; min-height: 0; margin-inline: auto;
-  padding: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  grid-area: navigation; display: flex; flex-direction: row; gap: 0; width: 100%; min-height: 0;
+  padding: 2px; overflow: hidden; border: 2px solid var(--menu-card-accent); border-radius: 16px;
+  background: linear-gradient(#fff, #edf3f6); box-shadow: 0 4px 10px rgb(10 38 75 / 25%);
 }
-.pilot-menu-card.is-settings > .pilot-settings-tabs::-webkit-scrollbar { display: none; }
-.pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab {
-  flex: 1 0 180px; width: auto; min-width: 180px; min-height: 48px; padding: 8px 12px;
-  color: #0b2345; border: 2px solid transparent; border-radius: 12px;
-  background: transparent; font: 900 var(--settings-body-size, var(--menu-label-size))/1 var(--font-body);
-  text-align: center; white-space: nowrap;
+.pilot-menu-card.is-settings .pilot-settings-tabs .store-tab {
+  display: inline-flex; align-items: center; justify-content: center; flex: 1 1 auto; width: auto; min-width: 0;
+  gap: .42em; min-height: clamp(38px, 9.8dvh, 50px); padding: 2px 4px; border: 0; border-radius: 12px;
+  color: var(--menu-card-ink); background: transparent; box-shadow: none; text-shadow: none;
+  font: 900 clamp(12px, min(1.64vw, 3.65dvh), 18px)/1 var(--font-body); white-space: nowrap;
 }
-.pilot-menu-overlay.is-hub-settings .pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab { flex-basis: 130px; min-width: 130px; }
-.pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab.is-active {
+.pilot-menu-card.is-settings .pilot-settings-tabs .store-tab.is-active {
+  color: var(--menu-gold-ink); background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow);
+}
+.pilot-menu-card.is-settings .pilot-settings-tabs .store-tab:hover:not(.is-active) { background: #e1f4ff; }
+.pilot-menu-card.is-settings > .pilot-menu-content {
+  grid-area: content; display: flex; flex-direction: column; gap: var(--settings-gap);
+  width: 100%; min-width: 0; min-height: 0; margin: 0; padding: var(--settings-gap) var(--settings-pad);
+  overflow: auto; scroll-padding: 8px; scrollbar-width: thin; scrollbar-gutter: auto; touch-action: pan-y;
+  color: var(--menu-card-ink); border: 3px solid var(--menu-card-accent); border-radius: var(--menu-panel-radius);
+  background: var(--menu-panel-surface); box-shadow: var(--menu-panel-shadow);
+}
+.pilot-menu-card.is-settings .pilot-menu-section { margin: 0; padding: 0; min-width: 0; border: 0; }
+.pilot-menu-card.is-settings .pilot-menu-section h2, .pilot-flight-mission-details h2 {
+  margin: 0; color: var(--menu-card-ink); font: 900 var(--settings-title)/1.1 var(--font-body); letter-spacing: 0;
+}
+.pilot-menu-card.is-settings .pilot-menu-section :is(p, small), .pilot-flight-mission-objective, .pilot-notification-status p {
+  margin: 0; color: var(--menu-panel-muted); font: 600 var(--settings-body)/1.36 var(--font-body);
+}
+.pilot-menu-card.is-settings .pilot-menu-content button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45em;
+  min-width: 0; min-height: var(--settings-button); padding: 5px 10px;
+  color: var(--menu-card-ink); border: 2px solid #12bdd9; border-radius: 10px;
+  background: linear-gradient(#fff, #e8f4fa); box-shadow: 0 2px 4px rgb(5 32 68 / 20%);
+  font: 850 var(--settings-action)/1.12 var(--font-body); text-shadow: none; text-wrap: balance;
+}
+.pilot-menu-card.is-settings .pilot-menu-content button.pilot-menu-primary {
   color: var(--menu-gold-ink); border-color: var(--menu-gold-border);
   background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow);
 }
-.pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab:hover:not(.is-active) { background: #e7f7fa; }
-.pilot-menu-card.is-settings > .pilot-menu-content {
-  grid-area: content; width: 100%; min-width: 0; min-height: 0; max-height: 100%;
-  margin: clamp(10px, 2.7dvh, 18px) auto 0;
-  padding: clamp(8px, 1.2vw, 15px); overflow: auto; scrollbar-width: thin;
-  touch-action: pan-x pan-y; color: var(--menu-card-ink); border: 3px solid var(--menu-card-accent); border-radius: 17px;
-  background: var(--menu-panel-surface);
-  box-shadow: inset 0 0 0 2px #fff7d4, 0 13px 38px rgb(3 22 51 / 30%), 0 0 18px rgb(var(--ui-bright-gold-rgb) / 32%);
+.pilot-menu-card.is-settings .pilot-menu-content button.pilot-menu-danger {
+  color: #b51f2e; border-color: #e03843; background: linear-gradient(#fff, #fff6f6);
 }
-.pilot-menu-card.is-settings > .pilot-menu-content::-webkit-scrollbar { height: 5px; }
-.pilot-menu-card.is-settings > .pilot-menu-content::-webkit-scrollbar-thumb { background: var(--ui-bright-gold); border-radius: 5px; }
-.pilot-menu-card.is-settings .pilot-menu-section { min-width: 0; padding: 8px 10px; border-color: #cadde6; }
-.pilot-menu-card.is-settings .pilot-menu-section h2 {
-  margin: 0 0 12px; color: #0b2345; font: 950 var(--settings-heading-size, var(--menu-section-title-size))/1.1 var(--font-body); letter-spacing: .02em;
+.pilot-menu-card.is-settings button:focus-visible { outline: 3px solid #0074af; outline-offset: -3px; }
+.pilot-menu-card.is-settings .pilot-menu-content button:not(:disabled):hover { filter: brightness(.97); }
+.pilot-menu-card.is-settings .pilot-menu-content button.pilot-setting-switch {
+  justify-content: space-between; width: 100%; padding: 0; border: 0; border-radius: 6px; box-shadow: none;
+  color: var(--menu-card-ink); background: transparent; font: 750 var(--settings-body)/1.2 var(--font-body); text-align: left;
 }
-.pilot-menu-card.is-settings .pilot-menu-section p,
-.pilot-menu-card.is-settings .pilot-menu-section small { color: var(--menu-panel-muted); font: 650 var(--settings-body-size, var(--menu-label-size))/1.3 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-menu-license-links a { color: #075d88; font: 750 var(--settings-body-size, var(--menu-label-size))/1.25 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-menu-section > button {
-  --context-action-size: var(--menu-action-label-size);
-  min-height: 44px; font: 900 var(--menu-action-label-size)/1.1 var(--font-body);
+.pilot-setting-switch > span {
+  display: flex; align-items: center; gap: .65em; color: var(--menu-panel-muted); font: 850 .8em/1 var(--font-body);
 }
-.pilot-menu-card.is-settings.is-settings-help > .pilot-menu-content > .pilot-menu-section + .pilot-menu-section { border-left: 1px solid var(--menu-panel-divider); }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row { padding-left: 10px; border-left: 1px solid var(--menu-panel-divider); }
-.pilot-menu-card.is-settings .pilot-menu-controls { color: var(--menu-panel-muted) !important; font: 650 var(--settings-body-size, var(--menu-label-size))/1.3 var(--font-body); }
-.pilot-menu-card.is-settings.is-settings-help .pilot-menu-section > button { --context-action-size: var(--settings-body-size, var(--menu-label-size)); font-size: var(--settings-body-size, var(--menu-label-size)); }
-.pilot-menu-card.is-settings .pilot-settings-account > button.pilot-menu-danger { background: linear-gradient(#ef627e, #ce1641); border-color: #be123c; border-radius: 10px; box-shadow: inset 0 1px #ffd6df, 0 2px 4px rgb(73 13 32 / 28%); }
-.pilot-settings-controls { display: grid; grid-template-rows: minmax(0, 1fr) auto; width: 100%; height: 100%; min-height: 0; }
-.pilot-settings-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
-.pilot-menu-card.is-settings .pilot-settings-columns > .pilot-menu-section { padding: 8px clamp(10px, 2vw, 28px); border: 0; }
-.pilot-menu-card.is-settings .pilot-settings-columns > .pilot-settings-position { border-left: 1px solid var(--menu-panel-divider); }
-.pilot-settings-choice { margin: 10px 0 22px; }
-.pilot-settings-choice h3 { margin: 0 0 6px; color: #0b2345; font: 900 var(--settings-body-size, var(--menu-label-size))/1.1 var(--font-body); }
-.pilot-settings-choice-options { display: flex; min-width: 0; overflow: hidden; border: 1px solid #a9d1e0; border-radius: 10px; box-shadow: inset 0 1px #fff, 0 2px 3px rgb(12 51 89 / 16%); }
-.pilot-menu-card.is-settings .pilot-settings-choice-options button {
-  flex: 1 1 0; min-width: 0; min-height: 48px; padding: 6px 8px; color: #0b2345;
-  border: 0; border-radius: 0; background: linear-gradient(#fff, #f3f8fa);
-  box-shadow: none; font: 900 var(--settings-body-size, var(--menu-label-size))/1 var(--font-body);
+.pilot-setting-switch > span::after {
+  content: ''; width: 3.3em; height: 1.85em; border-radius: 99px; font-size: clamp(13px, 1.5vw, 17px);
+  background: radial-gradient(circle at .94em 50%, #fff .67em, transparent .74em), #61778e;
+  box-shadow: inset 0 1px 3px rgb(3 34 65 / 24%);
 }
-.pilot-menu-card.is-settings .pilot-settings-choice-options button + button { border-left: 1px solid #b7d4e0; }
-.pilot-menu-card.is-settings .pilot-settings-choice-options button[aria-pressed='true'] {
-  color: var(--menu-gold-ink); background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow);
+.pilot-setting-switch[aria-checked='true'] > span::after {
+  background: radial-gradient(circle at calc(100% - .94em) 50%, var(--menu-card-ink) .67em, transparent .74em), var(--menu-card-accent);
 }
-.pilot-menu-card.is-settings .pilot-settings-choice-options button:hover:not(:disabled) { filter: brightness(1.04); }
-.pilot-menu-card.is-settings .pilot-settings-flight > p { margin: -15px 0 22px; font-size: clamp(11px, 1.15vw, 14px); }
-.pilot-settings-position { position: relative; }
-.pilot-menu-card.is-settings .pilot-settings-position > select {
-  position: absolute; top: 4px; right: clamp(10px, 2vw, 28px); width: min(115px, 30%); min-height: 32px;
-  padding: 4px 6px; color: #0b2345; border: 1px solid #a9d1e0; border-radius: 7px; background: #f7fbfd;
-  font: 800 10px/1 var(--font-display);
+.pilot-settings-controls { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.pilot-settings-columns, .pilot-settings-account, .pilot-menu-card.is-settings .pilot-settings-audio, .pilot-flight-mission-layout {
+  display: grid; flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  align-items: center; min-height: 0; gap: var(--settings-pad);
 }
-.pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 10px 0 5px; padding: 0; border: 0;
+.pilot-settings-columns > .pilot-menu-section, .pilot-settings-audio > .pilot-menu-section {
+  display: flex; flex-direction: column; gap: var(--settings-gap); justify-content: center;
 }
-.pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor legend { display: none; }
-.pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor label {
-  display: grid; grid-template-columns: minmax(80px, 126px) minmax(0, 1fr) 38px;
-  align-items: center; gap: 10px; min-height: 44px; color: #0b2345;
-  font: 900 clamp(12px, 1.2vw, 16px)/1 var(--font-display);
+.pilot-menu-card.is-settings :is(.pilot-settings-columns, .pilot-settings-audio, .pilot-settings-account, .pilot-flight-mission-layout) > :not(:first-child) {
+  border-left: 1px solid var(--menu-panel-divider); padding-left: var(--settings-pad);
 }
-.pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor input {
-  grid-column: auto; width: 100%; height: 44px; margin: 0; accent-color: #09cbe9;
+.pilot-settings-columns, .pilot-menu-card.is-settings .pilot-settings-audio { align-content: safe center; align-items: stretch; }
+.pilot-settings-columns > .pilot-menu-section { justify-content: flex-start; }
+.pilot-menu-card.is-settings .pilot-settings-columns > .pilot-menu-section > p { flex: 1 0 auto; min-height: 2.72em; text-wrap: pretty; }
+.pilot-settings-choice-options {
+  display: flex; align-items: stretch; border: 1px solid #9ebecf; border-radius: 10px;
+  background: linear-gradient(#fff, #edf5fc); box-shadow: 0 2px 4px rgb(5 32 68 / 14%);
 }
-.pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor output { color: #526985; text-align: right; font-size: 11px; }
-.pilot-menu-card.is-settings .pilot-settings-position > p { max-width: 94%; font-size: clamp(16px, 2vw, 24px); }
-.pilot-menu-card.is-settings .pilot-settings-position > button { display: block; width: min(100%, 240px); min-height: 48px; margin: 8px auto 0; }
-.pilot-settings-footer { display: flex; align-items: center; min-height: 44px; gap: 10px; border-top: 1px solid #cadde6; }
-.pilot-settings-note { flex: 1; margin: 0; color: #526985; text-align: center; font: 650 var(--settings-body-size, var(--menu-label-size))/1.25 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-settings-more-toggle {
-  min-height: 44px; padding: 4px 8px; color: #075d88; border: 0; background: transparent;
-  box-shadow: none; font: 850 clamp(11px, 1.3vw, 16px)/1.2 var(--font-body); white-space: nowrap;
+.pilot-menu-card.is-settings .pilot-settings-choice-options > button {
+  flex: 1; min-height: calc(var(--settings-button) - 2px); border: 0; border-radius: 9px; background: transparent; box-shadow: none;
 }
-.pilot-settings-more-content { display: flex; min-width: 0; min-height: 0; gap: 12px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scrollbar-width: thin; }
-.pilot-settings-more-content > * { flex: 0 0 min(250px, 80%); }
+.pilot-menu-card.is-settings .pilot-settings-choice-options > button[aria-pressed='true'] {
+  background: var(--menu-gold-fill); color: var(--menu-gold-ink); box-shadow: var(--menu-gold-shadow);
+}
+.pilot-settings-footer { display: flex; justify-content: center; border-top: 1px solid var(--menu-panel-divider); }
+.pilot-menu-card.is-settings .pilot-menu-content button.pilot-settings-more-toggle {
+  min-height: clamp(34px, 9dvh, 44px); padding: 4px 12px; border: 0; background: transparent;
+  color: #075d88; box-shadow: none; font-size: .9em;
+}
+.pilot-settings-more-toggle::after { content: '›'; font-size: 1.45em; }
+.pilot-settings-more-toggle[aria-pressed=true]::after { content: '‹'; order: -1; }
+.pilot-settings-more-content {
+  display: grid; flex: 1; min-height: 0; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--settings-pad); align-content: safe center; overflow: auto; padding-block: 4px;
+}
 .pilot-settings-more-content .pilot-menu-control-group { display: block; margin: 0; }
-.pilot-settings-more-content .pilot-menu-control-group .pilot-menu-controls { color: #0b2345 !important; }
-.pilot-settings-more-content .pilot-menu-control-group > div { margin: 4px 0; }
-.pilot-settings-more-content .pilot-menu-section { align-self: start; }
-.pilot-menu-card.is-settings .pilot-settings-switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 22px; }
-.pilot-menu-card.is-settings .pilot-menu-audio-row { grid-template-columns: clamp(58px, 7vw, 85px) minmax(35px, 1fr) 42px; gap: 6px; color: var(--menu-card-ink); font: 800 var(--settings-body-size, var(--menu-label-size))/1.1 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-menu-audio-row input { min-height: 44px; accent-color: #09cbe9; }
-.pilot-menu-card.is-settings .pilot-settings-audio {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto repeat(3, 48px);
-  column-gap: 14px; min-width: 0; height: 100%; align-content: start;
-}
-.pilot-menu-card.is-settings .pilot-settings-audio > h2 { grid-column: 1 / -1; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-settings-switches { grid-column: 1; grid-row: 2 / 5; grid-template-columns: minmax(0, 1fr); gap: 0; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row { margin: 0; grid-column: 2; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(1) { grid-row: 2; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(2) { grid-row: 3; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(3) { grid-row: 4; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(4) { grid-column: 3; grid-row: 2; }
-.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(5) { grid-column: 3; grid-row: 3; }
-.pilot-menu-card.is-settings.is-settings-help > .pilot-menu-content { display: grid; grid-template-columns: repeat(3, minmax(200px, 1fr)); grid-template-rows: auto; align-content: start; gap: 12px; }
-.pilot-menu-card.is-settings.is-settings-help > .pilot-menu-content > .pilot-menu-section { align-self: start; border-bottom: 0; }
-.pilot-menu-card.is-settings > .pilot-menu-content:has(.pilot-settings-account) { overflow-y: auto; touch-action: pan-y; }
-.pilot-menu-card.is-settings .pilot-settings-account {
-  grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, max-content) minmax(0, 1fr) auto; align-content: start; gap: 5px 10px;
-  width: 100%; max-width: none; min-height: 100%; margin: 0 auto;
-}
-.pilot-menu-card.is-settings .pilot-settings-account > :not(button) { grid-column: 1 / -1; }
-.pilot-menu-card.is-settings .pilot-settings-account > h2 { margin-bottom: 4px; }
-.pilot-menu-card.is-settings .pilot-settings-account > strong { color: var(--menu-card-ink); font: 850 var(--settings-body-size, var(--menu-label-size))/1.2 var(--font-body); overflow-wrap: anywhere; }
-.pilot-menu-card.is-settings .pilot-profile-field-label { color: var(--menu-panel-muted); font: 800 clamp(12px, 1.5vw, 17px)/1.2 var(--font-body); }
-.pilot-settings-account-status { color: #087638; font: 900 var(--settings-body-size, var(--menu-label-size))/1.2 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-settings-account > button { grid-row: 8; justify-self: stretch; width: 100%; }
-.pilot-menu-card.is-settings .pilot-settings-account > button:only-of-type { grid-column: 1 / -1; }
-.pilot-menu-card.is-settings.is-settings-help > .pilot-menu-content > .pilot-menu-section > h2 { font-size: clamp(19px, 2.45vw, 29px); letter-spacing: -.025em; white-space: nowrap; }
-.pilot-menu-card.is-settings .pilot-settings-support-details { margin-top: 12px; color: var(--menu-panel-muted); }
-.pilot-menu-card.is-settings .pilot-settings-support-details > summary { color: #075d88; font: 850 clamp(12px, 1.4vw, 17px)/1.2 var(--font-body); cursor: pointer; }
-.pilot-menu-card.is-settings .pilot-settings-support-details > button { width: 100%; min-height: 44px; margin-top: 8px; color: var(--menu-card-ink); background: #e4f4fc; border-color: #a9d1e0; font: 800 var(--menu-label-size)/1.2 var(--font-body); }
-.pilot-menu-card.is-settings .pilot-settings-support-details .pilot-menu-section { padding-inline: 0; }
-@media (max-width: 760px) {
-  .pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab { flex: 1 1 0; min-width: 0; padding-inline: 4px; }
-  .pilot-menu-card.is-settings .pilot-settings-columns { display: flex; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scroll-snap-type: x mandatory; scrollbar-width: thin; }
-  .pilot-menu-card.is-settings .pilot-settings-columns > .pilot-menu-section { flex: 0 0 100%; scroll-snap-align: start; }
-  .pilot-menu-card.is-settings .pilot-settings-position { border-left: 0; }
-  .pilot-menu-card.is-settings .pilot-settings-position > select { position: static; display: block; width: min(100%, 220px); margin-bottom: 5px; }
-  .pilot-menu-card.is-settings .pilot-settings-audio { min-width: 780px; }
-}
-@media (orientation: landscape) and (max-height: 620px) {
-  .pilot-menu-card.is-settings .pilot-settings-choice { margin: 6px 0 12px; }
-  .pilot-menu-card.is-settings .pilot-settings-flight > p { margin: -8px 0 10px; }
-  .pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor label { min-height: 40px; }
-}
-@media (orientation: landscape) and (max-height: 520px) {
-  .pilot-menu-overlay.is-hub-settings { --settings-top-padding: max(5px, var(--safe-area-top)); padding-bottom: max(7px, var(--safe-area-bottom)); }
-  .pilot-menu-card.is-settings > header { min-height: max(48px, calc(var(--page-back-top) + 54px + 4px - var(--settings-top-padding))); }
-  .pilot-menu-card.is-settings > .pilot-settings-tabs { padding: 2px; }
-  .pilot-menu-card.is-settings > .pilot-settings-tabs .store-tab { min-height: 44px; }
-  .pilot-menu-card.is-settings > .pilot-menu-content { margin-top: 8px; }
-  .pilot-menu-card.is-settings .pilot-settings-controls { grid-template-rows: minmax(0, 1fr) 36px; }
-  .pilot-menu-card.is-settings .pilot-settings-footer,
-  .pilot-menu-card.is-settings .pilot-settings-more-toggle { min-height: 36px; }
-  .pilot-menu-card.is-settings .pilot-menu-section h2 { margin-bottom: 6px; font-size: var(--settings-heading-size, var(--menu-section-title-size)); }
-  .pilot-menu-card.is-settings .pilot-settings-columns > .pilot-menu-section { padding-top: 2px; padding-bottom: 0; }
-  .pilot-menu-card.is-settings .pilot-settings-choice { margin: 2px 0 5px; }
-  .pilot-menu-card.is-settings .pilot-settings-choice h3 { margin-bottom: 2px; }
-  .pilot-menu-card.is-settings .pilot-settings-flight > p { display: none; }
-  .pilot-menu-card.is-settings .pilot-settings-position > select { width: min(130px, 34%); }
-  .pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor { margin: 0; gap: 0; }
-  .pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor label { min-height: 30px; }
-  .pilot-menu-card.is-settings .pilot-settings-position .pilot-mobile-control-editor input { height: 30px; }
-  .pilot-menu-card.is-settings .pilot-settings-position > button { min-height: 44px; margin: 8px auto 0; padding: 4px 10px; }
+.pilot-settings-more-content .pilot-menu-control-group h3 { color: var(--menu-card-ink); }
+.pilot-menu-card.is-settings .pilot-menu-controls { color: var(--menu-panel-muted) !important; }
+.pilot-menu-card.is-settings .pilot-settings-more-content h2 { margin-bottom: 6px; }
+.pilot-menu-card.is-settings .pilot-settings-more-content select {
+  width: 100%; min-height: var(--settings-button); border: 1px solid #9ebecf; border-radius: 9px;
+  color: var(--menu-card-ink); background: white; margin-bottom: 6px; font-weight: 800;
 }
 
-/* The flight menu shares the redesigned Settings controls without changing the Hub Settings page. */
-.pilot-menu-overlay.is-flight-menu-overlay {
-  z-index: 92;
-  padding: max(8px, var(--safe-area-top)) max(12px, var(--safe-area-right))
-    max(8px, var(--safe-area-bottom)) max(12px, var(--safe-area-left));
-  background: rgb(4 20 39 / 55%);
-  backdrop-filter: blur(7px);
+.pilot-menu-card.is-settings .pilot-settings-audio {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
 }
-.pilot-menu-card.is-flight-menu {
-  grid-template: 'header' auto 'navigation' auto 'content' minmax(0, 1fr) / minmax(0, 1fr);
-  width: min(1050px, 100%);
-  height: min(460px, calc(100dvh - max(16px, var(--safe-area-top)) - max(16px, var(--safe-area-bottom))));
-  max-height: 100%;
-  gap: 8px;
+.pilot-menu-card.is-settings .pilot-settings-audio > .pilot-menu-section { gap: 0; justify-content: space-between; }
+.pilot-menu-card.is-settings .pilot-settings-audio .pilot-settings-volume {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-pad);
 }
-.pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) .pilot-menu-card.is-flight-menu { width: min(840px, 100%); height: min(500px, calc(100dvh - max(16px, var(--safe-area-top)) - max(16px, var(--safe-area-bottom)))); }
-.pilot-menu-card.is-flight-menu > header { min-height: 64px; margin: 0; }
-.pilot-menu-card.is-flight-menu > header .context-winged-title { font-size: clamp(22px, 3.2vw, 40px); }
-.pilot-menu-overlay.is-flight-menu-overlay > button.context-back.page-back {
-  position: absolute; top: max(8px, calc((100% - min(460px, 100%)) / 2 + 6px));
-  left: max(var(--safe-area-left), calc((100% - min(1050px, 100%)) / 2));
-  z-index: 2;
+.pilot-settings-volume > :is(h2, label:first-of-type) { grid-column: 1 / -1; }
+.pilot-menu-card.is-settings .pilot-menu-audio-row {
+  grid-template-columns: 4.7em minmax(0, 1fr) 3.15em; gap: .45em; margin: 0;
+  color: var(--menu-card-ink); font: 800 clamp(12px, 1.5vw, 16px)/1.15 var(--font-body);
 }
-.pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) > button.context-back.page-back {
-  top: max(8px, calc((100% - min(500px, 100%)) / 2 + 6px));
-  left: max(var(--safe-area-left), calc((100% - min(840px, 100%)) / 2));
+.pilot-menu-card.is-settings .pilot-menu-audio-row output { color: var(--menu-panel-muted); font-variant-numeric: tabular-nums; }
+.pilot-settings-volume input[type=range] {
+  appearance: none; min-width: 0; width: 100%; height: clamp(32px, 9dvh, 48px); margin: 0; padding: 0;
+  cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #0885bf var(--level), #c1d6e6 var(--level)) center / 100% 6px no-repeat;
 }
-.pilot-menu-card.is-flight-menu > .pilot-settings-tabs {
-  flex-direction: row; width: 88%; min-height: 54px; padding: 3px;
-  overflow: hidden; border: 2px solid var(--menu-card-accent); border-radius: 18px;
-  background: linear-gradient(#fff, #edf7fb); box-shadow: 0 5px 14px rgb(5 25 54 / 28%);
+.pilot-settings-volume input::-webkit-slider-thumb {
+  appearance: none; width: 20px; height: 20px; border-radius: 50%; background: white;
+  border: 3px solid #087eb6; box-shadow: 0 2px 3px rgb(5 32 68 / 23%);
 }
-.pilot-menu-card.is-flight-menu > .pilot-settings-tabs .store-tab {
-  flex: 1 1 0; min-width: 0; min-height: 44px; padding: 5px 4px;
-  font-size: clamp(12px, 1.5vw, 18px);
+.pilot-settings-volume input::-moz-range-thumb { width: 15px; height: 15px; border-radius: 50%; background: white; border: 3px solid #087eb6; }
+.pilot-settings-notifications { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--settings-gap); }
+.pilot-notification-status {
+  display: flex; align-items: center; gap: .7em; color: #075d88;
+  font-size: var(--settings-body); padding-bottom: calc(var(--settings-gap) * .5); border-bottom: 1px solid var(--menu-panel-divider);
 }
-.pilot-menu-card.is-flight-menu > .pilot-settings-tabs .store-tab.is-active {
-  color: var(--menu-gold-ink); border-color: var(--menu-gold-border);
-  background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow);
+.pilot-notification-status:only-child { flex-direction: column; text-align: center; border: 0; padding: 0; }
+.pilot-notification-status:only-child .pilot-setting-icon { width: 2.4em; height: 2.4em; }
+.pilot-notification-status:only-child p { font-size: var(--settings-title); font-weight: 800; color: var(--menu-card-ink); }
+.pilot-notification-status button { margin-inline-start: auto; flex: none; }
+.pilot-notification-status:only-child button { margin-inline: auto; }
+.pilot-push-switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: calc(2 * var(--settings-pad)); }
+.pilot-menu-card.is-settings .pilot-push-switches button.pilot-setting-switch {
+  min-height: clamp(37px, 11dvh, 62px); border-radius: 0;
 }
-.pilot-menu-card.is-flight-menu > .pilot-settings-tabs .store-tab::before { display: none; }
-.pilot-menu-card.is-flight-menu > .pilot-settings-tabs .store-tab:not(:first-child)::after { content: '✦'; position: absolute; left: -5px; color: #10315c; font-size: 10px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-choice-options button[aria-pressed='true'] {
-  color: var(--menu-gold-ink); background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow);
+.pilot-menu-card.is-settings .pilot-notification-status + .pilot-push-switches button.pilot-setting-switch { min-height: clamp(33px, 10dvh, 56px); }
+.pilot-menu-card.is-settings .pilot-push-switches button:nth-child(n+3) { border-top: 1px solid var(--menu-panel-divider); }
+.pilot-menu-card.is-settings .pilot-push-switches button:disabled { opacity: .62; }
+.pilot-menu-card.is-settings .pilot-push-switches button:disabled > span { filter: grayscale(1); }
+
+.pilot-menu-card.is-settings .pilot-settings-help > .pilot-menu-section { gap: calc(var(--settings-gap) * .8); }
+.pilot-menu-card.is-settings .pilot-settings-help > .pilot-menu-section > p { min-height: 4.08em; }
+.pilot-menu-card.is-settings .pilot-settings-help .pilot-menu-license-links { display: grid; gap: .35em; margin: 0; }
+.pilot-menu-card.is-settings .pilot-settings-help :is(a, summary) { color: #065d89; font: 750 var(--settings-body)/1.2 var(--font-body); cursor: pointer; }
+.pilot-menu-card.is-settings .pilot-settings-support-details > :not(summary) { margin-top: 8px; }
+.pilot-menu-card.is-settings .pilot-settings-support-details > p:empty { display: none; }
+.pilot-settings-support-details .pilot-menu-sponsor-info { background: white; border-color: var(--menu-panel-divider); overflow-wrap: anywhere; }
+.pilot-settings-help:has(details[open]) { align-content: start; align-items: start; }
+.pilot-settings-account { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.pilot-menu-card.is-settings .pilot-settings-account > .pilot-menu-section {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px var(--settings-gap); align-items: center; overflow-wrap: anywhere;
 }
-.pilot-menu-card.is-flight-menu > .pilot-menu-content {
-  display: flex; flex-direction: column; gap: 8px; width: 88%; min-height: 0; max-height: min(54dvh, 295px);
-  margin: 0 auto; padding: clamp(10px, 1.5vw, 20px); overflow: hidden; touch-action: auto;
+.pilot-settings-account .rank-helmet { grid-row: 1 / 4; }
+.pilot-menu-card.is-settings .pilot-settings-account h2 { text-transform: none; }
+.pilot-settings-account-status { font: 800 var(--settings-body)/1.25 var(--font-body); color: #087443; }
+.pilot-account-actions { display: grid; gap: var(--settings-gap); }
+.pilot-account-actions .pilot-account-message.error { color: #ae182d !important; margin: 0 !important; }
+
+.pilot-menu-card.is-flight-menu > .pilot-menu-content { overflow: hidden; }
+.pilot-flight-pause-limit {
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1px .55em; margin: 0;
+  position: absolute; right: 0; color: white; font: 750 clamp(11px, 1.45vw, 16px)/1.15 var(--font-body);
+  text-shadow: 0 2px 3px #05192f;
 }
-.pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) .pilot-menu-card.is-flight-menu > :is(.pilot-settings-tabs, .pilot-menu-content) { width: 88%; }
-.pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) .pilot-menu-card.is-flight-menu > .pilot-menu-content { max-height: min(58dvh, 315px); }
-.pilot-flight-mission-layout { flex: 1 1 auto; width: 100%; min-height: 0; }
-.pilot-flight-mission-details { display: flex; flex-direction: column; justify-content: flex-start; min-width: 0; padding-top: 8px; }
-.pilot-flight-mission-details h2 { margin: 0 0 10px; color: #0b2345; font: 900 clamp(20px, 2.8vw, 34px)/1.1 var(--font-display); }
-.pilot-flight-mission-objective { margin: 0 0 18px !important; color: #0b2345 !important; font: 900 clamp(13px, 1.8vw, 22px)/1.15 var(--font-display) !important; }
-.pilot-flight-mission-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: #0b2345; font: 900 clamp(13px, 1.7vw, 20px)/1.1 var(--font-display); }
-.pilot-flight-time { flex: none; font-size: .85em; }
-.pilot-menu-card.is-flight-menu:has(> .pilot-flight-pause-limit) { grid-template: 'header' auto 'navigation' auto 'content' minmax(0, 1fr) 'pause' auto / minmax(0, 1fr); }
-.pilot-flight-pause-limit { grid-area: pause; width: 88%; margin: 0 auto !important; text-align: center; color: var(--ui-gold) !important; font: 900 clamp(11px, 1.25vw, 15px)/1.15 var(--font-display) !important; }
-.pilot-flight-pause-limit span { font-variant-numeric: tabular-nums; }
-.pilot-flight-gate-segments { display: flex; gap: 4px; width: 100%; }
-.pilot-flight-gate-segments i { flex: 1 1 0; height: clamp(10px, 1.5dvh, 16px); border: 2px solid #72869a; border-radius: 20px; background: linear-gradient(#edf4f9, #bbccdc); box-shadow: inset 0 1px #fff; }
-.pilot-flight-gate-segments i.is-cleared { border-color: var(--ui-bright-gold); background: linear-gradient(#75edff, #04bde7); box-shadow: 0 0 7px rgb(13 209 236 / 50%); }
-.pilot-flight-actions { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
-.pilot-menu-card.is-flight-menu .pilot-flight-actions button { min-height: 48px; padding: 7px 10px; color: #082a54; border: 2px solid #08c4df; border-radius: 11px; background: linear-gradient(#fff, #e8f4fa); box-shadow: 0 2px 5px rgb(7 35 71 / 22%); font: 900 clamp(12px, 1.65vw, 20px)/1 var(--font-display); }
-.pilot-menu-card.is-flight-menu .pilot-flight-actions button.pilot-menu-primary { color: var(--menu-gold-ink); border-color: var(--menu-gold-border); background: var(--menu-gold-fill); box-shadow: var(--menu-gold-shadow); }
-.pilot-menu-card.is-flight-menu .pilot-flight-actions button.pilot-menu-danger { color: #c5262d; border-color: #e03843; background: linear-gradient(#fff, #f4f6f8); }
-.pilot-flight-exit-note { color: #63758b; font: 700 clamp(10px, 1.1vw, 13px)/1.2 var(--font-body); text-align: center; }
-.pilot-flight-live-warning { flex: none; margin: 0 !important; padding: 7px 10px; color: #0b2345 !important; border: 1px solid var(--ui-bright-gold); border-radius: 10px; background: #fff0b9; font: 900 clamp(11px, 1.35vw, 16px)/1.15 var(--font-display) !important; text-align: center; }
-.pilot-menu-card.is-flight-menu .pilot-settings-controls { flex: 1 1 auto; min-height: 0; }
-.pilot-menu-card.is-flight-menu .pilot-settings-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
-.pilot-menu-card.is-flight-menu .pilot-settings-columns > .pilot-menu-section { min-width: 0; padding: 4px 12px; border: 0; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position { border-left: 1px solid #bfd3df; }
-.pilot-menu-card.is-flight-menu .pilot-settings-flight > p { display: none; }
-.pilot-menu-card.is-flight-menu .pilot-settings-choice { margin: 6px 0 12px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position > select { display: none; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor { margin: 4px 0; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor label { min-height: 36px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor input { height: 36px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-position > button { margin: 2px auto 0; }
-.pilot-menu-card.is-flight-menu > .pilot-menu-content > .pilot-flight-actions { flex: none; flex-direction: row; align-items: center; margin-top: auto; padding-top: 8px; border-top: 1px solid #bfd3df; }
-.pilot-menu-card.is-flight-menu > .pilot-menu-content > .pilot-flight-actions button { flex: 1 1 0; min-height: 42px; }
-.pilot-menu-card.is-flight-menu > .pilot-menu-content > .pilot-flight-actions .pilot-flight-exit-note { display: none; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio { flex: 0 1 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto repeat(3, 40px); min-width: 0; min-height: 0; height: auto; column-gap: 14px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > h2 { grid-column: 1 / -1; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-settings-switches { grid-column: 1 !important; grid-row: 2 / 5 !important; display: grid; grid-template-columns: 1fr; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row { min-width: 0; grid-template-columns: 60px minmax(0, 1fr) 34px; gap: 5px; font-size: 12px; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(1) { grid-column: 2 !important; grid-row: 2 !important; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(2) { grid-column: 2 !important; grid-row: 3 !important; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(3) { grid-column: 2 !important; grid-row: 4 !important; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(4) { grid-column: 3 !important; grid-row: 2 !important; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row:nth-of-type(5) { grid-column: 3 !important; grid-row: 3 !important; }
-.pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row input { min-height: 32px; }
-.pilot-menu-card.is-flight-menu.is-flight-help > .pilot-menu-content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) auto; }
-.pilot-menu-card.is-flight-menu.is-flight-help > .pilot-menu-content > .pilot-flight-live-warning { grid-column: 1 / -1; }
-.pilot-menu-card.is-flight-menu.is-flight-help > .pilot-menu-content > .pilot-menu-section { min-width: 0; min-height: 0; overflow-y: auto; padding: 4px 10px; border: 0; }
-.pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) .pilot-menu-card.is-flight-help > .pilot-menu-content { max-height: none; }
-.pilot-menu-card.is-flight-menu.is-flight-help .pilot-menu-controls { color: #0b2345; }
-.pilot-menu-card.is-flight-menu.is-flight-help > .pilot-menu-content > .pilot-flight-actions { grid-column: 1 / -1; }
-@media (orientation: landscape) and (max-height: 620px) {
-  .pilot-menu-card.is-flight-menu > .pilot-menu-content { padding: 10px 12px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice { margin: 4px 0 8px; }
-  .pilot-menu-card.is-flight-menu .pilot-flight-actions button { min-height: 44px; }
+.pilot-flight-pause-limit svg { grid-row: 1 / 3; width: 1.7em; height: 1.7em; color: var(--menu-card-accent); }
+.pilot-flight-pause-limit strong { font-size: 1.38em; font-variant-numeric: tabular-nums; color: var(--menu-card-accent); }
+.pilot-flight-mission-layout { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+.pilot-flight-mission-layout:has(.pilot-flight-mission-progress[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.pilot-flight-mission-details {
+  display: flex; flex-direction: column; justify-content: center; gap: calc(var(--settings-gap) * .7);
+  height: 100%; min-height: 0; min-width: 0; overflow-wrap: anywhere;
+}
+.pilot-flight-mission-details > * { flex: none; }
+.pilot-flight-mission-details .bonus-round-label { color: var(--menu-card-ink); }
+.pilot-flight-number {
+  align-self: flex-start; padding: .28em .72em; border-radius: 6px; background: var(--menu-gold-fill);
+  color: var(--menu-gold-ink); font: 900 clamp(11px, 1.5vw, 16px)/1.1 var(--font-body); text-transform: uppercase; letter-spacing: .04em;
+}
+.pilot-flight-mission-details h2 { font-size: clamp(20px, min(3.1vw, 6.2dvh), 34px); }
+.pilot-flight-mission-objective { white-space: pre-line; overflow-wrap: anywhere; }
+.pilot-flight-mission-objective .mission-instruction-row:only-child { padding: 0; text-indent: 0; }
+.pilot-flight-mission-objective .mission-instruction-row:only-child .mission-instruction-marker { display: none; }
+.pilot-flight-mission-progress:not([hidden]) {
+  display: grid; gap: var(--settings-gap); min-width: 0; font: 850 var(--settings-title)/1.15 var(--font-body);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.pilot-flight-time { color: var(--menu-panel-muted); font-size: var(--settings-body); white-space: pre-wrap; }
+.pilot-flight-mission-progress progress {
+  width: 100%; height: clamp(9px, 2.4dvh, 14px); border: none; border-radius: 99px; overflow: hidden;
+  background: #c4d9e7; appearance: none;
+}
+.pilot-flight-mission-progress progress::-webkit-progress-bar { background: #c4d9e7; }
+.pilot-flight-mission-progress progress::-webkit-progress-value { background: linear-gradient(90deg, #006fbe, #00bdd0); border-radius: inherit; }
+.pilot-flight-mission-progress progress::-moz-progress-bar { background: linear-gradient(90deg, #006fbe, #00bdd0); border-radius: inherit; }
+.pilot-flight-actions { display: flex; flex: none; align-items: stretch; gap: var(--settings-gap); padding-top: var(--settings-gap); border-top: 1px solid var(--menu-panel-divider); }
+.pilot-menu-card.is-settings .pilot-flight-actions button { flex: 1; padding-inline: 4px; }
+.pilot-flight-actions button.pilot-menu-primary .pilot-setting-icon { fill: currentColor; }
+.pilot-flight-live-warning {
+  margin: 0; text-align: center; color: #754700; font: 850 clamp(11px, 1.5vw, 16px)/1.2 var(--font-body);
 }
 @media (orientation: landscape) and (max-height: 450px) {
-  .pilot-menu-card.is-flight-menu, .pilot-menu-overlay.is-flight-menu-overlay:has(.pilot-flight-live-warning) .pilot-menu-card.is-flight-menu { gap: 4px; }
-  .pilot-menu-card.is-flight-menu > header { min-height: 48px; }
-  .pilot-menu-card.is-flight-menu > .pilot-settings-tabs { min-height: 44px; }
-  .pilot-menu-card.is-flight-menu > .pilot-menu-content { padding: 7px 10px; }
-  .pilot-menu-overlay.is-flight-menu-overlay:not(:has(.pilot-flight-live-warning)) .pilot-menu-card.is-flight-menu > .pilot-settings-tabs { margin-top: 12px; padding: 1px; }
-  .pilot-menu-overlay.is-flight-menu-overlay:not(:has(.pilot-flight-live-warning)) .pilot-menu-card.is-flight-menu > .pilot-menu-content { max-height: 56dvh; margin-top: 5px; }
-  .pilot-menu-card.is-flight-menu .pilot-menu-section h2 { margin-bottom: 4px; font-size: 17px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice { margin: 3px 0 5px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice-options button { min-height: 36px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor { margin: 0; gap: 0; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor label { min-height: 28px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor input { height: 28px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position > button { min-height: 32px; padding: 3px 10px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-audio { grid-template-rows: auto repeat(3, 34px); }
-  .pilot-menu-card.is-flight-menu .pilot-settings-audio > .pilot-menu-audio-row input { min-height: 30px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-audio .pilot-settings-choice { margin: 0 0 4px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-audio .pilot-settings-choice-options button { min-height: 32px; }
-  .pilot-menu-card.is-flight-menu .pilot-flight-actions button { min-height: 38px; }
-  .pilot-flight-mission-objective { margin-bottom: 8px !important; }
-  .pilot-flight-mission-progress { margin-bottom: 7px; }
+  .pilot-menu-card.is-settings .pilot-menu-section :is(p, small) { font-size: var(--settings-body) !important; line-height: 1.3 !important; }
+  .pilot-settings-volume input[type=range] { height: 8.6dvh; }
 }
-@media (orientation: landscape) and (max-height: 400px) and (max-width: 720px) {
-  .pilot-menu-card.is-flight-menu > header { min-height: 42px; }
-  .pilot-menu-card.is-flight-menu > header .context-winged-title { font-size: 22px; }
-  .pilot-menu-overlay.is-flight-menu-overlay > button.context-back.page-back { width: 44px; min-width: 44px; max-width: 44px; height: 44px; min-height: 44px; max-height: 44px; }
-  .pilot-menu-card.is-flight-menu > .pilot-settings-tabs { min-height: 42px; padding: 2px; }
-  .pilot-menu-card.is-flight-menu > .pilot-settings-tabs .store-tab { min-height: 34px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice-options button { min-height: 32px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice h3 { margin-bottom: 2px; font-size: 13px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-choice { margin: 1px 0 3px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor label { min-height: 25px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position .pilot-mobile-control-editor input { height: 25px; }
-  .pilot-menu-card.is-flight-menu .pilot-settings-position > button { min-height: 28px; margin: -2px auto 0; }
-  .pilot-menu-card.is-flight-menu .pilot-flight-actions button { min-height: 36px; }
+@media (max-height: 360px), (max-width: 710px) {
+  .pilot-menu-overlay:is(.is-hub-settings, .is-flight-menu-overlay) { --settings-gap: 6px; --settings-pad: 12px; --settings-button: 37px; --settings-title: 16px; --settings-body: 13px; --settings-action: 12px; }
+  .pilot-menu-card.is-settings .pilot-settings-tabs .store-tab { min-height: 35px; }
+  .pilot-menu-card.is-settings .pilot-push-switches button.pilot-setting-switch { min-height: 35px; }
+  .pilot-menu-card.is-settings .pilot-menu-audio-row { font-size: 11px; gap: 3px; }
+  .pilot-menu-card.is-settings .pilot-settings-help :is(a, summary) { font-size: 12px; }
+  .pilot-menu-card.is-settings .pilot-settings-help > .pilot-menu-section > p { min-height: 0; }
+  .pilot-menu-card.is-settings .pilot-settings-tabs:has(:nth-child(5)) .pilot-setting-icon { display: none; }
+}
+@media (max-width: 600px) {
+  .pilot-flight-actions .pilot-setting-icon, .pilot-flight-pause-limit svg { display: none; }
+  .pilot-flight-pause-limit { grid-template-columns: 1fr; text-align: right; }
+  .pilot-menu-card.is-settings .pilot-menu-audio-row { grid-template-columns: 4.5em minmax(0, 1fr) 3em; }
+}
+@media (orientation: portrait) {
+  .pilot-menu-card.is-settings > .pilot-menu-content { overflow: auto; }
+  .pilot-settings-columns, .pilot-settings-account, .pilot-menu-card.is-settings .pilot-settings-audio,
+  .pilot-flight-mission-layout, .pilot-settings-more-content, .pilot-push-switches { grid-template-columns: 1fr; grid-auto-flow: row; flex: none; }
+  .pilot-menu-card.is-settings :is(.pilot-settings-columns, .pilot-settings-audio, .pilot-settings-account, .pilot-flight-mission-layout) > :not(:first-child) {
+    border-left: 0; padding-left: 0; border-top: 1px solid var(--menu-panel-divider); padding-top: var(--settings-pad);
+  }
+  .pilot-menu-card.is-settings > .pilot-settings-tabs { overflow-x: auto; }
+  .pilot-menu-card.is-settings .pilot-settings-tabs .store-tab { flex-shrink: 0; padding-inline: 10px; }
+  .pilot-settings-controls { flex: none; }
+  .pilot-menu-card.is-settings .pilot-settings-audio .pilot-settings-volume { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* The Hub, city carousel, and time picker use the same selection tile. */
@@ -7340,9 +7304,6 @@ html.custom-control-layout #game-root #radar-panel {
   display: block; white-space: normal; overflow: visible; overflow-wrap: anywhere;
   text-overflow: clip; -webkit-line-clamp: unset;
 }
-.pilot-flight-mission-layout { display: flex; flex-direction: column; }
-.pilot-flight-mission-details { flex: 1; min-height: 0; }
-.pilot-flight-mission-objective { white-space: pre-line; overflow: visible; overflow-wrap: anywhere; }
 
 /* Full compositions stay inside a 16:9 frame; the slow zoom never crops the artwork. */
 .image-story-sequence { position: fixed; z-index: 22; inset: 0; display: grid; place-items: center; background: #000; opacity: 1; pointer-events: none; }
@@ -7744,10 +7705,3 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
     height: min(56.25vw, 100dvh);
   }
 }
-
-.pilot-menu-card.is-settings .pilot-settings-switches.pilot-push-switches {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-  gap: 12px 20px; margin-top: 12px;
-}
-.pilot-menu-card.is-settings .pilot-push-switches .pilot-settings-choice { align-self: end; }
-.pilot-menu-card.is-settings .pilot-push-switches button:disabled { opacity: .55; }

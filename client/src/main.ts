@@ -5347,6 +5347,8 @@ let cameraPinchDistance = 0;
 let trackpadGestureScale = 0;
 let cameraOrbitRecenterAt: number | null = null;
 let cameraDistanceMultiplier = 1;
+let minCameraDistanceMultiplier = 1;
+let maxCameraDistanceMultiplier = 1;
 let defaultChaseDistance = 10;
 let defaultChaseHeight = currentAircraft.cameraHeight;
 let cameraFocusAhead = 1.5;
@@ -8332,6 +8334,44 @@ function updateMissionHud(): void {
   }
 }
 
+function pausedMissionProgress(attempt: JourneyAttemptState, mission: (typeof journeyMissionDefinitions)[number] | undefined) {
+  const count = (label: string, value: number, total: number) => {
+    if (total <= 0) return { progress: '', progressFraction: undefined };
+    const completed = Math.min(total, Math.max(0, value));
+    return { progress: `${label} ${completed} / ${total}`, progressFraction: completed / total };
+  };
+  // Each set bit represents one confirmed kill, even if the enemy has despawned.
+  const kills = (mask: number, total: number) => {
+    let cleared = 0;
+    for (let i = 0; i < total; i++) if (mask & (1 << i)) cleared++;
+    return cleared;
+  };
+  if (mission && 'gates' in mission && mission.gates.length) return count('RINGS', attempt.gateIndex, mission.gates.length);
+  if (mission && 'targetCount' in mission) {
+    const destroyed = attempt.sharpshooter?.destroyed ?? 0;
+    const total = destroyed + (attempt.sharpshooter?.targets.length ?? 0);
+    return count('TARGETS', destroyed, total || mission.targetCount);
+  }
+  if (mission && 'coinCount' in mission) return count('COINS', attempt.coinHunt?.collected ?? 0, mission.coinCount);
+  if (mission && 'territoryIds' in mission) return count('TERRITORIES', attempt.captureStage ?? 0, mission.territoryIds.length);
+  if (mission && 'enemies' in mission && mission.id !== journeyDallasMostWantedSurvival01.id) {
+    return count('PLANES', kills(attempt.crossfireKills ?? 0, mission.enemies.length), mission.enemies.length);
+  }
+  if (mission && ('coreHealth' in mission || 'escortCount' in mission)) {
+    const escorts = 'escortCount' in mission ? mission.escortCount : 0;
+    const armored = 'coreHealth' in mission;
+    const wings = armored ? Number(attempt.fortressLeftHealth === 0) + Number(attempt.fortressRightHealth === 0) : 0;
+    return count('TARGETS', kills(attempt.rearGuardKills ?? 0, escorts) + wings + Number(attempt.monsterHealth === 0),
+      escorts + (armored ? 3 : 1));
+  }
+  if (mission && ('bossHealth' in mission || 'enemyAircraft' in mission)) {
+    const maxHealth = 'bossHealth' in mission ? mission.bossHealth : mission.enemyHealth;
+    const remaining = attempt.monsterHealth ?? (attempt.targetHealth > 0 ? attempt.targetHealth : maxHealth);
+    return count('DAMAGE', maxHealth - Math.ceil(remaining), maxHealth);
+  }
+  return { progress: journeyHudProgress?.textContent ?? '', progressFraction: undefined };
+}
+
 function pilotMenuData(): PilotMenuData {
   let nearestAirport = centralAirport;
   let nearestDistance = Number.POSITIVE_INFINITY;
@@ -8477,7 +8517,6 @@ function pilotMenuData(): PilotMenuData {
   }));
 
   const flightMissionDefinition = journeyAttempt ? journeyMissionDefinitions.find(mission => mission.id === journeyAttempt?.missionId) : undefined;
-  const flightGateCount = flightMissionDefinition && 'gates' in flightMissionDefinition ? flightMissionDefinition.gates.length : 0;
   const flightBonusDetail = journeyAttempt && journeyCategorySlot(journeyAttempt.missionId)?.kind === 'bonus'
     ? missionJourneyDetails.find(mission => mission.id === journeyAttempt?.missionId) : undefined;
   return {
@@ -8487,10 +8526,8 @@ function pilotMenuData(): PilotMenuData {
       objective: flightBonusDetail ? flightBonusDetail.description : journeyAttempt.missionId === journeyDallas19.id || journeyAttempt.missionId === journeyDallas23.id || journeyAttempt.missionId === journeyDallas12.id || journeyAttempt.missionId === journeyDallasMostWantedSurvival01.id || journeyAttempt.missionId === journeyDallas18.id || journeyAttempt.missionId === journeyDallas11.id || journeyAttempt.missionId === journeyDallas17.id || journeyAttempt.missionId === journeyDallas10.id || journeyCompetitiveCaptureMission(journeyAttempt.missionId) || journeyAttempt.missionId === journeyDallasAceIntercept01.id || journeyAttempt.missionId === journeyDallas06.id || journeyAttempt.missionId === journeyDallas09.id || journeyAttempt.missionId === journeyDallas16.id || journeyAttempt.missionId === journeyDallas01.id || journeyAttempt.missionId === journeyDallas02.id || journeyAttempt.missionId === journeyDallas03.id || journeyAttempt.missionId === journeyDallas04.id || journeyAttempt.missionId === journeyDallas05.id || journeyAttempt.missionId === journeyDallas13.id || journeyAttempt.missionId === journeyDallas14.id || journeyAttempt.missionId === journeyDallasCapture01.id || journeyAttempt.missionId === journeyDallasAirportHop01.id || journeySharpshooterMission(journeyAttempt.missionId) || journeyAttempt.missionId === journeyDallas07.id || journeyAttempt.missionId === journeyDallas15.id || journeyAttempt.missionId === journeyDallasCoinHunt01.id || journeyAttempt.missionId === journeyDallas08.id || journeyAttempt.missionId === journeyDallasTwinHunters01.id || journeyAttempt.missionId === journeyDallasTerritoryDefense01.id
         ? missionJourneyDetails.find(mission => mission.id === journeyAttempt?.missionId)!.description.split('\n').map(line => `• ${line}`).join('\n')
         : journeyHudObjective?.textContent ?? '',
-      progress: flightGateCount ? `${journeyAttempt.missionId === journeyDallas01.id ? 'RING' : 'GATE'} ${journeyAttempt.gateIndex} / ${flightGateCount}` : journeyHudProgress?.textContent ?? '',
-      time: journeyHudTimer?.textContent ?? '',
-      gatesCleared: journeyAttempt.gateIndex,
-      gateCount: flightGateCount,
+      ...pausedMissionProgress(journeyAttempt, flightMissionDefinition),
+      time: journeyHudHeaderTimer?.hidden ? '' : journeyHudHeaderTimer?.textContent ?? '',
       pauseRemaining: journeyPaused && journeyPauseDeadlineAt !== null
         ? formatJourneyPauseRemaining(journeyPauseDeadlineAt) : undefined,
     } : undefined,
@@ -8499,7 +8536,7 @@ function pilotMenuData(): PilotMenuData {
       if (!journeyMode || !journeyAttempt) return;
       showFlightDialog('Restart mission?', 'Progress from this attempt will be lost.', [
         { label: 'STAY', secondary: true, run: () => undefined },
-        { label: 'RESTART MISSION', run: () => { pilotMenu.close(false); void retryJourneyMission(); } },
+        { label: 'RESTART MISSION', destructive: true, run: () => { pilotMenu.close(false); void retryJourneyMission(); } },
       ]);
     },
     nativeWebPromotion: nativePurchaseProvider !== undefined,
@@ -8716,8 +8753,8 @@ window.addEventListener('keydown', (event) => {
 });
 
 const applyCameraZoom = (zoomFactor: number): void => {
-  const previousDistance=cameraDistanceMultiplier;
-  cameraDistanceMultiplier = THREE.MathUtils.clamp(cameraDistanceMultiplier * zoomFactor, 0.62, 1.8);
+  const previousDistance = cameraDistanceMultiplier;
+  setGameplayCameraDistance(previousDistance * zoomFactor);
   const zoomTravel = Math.abs(cameraDistanceMultiplier - previousDistance);
   if (trainingSlides.acceptsInput('cameraZoom')) {
     screenplayZoomTravel += zoomTravel;
@@ -8726,11 +8763,6 @@ const applyCameraZoom = (zoomFactor: number): void => {
   if(guidedTutorialActive&&!tutorialIntroPending&&guidedTutorialStep==='cameraZoom'){
     tutorialZoomTravel+=zoomTravel;
     if(tutorialZoomTravel>=.12)advanceGuidedTutorial('cameraZoomed');
-  }
-  if (cameraOrbitBlend > 0) {
-    const minimumRadius = defaultChaseDistance * 0.62;
-    const maximumRadius = defaultChaseDistance * 1.8 + defaultChaseHeight;
-    cameraOrbitRadiusTarget = THREE.MathUtils.clamp(cameraOrbitRadiusTarget * zoomFactor, minimumRadius, maximumRadius);
   }
 };
 
@@ -11425,11 +11457,21 @@ function refreshCameraFraming(): void {
     camera.aspect, cameraFramePoints, normalAircraftCameraProfile(aircraftType));
   defaultChaseDistance = frame.distance;
   defaultChaseHeight = frame.height;
+  minCameraDistanceMultiplier = frame.minDistance / frame.distance;
+  maxCameraDistanceMultiplier = frame.maxDistance / frame.distance;
+  setGameplayCameraDistance(cameraDistanceMultiplier);
   cameraFocusAhead = frame.focusHeight;
   if (!cameraFramingKey) smoothedChaseDistance = defaultChaseDistance * cameraDistanceMultiplier;
   cameraFramingWidth = innerWidth; cameraFramingHeight = innerHeight;
   cameraFramingKey = airplane.uuid;
   cameraFramingAssetStatus = assetStatus; cameraFramingAspect = camera.aspect;
+}
+
+function setGameplayCameraDistance(multiplier: number): void {
+  cameraDistanceMultiplier = THREE.MathUtils.clamp(multiplier, minCameraDistanceMultiplier, maxCameraDistanceMultiplier);
+  if (cameraOrbitBlend > 0) {
+    cameraOrbitRadiusTarget = Math.hypot(defaultChaseDistance, defaultChaseHeight) * cameraDistanceMultiplier;
+  }
 }
 
 function updateCamera(delta: number): void {
@@ -13035,7 +13077,7 @@ function requestFlightExit(openFirehawkGarage = false): void {
         ? 'Leaving after the battle starts loses your 500-Credit entry.'
         : 'Leave AI practice? No Credits are at stake.', [
         { label: 'STAY', secondary: true, run: () => undefined },
-        { label: 'FORFEIT MATCH', run: () => {
+        { label: 'FORFEIT MATCH', destructive: true, run: () => {
           if (connectionReady()) socket.send(JSON.stringify({ type: 'skyDuelSurrender' }));
           void exitFlightToHub();
         } },
@@ -13050,16 +13092,16 @@ function requestFlightExit(openFirehawkGarage = false): void {
     ]);return;
   }
   if (journeyMode) {
-    showFlightDialog('Exit mission?', 'Return to Mission Journey?', [
+    showFlightDialog('Exit mission?', 'You’ll lose progress from this attempt and return to Mission Journey.', [
       { label: 'STAY', secondary: true, run: () => undefined },
-      { label: 'EXIT TO JOURNEY', run: () => { void exitFlightToHub(false, true); } },
+      { label: 'EXIT TO JOURNEY', destructive: true, run: () => { void exitFlightToHub(false, true); } },
     ]);
     return;
   }
   if (guidedTutorialActive) {
     showFlightDialog('Exit training?', 'Return to the Pilot Hub?', [
       { label: 'STAY', secondary: true, run: () => undefined },
-      { label: 'EXIT TO HUB', run: () => { void endTrainingAndNavigate('hub'); } },
+      { label: 'EXIT TO HUB', destructive: true, run: () => { void endTrainingAndNavigate('hub'); } },
     ]);
     return;
   }
@@ -13067,7 +13109,7 @@ function requestFlightExit(openFirehawkGarage = false): void {
   const hasActiveProgress = Boolean(activeMission || activeContract);
   showFlightDialog('Exit flight?', hasActiveProgress ? 'Current mission progress will be abandoned.' : 'Return to the Pilot Hub?', [
     { label: 'STAY', secondary: true, run: () => undefined },
-    { label: 'EXIT TO HUB', run: () => { void exitFlightToHub(openFirehawkGarage); } },
+    { label: 'EXIT TO HUB', destructive: true, run: () => { void exitFlightToHub(openFirehawkGarage); } },
   ]);
 }
 async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = false): Promise<void> {

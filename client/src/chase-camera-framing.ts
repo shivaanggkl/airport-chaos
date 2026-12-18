@@ -5,6 +5,7 @@ const firehawkCameraProfile = { ...aircraftCameraProfile, widthFraction: .34, el
 const nightowlCameraProfile = { ...aircraftCameraProfile, widthFraction: .42, elevation: 8 * Math.PI / 180 } as const;
 const bluejayCameraProfile = { ...aircraftCameraProfile, elevation: 14 * Math.PI / 180 } as const;
 const mammothCameraProfile = { ...aircraftCameraProfile, elevation: 8 * Math.PI / 180 } as const;
+const gameplayZoomLimit = .15;
 export function normalAircraftCameraProfile(type: string) {
   return type === 'fighter' ? firehawkCameraProfile
     : type === 'privateJet' ? nightowlCameraProfile
@@ -19,19 +20,23 @@ export function fitAircraftChase(width: number, height: number, length: number, 
   const sin = Math.sin(angle), cos = Math.cos(angle);
   const verticalTan = Math.tan(58 * Math.PI / 360), horizontalTan = verticalTan * aspect;
   const depthScale = elevation * sin + cos, verticalScale = sin - elevation * cos;
-  let distance = .1;
+  let distance = .1, minDistance = .1, maxDistance = .1;
   const count = points ? points.length / 3 : 8;
   for (let index = 0; index < count; index++) {
     const x = points ? points[index * 3]! : (index & 1 ? 1 : -1) * width / 2;
     const y = points ? points[index * 3 + 1]! : (index & 2 ? 1 : -1) * height / 2;
     const z = points ? points[index * 3 + 2]! : (index & 4 ? 1 : -1) * length / 2;
     const depthOffset = y * sin + z * cos, verticalOffset = y * cos - z * sin;
-    distance = Math.max(distance, (2.2 + depthOffset) / depthScale,
-      (Math.abs(x) / (profile.widthFraction * horizontalTan) + depthOffset) / depthScale,
+    const safeDistance = Math.max((2.2 + depthOffset) / depthScale,
       (verticalOffset + .94 * verticalTan * depthOffset) / (.94 * verticalTan * depthScale - verticalScale),
       (.94 * verticalTan * depthOffset - verticalOffset) / (verticalScale + .94 * verticalTan * depthScale));
+    // Limit projected wingspan. The wingtips sit at different depths on each model.
+    const widthDepth = Math.abs(x) / (profile.widthFraction * horizontalTan);
+    distance = Math.max(distance, safeDistance, (widthDepth + depthOffset) / depthScale);
+    minDistance = Math.max(minDistance, safeDistance, (widthDepth / (1 + gameplayZoomLimit) + depthOffset) / depthScale);
+    maxDistance = Math.max(maxDistance, safeDistance, (widthDepth / (1 - gameplayZoomLimit) + depthOffset) / depthScale);
   }
-  return { distance, height: distance * elevation, focusHeight: distance * focusRatio };
+  return { distance, minDistance, maxDistance, height: distance * elevation, focusHeight: distance * focusRatio };
 }
 
 // Cache actual extreme vertices in 26 directions when the model loads. These

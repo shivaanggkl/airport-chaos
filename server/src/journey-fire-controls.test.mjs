@@ -86,7 +86,7 @@ function serverFixture(type) {
 }
 
 test('held fire delivers exact ten-second rates and absorbs ±15 ms jitter without banking shots', () => {
-  for (const [type, count] of [['trainer',36], ['privateJet',50], ['fighter',66]]) {
+  for (const [type, count] of [['trainer',36], ['privateJet',42], ['fighter',66]]) {
     for (const fps of [30, 60, 120]) for (const jitter of [0, 15]) {
       const {context} = fixture(journeyMissionOrder[0]);
       const {shoot, accepted} = serverFixture(type);
@@ -113,23 +113,28 @@ test('held fire delivers exact ten-second rates and absorbs ±15 ms jitter witho
 
 test('lock fallback, duplicate IDs, a replacement socket, stalls and failed launches cannot add shots', () => {
   const {shoot, accepted, player, ctx} = serverFixture('privateJet');
+  const interval = fireIntervalMs('privateJet');
+  const second = Math.ceil(1000 + interval);
+  const third = Math.ceil(1000 + 2 * interval);
   player.lockedTargetId = 'target';
   ctx.assisted = true;
   shoot(1000, 'first');
   shoot(1100, 'again', {...player, nextPlayerFireAt: undefined});
   ctx.assisted = false;
-  shoot(1200, 'first');
-  shoot(1200, 'fallback');
-  assert.equal(player.nextPlayerFireAt, 1400);
+  shoot(second, 'first');
+  shoot(second, 'fallback');
+  const deadline = player.nextPlayerFireAt;
+  assert.ok(Math.abs(deadline - (1000 + 2 * interval)) < 1e-9);
   ctx.full = true;
-  shoot(1400);
-  assert.equal(player.nextPlayerFireAt, 1400);
+  shoot(third);
+  assert.equal(player.nextPlayerFireAt, deadline);
   ctx.full = false;
-  shoot(1400);
+  shoot(third);
   shoot(5000);
   shoot(5150);
-  shoot(5200);
-  assert.deepEqual(accepted, [1000,1200,1400,5000,5200]);
+  const afterStall = Math.ceil(5000 + interval);
+  shoot(afterStall);
+  assert.deepEqual(accepted, [1000,second,third,5000,afterStall]);
   const {context, sent} = fixture(journeyMissionOrder[0]);
   context.updateWeapons(1 / 60);
   context.updateWeapons(1);
@@ -143,7 +148,7 @@ test('repeated taps on alternating sockets repay the one millisecond tolerance',
   for (let time = 1000; time <= 2000; time++) {
     shoot(time, undefined, time % 2 ? player : secondSocket);
   }
-  assert.deepEqual(accepted, [1000, 1199, 1399, 1599, 1799, 1999]);
+  assert.deepEqual(accepted, [1000, 1238, 1476, 1714, 1952]);
 });
 
 test('a pending Firehawk trial cannot fire or debit the first eligible shot', () => {

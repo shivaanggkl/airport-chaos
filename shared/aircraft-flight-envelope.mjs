@@ -28,7 +28,7 @@ export const playerFlightEnvelope = Object.freeze({
     ...aircraftFlightEnvelope.trainer, boostResponse: 0.85, cruiseResponse: 0.60,
   }),
   privateJet: Object.freeze({
-    ...aircraftFlightEnvelope.privateJet, ...speedEnvelope(8100, 1.25),
+    ...aircraftFlightEnvelope.privateJet, ...speedEnvelope(7800, 1.25),
     acceleration: 400, yawRate: 1.10, bankTurn: 0.95,
     normalResponse: 0.135, boostResponse: 0.85, cruiseResponse: 0.75,
   }),

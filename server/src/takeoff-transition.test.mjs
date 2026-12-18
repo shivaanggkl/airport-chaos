@@ -66,7 +66,7 @@ test('the actual airborne update delivers distinct FAST, boost and Cruise transi
  const step = new vm.Script(`function frame(delta) { ${source.slice(start, end)} return flightSteps; }`);
  const cruise = controls.cruiseThrottleStops[2];
  for (const [type, fast5, burst2, brakeTime] of [
-  ['trainer', 3291, 3718, 4.06], ['privateJet', 4350, 4599, 3.32], ['fighter', 7203, 8422, 2.72],
+  ['trainer', 3291, 3718, 4.06], ['privateJet', 4287, 4598, 3.33], ['fighter', 7203, 8422, 2.72],
  ]) {
   const launch = (gear, speed = 650) => {
    const c = flight(type, true);

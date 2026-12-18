@@ -7,7 +7,7 @@ test('Store and Hangar aircraft speed details match the current flight caps', ()
   const expected = {
     trainer: { normal: 6075, boost: 7776, speedBars: 2 },
     cargo: { normal: 7088, boost: 8859, speedBars: 3 },
-    privateJet: { normal: 8100, boost: 10125, speedBars: 3 },
+    privateJet: { normal: 7800, boost: 9750, speedBars: 3 },
     fighter: { normal: 11745, boost: 13669, speedBars: 5 },
   };
   for (const type of Object.keys(expected)) {
