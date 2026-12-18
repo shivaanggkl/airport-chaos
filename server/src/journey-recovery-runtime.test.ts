@@ -29,14 +29,14 @@ function fixture() {
     createStationaryWarlordEncounter,createStrikingWarlordEncounter,createHuntingWarlordEncounter,
     createShowdownWarlordEncounter,createPursuitWarlordEncounter,createFinalWarlordEncounter});
   runInContext(ts.transpileModule(block,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText,context);
-  const api=runInContext('({captureJourneyRecovery,restoreJourneyRecovery,pursuitRecoveryPoses})',context);
+  const api=runInContext('({captureJourneyRecovery,restoreJourneyRecovery})',context);
   return {players,transportEncounters,monsterEncounters,api};
 }
 
 test('Territory M2–M4 ignore old rival checkpoints without the current competition roster',()=>{
   for (const mission of [missions.journeyDallasTerritoryDefense01, missions.journeyDallasCaptureThree01, missions.journeyDallasTerritoryHold01]) {
     const f=fixture(), attempt={missionId:mission.id,attemptId:'territory'};
-    const recovery=f.api.captureJourneyRecovery('owner',attempt,5000,false);
+    const recovery=f.api.captureJourneyRecovery('owner',attempt,5000);
     assert.ok(recovery);
     assert.equal(recovery.bots.length,0);
     f.api.restoreJourneyRecovery('owner',attempt,{...recovery,bots:[{id:'retired-rival'}]});
@@ -46,27 +46,24 @@ test('Territory M2–M4 ignore old rival checkpoints without the current competi
 
 test('Golden Rings recovery uses the next accepted objective for all five courses and rejects retired Lake Racer',()=>{
   const retired=fixture();
-  assert.equal(retired.api.captureJourneyRecovery('owner',{attemptId:'a',missionId:missions.journeyDallas02.id,gateIndex:4},5000,false),undefined);
+  assert.equal(retired.api.captureJourneyRecovery('owner',{attemptId:'a',missionId:missions.journeyDallas02.id,gateIndex:4},5000),undefined);
   for (const mission of [missions.journeyDallas01,missions.journeyDallas03,missions.journeyDallas04,missions.journeyDallas05,missions.journeyDallas06]) {
     const f=fixture(),a={attemptId:'a',missionId:mission.id,gateIndex:4};
-    const recovery=f.api.captureJourneyRecovery('owner',a,5000,false);
+    const recovery=f.api.captureJourneyRecovery('owner',a,5000);
     assert.ok(recovery); assert.ok(Math.abs(Math.hypot(recovery.position.x-mission.gates[4].x,recovery.position.z-mission.gates[4].z)-1800)<.001);
     assert.ok(recovery.position.y>=400);assert.equal(a.gateIndex,4);
   }
 });
 
-test('hunter recovery retains damaged survivors, skips dead aircraft and requires a prior escape pose',()=>{
-  const f=fixture(),a={attemptId:'a',missionId:missions.journeyDallas15.id};
-  const bot={journeyAttemptId:'a',journeyTargetPlayerId:'owner',personality:'hunter',phase:'cruise',route:[],routeIndex:0,
-    journeyPursuit:{index:1,previous:{x:0,y:1000,z:0},remaining:2000,escaped:true}};
-  f.players.set('enemy',{bot,health:75,lifeState:'alive',aircraftType:'airliner',displayName:'MAMMOTH',position:{x:1000,y:1000,z:0},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:100}});
-  assert.equal(f.api.captureJourneyRecovery('owner',a,5000,true),undefined);
-  f.api.pursuitRecoveryPoses.set('enemy',{position:{x:0,y:1000,z:0},rotation:{x:0,y:0,z:0},pursuit:{...bot.journeyPursuit,escaped:false,remaining:6000}});
-  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000,true)));
-  assert.equal(recovery.bots[0].health,75); assert.equal(recovery.bots[0].bot.journeyPursuit.escaped,false);
+test('hunter recovery retains damaged survivors and skips dead aircraft',()=>{
+  const f=fixture(),a={attemptId:'a',missionId:missions.journeyDallas14.id};
+  const bot={journeyAttemptId:'a',journeyTargetPlayerId:'owner',personality:'hunter',phase:'cruise',route:[],routeIndex:0,journeyFirstContact:true,journeySurpriseAttack:true};
+  f.players.set('enemy',{bot,health:75,lifeState:'alive',aircraftType:'trainer',displayName:'BLUEJAY',position:{x:1000,y:1000,z:0},rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:100}});
+  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000)));
+  assert.equal(recovery.bots[0].health,75);
   f.players.delete('enemy'); f.api.restoreJourneyRecovery('owner',a,recovery);
   assert.equal(f.players.get('enemy').health,75);assert.equal(f.players.get('enemy').bot.journeyTargetPlayerId,'owner');
-  f.players.get('enemy').lifeState='destroyed';assert.equal(f.api.captureJourneyRecovery('owner',a,5000,false),undefined);
+  f.players.get('enemy').lifeState='destroyed';assert.equal(f.api.captureJourneyRecovery('owner',a,5000),undefined);
 });
 
 test('giant recovery retains turret damage and firing clocks without stale projectiles',()=>{
@@ -74,7 +71,7 @@ test('giant recovery retains turret damage and firing clocks without stale proje
   const e=createTransportEncounter('a','owner',1000,1500,260000,false,true,a.missionId);
   e.fortressTurrets=[0,42];e.nextBurstAt=242000;
   f.transportEncounters.set('a',e);
-  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,241000,false)));
+  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,241000)));
   const pose=transportPose(240000,e.altitude,e.durationMs,a.missionId);
   assert.ok(Math.abs(Math.hypot(recovery.position.x-pose.x,recovery.position.z-pose.z)-2500)<1e-6,
     'timeout checkpoint follows the live position on the return leg');
@@ -88,7 +85,7 @@ test('monster recovery preserves live health, location and attack clock through 
   const e=createPursuitWarlordEncounter('a','owner',1000,()=>100,[],137);
   e.engine.restoreCheckpoint({...e.engine.checkpoint(), serial:3, eventSerial:19});
   f.monsterEncounters.set('a',e);
-  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000,false)));
+  const recovery=JSON.parse(JSON.stringify(f.api.captureJourneyRecovery('owner',a,5000)));
   f.monsterEncounters.clear();f.api.restoreJourneyRecovery('owner',a,recovery);
   assert.deepEqual(f.monsterEncounters.get('a').engine.checkpoint(),e.engine.checkpoint());
   assert.equal(f.monsterEncounters.get('a').damageEventSequence,19);
@@ -133,7 +130,7 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
         db.prepare('UPDATE journey_attempts SET monster_health=8500 WHERE attempt_id=?').run(a.attemptId);
       }
       const active=journeys.get(session.pilotId,a.attemptId)!;
-      const checkpoint=f.api.captureJourneyRecovery('owner',active,now,false);assert.ok(checkpoint);
+      const checkpoint=f.api.captureJourneyRecovery('owner',active,now);assert.ok(checkpoint);
       if(mission.id===missions.journeyDallas19.id) checkpoint.monster.state.health=8500; // Previous 10,000 HP version.
       journeys.fail(session.pilotId,a.attemptId,'CRASHED',now);assert.equal(journeys.saveContinuation(session.pilotId,a.attemptId,now,checkpoint),true);
       const issued=ads.createAttempt(session.pilotId,'ios',now+1,`${a.attemptId}:${now}`);assert.ok(issued.ok);if(!issued.ok)throw Error('fixture ad');
@@ -180,7 +177,7 @@ test('HTTP and WebSocket resume persisted checkpoints for each family, with idem
     assert.equal(started.deadlineAt!-started.startedAt!,150000);assert.equal(started.captureMs,0);
     const abandoned=await fetch(`http://127.0.0.1:${port}/api/journey/dallas/mission-capture-01/abandon`,{method:'POST',headers:captureHeaders,body:JSON.stringify({attemptId:captureAttempt.attemptId})});
     assert.equal(abandoned.status,200);captureSocket.close();
-    for (const internal of ['25','20','21','22','24','02','13']) {
+    for (const internal of ['25','20','21','22','24','02','13','15','ace-intercept-01']) {
       const denied=await fetch(`http://127.0.0.1:${port}/api/journey/dallas/mission-${internal}/launch`, {
         method:'POST',headers:{Origin:'capacitor://localhost',Cookie:`airport_chaos_session=${retiredSession.cookie}`,'Content-Type':'application/json'},body:'{}'});
       assert.equal(denied.status,403,`retired mission ${internal}`);

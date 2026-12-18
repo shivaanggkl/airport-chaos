@@ -3,14 +3,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { releasedJourneys } from '../../shared/journey-categories.mjs';
-import { journeyDallas07, journeyDallas15, journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
+import { journeyDallas07, journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
 
 const requiredSlots = releasedJourneys.flatMap(city => city.required);
 const numberedMissions = requiredSlots.filter(slot => slot.missionNumber !== null);
 const bonusRounds = requiredSlots.filter(slot => slot.kind === 'bonus');
-const specialMissions = releasedJourneys.flatMap(city => city.optional);
-const knownMissions = new Set([...requiredSlots, ...specialMissions].map(slot => slot.id));
-const combatMissions = new Set<string>([journeyDallas07.id, journeyDallas15.id, journeyDallas19.id, journeyDallas23.id]);
+const knownMissions = new Set(requiredSlots.map(slot => slot.id));
+const combatMissions = new Set<string>([journeyDallas07.id, journeyDallas19.id, journeyDallas23.id]);
 
 // Earlier achievements used different requirements. Retain that history without
 // displaying it as a clear of a new chapter or city.
@@ -37,7 +36,6 @@ export type PilotProfileSummary = {
   singlePlayer: {
     missionsCompleted: number; missionsTotal: number;
     bonusRoundsCompleted: number; bonusRoundsTotal: number;
-    specialMissionsCompleted: number; specialMissionsTotal: number;
     chaptersCompleted: number; chaptersTotal: number;
     citiesCompleted: number; citiesTotal: number;
     overallProgress: number; totalScore: number;
@@ -129,7 +127,6 @@ export class PilotProfileSummaryStore {
       .map(item => [item.mission_id, item.completed_at]));
     const missionsCompleted = numberedMissions.filter(slot => completions.has(slot.id)).length;
     const bonusRoundsCompleted = bonusRounds.filter(slot => completions.has(slot.id)).length;
-    const specialMissionsCompleted = specialMissions.filter(slot => completions.has(slot.id)).length;
     const trusted = (time: number): boolean => Number.isSafeInteger(time) && time >= minTrustedTime && time <= now + 300_000;
     const oldest = [...completions.values()].sort((a, b) => a - b)[0];
     if (oldest !== undefined && trusted(oldest)) this.grant(pilotId, 'first_mission', oldest, now);
@@ -169,7 +166,6 @@ export class PilotProfileSummaryStore {
       singlePlayer: {
         missionsCompleted, missionsTotal: numberedMissions.length,
         bonusRoundsCompleted, bonusRoundsTotal: bonusRounds.length,
-        specialMissionsCompleted, specialMissionsTotal: specialMissions.length,
         chaptersCompleted, chaptersTotal: chapterAchievements.length,
         citiesCompleted, citiesTotal: releasedJourneys.length,
         overallProgress: requiredSlots.length ? Math.round(100 * (missionsCompleted + bonusRoundsCompleted) / requiredSlots.length) : 0,

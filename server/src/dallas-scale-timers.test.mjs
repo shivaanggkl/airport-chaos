@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {journeyDallas13,journeyDallas14,journeyDallas17,journeyDallas18,journeyDallas21,journeyMissionSlot} from '../../shared/journey-mission.mjs';
+import {journeyDallas13,journeyDallas14,journeyDallas17,journeyDallas18,journeyDallas21,journeyDallasTerritoryDefense01,journeyMissionSlot} from '../../shared/journey-mission.mjs';
 import {missionJourneyDetails} from '../../client/src/mission-journey-content.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
 
@@ -48,11 +48,11 @@ test('divergent future M7/M8 limits cannot leak into the other mission',()=>{
  // Exercise the actual selection expression with unequal definitions: equal live
  // durations alone would not detect the original M8-to-M7 dependency.
  const source=readFileSync(new URL('./journey-attempts.ts',import.meta.url),'utf8');
- const method=source.slice(source.indexOf('  startFirstContact('),source.indexOf('  assignHunter('));
+ const method=source.slice(source.indexOf('  startFirstContact('),source.indexOf('  assignLeader('));
  const selection=method.match(/const limit = ([^;]+);/)[1];
- const select=new Function('current','journeyDallas13','journeyDallas14','journeyDallas17','journeyDallas18',`return ${selection};`);
+ const select=new Function('current','journeyDallas13','journeyDallas14','journeyDallas17','journeyDallas18','journeyDallasTerritoryDefense01',`return ${selection};`);
  for(const [m7,m8] of [[123000,456000],[789000,321000]]){
   const seven={...journeyDallas13,timeLimitMs:m7},eight={...journeyDallas14,timeLimitMs:m8};
-  for(const mission of [seven,eight,journeyDallas17,journeyDallas18])assert.equal(select({missionId:mission.id},seven,eight,journeyDallas17,journeyDallas18),mission.timeLimitMs);
+  for(const mission of [seven,eight,journeyDallas17,journeyDallas18])assert.equal(select({missionId:mission.id},seven,eight,journeyDallas17,journeyDallas18,journeyDallasTerritoryDefense01),mission.timeLimitMs);
  }
 });

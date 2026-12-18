@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { journeyCategorySlots, journeyPursuitSlots } from '../../shared/journey-categories.mjs';
+import { journeyCategorySlots } from '../../shared/journey-categories.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { PilotProfileSummaryStore } from './pilot-profile-summary.js';
@@ -42,9 +42,8 @@ test('public profile counts only authoritative earnings and completions, with st
     const after = summaries.summary('pilot-a', now);
     assert.deepEqual([after.singlePlayer.missionsCompleted, after.singlePlayer.missionsTotal,
       after.singlePlayer.bonusRoundsCompleted, after.singlePlayer.bonusRoundsTotal,
-      after.singlePlayer.specialMissionsCompleted, after.singlePlayer.specialMissionsTotal,
       after.singlePlayer.chaptersCompleted, after.singlePlayer.chaptersTotal,
-      after.singlePlayer.citiesCompleted, after.singlePlayer.citiesTotal], [5, 27, 1, 5, 0, 2, 1, 6, 0, 1]);
+      after.singlePlayer.citiesCompleted, after.singlePlayer.citiesTotal], [5, 27, 1, 5, 1, 6, 0, 1]);
     assert.equal(after.singlePlayer.overallProgress, 19);
     assert.equal(after.latestAchievements.some(item => item.key === 'first_mission'), true);
     assert.equal(after.latestAchievements.find(item => item.key === 'chapter-v3:dallas:1')?.description, 'Sky Plains · ROOKIE PILOT');
@@ -56,7 +55,7 @@ test('public profile counts only authoritative earnings and completions, with st
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('city and chapter achievements require all distinct bonuses and Mission 27, independently of optional clears', () => {
+test('city and chapter achievements require all distinct bonuses and Mission 27, regardless of retired clears', () => {
   const directory = mkdtempSync(join(tmpdir(), 'airport-profile-'));
   const path = join(directory, 'profiles.sqlite');
   try {
@@ -81,11 +80,11 @@ test('city and chapter achievements require all distinct bonuses and Mission 27,
     clear(journeyCategorySlots.at(-1)!.id, now - 100);
     const finished = summary();
     const stats = finished.singlePlayer;
-    assert.deepEqual([stats.missionsCompleted, stats.specialMissionsCompleted, stats.chaptersCompleted,
-      stats.citiesCompleted, stats.overallProgress], [27, 0, 6, 1, 100]);
+    assert.deepEqual([stats.missionsCompleted, stats.chaptersCompleted,
+      stats.citiesCompleted, stats.overallProgress], [27, 6, 1, 100]);
     assert.deepEqual(finished.latestAchievements.slice(0, 2).map(item => item.key), ['city-v3:dallas', 'chapter-v3:dallas:6']);
-    for (const slot of journeyPursuitSlots) clear(slot.id, now);
-    assert.deepEqual(summary().singlePlayer, { ...stats, specialMissionsCompleted: 2 });
+    for (const id of ['journey-dallas-15', 'journey-dallas-ace-intercept-01']) clear(id, now);
+    assert.deepEqual(summary().singlePlayer, stats);
     db.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

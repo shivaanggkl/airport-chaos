@@ -27,10 +27,10 @@ test('M7 previews the airborne opponent, then hands off to the selected player',
  assert.equal(MISSION_SEVEN_INTRO_DURATION_MS,9000);
 });
 
-for (const missionNumber of [7,8,9,10,11,12]) test(`M${missionNumber} labels every cinematic opponent using the shared identity tag`,async()=>{
+for (const missionNumber of [7,8,10,11,12]) test(`M${missionNumber} labels every cinematic opponent using the shared identity tag`,async()=>{
  const source=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
- const functions=['prepareMissionCombatIntro','updateMissionCombatIntroIdentityTags','clearMissionCombatIntroAircraft'];
+ const functions=['prepareMissionCombatIntro','addMissionIntroIdentityTag','updateMissionCombatIntroIdentityTags','clearMissionCombatIntroAircraft'];
  const code=ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&functions.includes(node.name?.text)).map(node=>node.getText(ast)).join('\n');
  const player=new THREE.Group();player.userData.assetReady=Promise.resolve();
  const labels=[],painted=[],disposed=[];
@@ -43,7 +43,7 @@ for (const missionNumber of [7,8,9,10,11,12]) test(`M${missionNumber} labels eve
   applyEquippedLivery(){},applyPlaneGroundContact(){},disposeAirplaneMaterials(){},
   createPlayerIdentityTag(name,type){const label=new THREE.Sprite();labels.push({label,name,type});return label;},
   paintPlayerIdentityTag(...args){painted.push(args);},disposePlayerIdentityTag(label){disposed.push(label);},
-  performance:{now:()=>1000},flightLaunchStartedAt:0,camera:new THREE.PerspectiveCamera(58,1,.1,100000),window:{innerHeight:900},
+  performance:{now:()=>1000},flightLaunchStartedAt:0,camera:new THREE.PerspectiveCamera(58,1,.1,100000),window:{innerWidth:1600,innerHeight:900},transportView:undefined,
   aircraftVisualGroundY:()=>130,cityWorld:{},beginFlightLaunchCinematic(){},
   createAirplane(){const plane=new THREE.Group();plane.add(new THREE.Mesh(new THREE.BoxGeometry(11,3,13)));
    plane.userData.assetGear=new THREE.Group();plane.userData.assetReady=Promise.resolve();return plane;},
@@ -58,9 +58,11 @@ for (const missionNumber of [7,8,9,10,11,12]) test(`M${missionNumber} labels eve
  assert.equal(ctx.missionCombatIntroPath.missionNumber,missionNumber);
  assert.equal(labels.length,missionNumber===12?4:missionNumber===11?3:missionNumber===10?2:1);
  assert.deepEqual(labels.map(({name})=>name),missionNumber===12?missions.journeyDallas18.enemies.map(enemy=>enemy.name):missionNumber===11?missions.journeyDallas17.enemies.map(enemy=>enemy.name):missionNumber===10?['RED NIGHTOWL','BLUEJAY WINGMAN']:
-  [{7:'RED NIGHTOWL',8:'ATTACKING BLUEJAY',9:missions.journeyDallas15.bossName,11:'ARMORED MAMMOTH',12:'LEGENDARY FIREHAWK'}[missionNumber]]);
+  [{7:'RED NIGHTOWL',8:'ATTACKING BLUEJAY',11:'ARMORED MAMMOTH',12:'LEGENDARY FIREHAWK'}[missionNumber]]);
  ctx.flightLaunchState='active';
  stage.position.add(new THREE.Vector3(75,30,-120));
+ ctx.camera.position.copy(stage.position).add(new THREE.Vector3(0,0,40000));
+ ctx.camera.updateMatrixWorld();
  ctx.remotePlayers.set('primary',{displayName:'LIVE TARGET',identityTag:{userData:{ownershipColors:['#abc']}}});
  ctx.updateMissionCombatIntroIdentityTags();
  for(const [index,{label,type}] of labels.entries()){
@@ -70,7 +72,7 @@ for (const missionNumber of [7,8,9,10,11,12]) test(`M${missionNumber} labels eve
   assert.equal(args[1],index===0?'LIVE TARGET':missionNumber===12?missions.journeyDallas18.enemies[index].name:missionNumber===11?missions.journeyDallas17.enemies[index].name:'BLUEJAY WINGMAN');assert.equal(args[2],type);
   assert.equal(args[6],position.distanceTo(player.position));assert.equal(args[10],position.y-130);
   assert.equal(args[12],true,'include distance even at close range');
-  assert.equal(label.position.x,position.x);assert.equal(label.position.z,position.z);
+  assert.ok(Math.abs(label.position.x-position.x)<.001);assert.ok(Math.abs(label.position.z-position.z)<.001);
   assert.ok(label.position.y>position.y);
  }
  ctx.updateMissionCombatIntroIdentityTags();assert.equal(painted.length,labels.length,'throttle canvas painting');
@@ -92,14 +94,14 @@ test('airfield cuts are hidden and M7 reuses skip/countdown/input locking and cl
  assert.match(source,/journeyCountdownComplete/);
 });
 
-for (const missionNumber of [8,9,10,11,12]) test(`M${missionNumber} stages a real airborne reveal and hands off to the unchanged player`,()=>{
+for (const missionNumber of [8,10,11,12]) test(`M${missionNumber} stages a real airborne reveal and hands off to the unchanged player`,()=>{
  const stage=new THREE.Group(),player=new THREE.Group();stage.position.set(-13000,900,-18000);player.position.set(-22800,160,-13600);
  stage.add(new THREE.Mesh(new THREE.BoxGeometry(11,3,13)));
  if(missionNumber===10){const wingman=new THREE.Mesh(new THREE.BoxGeometry(8,2,7));wingman.position.set(60,10,25);stage.add(wingman);}
  const original=stage.position.clone(),playerPosition=player.position.clone();
  const intro=new MissionSevenIntroPath(stage,player,missionNumber),position=new THREE.Vector3(),target=new THREE.Vector3(),chase=new THREE.Vector3(-22800,165,-13580),look=new THREE.Vector3(-22800,161,-13605);
  intro.sample(0,position,target,chase,look);assert.ok(position.distanceTo(stage.position)<200);
- intro.sample(2000,position,target,chase,look);assert.equal(stage.position.y,original.y);assert.ok(Math.abs(stage.position.distanceTo(original)-(missionNumber===12?1200:missionNumber===9?840:320))<.001);
+ intro.sample(2000,position,target,chase,look);assert.equal(stage.position.y,original.y);assert.ok(Math.abs(stage.position.distanceTo(original)-(missionNumber===12?1200:320))<.001);
  assert.ok(position.distanceTo(stage.position)<200);assert.equal(intro.streamingPosition(2000),stage.position);
  intro.sample(8000,position,target,chase,look);assert.ok(position.equals(chase));assert.ok(target.equals(look));assert.ok(player.position.equals(playerPosition));
  assert.equal(intro.missionNumber,missionNumber);

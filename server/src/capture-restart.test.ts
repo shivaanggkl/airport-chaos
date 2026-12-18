@@ -9,7 +9,7 @@ const source = readFileSync(new URL('../../client/src/main.ts', import.meta.url)
 const start = source.indexOf('async function retryJourneyMission(');
 const code = source.slice(start, source.indexOf("window.addEventListener('airport-chaos-city-exit'", start));
 
-test('regular and special missions restart with their own intro and countdown, while bonuses cannot restart', async () => {
+test('regular missions restart with their own intro and countdown, while bonuses cannot restart', async () => {
  for (const stage of missions.journeyCatalog.filter(item => item.implementation === 'playable')) {
   for (const status of ['RACING', 'FAILED']) {
   const requests: string[] = [], button = { disabled: false }, errors: string[] = [];

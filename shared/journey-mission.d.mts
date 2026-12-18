@@ -114,13 +114,6 @@ export const journeyDallas14: Readonly<{
   enemyAltitude: 2400; aggressionDistance: 30000; patrolRadius: 4500; cruiseSpeed: 460;
   warningMs: 5000; rearApproachMs: 18000; enemySpawn: Readonly<{ x: number; z: number }>;
 }>;
-export const journeyDallas15: Readonly<{
-  id: 'journey-dallas-15'; cityId: 'dallas'; name: 'HOT PURSUIT'; chapter: 'SKY HUNTERS';
-  firstClearCredits: 1950; startAirportId: 'addison'; bossName: 'ESCAPING MAMMOTH'; bossHealth: 300;
-  timeLimitMs: 180000; difficulty: 'MEDIUM'; enemyAircraft:'cargo'; enemyLivery:'mammoth-sand'; enemyAltitude:2400;
-  enemySpawn:Readonly<{x:number;z:number}>; cruiseSpeed:420; threatDistance:30000; arrivalRadius:1950;
-  escapeRoute:readonly Readonly<{x:number;z:number}>[];
-}>;
 export const journeyDallas16: Readonly<{
   id:'journey-dallas-16';cityId:'dallas';name:'DOUBLE THREAT';chapter:'SKY HUNTERS';
   firstClearCredits:2100;startAirportId:'love';timeLimitMs: 210000; difficulty: 'HARD';enemyHealth:300;aggressionDistance: number;
@@ -266,18 +259,6 @@ export const journeyDallasTerritoryDefense01: Readonly<{
  airborneSpawn:Readonly<{x:number;z:number;altitude:number;heading:number;speed:number}>;
  enemyAircraft:'privateJet';enemyLivery:string;enemyHealth:300;enemySpawn:Readonly<{x:number;z:number}>;
  enemyAltitude:1000;cruiseSpeed:420;aggressionDistance: number;fireDelayMs:0;
-}>;
-
-export const journeyDallasAceIntercept01: Readonly<{
-  id: 'journey-dallas-ace-intercept-01'; cityId: 'dallas'; name: 'ACE INTERCEPT'; chapter: 'SKY COMMANDER';
-  runwayStart: true; startAirportId: 'dfw';
-  timeLimitMs: 240000; difficulty: 'HARD'; firstClearCredits: 2150; objective: 'Destroy the enemy Firehawk!';
-  enemyAircraft: 'fighter'; enemyLivery: 'firehawk-stealth-gray'; enemyHealth: 350; escapeHealth: 175;
-  fireDelayMs: 6000; aggressionDistance: number; dogfightRadius: 10000; cruiseSpeed: 650;
-  escapeCruiseSpeed: 750; escapeMaxSpeed: 850; arrivalRadius: 650;
-  airborneSpawn: Readonly<{x: -20000; z: -25000; altitude: 1100; heading: -0.432; speed: 650}>;
-  enemySpawn: Readonly<{x: -17000; z: -18500; altitude: 1200; heading: 2.709}>;
-  escapeRoute: readonly Readonly<{x: number; z: number}>[];
 }>;
 
 export const journeyDallasCaptureThree01: Readonly<{

@@ -11,7 +11,7 @@ const styles = readFileSync(new URL('../../client/src/mission-journey.css', impo
 const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
 
 test('one continuous path numbers missions globally and leaves each bonus unnumbered', () => {
-  assert.equal(missionJourneyStages.length, 34);
+  assert.equal(missionJourneyStages.length, 32);
   for (const [index, group] of journeyDisplayGroups.slice(0, 5).entries()) {
     const stages = missionJourneyStages.filter(stage => stage.groupId === group.id);
     assert.deepEqual(stages.map(stage => stage.missionNumber), [1,2,3,4,5].map(n => n + index * 5).concat(null));
@@ -25,20 +25,20 @@ test('one continuous path numbers missions globally and leaves each bonus unnumb
 });
 
 test('server eligibility drives nodes, while placeholders stay locked even with QA progress', () => {
-  const none = Array(34).fill(false);
+  const none = Array(32).fill(false);
   assert.ok(missionJourneyStatuses(none, none, false).statuses.every(status => status === 'locked'));
   const eligible = missionJourneyStages.map(stage => categoryMissionAccess(stage.id, new Set()));
   const state = missionJourneyStatuses(none, eligible, false);
   assert.equal(state.currentMission, 1);
   assert.equal(state.statuses.filter(status => status === 'current' || status === 'available').length, 1);
   assert.deepEqual(missionJourneyStatuses(none, none, true), state);
-  const all = missionJourneyStatuses(Array(34).fill(true), Array(34).fill(true), false);
+  const all = missionJourneyStatuses(Array(32).fill(true), Array(32).fill(true), false);
   assert.equal(all.currentMission, 0);
   missionJourneyStages.forEach((stage, index) => assert.equal(all.statuses[index], stage.implementation === 'playable' ? 'completed' : 'locked'));
   const allCleared = Object.fromEntries(missionJourneyStages.map(stage => [stage.id, {completed:true}]));
   allCleared['journey-dallas-02'] = {completed:true}; // Historical Lake Racer clears no longer count.
   assert.equal(journeyMainCompleted(allCleared), 27);
-  assert.deepEqual(journeyCompletionSummary(allCleared), {completed:34,total:34});
+  assert.deepEqual(journeyCompletionSummary(allCleared), {completed:32,total:32});
   assert.match(view, /play.disabled = placeholder \|\| this.cityLocked/);
   assert.match(view, /placeholder \? 'COMING SOON'/);
   assert.match(bootstrap, /missionJourney.setCityLocked\(!dallasUnlocked\(\)\)/);
@@ -61,7 +61,7 @@ test('live detail definitions show each playable reward, clock and the current T
   assert.doesNotMatch(styles, /\.mission-journey-detail.is-placeholder/);
 });
 
-test('only the track scrolls, with touch, wheel, keyboard and Special Pursuits return navigation', () => {
+test('only the track scrolls, with touch, wheel and keyboard navigation', () => {
   assert.match(styles, /\.mission-journey \{[^\n]+position: fixed;[^\n]+overflow: hidden/);
   assert.match(styles, /\.mission-journey-viewport \{[^\n]+overflow-x: auto; overflow-y: hidden;[^\n]+touch-action: pan-x/);
   assert.match(styles, /\.mission-journey-detail \{[^\n]+position: absolute/);
@@ -70,8 +70,6 @@ test('only the track scrolls, with touch, wheel, keyboard and Special Pursuits r
   assert.match(view, /ArrowRight/);
   assert.match(view, /Home/);
   assert.match(view, /focus\(\{ preventScroll: true \}\)/);
-  assert.match(view, /data-journey-special/);
-  assert.match(view, /this.mainScroll = this.viewport.scrollLeft/);
-  assert.match(view, /this.viewport.scrollLeft = open \? 0 : this.mainScroll/);
-  assert.doesNotMatch(view, /data-extra-pursuits|2 EXTRA/);
+  assert.doesNotMatch(view, /data-journey-special|data-journey-back/);
+  assert.doesNotMatch(styles, /data-journey-special|data-journey-back/);
 });

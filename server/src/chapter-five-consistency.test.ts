@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import * as missions from '../../shared/journey-mission.mjs';
-import {journeyDisplayGroups,journeyCategorySlots,journeyCategorySlot,journeyPursuitSlots} from '../../shared/journey-categories.mjs';
+import {journeyDisplayGroups,journeyCategorySlots,journeyCategorySlot} from '../../shared/journey-categories.mjs';
 import {missionJourneyDetails} from '../../client/src/mission-journey-content.ts';
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
 const source=readFileSync('client/src/main.ts','utf8'), ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
@@ -40,10 +40,10 @@ test('territory missions keep DFW runway starts and use their mixed chapter numb
 test('cleared and failed result cards use Journey names and number only the required regular missions',()=>{
  const start=source.indexOf('  const resultSlot = journeyCategorySlot(attempt.bonusSlotId ?? attempt.missionId);');
  assert.ok(start>=0);const end=source.indexOf("  journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')",start);
- for(const slot of [...journeyCategorySlots, ...journeyPursuitSlots]){
+ for(const slot of journeyCategorySlots){
   const nodes=new Map<string,any>();const ctx=vm.createContext({attempt:{missionId:slot.missionId,bonusSlotId:slot.kind==='bonus'?slot.id:undefined},journeyCategorySlot,missionJourneyDetails,journeyCatalog:missions.journeyCatalog,journeyResultElement:{querySelector:(key:string)=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);}}});
   vm.runInContext(compile(source.slice(start,end)),ctx);
-  assert.equal(nodes.get('[data-journey-result-heading]').textContent,slot.kind==='bonus'?'BONUS':slot.kind==='special'?'SPECIAL MISSION':`M${slot.missionNumber}`);
+  assert.equal(nodes.get('[data-journey-result-heading]').textContent,slot.kind==='bonus'?'BONUS':`M${slot.missionNumber}`);
   assert.equal(nodes.get('[data-journey-result-name]').textContent,missionJourneyDetails.find(d=>d.id===slot.missionId)!.title);
  }
 });

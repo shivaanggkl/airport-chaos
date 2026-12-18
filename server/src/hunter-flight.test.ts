@@ -294,14 +294,14 @@ test('ordinary AI acquires at 6 km and its firing solution rejects beyond the pl
   }
 });
 
-test('M9–M12 opponents lead fast coasting players from accepted movement samples',()=>{
+test('Battle opponents lead fast coasting players from accepted movement samples',()=>{
  const normalize=(v:any)=>{const n=Math.hypot(v.x,v.y,v.z);return{x:v.x/n,y:v.y/n,z:v.z/n};};
  const ctx=production(['botFireSolution','muzzleTransform','rotateLocalYxz','forwardDirection','hunterForward'],{
   smoothHunter:()=>true,hunterBallisticSolution,hunterObservedPosition,aircraftFlightEnvelope,
   normalize,dot:(a:any,b:any)=>a.x*b.x+a.y*b.y+a.z*b.z,
   hunterFireRange:COMBAT_RANGE,hunterFireCone:.2,defenderDownwardFireAngle:.3,aircraftPresentationMuzzleSockets,
  });
- for(const opponent of [{aircraftType:'cargo',journeyPursuit:{}},{aircraftType:'privateJet',journeyCrossfire:true},{aircraftType:'trainer',journeyCrossfire:true},...journeyDallas17.enemies.map(enemy=>({aircraftType:enemy.aircraft,journeyIronHunter:true})),...journeyDallas18.enemies.map(enemy=>({aircraftType:enemy.aircraft,journeyFinalShowdown:true}))])
+ for(const opponent of [{aircraftType:'privateJet',journeyCrossfire:true},{aircraftType:'trainer',journeyCrossfire:true},...journeyDallas17.enemies.map(enemy=>({aircraftType:enemy.aircraft,journeyIronHunter:true})),...journeyDallas18.enemies.map(enemy=>({aircraftType:enemy.aircraft,journeyFinalShowdown:true}))])
  for(const aircraftType of ['trainer','privateJet','cargo','fighter'] as const) {
   const shooter={...pilot(),aircraftType:opponent.aircraftType,bot:{...opponent,opponent:{profile:enemyAiLevels.HARD}}};
   const envelope=aircraftFlightEnvelope[aircraftType];

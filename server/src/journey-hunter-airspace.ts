@@ -57,6 +57,11 @@ export function keepDallasEscortInside(position: HorizontalPoint, inset = hardIn
   };
 }
 
+export function insideDallasEscortAirspace(position: HorizontalPoint): boolean {
+  const bounded = keepDallasEscortInside(position);
+  return bounded.x === position.x && bounded.z === position.z;
+}
+
 export function dallasEscortSteeringTarget(position: HorizontalPoint, forward: HorizontalPoint, waypoint: HorizontalPoint): HorizontalPoint {
   const turnAt = dallasHalfSize - turnInset;
   const target = keepDallasEscortInside(waypoint, turnInset);

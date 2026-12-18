@@ -21,12 +21,12 @@ function fixture() {
   vm.runInContext(code,ctx);
   return {ctx,refresh:()=>ctx.refreshJourneyProgress(),count:()=>journeyCompletionSummary(progress).completed};
 }
-test('server progress populates all mission kinds and temporary failures retain the last confirmed count',async()=>{
+test('progress ignores retired missions and temporary failures retain the last confirmed count',async()=>{
   const f=fixture();
-  f.ctx.apiFetch=async()=>({ok:true,json:async()=>({completed:true,missionCoinHunt01:{completed:true},mission23:{completed:true},missionAceIntercept01:{completed:true}})});
-  await f.refresh(); assert.equal(f.count(),4);
-  f.ctx.apiFetch=async()=>{throw Error('offline');}; await f.refresh(); assert.equal(f.count(),4);
-  f.ctx.apiFetch=async()=>({ok:false,status:503}); await f.refresh(); assert.equal(f.count(),4);
+  f.ctx.apiFetch=async()=>({ok:true,json:async()=>({completed:true,missionCoinHunt01:{completed:true},mission23:{completed:true},mission15:{completed:true},missionAceIntercept01:{completed:true}})});
+  await f.refresh(); assert.equal(f.count(),3);
+  f.ctx.apiFetch=async()=>{throw Error('offline');}; await f.refresh(); assert.equal(f.count(),3);
+  f.ctx.apiFetch=async()=>({ok:false,status:503}); await f.refresh(); assert.equal(f.count(),3);
   f.ctx.apiFetch=async()=>({ok:false,status:401}); await f.refresh(); assert.equal(f.count(),0);
 });
 test('a late response cannot overwrite newer server progress',async()=>{

@@ -430,7 +430,7 @@ test('Lake Racer is a distinct ten-gate race with protected historical rewards',
     const race = store.launch('lake-pilot', 'trainer', 20_000, journeyDallas02.id);
     assert.equal(race.status, 'READY');
     assert.equal(race.lakeGateIndex, 0);
-    assert.equal(store.assignHunter('lake-pilot', race.attemptId, 'bot:one'), undefined);
+    assert.equal(store.assignFirstContact('lake-pilot', race.attemptId, 'bot:one'), undefined);
     store.approach('lake-pilot', race.attemptId);
     assert.equal(store.acceptGate('lake-pilot', race.attemptId, 0, 20_100), undefined);
     const started = store.startRookieRush('lake-pilot', race.attemptId, 20_200);

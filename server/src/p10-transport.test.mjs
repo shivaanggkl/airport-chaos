@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 import * as cityAirspace from './journey-hunter-airspace.js';
-import { insideAceInterceptAirspace } from './ace-intercept.js';
 import {transportLockParts,transportPose,transportRouteForMission,transportCourse,transportFootprintRadius,transportFootprintForMission,transportScaleForMission,transportRouteLength,transportTuning} from '../../shared/giant-incoming.mjs';
 import {transportFortressTarget,createTransportEncounter,stepTransportEncounter,transportImpact,transportAircraftImpact,transportAltitude,transportFortressImpact,loadTransportBuildings} from './giant-incoming.js';
 import {rearGuardShouldRejoin,createRearGuardFireState,rearGuardTakeoff,rearGuardShooter,rearGuardShotResolved} from './rear-guard-fire.js';
@@ -42,7 +41,6 @@ import {validateClientTransform} from './transform-validation.js';
 import {DALLAS_WORLD_SCALE} from '../../shared/dallas-world-scale.mjs';
 import {finalShowdownFireReady,recordFinalShowdownShot} from './final-showdown.js';
 import {CrossfireFireCoordinator} from './journey-crossfire.js';
-import {pursuitProgress} from './hot-pursuit.js';
 import {aceDamageAuthorized} from './journey-ace.js';
 import {journeyHunterSteeringTarget} from './journey-hunter-airspace.js';
 import {JourneyAttemptStore} from './journey-attempts.js';
@@ -54,8 +52,8 @@ const client=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'u
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),no=()=>{};
 function runtime(names,context) {
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
- const ctx=vm.createContext({transportTuning,...cityAirspace,insideAceInterceptAirspace,...missions,...protocol,aircraftFlightEnvelope,cityAirports,enemyAiLevels,territoriesForCity,territoryContains,aircraftPresentationMuzzleSockets,
-  CrossfireFireCoordinator,DALLAS_WORLD_SCALE,maxHealthForAircraft,hunterObservedPosition,createOpponent,advanceHunterFlight,hunterBallisticSolution,hunterFlightIntercept,opponentReactionReady,planOpponentTactics,ambushApproach,ambushCruiseSpeed,ambushCanFire,recordOpponentHit,recordOpponentDamage,pursuitProgress,aceDamageAuthorized,journeyHunterSteeringTarget,...context});
+ const ctx=vm.createContext({transportTuning,...cityAirspace,...missions,...protocol,aircraftFlightEnvelope,cityAirports,enemyAiLevels,territoriesForCity,territoryContains,aircraftPresentationMuzzleSockets,
+  CrossfireFireCoordinator,DALLAS_WORLD_SCALE,maxHealthForAircraft,hunterObservedPosition,createOpponent,advanceHunterFlight,hunterBallisticSolution,hunterFlightIntercept,opponentReactionReady,planOpponentTactics,ambushApproach,ambushCruiseSpeed,ambushCanFire,recordOpponentHit,recordOpponentDamage,aceDamageAuthorized,journeyHunterSteeringTarget,...context});
  vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);return ctx;
 }
 function fixture() {
@@ -127,7 +125,7 @@ function simulate(mission) {
  players.set('owner',pilot);landing.set('owner',{airborne:false});let input={x:0,y:-.8},throttleTarget=.5,enemyId;
  const velocity=new THREE.Vector3(),e=aircraftDefinitions.trainer;
  const fn=clientAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='updateFlight');
- const flight=vm.createContext({audioManager:{playRegisteredEvent:no},landingStatus:{},...cityAirspace,insideAceInterceptAirspace,...controls,THREE,Math,Number,mobileIdleBrakeRequested,airplane,currentAircraft:e,aircraftType:'trainer',velocity,forward:new THREE.Vector3(),liftDirection:new THREE.Vector3(),sideSlip:new THREE.Vector3(),heldActions:new Set(),throttle:0,currentSpeed:0,verticalSpeed:0,heading:0,pitch:0,roll:0,onGround:true,landedFeedbackTime:0,cameraShakeTime:0,crashed:false,portalInTransit:false,guidedTutorialActive:false,activeWeatherZone:undefined,cityEvent:undefined,combatLockState:'NONE',speedBrakeStrength:0,boostActive:false,boostMeter:100,boostVisualStrength:0,smoothedTouchSteering:{x:0,y:0},yawControlStrength:0,bankControlStrength:0,pitchControlStrength:0,takeoffThrustBlend:0,takeoffRollMeters:0,resetRegionsOnNextTakeoff:false,flightDistanceSinceTakeoff:0,speedBonus:0,flightState:'TAXI',performance:{now:()=>elapsed*1000},groundPlaneY:(x,z)=>clientGround(x,z)+1.2,getLandingAssistAirport:()=>null,getAirportAtPosition:()=>airport,updateLocalWeather:no,updateAirborneProgress:no,hitsWorldObstacle:()=>false,beginCrashPresentation:()=>assert.fail('unexpected crash'),endRun:()=>assert.fail('unexpected flight end'),evaluateLanding:()=>assert.fail('unexpected landing'),setFlightState:state=>{flight.flightState=state;},beginFlightRecap:no,handleContractTakeoff:no,contextualHints:{trigger:no},mobileInput:{getThrottleTarget:()=>throttleTarget,getSteeringInput:()=>input,getPitchInverted:()=>false},moveToward:(x,y,d)=>x<y?Math.min(y,x+d):Math.max(y,x-d),smoothstep01:x=>x*x*(3-2*x)});
+ const flight=vm.createContext({audioManager:{playRegisteredEvent:no},landingStatus:{},...cityAirspace,...controls,THREE,Math,Number,mobileIdleBrakeRequested,airplane,currentAircraft:e,aircraftType:'trainer',velocity,forward:new THREE.Vector3(),liftDirection:new THREE.Vector3(),sideSlip:new THREE.Vector3(),heldActions:new Set(),throttle:0,currentSpeed:0,verticalSpeed:0,heading:0,pitch:0,roll:0,onGround:true,landedFeedbackTime:0,cameraShakeTime:0,crashed:false,portalInTransit:false,guidedTutorialActive:false,activeWeatherZone:undefined,cityEvent:undefined,combatLockState:'NONE',speedBrakeStrength:0,boostActive:false,boostMeter:100,boostVisualStrength:0,smoothedTouchSteering:{x:0,y:0},yawControlStrength:0,bankControlStrength:0,pitchControlStrength:0,takeoffThrustBlend:0,takeoffRollMeters:0,resetRegionsOnNextTakeoff:false,flightDistanceSinceTakeoff:0,speedBonus:0,flightState:'TAXI',performance:{now:()=>elapsed*1000},groundPlaneY:(x,z)=>clientGround(x,z)+1.2,getLandingAssistAirport:()=>null,getAirportAtPosition:()=>airport,updateLocalWeather:no,updateAirborneProgress:no,hitsWorldObstacle:()=>false,beginCrashPresentation:()=>assert.fail('unexpected crash'),endRun:()=>assert.fail('unexpected flight end'),evaluateLanding:()=>assert.fail('unexpected landing'),setFlightState:state=>{flight.flightState=state;},beginFlightRecap:no,handleContractTakeoff:no,contextualHints:{trigger:no},mobileInput:{getThrottleTarget:()=>throttleTarget,getSteeringInput:()=>input,getPitchInverted:()=>false},moveToward:(x,y,d)=>x<y?Math.min(y,x+d):Math.max(y,x-d),smoothstep01:x=>x*x*(3-2*x)});
  vm.runInContext(ts.transpileModule(fn.getText(clientAst).replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,flight);
  const a=f.store.launch('pilot','trainer',epoch,mission.id);f.store.approach('pilot',a.attemptId,epoch);
  const active=f.store.startGiantIncoming('pilot',a.attemptId,epoch);assert.equal(active.deadlineAt,epoch+mission.timeLimitMs);

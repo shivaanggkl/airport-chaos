@@ -1,4 +1,4 @@
-import {journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,journeyDallasTerritoryDefense01} from '../../shared/journey-mission.mjs';
+import {journeyDallasMostWantedSurvival01,journeyDallasTerritoryDefense01} from '../../shared/journey-mission.mjs';
 import * as missionDefinitions from '../../shared/journey-mission.mjs';
 import {authorizedJourneyAirborneSpawn} from './journey-airborne-spawn.js';
 import {missionFocusForAttempt} from '../../shared/mission-focus.mjs';
@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import ts from 'typescript';
 import vm from 'node:vm';
-import {journeyDallas16 as legacyMission,journeyDallas15,journeyDallas13,journeyDallas14,journeyDallas23,journeyMissionSlot} from '../../shared/journey-mission.mjs';
+import {journeyDallas16 as legacyMission,journeyDallas13,journeyDallas14,journeyDallas23,journeyMissionSlot} from '../../shared/journey-mission.mjs';
 import {cityAirports} from '../../shared/city-airports.mjs';
 import {enemyAiLevels} from '../../shared/enemy-ai.mjs';
 import {projectileDamageForAircraft} from '../../shared/protocol.mjs';
@@ -25,7 +25,7 @@ import {createOpponent} from './opponent.js';
 import {aircraftFlightEnvelope} from '../../shared/aircraft-flight-envelope.mjs';
 import {recordOpponentHit,recordOpponentDamage} from './opponent-tactics.js';
 const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
-function runtime(names,context){const ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');const ctx=vm.createContext({journeyDallasMostWantedSurvival01,journeyDallasAceIntercept01,journeyDallasTerritoryDefense01,journeyCrossfireMission,journeyDallasTwinHunters01,journeyDallas18,journeyDallas17,hunterObservedPosition,recordOpponentHit,recordOpponentDamage,...context});vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);return ctx;}
+function runtime(names,context){const ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');const ctx=vm.createContext({journeyDallasMostWantedSurvival01,journeyDallasTerritoryDefense01,journeyCrossfireMission,journeyDallasTwinHunters01,journeyDallas18,journeyDallas17,hunterObservedPosition,recordOpponentHit,recordOpponentDamage,...context});vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);return ctx;}
 
 const mission=journeyDallasTwinHunters01;
 test('M09 selects Love Field runway instead of an airborne spawn',()=>{
@@ -58,7 +58,7 @@ test('production damage requires twelve Bluejay hits per enemy and settles only 
  const f=fixture();try{const a=assigned(f);f.store.startDoubleThreat('pilot',a.attemptId,2000);const pilot={pilotId:'pilot',entityType:'player',cityId:'dallas',lifeState:'alive',isBot:false,score:0,aircraftType:'trainer'};
  const make=type=>({entityType:'player',cityId:'dallas',lifeState:'alive',isBot:true,score:0,health:mission.enemyHealth,spawnProtectedUntil:0,aircraftType:type,position:{x:-13000,y:1000,z:-18000},bot:{journeyCrossfire:true,journeyCrossfireMissionId:mission.id,journeyAttemptId:a.attemptId,journeyTargetPlayerId:'owner',journeyProvoked:true}});
  const enemies=[make('privateJet'),make('trainer')],players=new Map([['owner',pilot],['one',enemies[0]],['two',enemies[1]]]),packets=[],updates=[];
- const ctx=runtime(['applyCombatHit','transportEscortHealth'],{journeyDallas13,journeyDallas14,journeyDallas15,journeyDallas23,journeyDallas16:legacyMission,players,journeyStore:f.store,playerJourneyAttempts:new Map([['owner',a.attemptId]]),playerJourneyDfwTakeoff:new Set(),playerJourneyRunwayPrep:new Set(),crossfireDefeatedHunters:new Map(),crossfireFireCoordinators:new Map([[a.attemptId,new CrossfireFireCoordinator()]]),crossfireHunterMotion:new Map(),runwayCombatProtected:()=>false,focusedBotInteractionExcluded:()=>false,tutorialCombatPairAllowed:()=>true,sameCombatContext:()=>true,insideJourneyHunterArena:()=>true,stabilityDiagnosticsEnabled:false,airportRepairStays:new Map(),sendToPlayer:(_id,p)=>packets.push(p),sendJourneyState:(_id,a)=>updates.push(a.crossfireKills),provokeJourneyHunter:()=>{},markPlayerDestroyed:(_id,p)=>p.lifeState='destroyed',isHumanPilot:()=>false,botKillRewardMultiplier:.1,persistScore:()=>{},broadcastToCity:()=>assert.fail('private actor leaked'),broadcastLeaderboard:()=>{},removeBot:id=>players.delete(id),updateKing:()=>{},cityKings:new Map(),handleWantedDestruction:()=>{},challengeForPlayer:()=>undefined});
+ const ctx=runtime(['applyCombatHit','transportEscortHealth'],{journeyDallas13,journeyDallas14,journeyDallas23,journeyDallas16:legacyMission,players,journeyStore:f.store,playerJourneyAttempts:new Map([['owner',a.attemptId]]),playerJourneyDfwTakeoff:new Set(),playerJourneyRunwayPrep:new Set(),crossfireDefeatedHunters:new Map(),crossfireFireCoordinators:new Map([[a.attemptId,new CrossfireFireCoordinator()]]),crossfireHunterMotion:new Map(),runwayCombatProtected:()=>false,focusedBotInteractionExcluded:()=>false,tutorialCombatPairAllowed:()=>true,sameCombatContext:()=>true,insideJourneyHunterArena:()=>true,stabilityDiagnosticsEnabled:false,airportRepairStays:new Map(),sendToPlayer:(_id,p)=>packets.push(p),sendJourneyState:(_id,a)=>updates.push(a.crossfireKills),provokeJourneyHunter:()=>{},markPlayerDestroyed:(_id,p)=>p.lifeState='destroyed',isHumanPilot:()=>false,botKillRewardMultiplier:.1,persistScore:()=>{},broadcastToCity:()=>assert.fail('private actor leaked'),broadcastLeaderboard:()=>{},removeBot:id=>players.delete(id),updateKing:()=>{},cityKings:new Map(),handleWantedDestruction:()=>{},challengeForPlayer:()=>undefined});
  enemies[0].bot.journeyProvoked=false;assert.equal(ctx.applyCombatHit('owner','one','dallas',2500,25),false,'takeoff alone cannot bypass safe-departure activation');assert.equal(enemies[0].health,mission.enemyHealth);enemies[0].bot.journeyProvoked=true;
  for(const [index,id] of ['one','two'].entries())for(let hit=1;hit<=12;hit++){assert.equal(ctx.applyCombatHit('owner',id,'dallas',3000+index*8000+hit*500,25),true);assert.equal(enemies[index].health,mission.enemyHealth-hit*25);assert.equal(f.store.get('pilot',a.attemptId).status,index===1&&hit===12?'COMPLETED':'RACING');}
  assert.equal(f.store.get('pilot',a.attemptId).firstClearCredits,1500);assert.equal(players.has('one')||players.has('two'),false);assert.equal(packets.filter(p=>p.type==='damage').length,24);assert.equal(updates.length,24,'both targets must refresh authoritative HUD health after every hit');
@@ -145,7 +145,7 @@ test('M09 verified ad continuation retains defeated hunter and cannot redeem twi
 });
 
 
-test('Twin Hunters unlocks Capture 1 Territory and Hot Pursuit without skipping to Double Threat',()=>{
+test('Twin Hunters unlocks Capture 1 Territory without skipping to Double Threat',()=>{
  const f=fixture();try{
   const complete=f.db.prepare('INSERT INTO journey_completions(pilot_id,mission_id,first_attempt_id,completed_at,best_time_ms) VALUES(?,?,?,?,0)');
   complete.run('pilot','journey-dallas-05','old-clear',1);
@@ -160,7 +160,7 @@ test('Twin Hunters unlocks Capture 1 Territory and Hot Pursuit without skipping 
   store.assignCrossfireHunter('new-pilot',a.attemptId,'one',1);store.assignCrossfireHunter('new-pilot',a.attemptId,'two',2);
   store.startDoubleThreat('new-pilot',a.attemptId,2000);store.completeHunter('new-pilot',a.attemptId,'one',3000);store.completeHunter('new-pilot',a.attemptId,'two',4000);
   assert.equal(store.canAccessMission('new-pilot',missionDefinitions.journeyDallasCapture01.id),true);
-  assert.equal(store.canAccessMission('new-pilot',journeyDallas15.id),true);
+  assert.equal(store.canAccessMission('new-pilot','journey-dallas-15'),false);
   assert.equal(store.canAccessMission('new-pilot',legacyMission.id),false);
  }finally{f.db.close();rmSync(f.dir,{recursive:true,force:true});}
 });
