@@ -7,10 +7,11 @@ import test, { type TestContext } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 import ts from 'typescript';
 import { Scene, Vector3 } from 'three';
+import { scaledDallasWorld } from '../../client/src/dallas-scaled-world.js';
 import { SkyChallengeSystem } from '../../client/src/sky-challenges.js';
 import { playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { aircraftGroundOffset, airportForCity } from '../../shared/city-airports.mjs';
-import { challengeForCity, cityChallenges } from '../../shared/city-challenges.mjs';
+import { bankGateCrossing, bankRunId, challengeForCity, cityChallenges } from '../../shared/city-challenges.mjs';
 import { journeyDallas06, journeyDallas24, journeyDallasAirportHop01 } from '../../shared/journey-mission.mjs';
 import { landingGradeForScore, landingPrecisionScore } from '../../shared/landing-scoring.mjs';
 import { utcDayId } from '../../shared/pilot-progression.mjs';
@@ -77,7 +78,7 @@ function fixture(t: TestContext) {
   const activeChallenges = new Map(), weekly: number[] = [];
   const noop = () => {};
   const context = createContext({
-    player, profileStore, activeChallenges, Date: { now: () => now }, challengeForCity, aircraftGroundOffset,
+    player, profileStore, activeChallenges, Date: { now: () => now }, bankGateCrossing, challengeForCity, aircraftGroundOffset,
     observedChampionshipTouchdown, scoringSpeedScale, airportForCity, botTerrainHeight: () => ground, dallasAirportElevations: new Map([['dfw',ground]]),
     journeyDallas06, journeyDallas24, journeyDallasAirportHop01, landingGradeForScore, landingPrecisionScore, utcDayId,
     landingFlightState: new Map([['p', { airborne: true }]]), landingReceipts: new Map(), championshipTouchdowns: new Map(),
@@ -142,13 +143,13 @@ test('all sky challenge routes require ordered gate crossings and award each fir
   const { player, profile, db, context, tick, activeChallenges } = fixture(t);
   let expected = profile().credits;
   assert.equal(cityChallenges.dallas.length, 8);
-  for (const [route, challenge] of [...cityChallenges.dallas, cityChallenges.dallas[0]].entries()) {
+  for (const [route, challenge] of [...cityChallenges.dallas, cityChallenges.dallas[0], challengeForCity('dallas', bankRunId)!].entries()) {
     context.startSkyChallenge('p', player, challenge.id);
     assert.equal(challenge.gateCount, challenge.gates.length);
     for (const [index, gate] of challenge.gates.entries()) {
       const pass = () => {
         context.requestSkyChallengeGate('p', player, challenge.id, index);
-        context.accept({ ...player.position, z: player.position.z + 4 }, player.rotation);
+        context.accept({ ...player.position, z: player.position.z + (gate.bank ? gate.radius + 4 : 4) }, player.rotation);
       };
       if (index === 0) {
         context.requestSkyChallengeGate('p', player, challenge.id, 1);
@@ -158,10 +159,10 @@ test('all sky challenge routes require ordered gate crossings and award each fir
       player.rotation.z = 0; player.velocity.y = 0;
       pass();
       player.position.y -= 1000;
-      if (gate.inverted || gate.minDescentRate !== undefined) pass();
+      if (gate.bank || gate.minDescentRate !== undefined) pass();
       assert.equal(activeChallenges.get('p').gateIndex, index);
       assert.equal(profile().credits, expected);
-      player.rotation.z = gate.inverted ? Math.PI : 0;
+      player.rotation.z = gate.bank ? 35 * Math.PI / 180 : 0;
       player.velocity.y = gate.minDescentRate ?? 0;
       pass();
       tick();
@@ -171,6 +172,64 @@ test('all sky challenge routes require ordered gate crossings and award each fir
     assert.equal(profile().credits, expected);
   }
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wallet_transactions WHERE reason='CHALLENGE_REWARD'").get()?.n, 8);
+  assert.deepEqual(db.prepare("SELECT amount FROM wallet_transactions WHERE reason='CHALLENGE_REWARD' AND reference_id='trinity-inverted'")
+    .all().map(row => row.amount), [238]);
+  assert.ok(profile().claimedSkyChallenges.includes('trinity-inverted'));
+});
+
+test('River Bend checks signed roll at ring entry, including fast crossings between accepted samples', t => {
+  const { player, context, tick, activeChallenges } = fixture(t);
+  const route = scaledDallasWorld.skyChallenges.find(item => item.id === 'trinity-inverted')!;
+  assert.equal(route.name, 'RIVER BEND BANK RUN');
+  assert.equal(route.timeLimit, 162);
+  assert.equal(route.reward, 340);
+  assert.deepEqual(route.gates.map(g => [g.x, g.z, g.altitude, g.radius]), [
+    [-12300, 6900, 1380, 168], [-6750, 3150, 1530, 156], [-1260, 4800, 1410, 168],
+  ]);
+  const messages: string[] = [], scores: number[] = [];
+  const sky = new SkyChallengeSystem(new Scene(), [route], () => ground, {
+    onStarted: id => context.startSkyChallenge('p', player, id),
+    onGate: (id, i) => context.requestSkyChallengeGate('p', player, id, i),
+    onMessage: m => messages.push(m), onScore: n => scores.push(n), onCredits() {}, onStateChange() {},
+  });
+  t.after(() => sky.dispose());
+  assert.equal(sky.getMapMarkers()[0].label, route.name);
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const entry = (index: number, before: number, after: number) => {
+    const g = route.gates[index], y = ground + g.altitude;
+    const from = new Vector3(g.x - g.radius - 40, y, g.z);
+    const to = new Vector3(g.x + g.radius + 40, y, g.z);
+    const a = radians(before), b = radians(after);
+    // Six render frames, one accepted movement segment. The bank can change on either side of the gate.
+    for (let i = 0; i <= 6; i++) sky.update(1/60, from.clone().lerp(to, i/6), a + (b-a)*i/6, g.altitude, 0);
+    player.position = to;
+    player.rotation.z = b;
+    context.accept(from, { ...player.rotation, z: a }, 100);
+    tick();
+  };
+  for (const [before, after] of [[0, 0], [34, 34], [30, 48], [36, 15]]) {
+    assert.ok(sky.activate(route.id));
+    // Even an explicit request cannot use unrelated banking before or after this crossing.
+    context.requestSkyChallengeGate('p', player, route.id, 0);
+    entry(0, before, after);
+    assert.match(messages.at(-1)!, /TURN SHARPER$/);
+    assert.equal(activeChallenges.get('p').gateIndex, 0);
+    assert.equal(sky.getHud(), null);
+    assert.deepEqual(scores, []);
+  }
+  sky.activate(route.id);
+  assert.equal(sky.getHud()?.name, 'BANK RUN');
+  assert.equal(sky.getHud()?.instruction, 'Turn left or right while flying through each ring.');
+  sky.cancel();
+  assert.equal(sky.getHud(), null);
+  sky.activate(route.id);
+  entry(0, 35, 35);
+  entry(1, 48, 30);
+  entry(2, -35, -35);
+  assert.deepEqual(scores, [300, 600, 900]);
+  assert.equal(messages.at(-1), 'BANK RUN COMPLETE');
+  assert.equal(player.score, 340);
+  assert.equal(activeChallenges.size, 0);
 });
 
 test('landing XP and ranking require runway contact and use observed flight quality', t => {

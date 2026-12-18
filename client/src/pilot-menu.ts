@@ -37,6 +37,7 @@ export type PilotMenuOptions = {
 };
 
 export type PilotMenuActivity = {
+  type?: string;
   name: string;
   detail: string;
   meta: string;
@@ -50,7 +51,7 @@ export type PilotMenuEvent = {
   actions?: readonly PilotMenuAction[];
 };
 
-export type PilotMenuStunt = { name: string; how: string; where: string; reward: number };
+export type PilotMenuStunt = { type: string; name: string; how: string; where: string; reward: number };
 
 export type PilotMenuPlayer = {
   id?: string;
@@ -572,7 +573,7 @@ export class PilotMenu {
       case 'GARAGE': return JSON.stringify([this.activeSection, data.garage.available, data.garage.reason]);
       case 'CONTROLS': return JSON.stringify([this.activeSection, data.flightPitch.inverted, data.flightPitch.touch, data.preferences.touchLayout, data.preferences.mobileLayout, data.navigation.enabled, data.preferences.graphicsQuality]);
       case 'AUDIO': return JSON.stringify([this.activeSection, data.audio.muted, data.audio.levels, data.haptics.available, data.haptics.enabled]);
-      case 'HELP': return JSON.stringify([this.activeSection, data.hints.enabled]);
+      case 'HELP': return JSON.stringify([this.activeSection, data.hints.enabled, data.city.name]);
       case 'WORLD / CITIES': return JSON.stringify([this.activeSection, data.city.name, data.intercity.routes]);
       case 'LEGAL / SUPPORT': return this.activeSection;
       case 'DATA LICENSES': return this.activeSection;
@@ -1604,7 +1605,14 @@ export class PilotMenu {
         else help.append(textElement('p','Open Controls for the full keyboard and mouse reference.','pilot-menu-controls'));
       }
       const hints = section('Gameplay hints');
-      hints.append(textElement('p', 'Show a tip when you first use a feature. Tips never pause your flight.', 'pilot-menu-muted'));
+      const bankRun = this.options.flightMode === 'multiplayer' && data.activities.find(item => item.type === 'bank');
+      const steepTurn = data.stunts.find(item => item.type === 'invertedFlight');
+      if (bankRun && steepTurn) {
+        const tips = textElement('p', '', 'pilot-menu-muted');
+        tips.append(textElement('strong', bankRun.name), ' · ', bankRun.detail, document.createElement('br'),
+          textElement('strong', steepTurn.name), ' · ', steepTurn.how);
+        hints.append(tips);
+      } else hints.append(textElement('p', 'Show a tip when you first use a feature. Tips never pause your flight.', 'pilot-menu-muted'));
       if (this.options.appShell || flightMenu) hints.append(settingsSwitch('Show hints', data.hints.enabled, () => {
         data.hints.toggle(); hapticsManager.emit('selection');
       }));

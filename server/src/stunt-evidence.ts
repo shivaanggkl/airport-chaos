@@ -19,10 +19,21 @@ export class StuntEvidence {
   }
 
   update(now: number, frame: MotionFrame): boolean {
-    if (now - this.sampleTime > windowMs) this.detector.reset();
+    if (!Number.isFinite(now) || now <= this.sampleTime) return false;
+    const elapsed = now - this.sampleTime;
+    if (elapsed > windowMs) this.detector.reset({ keepTurnLock: true });
     this.sampleTime = now;
-    this.detector.update(frame);
+    this.detector.update(frame, elapsed / 1000);
     return this.consume(now);
+  }
+
+  interruptTurn(): void {
+    this.detector.interruptTurn();
+  }
+
+  interruptMotion(): void {
+    this.requested = this.observed = this.sampleTime = -Infinity;
+    this.detector.reset({ keepTurnLock: true });
   }
 
   preciseTouchdown(now: number): boolean {

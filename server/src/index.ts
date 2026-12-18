@@ -54,7 +54,7 @@ import { aircraftPresentationMuzzleSockets } from '../../shared/aircraft-present
 import { primaryTerritoryAt, territoriesForCity, territoryContains, territoryMembershipTransition, type CityTerritory } from '../../shared/city-territories.mjs';
 import { missionForCity, missionsForCity, type CityMission } from '../../shared/city-missions.mjs';
 import { advanceMission, initializeMissionAttempt, type MissionSignal } from './mission-engine.js';
-import { challengeForCity } from '../../shared/city-challenges.mjs';
+import { bankGateCrossing, challengeForCity } from '../../shared/city-challenges.mjs';
 import { publicStoreCatalog } from '../../shared/store-catalog.mjs';
 import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journeyDallasTerritoryHold01, journeyDallasTerritoryDomination01, journeyCompetitiveCaptureMission, journeyTerritoryCaptureMission, journeyCaptureTerritoryId, journeyGateCrossing, journeyDallasTerritoryDefense01, journeyDallasTwinHunters01, journeyCrossfireMission, journeyDallasCoinHunt01, journeySharpshooterMission, journeyDallasSharpshooter01, journeyDallasSharpshooter02, journeyDallasSharpshooter03, journeyDallasSharpshooter04, journeyDallasSharpshooter05, journeyDallasAirportHop01, journeyDallasCapture01, journeyDallas01, journeyDallas02, journeyDallas03, journeyDallas04, journeyDallas05, journeyDallas06, journeyDallas07, journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas11, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas16, journeyDallas17, journeyDallas18, journeyDallas25, journeyDallas19, journeyDallas20, journeyDallas21, journeyDallas22, journeyDallas23, journeyDallas24 } from '../../shared/journey-mission.mjs';
 import { reinforcementApproachPoint } from './reinforcement-approach.js';
@@ -2487,6 +2487,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const speed = gameplayFlightEnvelope(player).stallSpeed * 1.5;
       player.velocity = { x: -Math.sin(checkpoint.heading) * speed, y: 0, z: -Math.cos(checkpoint.heading) * speed };
       player.lastAcceptedTransformAt = now; player.lastStateAt = now; player.hasRespawnTransform = true;
+      player.stuntEvidence?.interruptTurn();
       player.boostReserve = { charge: checkpoint.recovery.boostCharge, excess: 0, debt: 0 };
       player.boostActive = false;
       player.spawnProtectedUntil = now + spawnProtectionMs; player.assistedAim = undefined; player.aimSamples = undefined;
@@ -4415,9 +4416,12 @@ function passSkyChallengeGate(playerId: string, player: PlayerState, active: Act
       requestedAt - active.startedAt > challenge.timeLimit * 1000 || active.cityId !== player.cityId ||
       player.lifeState !== 'alive' || !progressionEnabled(player) || playerJourneyAttempts.has(playerId)) return;
   const center = { x: gate.x, y: botTerrainHeight(player.cityId, gate.x, gate.z) + gate.altitude, z: gate.z };
-  if (distanceToSegmentSquared(center, previous.x, previous.y, previous.z, player.position) > (gate.radius + 24) ** 2) return;
+  if (gate.bank) {
+    // Score only at entry, never from an endpoint outside the ring or the
+    // wider proximity allowance used by the other routes.
+    if (!bankGateCrossing(gate, center.y, previous, player.position, previousRotation.z, player.rotation.z)) return;
+  } else if (distanceToSegmentSquared(center, previous.x, previous.y, previous.z, player.position) > (gate.radius + 24) ** 2) return;
   if (gate.maxAltitude !== undefined && player.position.y - (botTerrainHeight(player.cityId, player.position.x, player.position.z) + aircraftGroundOffset) > gate.maxAltitude) return;
-  if (gate.inverted && Math.cos(player.rotation.z) > -Math.cos(0.72) && Math.cos(previousRotation.z) > -Math.cos(0.72)) return;
   if (gate.minDescentRate !== undefined && player.velocity.y > gate.minDescentRate) return;
   active.lastGateAt = now;
   active.gateIndex += 1;
@@ -4506,6 +4510,7 @@ function validateAndRecordLanding(playerId: string, player: PlayerState, airport
   landingReceipts.set(receiptKey, now);
   championshipTouchdowns.delete(playerId);
   landingFlightState.set(playerId, { baselineY: player.position.y, airborne: false });
+  player.stuntEvidence?.interruptTurn();
   if (isHumanPilot(player)) profileStore.recordScoredLanding(player.pilotId);
   airborneMilestones.reset(playerId);
   const flightMetrics = flightAnalytics.get(playerId);
@@ -6650,6 +6655,7 @@ function markPlayerDestroyed(victimId: string, victim: PlayerState, now: number)
   if(recoverCoinHunt(victimId,now))return;
   // Mark destruction before another shot/collision can inspect this player.
   victim.lifeState = 'destroyed';
+  victim.stuntEvidence?.interruptTurn();
   failPlayerJourney(victimId, 'CRASHED', now);
   missionSignal(victimId, { type: 'lostFlight', at: now });
   victim.health = 0;
@@ -8591,6 +8597,7 @@ function expectedInitialTransform(cityId: CityId, spawnSlot: number, generic: Ve
 }
 
 function logTransformReject(playerId: string, player: PlayerState, reason: string, distance: number, allowed: number, now: number): void {
+  player.stuntEvidence?.interruptTurn();
   const attemptId=playerJourneyAttempts.get(playerId);
   if(attemptId&&[journeyDallasCaptureThree01.id,journeyDallasTerritoryHold01.id,journeyDallasTerritoryDomination01.id,journeyDallasTerritoryDefense01.id].includes(journeyStore.activeSnapshot(player.pilotId,attemptId)?.missionId as typeof journeyDallasTerritoryDefense01.id))player.journeyDefenseRejectedAt=now;
   if (!stabilityDiagnosticsEnabled || now - (transformRejectLogAt.get(playerId) ?? 0) < 2_000) return;
@@ -9034,6 +9041,7 @@ function pausePlayerJourney(playerId: string, now = Date.now()): boolean {
   checkpointJourneyCapture(playerId,attemptId,now);
   const attempt = journeyStore.pause(player.pilotId, attemptId, now);
   if (!attempt || !['READY', 'APPROACH', 'RACING'].includes(attempt.status) || attempt.pausedAt === null) return false;
+  player.stuntEvidence?.interruptTurn();
   pausedJourneyPlayers.set(playerId, { attemptId, accountId: player.accountId, sessionTokenHash: player.sessionTokenHash });
   pausedJourneyAttempts.add(attemptId);
   sendToPlayer(playerId, { type: 'journeyPauseState', attemptId, paused: true, pausedAt: attempt.pausedAt, serverNow: Date.now() });
@@ -10655,8 +10663,11 @@ server.on('connection', (socket, request) => {
         flight.sampleMs = firstValidTransform ? undefined : elapsedMs;
         flight.sampleDistance = traveled;
       }
-      if (firstValidTransform || !progressionEnabled(player) || player.lifeState !== 'alive' || elapsedMs > 1500) {
+      if (firstValidTransform || !progressionEnabled(player) || player.lifeState !== 'alive') {
         player.stuntEvidence = undefined;
+        player.nearMissRequestAt = undefined;
+      } else if (elapsedMs > 1500) {
+        player.stuntEvidence?.interruptMotion();
         player.nearMissRequestAt = undefined;
       } else if (flight?.airborne) {
         const evidence = player.stuntEvidence ??= new StuntEvidence();
@@ -10981,6 +10992,7 @@ function handlePortalMessage(id: string, p: PlayerState, m: {
         }
         portalFlights.set(id, f);
         p.portalTransit = true;
+        p.stuntEvidence?.interruptTurn();
         if (!p.soloExploreMode) {
             updateKing(sourceCity);
             broadcastLeaderboard(sourceCity);

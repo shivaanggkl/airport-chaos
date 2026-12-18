@@ -17,7 +17,7 @@ import type { NavigationDestination } from './navigation-beacons';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
 import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFlybyGates, addisonClimbGates,
-  trinityInvertedGates, trinityDiveGates, downtownCorkscrewGates } from '../../shared/city-challenges.mjs';
+  bankRunId, riverBendBankGates, trinityDiveGates, downtownCorkscrewGates } from '../../shared/city-challenges.mjs';
 import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
 import { CityVisualLayer, type CityVisualConfig, type CityVisualQuality, type CityTimeOfDay } from './city-visuals';
 import { DallasScenery } from './dallas-scenery';
@@ -523,8 +523,9 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
     gates: downtownPrecisionGates,
   },
   {
-    id: 'trinity-inverted', name: `${place.riverBend} INVERTED`, type: 'inverted', reward: 340, timeLimit: 54,
-    gates: trinityInvertedGates,
+    id: bankRunId, name: `${place.riverBend} BANK RUN`, type: 'bank', reward: 340, timeLimit: 54,
+    instruction: 'Turn left or right while flying through each ring.',
+    gates: riverBendBankGates,
   },
   {
     id: 'white-rock-low', name: `${place.eastLake} LOW RUN`, type: 'lowAltitude', reward: 240, timeLimit: 64,

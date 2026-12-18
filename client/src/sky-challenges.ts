@@ -1,30 +1,24 @@
 import * as THREE from 'three';
+import { bankGateCrossing, type CityChallengeGate } from '../../shared/city-challenges.mjs';
 import { createRingSponsor, type RingSponsorship } from './ad-placement';
 
 export type SkyChallengeType =
   | 'speed'
   | 'precision'
-  | 'inverted'
+  | 'bank'
   | 'lowAltitude'
   | 'dive'
   | 'climb'
   | 'corkscrew'
   | 'flyby';
 
-export type SkyChallengeGate = {
-  x: number;
-  z: number;
-  altitude: number;
-  radius: number;
-  maxAltitude?: number;
-  minDescentRate?: number;
-  inverted?: boolean;
-};
+export type SkyChallengeGate = CityChallengeGate;
 
 export type SkyChallengeDefinition = {
   id: string;
   name: string;
   type: SkyChallengeType;
+  instruction?: string;
   gates: readonly SkyChallengeGate[];
   reward: number;
   timeLimit: number;
@@ -42,6 +36,7 @@ export type SkyChallengeMarker = {
 
 export type SkyChallengeHud = {
   name: string;
+  instruction?: string;
   gate: number;
   total: number;
   combo: number;
@@ -74,12 +69,11 @@ const gateGeometry = new THREE.TorusGeometry(1, 0.075, 8, 32);
 const inactiveMaterial = new THREE.MeshBasicMaterial({ color: 0x62bcd4, transparent: true, opacity: 0.34, depthWrite: false, toneMapped: false });
 const activeMaterial = new THREE.MeshBasicMaterial({ color: 0x5ae2ff, transparent: true, opacity: 0.96, depthWrite: false, toneMapped: false });
 const startVisibilityDistance = 3_800;
-const normalizedAngle = (angle: number): number => THREE.MathUtils.euclideanModulo(angle + Math.PI, Math.PI * 2) - Math.PI;
 
 function gateReward(type: SkyChallengeType): number {
   switch (type) {
     case 'precision': return 250;
-    case 'inverted': return 300;
+    case 'bank': return 300;
     case 'lowAltitude': return 200;
     case 'dive': return 250;
     case 'climb': return 250;
@@ -91,7 +85,7 @@ function gateReward(type: SkyChallengeType): number {
 
 function typeLabel(type: SkyChallengeType): string {
   return ({
-    speed: 'SPEED RUN', precision: 'PRECISION RUN', inverted: 'INVERTED RUN', lowAltitude: 'LOW ALTITUDE RUN',
+    speed: 'SPEED RUN', precision: 'PRECISION RUN', bank: 'BANK RUN', lowAltitude: 'LOW ALTITUDE RUN',
     dive: 'DIVE RUN', climb: 'CLIMB RUN', corkscrew: 'CORKSCREW', flyby: 'LANDMARK FLYBY',
   })[type];
 }
@@ -107,6 +101,7 @@ export class SkyChallengeSystem {
   private readonly gateOffset = new THREE.Vector3();
   private readonly closestPoint = new THREE.Vector3();
   private hasPreviousPosition = false;
+  private previousRoll = 0;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -125,17 +120,15 @@ export class SkyChallengeSystem {
         this.updateNearbyStart(position);
       }
       const startGate = this.nearbyStart?.definition.gates[0];
-      const crossedStart = Boolean(startGate && (
-        this.distanceToGate(position, startGate) <= startGate.radius ||
-        (this.hasPreviousPosition && this.segmentDistanceToGate(this.previousPosition, position, startGate) <= startGate.radius)
-      ));
-      if (this.nearbyStart && startGate && crossedStart) {
+      const crossing = startGate && this.crossing(startGate, position, roll);
+      if (this.nearbyStart && startGate && crossing !== undefined) {
         this.activate(this.nearbyStart.definition.id);
         // The whole entry ring can pass between two rendered frames. Validate
         // that crossing now, before replacing the start of the swept segment.
-        this.checkCrossing(startGate, roll, altitude, verticalSpeed);
+        this.checkCrossing(startGate, crossing, altitude, verticalSpeed);
       }
       this.previousPosition.copy(position);
+      this.previousRoll = roll;
       this.hasPreviousPosition = true;
       return;
     }
@@ -161,19 +154,30 @@ export class SkyChallengeSystem {
       this.fail('ALTITUDE LIMIT');
       return;
     }
-    const crossed = distance <= gate.radius || (this.hasPreviousPosition && this.segmentDistanceToGate(this.previousPosition, position, gate) <= gate.radius);
+    const crossing = this.crossing(gate, position, roll, distance);
     this.previousPosition.copy(position);
+    this.previousRoll = roll;
     this.hasPreviousPosition = true;
-    if (crossed) this.checkCrossing(gate, roll, altitude, verticalSpeed);
+    if (crossing !== undefined) this.checkCrossing(gate, crossing, altitude, verticalSpeed);
   }
 
-  private checkCrossing(gate: SkyChallengeGate, roll: number, altitude: number, verticalSpeed: number): void {
+  private crossing(gate: SkyChallengeGate, position: THREE.Vector3, roll: number, distance?: number): boolean | undefined {
+    if (gate.bank) {
+      if (!this.hasPreviousPosition) return;
+      return bankGateCrossing(gate, this.heightAt(gate.x, gate.z) + gate.altitude,
+        this.previousPosition, position, this.previousRoll, roll);
+    }
+    if ((distance ?? this.distanceToGate(position, gate)) <= gate.radius ||
+        (this.hasPreviousPosition && this.segmentDistanceToGate(this.previousPosition, position, gate) <= gate.radius)) return true;
+  }
+
+  private checkCrossing(gate: SkyChallengeGate, bankValid: boolean, altitude: number, verticalSpeed: number): void {
     if (gate.maxAltitude !== undefined && altitude > gate.maxAltitude) {
       this.fail('ALTITUDE LIMIT');
       return;
     }
-    if (gate.inverted && Math.abs(Math.abs(normalizedAngle(roll)) - Math.PI) > 0.72) {
-      this.fail('INVERTED REQUIRED');
+    if (!bankValid) {
+      this.fail('TURN SHARPER');
       return;
     }
     if (gate.minDescentRate !== undefined && verticalSpeed > gate.minDescentRate) {
@@ -192,7 +196,8 @@ export class SkyChallengeSystem {
     this.callbacks.onStarted?.(id);
     this.nearbyStart = null;
     this.refreshGateVisuals();
-    this.callbacks.onMessage(`${typeLabel(runtime.definition.type)} STARTED`);
+    const { type, instruction } = runtime.definition;
+    this.callbacks.onMessage(`${typeLabel(type)} STARTED${instruction ? ' · ' + instruction : ''}`);
     this.callbacks.onStateChange();
     return true;
   }
@@ -215,6 +220,7 @@ export class SkyChallengeSystem {
     const { definition } = this.active.runtime;
     return {
       name: typeLabel(definition.type),
+      instruction: definition.instruction,
       gate: this.active.gateIndex + 1,
       total: definition.gates.length,
       combo: this.active.combo,
@@ -292,8 +298,10 @@ export class SkyChallengeSystem {
     this.callbacks.onGate?.(definition.id, active.gateIndex);
     const points = gateReward(definition.type) * active.combo;
     this.callbacks.onScore(points);
-    const skill = definition.type === 'inverted' ? 'INVERTED' : definition.type === 'lowAltitude' ? 'LOW PASS' : typeLabel(definition.type);
-    this.callbacks.onMessage(`${skill} +${points}${active.combo > 1 ? ` · COMBO x${active.combo}` : ''}`);
+    const skill = definition.type === 'lowAltitude' ? 'LOW PASS' : typeLabel(definition.type);
+    // Automatic entry passes ring one in the same frame as the start message.
+    const hint = active.gateIndex === 0 && definition.instruction ? ' · ' + definition.instruction : '';
+    this.callbacks.onMessage(`${skill} +${points}${active.combo > 1 ? ` · COMBO x${active.combo}` : ''}${hint}`);
     active.gateIndex += 1;
     active.combo = Math.min(5, active.combo + 1);
     if (active.gateIndex < definition.gates.length) {

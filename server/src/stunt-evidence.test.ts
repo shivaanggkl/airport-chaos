@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Vector3 } from 'three';
+import { StuntComboSystem, stuntGuide, type StuntFrame } from '../../client/src/stunt-combo.js';
 import { playerFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
-import { isPrecisionLanding, scaledDallasStuntZones, type MotionFrame } from '../../shared/stunt-rules.mjs';
+import { desktopTurnIntent, smoothMobileSteering, stepCoordinatedBank } from '../../shared/flight-control-rules.mjs';
+import { FlightStunts, isPrecisionLanding, scaledDallasStuntZones, type MotionFrame } from '../../shared/stunt-rules.mjs';
 import { boostJitterAllowance, validateBoost, type BoostReserve } from './boost-validation.js';
 import { nearMissCrossing, StuntEvidence } from './stunt-evidence.js';
-import { scoringSpeedScale, validateClientTransform } from './transform-validation.js';
+import { scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
 
 test('a steady high-speed pass survives alternate late and early packets using accepted movement only', () => {
   for (const aircraftType of ['trainer', 'privateJet', 'fighter'] as const) {
@@ -63,4 +66,114 @@ test('a near miss must cross the close-pass band without contact', () => {
   assert.equal(pass(0), false);
   assert.equal(pass(40), false);
   assert.equal(pass(15, 0), false);
+});
+
+const radians = (degrees: number) => degrees * Math.PI / 180;
+const turn: StuntFrame = { delta: .1, position: new Vector3(0, 500, 0), altitude: 500, verticalSpeed: 0,
+  airborne: true, speed: 18, maxSpeed: 100, stallSpeed: 15, roll: radians(40), aircraftType: 'trainer' };
+
+test('Steep Turn needs a full 2.5 seconds on the same side at 40 degrees and 1.2 times stall speed', () => {
+  for (const interrupt of [{ roll: radians(39) }, { roll: radians(-40) }, { speed: 17.99 }, { airborne: false },
+    { delta: .2 }, { delta: 0 }, { roll: Math.PI }]) {
+    let awards = 0;
+    const detector = new FlightStunts([], () => awards++);
+    for (let i = 0; i < 25; i++) detector.update(turn);
+    detector.update({ ...turn, ...interrupt });
+    for (let i = 0; i < 24; i++) detector.update(turn);
+    assert.equal(awards, 0, JSON.stringify(interrupt));
+    detector.interruptTurn();
+    for (let i = 0; i < 25; i++) detector.update(turn);
+    detector.update({ ...turn, delta: .099 });
+    assert.equal(awards, 0);
+    detector.update({ ...turn, delta: .001 });
+    assert.equal(awards, 1);
+  }
+});
+
+test('Steep Turn re-arms only below 20 degrees and keeps the existing combo point scale', () => {
+  const messages: string[] = [];
+  const scores: number[] = [];
+  const combo = new StuntComboSystem([], {
+    onScore: points => scores.push(points), onCredits: () => {}, onMessage: message => messages.push(message),
+  });
+  const hold = (degrees: number, samples: number) => {
+    for (let i = 0; i < samples; i++) combo.update({ ...turn, roll: radians(degrees) });
+  };
+  hold(39, 30);
+  assert.deepEqual(scores, []);
+  hold(-40, 52);
+  hold(20, 1);
+  combo.interruptTurn();
+  hold(40, 26);
+  assert.deepEqual(scores, [200]);
+  hold(-19.99, 1);
+  hold(-40, 26);
+  combo.notifyNearMiss('trainer');
+  assert.deepEqual(scores, [200, 200, 600]);
+  assert.deepEqual(messages, ['STEEP TURN +200', 'STEEP TURN +200', 'NEAR MISS +600 · COMBO x2']);
+  assert.deepEqual(stuntGuide.find(item => item.type === 'invertedFlight'), { type: 'invertedFlight', name: 'STEEP TURN',
+    how: 'Hold a sharp turn for 2.5 seconds.', where: 'Open sky', reward: 200 });
+});
+
+test('server gaps, stale packets and interruptions cannot finish or rearm a turn', () => {
+  const server = new StuntEvidence();
+  let now = 0;
+  function hold(count: number) {
+    for (let i = 0; i < count; i++) assert.equal(server.update(now += 100, turn), false);
+  }
+  hold(25);
+  for (let i = 0; i < 30; i++) server.update(now, turn);
+  assert.equal(server.request(now), false);
+  now += 100;
+  hold(24);
+  server.interruptTurn();
+  hold(25);
+  assert.equal(server.request(now), false);
+  assert.equal(server.update(now += 100, turn), true);
+  server.interruptMotion();
+  now += 2000;
+  hold(30);
+  assert.equal(server.request(now), false);
+  server.update(now += 100, { ...turn, roll: 0 });
+  hold(26);
+  assert.equal(server.request(now), true);
+  assert.equal(server.request(now), false);
+});
+
+test('keyboard and touch bank commands produce one matching Steep Turn at render and accepted movement rates', () => {
+  for (const aircraftType of ['trainer', 'privateJet', 'fighter'] as const) for (const touch of [false, true]) {
+    const aircraft = playerFlightEnvelope[aircraftType];
+    const evidence = new StuntEvidence();
+    let now = 0, heading = 0, input = 0, accepted = 0;
+    const scores: number[] = [];
+    const client = new StuntComboSystem([], {
+      onScore: points => scores.push(points), onCredits: () => {}, onMessage: () => {},
+      onStunt: () => { if (evidence.request(now)) accepted++; },
+    });
+    const delta = 1 / 60;
+    const frame = { ...turn, roll: 0, delta, aircraftType, position: turn.position.clone(), speed: aircraft.maxSpeed / 2,
+      maxSpeed: aircraft.maxSpeed, stallSpeed: aircraft.stallSpeed };
+    let prior = frame.position.clone();
+    let rotation = { x: 0, y: 0, z: 0 };
+    for (let i = 1; i <= 360; i++) {
+      now = Math.round(i * delta * 1000);
+      if (touch) input = -smoothMobileSteering({ x: -input, y: 0 }, { x: 1, y: 0 }, delta).x;
+      else input += (desktopTurnIntent(true, false) - input) * (1 - Math.exp(-aircraft.rollInputResponse * 2 * delta));
+      frame.roll = stepCoordinatedBank(frame.roll, input, delta, aircraft);
+      heading += Math.sin(frame.roll) * .5 * aircraft.bankTurn * delta * (touch ? 1 : .35);
+      frame.position.x -= Math.sin(heading) * frame.speed * delta;
+      frame.position.z -= Math.cos(heading) * frame.speed * delta;
+      client.update(frame);
+      if (i % 6) continue;
+      const next = { x: 0, y: heading, z: frame.roll };
+      assert.ok(validateClientRotation(rotation, next, 100, aircraft).accepted);
+      const movement = validateClientTransform(prior, frame.position, 100, aircraft);
+      assert.ok(movement.accepted);
+      if (evidence.update(now, { ...frame, speed: movement.distance / .1, delta: .1 })) accepted++;
+      prior = frame.position.clone();
+      rotation = next;
+    }
+    assert.deepEqual(scores, [200]);
+    assert.equal(accepted, 1);
+  }
 });

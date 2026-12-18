@@ -34,7 +34,7 @@ const STUNT_POINTS: Record<StuntType, number> = {
 };
 
 const STUNT_LABELS: Record<StuntType, string> = {
-  invertedFlight: 'INVERTED FLIGHT',
+  invertedFlight: 'STEEP TURN',
   lowPass: 'LOW PASS',
   nearMiss: 'NEAR MISS',
   bridgeRun: 'BRIDGE RUN',
@@ -44,7 +44,7 @@ const STUNT_LABELS: Record<StuntType, string> = {
 };
 
 export const stuntGuide: ReadonlyArray<{ type: StuntType; name: string; how: string; where: string; reward: number }> = [
-  { type: 'invertedFlight', name: STUNT_LABELS.invertedFlight, how: 'Fly upside down for a few seconds without slowing too much.', where: 'Open sky', reward: STUNT_POINTS.invertedFlight },
+  { type: 'invertedFlight', name: STUNT_LABELS.invertedFlight, how: 'Hold a sharp turn for 2.5 seconds.', where: 'Open sky', reward: STUNT_POINTS.invertedFlight },
   { type: 'lowPass', name: STUNT_LABELS.lowPass, how: 'Fly fast and safely close to terrain without touching it.', where: 'Open ground or water corridors', reward: STUNT_POINTS.lowPass },
   { type: 'nearMiss', name: STUNT_LABELS.nearMiss, how: 'Pass close to another real pilot without colliding.', where: 'Multiplayer airspace', reward: STUNT_POINTS.nearMiss },
   { type: 'bridgeRun', name: STUNT_LABELS.bridgeRun, how: 'Fly through a designated bridge corridor at low altitude.', where: 'Marked bridge corridors', reward: STUNT_POINTS.bridgeRun },
@@ -82,6 +82,10 @@ export class StuntComboSystem {
     this.award('nearMiss', aircraftType);
   }
 
+  interruptTurn(): void {
+    this.motion.interruptTurn();
+  }
+
   notifyLanding(quality: LandingQuality): void {
     if (isPrecisionLanding(quality, quality.safeSpeed, quality.safeDescentRate)) this.award('precisionLanding', quality.aircraftType);
   }
@@ -96,9 +100,11 @@ export class StuntComboSystem {
   }
 
   private award(type: StuntType, aircraftType: StuntFrame['aircraftType']): void {
-    if (this.lastStunt === type && this.comboStunts > 0) return;
+    const repeat = this.lastStunt === type && this.comboStunts > 0;
+    // A newly rearmed turn scores, but repeating a stunt cannot build the multiplier.
+    if (repeat && type !== 'invertedFlight') return;
     const continuesCombo = this.comboStunts > 0 && this.comboIdle < comboTimeout;
-    this.comboMultiplier = continuesCombo ? Math.min(5, this.comboMultiplier + 1) : 1;
+    if (!repeat) this.comboMultiplier = continuesCombo ? Math.min(5, this.comboMultiplier + 1) : 1;
     const heavyBonus = aircraftType === 'cargo' && type !== 'precisionLanding' && type !== 'invertedFlight' ? 1.25 : 1;
     const points = Math.round(STUNT_POINTS[type] * this.comboMultiplier * heavyBonus);
     this.comboPoints += points;

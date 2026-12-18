@@ -11,6 +11,7 @@ export type StuntZone = {
 
 export const dallasStuntZones: readonly StuntZone[];
 export const scaledDallasStuntZones: readonly StuntZone[];
+export const STEEP_TURN_MAX_GAP_SECONDS: number;
 export type FlightStunt = 'lowPass' | 'highSpeedPass' | 'bridgeRun' | 'invertedFlight' | 'diveRecovery';
 export type MotionFrame = {
   delta: number;
@@ -27,8 +28,9 @@ export type MotionFrame = {
 
 export class FlightStunts {
   constructor(zones: readonly StuntZone[], award: (type: FlightStunt, aircraft: AircraftType) => void);
-  update(frame: MotionFrame): void;
-  reset(): void;
+  update(frame: MotionFrame, sampleDelta?: number): void;
+  interruptTurn(): void;
+  reset(options?: { keepTurnLock?: boolean }): void;
 }
 
 export function isPrecisionLanding(quality: {

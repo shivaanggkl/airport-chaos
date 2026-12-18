@@ -82,6 +82,7 @@ import { journeyDallasMostWantedSurvival01, journeyDallasCaptureThree01, journey
 import type { FormationStatus } from '../../shared/journey-formation.mjs';
 import { missionFocusForAttempt, type MissionFocusConfig } from '../../shared/mission-focus.mjs';
 import { StuntComboSystem, stuntGuide, type LandingQuality, type StuntFrame } from './stunt-combo';
+import { STEEP_TURN_MAX_GAP_SECONDS } from '../../shared/stunt-rules.mjs';
 import { DiscoverySystem } from './discoveries';
 import { ContextualHintSystem, contextualHintDefinitions, type ContextualHintId } from './contextual-hints';
 import { PilotMenu, type PilotMenuAction, type PilotMenuData, type PilotMenuSection } from './pilot-menu';
@@ -3306,7 +3307,8 @@ function updateSkyChallengeHud(): void {
   const challenge = skyChallenges?.getHud() ?? null;
   skyChallengeElement.classList.toggle('hidden', challenge === null);
   if (!challenge) return;
-  skyChallengeElement.textContent = `${challenge.name} · GATE ${challenge.gate}/${challenge.total} · COMBO x${challenge.combo} · ${Math.ceil(challenge.timeRemaining)}s`;
+  const instruction = challenge.instruction ? ' · ' + challenge.instruction : '';
+  skyChallengeElement.textContent = `${challenge.name} · GATE ${challenge.gate}/${challenge.total} · COMBO x${challenge.combo} · ${Math.ceil(challenge.timeRemaining)}s${instruction}`;
 }
 
 let coinObjectiveRefreshAt=0;
@@ -7440,7 +7442,7 @@ async function showFirehawkPromotion(offer: Extract<ServerMessage, { type: 'fire
 
 function pilotChallengeSuitability(type: string): string {
   if (type === 'precision' || type === 'lowAltitude') return 'Skyrift Scout friendly';
-  if (type === 'inverted' || type === 'corkscrew' || type === 'dive') return 'Redspear Fighter friendly';
+  if (type === 'corkscrew' || type === 'dive') return 'Redspear Fighter friendly';
   if (type === 'speed' || type === 'climb') return 'Wayfarer Jet or Redspear Fighter';
   return 'Any aircraft';
 }
@@ -8425,6 +8427,7 @@ function pilotMenuData(): PilotMenuData {
     updateNavigationHud();
   };
   const activities = [] as Array<{
+    type: string;
     name: string;
     detail: string;
     meta: string;
@@ -8440,8 +8443,9 @@ function pilotMenuData(): PilotMenuData {
         ? `Requires ${aircraftDefinitions[required].name} — equip it in Aircrafts.`
         : undefined;
     activities.push({
+      type: challenge.type,
       name: challenge.name,
-      detail: unavailableReason ?? `${challenge.type.replace(/([A-Z])/g, ' $1')} skill route. Fly its gates before time expires.`,
+      detail: unavailableReason ?? challenge.instruction ?? `${challenge.type.replace(/([A-Z])/g, ' $1')} skill route. Fly its gates before time expires.`,
       meta: `${serverProfile.claimedSkyChallenges?.includes(challenge.id) ? 'REWARD CLAIMED' : `+${challengeCreditReward(challenge.reward)} Credits · First completion only`} · ${Math.round(Math.hypot(airplane.position.x - gate.x, airplane.position.z - gate.z))}m · ${pilotChallengeSuitability(challenge.type)}`,
       actions: [
         { label: 'Set Waypoint', run: () => setWaypoint(gate.x, gate.z, challenge.name) },
@@ -8646,7 +8650,7 @@ function pilotMenuData(): PilotMenuData {
     mastery: { city: cityDisplayNames[cityId], level: mastery.level, xp: mastery.xp,
       levelStartXp: masteryThreshold(mastery.level), nextXp: masteryThreshold(Math.min(25, mastery.level + 1)), rewards: mastery.unlockedRewards },
     leaderboards: weeklyLeaderboards.map((board) => ({ category: board.category, weekId: board.weekId, localRank: board.localRank, entries: board.top.map((entry) => ({ name: entry.pilotName, value: entry.value, you: entry.pilotId === localPlayerId })) })),
-    activities,
+    activities: skyChallenges && !airAssaultMode ? activities : [],
     liveEvent,
     stunts: stuntGuide,
     map: {
@@ -12227,6 +12231,8 @@ function animate(): void {
   if (stabilityQaMode) stabilityQaFrames += 1;
   const realDelta = clock.getDelta();
   const delta = Math.min(realDelta, 0.05);
+  // A suspended frame must break the hold even when the physics delta is clamped.
+  if (realDelta > STEEP_TURN_MAX_GAP_SECONDS || journeyPaused || trainingPaused || dallasFinale?.active) stuntCombo?.interruptTurn();
   audioManager.setScenePaused(journeyPaused||trainingPaused||document.hidden);
   if(dallasFinale?.active){dallasFinale.update(delta);return;}
   if (journeyPaused || trainingPaused) return;
@@ -12239,6 +12245,7 @@ function animate(): void {
   if (visualQaInspectionActive && visualQaRouteSpeed) airplane.position.addScaledVector(forward, visualQaRouteSpeed * delta);
   // Airborne encounter spawns wait for their clock; M19 instead permits
   // manual runway takeoff after the shared intro/countdown releases controls.
+  let flightAdvanced = false;
   if (!crashed && runStarted && !aircraftVictory?.pending && !monsterView?.timeoutCinematicActive && !visualQaInspectionActive && !screenplayFlightPaused && !journeyPreflightActive() &&
     !skyDuelUi?.blocksFlightInput() && !airAssaultUi?.blocked() &&
     !transportView?.defeatActive && !transportView?.arrivalActive && !(journeyMode && ((journeyAttempt?.missionId===journeyDallas20.id||journeyAttempt?.missionId===journeyDallas21.id||journeyAttempt?.missionId===journeyDallas22.id||journeyAttempt?.missionId===journeyDallas23.id||journeyAttempt?.missionId===journeyDallas19.id) || journeyAttempt?.missionId === journeyDallas07.id || journeyAttempt?.missionId === journeyDallas08.id || journeyAttempt?.missionId === journeyDallas09.id || journeyAttempt?.missionId === journeyDallas10.id || journeyAttempt?.missionId === journeyDallas11.id) &&
@@ -12249,6 +12256,7 @@ function animate(): void {
     // A 50 ms frame at Firehawk's boosted limit needs 39 such checks.
     const flightSteps = Math.min(39, Math.max(1, Math.ceil(travelSpeed * delta / 8)));
     for (let step = 0; step < flightSteps && !crashed; step += 1) updateFlight(delta / flightSteps);
+    flightAdvanced = true;
     // Cumulative for this connection so a skipped packet cannot lose a tap.
     if (!onGround && !crashed && heldActions.has('boost') && !heldActions.has('throttleDown') && !landingAssistActive) boostInputMs += delta * 1000;
     if (!portalInTransit && !guidedTutorialActive && !crashed && challengeModeEnabled) {
@@ -12302,6 +12310,7 @@ function animate(): void {
   updateTerritoryBorderVisibility(performance.now());
   if(!portalInTransit)ambientTraffic?.update(delta, airplane.position, camera);
   if (!portalInTransit && !airAssaultMode && !guidedTutorialActive && !crashed && runStarted && !visualQaInspectionActive) skyChallenges?.update(delta, airplane.position, roll, altitudeAboveTerrain(), verticalSpeed);
+  if (!flightAdvanced || document.hidden || portalInTransit || airAssaultMode || !connectionReady()) stuntCombo?.interruptTurn();
   if (!portalInTransit && !airAssaultMode && !crashed && runStarted && !visualQaInspectionActive) {
     stuntFrame.delta = delta;
     stuntFrame.airborne = !onGround;
@@ -12866,6 +12875,7 @@ function setJourneyPaused(paused: boolean, deadlineAt?: number, resumeConfirmed 
   if (paused) journeyPauseRequestPendingUntil = 0;
   const wasPaused = journeyPaused;
   journeyPaused = paused;
+  if (paused) stuntCombo?.interruptTurn();
   missionDirectedStory?.setPaused(paused);
   audioManager.setScenePaused(paused);
   if (paused) journeyCombatHeader.setOpponentGuidance('');
@@ -12918,6 +12928,7 @@ window.addEventListener('focus', () => {
   updateJourneyPauseCountdown();
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stuntCombo?.interruptTurn();
   if (!document.hidden && journeyPaused && journeyAttempt && !pilotMenu.isOpen()) renderPilotMenu(true, 'MISSION');
   updateJourneyPauseCountdown();
 });

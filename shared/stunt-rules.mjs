@@ -1,4 +1,5 @@
 import { DALLAS_WORLD_SCALE as scale, scaleDallasPoint } from './dallas-world-scale.mjs';
+import { COORDINATED_BANK_CAP } from './flight-control-rules.mjs';
 
 export const dallasStuntZones = [
   { id: 'trinity-crossing', kind: 'bridge', x: -2380, z: 720, radius: 165, minAltitude: 16, maxAltitude: 92 },
@@ -8,12 +9,16 @@ export const dallasStuntZones = [
 export const scaledDallasStuntZones = dallasStuntZones.map(zone => ({ ...scaleDallasPoint(zone),
   radius: zone.radius * scale, minAltitude: zone.minAltitude * scale, maxAltitude: zone.maxAltitude * scale }));
 
-const normalizedAngle = angle => ((angle + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+const steepTurnBank = 40 * Math.PI / 180;
+const rearmBank = 20 * Math.PI / 180;
+// Transforms arrive every 100 ms. Allow jitter but never count a missed interval.
+export const STEEP_TURN_MAX_GAP_SECONDS = 0.18;
 
 // Shared thresholds and rearming for client feedback and accepted server motion.
 export class FlightStunts {
-  invertedTime = 0;
-  invertedArmed = true;
+  turnTime = 0;
+  turnDirection = 0;
+  turnArmed = true;
   lowPassTime = 0;
   lowPassArmed = true;
   highSpeedTime = 0;
@@ -28,9 +33,14 @@ export class FlightStunts {
     this.reset();
   }
 
-  reset() {
-    this.invertedTime = 0;
-    this.invertedArmed = true;
+  interruptTurn() {
+    this.turnTime = 0;
+    this.turnDirection = 0;
+  }
+
+  reset({ keepTurnLock = false } = {}) {
+    this.interruptTurn();
+    if (!keepTurnLock) this.turnArmed = true;
     this.lowPassTime = 0;
     this.lowPassArmed = true;
     this.highSpeedTime = 0;
@@ -39,34 +49,44 @@ export class FlightStunts {
     for (const zone of this.zones) if (zone.kind === 'bridge') this.bridgeArmed.add(zone.id);
   }
 
-  update(frame) {
+  update(frame, sampleDelta = frame.delta) {
+    this.detectSteepTurn(frame, sampleDelta);
     if (!frame.airborne) {
-      this.invertedTime = 0;
       this.lowPassTime = 0;
       this.highSpeedTime = 0;
       return;
     }
-    this.detectInverted(frame);
     this.detectLowPass(frame);
     this.detectBridgeRun(frame);
     this.detectHighSpeedPass(frame);
     this.detectDiveRecovery(frame);
   }
 
-  detectInverted(frame) {
-    const inverted = Math.abs(Math.abs(normalizedAngle(frame.roll)) - Math.PI) <= 0.38;
-    if (!inverted) {
-      this.invertedTime = 0;
-      if (Math.abs(Math.abs(normalizedAngle(frame.roll)) - Math.PI) > 0.62) this.invertedArmed = true;
+  detectSteepTurn(frame, sampleDelta) {
+    const bank = Math.abs(frame.roll);
+    if (!this.turnArmed) {
+      if (bank < rearmBank) this.turnArmed = true;
       return;
     }
-    if (!this.invertedArmed || frame.speed < frame.stallSpeed * 1.2) return;
-    this.invertedTime += frame.delta;
-    if (this.invertedTime >= 2.5) {
-      this.invertedArmed = false;
-      this.invertedTime = 0;
-      this.award('invertedFlight', frame.aircraftType);
+    if (!frame.airborne || !(bank >= steepTurnBank && bank <= COORDINATED_BANK_CAP) ||
+        !(frame.speed >= frame.stallSpeed * 1.2)) {
+      this.interruptTurn();
+      return;
     }
+    // Only count time bracketed by consecutive qualifying samples on the same side.
+    const direction = Math.sign(frame.roll);
+    if (this.turnDirection !== direction || !(sampleDelta > 0 && sampleDelta <= STEEP_TURN_MAX_GAP_SECONDS) ||
+        !(frame.delta > 0 && frame.delta <= STEEP_TURN_MAX_GAP_SECONDS)) {
+      this.turnDirection = direction;
+      this.turnTime = 0;
+      return;
+    }
+    this.turnTime += Math.min(frame.delta, sampleDelta);
+    if (this.turnTime + 1e-9 < 2.5) return;
+    this.turnArmed = false;
+    this.interruptTurn();
+    // Retain the historical stunt identifier for the existing score and combo paths.
+    this.award('invertedFlight', frame.aircraftType);
   }
 
   detectLowPass(frame) {
