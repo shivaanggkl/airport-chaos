@@ -1912,9 +1912,9 @@ export class PlayerProfileStore {
     return this.toProfile(this.getRow(pilotId)!);
   }
 
-  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): { profile: PlayerProfile; completed: ObjectiveItem[]; bonusCredits: number } | undefined {
+  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): { cycle: ObjectiveCycleState; completed: ObjectiveItem[]; bonusCredits: number } | undefined {
     if (amount <= 0 || !Number.isFinite(amount)) return undefined;
-    return this.wallet.transaction((wallet) => {
+    return this.wallet.transaction(() => {
       const row = this.getRow(pilotId);
       if (!row) return undefined;
       const all = this.objectiveStates(row);
@@ -1922,9 +1922,9 @@ export class PlayerProfileStore {
       all[cityId] = state;
       if (activity === 'landing') {
         const capabilities = capabilitiesForCity(cityId);
-        if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { profile: this.toProfile(row), completed: [], bonusCredits: 0 };
+        if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
         const landed = new Set(state.landingAirportIds ?? []);
-        if (landed.has(airportId)) return { profile: this.toProfile(row), completed: [], bonusCredits: 0 };
+        if (landed.has(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
         landed.add(airportId);
         state.landingAirportIds = [...landed];
         amount = 1;
@@ -1941,8 +1941,11 @@ export class PlayerProfileStore {
       const bonusCredits = 0;
       if (!state.dailyBonusAwarded && state.daily.every((item) => item.completed)) state.dailyBonusAwarded = true;
       if (!state.weeklyBonusAwarded && state.weekly.every((item) => item.completed)) state.weeklyBonusAwarded = true;
-      this.database.prepare('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(JSON.stringify(all), pilotId);
-      return { profile: this.toProfile(this.getRow(pilotId)!), completed, bonusCredits };
+      const objectives = JSON.stringify(all);
+      if (objectives !== row.objectives) {
+        this.database.prepare('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(objectives, pilotId);
+      }
+      return { cycle: state, completed, bonusCredits };
     });
   }
 
@@ -1971,11 +1974,26 @@ export class PlayerProfileStore {
       .run(cityId, week, category, pilotId, profile.pilot_name, amount, now);
   }
 
-  weeklyLeaderboard(cityId: CityId, category: WeeklyLeaderboardCategory, pilotId?: string): { weekId: string; top: Array<{ pilotId: string; pilotName: string; value: number }>; localRank?: number } {
+  // A single synchronous broadcast sees the same standings. Only retain the
+  // top ten and rank lookup until the last recipient has been served.
+  weeklyLeaderboardSnapshot(cityId: CityId) {
     const week = weekId();
-    const rows = this.database.prepare('SELECT pilot_id, pilot_name, value FROM weekly_leaderboard WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC').all(cityId, week, category) as Array<{ pilot_id: string; pilot_name: string; value: number }>;
-    const index = pilotId ? rows.findIndex((row) => row.pilot_id === pilotId) : -1;
-    return { weekId: week, top: rows.slice(0, 10).map((row) => ({ pilotId: row.pilot_id, pilotName: row.pilot_name, value: row.value })), localRank: index >= 0 ? index + 1 : undefined };
+    const query = this.database.prepare(`SELECT pilot_id, pilot_name, value FROM weekly_leaderboard
+      WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC`);
+    const categories = ['stunt', 'kills', 'wantedSurvival', 'events', 'territories', 'precisionLanding', 'mastery'] as const;
+    const boards = categories.map(category => {
+      const rows = query.all(cityId, week, category) as Array<{ pilot_id: string; pilot_name: string; value: number }>;
+      const ranks = new Map<string, number>();
+      rows.forEach((row, index) => ranks.set(row.pilot_id, index + 1));
+      return { category, ranks, top: rows.slice(0, 10) };
+    });
+    return (pilotId: string, playerId: string) => boards.map(({ category, ranks, top }) => ({
+      category, weekId: week, localRank: ranks.get(pilotId),
+      top: top.map((row, index) => ({
+        pilotId: row.pilot_id === pilotId ? playerId : 'rank-' + (index + 1),
+        pilotName: row.pilot_name, value: row.value,
+      })),
+    }));
   }
 
   finalizePreviousWeeklyReward(pilotId: string, now = Date.now()): PlayerProfile['weeklyReward'] | undefined {

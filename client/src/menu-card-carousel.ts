@@ -95,11 +95,13 @@ export function setMenuCarouselArtwork(image: HTMLImageElement, src: string): vo
 }
 
 /** One full-art renderer for Hub modes and city selections, with no extra canvas. */
-export function createMenuCarouselArtwork(src: string, imageClass: string, ribbon?: 'SINGLE PLAYER' | 'MULTIPLAYER'): HTMLElement {
+export function createMenuCarouselArtwork(src: string, imageClass: string, ribbon?: 'SINGLE PLAYER' | 'MULTIPLAYER',
+  loading: HTMLImageElement['loading'] = 'eager'): HTMLElement {
   const visual = document.createElement('div'); visual.className = 'menu-card-visual';
   const frame = document.createElement('div'); frame.className = 'menu-card-artwork';
   const image = document.createElement('img'); image.className = imageClass; image.alt = '';
   image.setAttribute('aria-hidden', 'true'); image.draggable = false;
+  image.loading = loading;
   setMenuCarouselArtwork(image, src);
   frame.append(image); visual.append(frame);
   if (ribbon) {

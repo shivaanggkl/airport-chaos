@@ -144,6 +144,38 @@ test('streamer keeps the old LOD visible, rejects stale work, bounds queues and 
   bounded.queue.forEach(item => bounded.desired.add(`${item.lod}:${item.id}`));
   bounded.pump(); assert.equal(bounded.activeRequests.size, 1, 'combined fetch/preparation backlog is bounded at eight');
   bounded.dispose(); assert.ok(signals.every(signal => signal.aborted)); assert.equal(bounded.pending.size, 0);
+
+  await t.test('streaming preempts only enough fetches for higher-priority queued cells', async () => {
+    const { streamer } = await create();
+    const position = streamer.lastPosition;
+    const enqueue = (lod, x) => {
+      const cell = { ...entry(lod), id: `${x}_-5`, x, minX: x * 2000, maxX: (x + 1) * 2000, filename: `${lod}/${x}_-5.json` };
+      streamer.desired.add(`${lod}:${cell.id}`);
+      streamer.queue.push(cell);
+      streamer.sortQueue(streamer.queue, position);
+    };
+    enqueue('far', 2); // Immediate fallback.
+    enqueue('far', 7);
+    enqueue('far', 8);
+    streamer.pump();
+    enqueue('near', 3);
+    streamer.cancelLowerPriorityFetches(position);
+    assert.equal(streamer.abortedFetches, 0, 'the near cell fits in a free slot');
+    streamer.pump();
+    enqueue('far', 6);
+    streamer.cancelLowerPriorityFetches(position);
+    assert.equal(streamer.abortedFetches, 0, 'closer work in the same band waits for desired fetches');
+    enqueue('mid', 4);
+    streamer.cancelLowerPriorityFetches(position);
+    streamer.cancelLowerPriorityFetches(position);
+    assert.equal(streamer.abortedFetches, 1, 'one upgrade reserves only one slot even before abort settles');
+    assert.ok(streamer.activeRequests.get('far:8_-5').controller.signal.aborted, 'lowest priority yields first');
+    enqueue('far', 1);
+    streamer.cancelLowerPriorityFetches(position);
+    assert.equal(streamer.abortedFetches, 2, 'an immediate bootstrap can still displace distant work');
+    assert.ok(!streamer.activeRequests.get('far:2_-5').controller.signal.aborted);
+    assert.ok(!streamer.activeRequests.get('near:3_-5').controller.signal.aborted);
+  });
 });
 
 

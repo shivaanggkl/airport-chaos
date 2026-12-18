@@ -28,9 +28,12 @@ test('daily flight plan is compact, solo-achievable, and reward progress is idem
   assert.equal(plan.daily.some(item => item.activity === 'kill'), false);
   const task = plan.daily.find(item => item.activity !== 'landing')!;
   const first = db.recordObjectiveActivity('daily-plan', 'dallas', task.activity, task.target)!;
-  const credits = first.profile.credits;
+  const persisted = db.getOrCreate('daily-plan', 'Daily Pilot');
+  assert.deepEqual(first.cycle, persisted.objectives.dallas);
+  assert.equal(first.completed.some(item => item.id === task.id), true);
   const repeat = db.recordObjectiveActivity('daily-plan', 'dallas', task.activity, task.target)!;
-  assert.equal(repeat.profile.credits, credits);
+  assert.equal(db.getOrCreate('daily-plan', 'Daily Pilot').credits, persisted.credits);
+  assert.deepEqual(repeat.cycle, first.cycle);
   assert.equal(repeat.completed.length, 0);
 });
 
@@ -156,4 +159,31 @@ test('a full wallet defers hourly, seasonal, weekly and ranking claims without c
   assert.equal(reopened.walletBalances('pilot')?.credits, 25 + 500 + 300 + 1000);
   assert.equal(db.prepare('SELECT count(*) n FROM wallet_transactions').get()?.n, 4);
   db.close();
+});
+
+test('one weekly snapshot serves every rank without sharing pilot identities or stale standings', () => {
+  const db = store();
+  for (let rank = 1; rank <= 12; rank++) {
+    db.getOrCreate('internal-' + rank, 'Pilot ' + rank);
+    db.recordWeeklyLeaderboard('internal-' + rank, 'dallas', 'kills', 13 - rank);
+  }
+  const snapshot = db.weeklyLeaderboardSnapshot('dallas');
+  const leader = snapshot('internal-1', 'session-A');
+  assert.equal(leader.length, 7);
+  assert.equal(leader.find(board => board.category === 'kills')?.top[0].pilotId, 'session-A');
+  const second = snapshot('internal-2', 'session-B').find(board => board.category === 'kills')!;
+  assert.equal(second.localRank, 2);
+  assert.equal(second.top[0].pilotId, 'rank-1');
+  assert.equal(second.top[1].pilotId, 'session-B');
+  assert.equal(JSON.stringify(second).includes('internal-'), false);
+  assert.equal(leader.find(board => board.category === 'kills')?.top[0].pilotId, 'session-A');
+  db.recordWeeklyLeaderboard('internal-12', 'dallas', 'kills', 50);
+  const last = snapshot('internal-12', 'session-C').find(board => board.category === 'kills')!;
+  assert.equal(last.localRank, 12);
+  assert.equal(last.top.length, 10);
+  assert.ok(last.top.every((entry, index) => entry.pilotId === 'rank-' + (index + 1)));
+  assert.equal(db.weeklyLeaderboardSnapshot('dallas')('internal-12', 'session-C')
+    .find(board => board.category === 'kills')?.localRank, 1);
+  assert.ok(db.weeklyLeaderboardSnapshot('milwaukee')('internal-1', 'session-A')
+    .every(board => board.localRank === undefined && board.top.length === 0));
 });

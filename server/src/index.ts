@@ -1,3 +1,4 @@
+import { staticAsset } from './static-assets.js';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { deliverFrame } from './socket-delivery.js';
 import { scheduleDatabaseBackup } from './database-schedule.js';
@@ -1337,10 +1338,9 @@ function cacheControlFor(filePath: string): string {
   // They must never be kept across a local production rebuild, otherwise a
   // browser can boot an old Dallas streamer against a newly replaced build.
   if (extension === '.html' || filePath.endsWith(`${sep}manifest.json`)) return 'no-store';
-  // Content-hashed assets are safe to retain, while mutable city JSON stays
-  // revalidatable so a data-pipeline update cannot leave an old world view.
-  if (filePath.includes(`${sep}assets${sep}`)) return 'public, max-age=31536000, immutable';
-  if (filePath.includes(`${sep}data${sep}`)) return 'no-cache';
+  // Vite hashes top-level bundles. Models under assets/models use stable URLs.
+  if (/^assets[\\/][^\\/]+-[\w-]{8}\.(js|css)$/.test(filePath.slice(clientDist.length + 1)))
+    return 'public, max-age=31536000, immutable';
   return 'no-cache';
 }
 
@@ -1374,12 +1374,13 @@ async function serveFile(filePath: string, response: ServerResponse, headOnly: b
       }
       return true;
     }
-    response.writeHead(200, {
-      'Content-Type': contentTypes[extname(filePath)] ?? 'application/octet-stream',
-      'Cache-Control': cacheControlFor(filePath),
-    });
+    response.setHeader('Content-Type', contentTypes[extname(filePath)] ?? 'application/octet-stream');
+    response.setHeader('Cache-Control', cacheControlFor(filePath));
+    const asset = await staticAsset(clientDist, filePath, file, response);
+    if (!asset) return true; // Already revalidated with a 304.
+    response.writeHead(200, { 'Content-Length': asset.length });
     if (headOnly) response.end();
-    else createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
+    else createReadStream(asset.path).on('error', () => response.destroy()).pipe(response);
     return true;
   } catch {
     return false;
@@ -4363,22 +4364,16 @@ function recordWeeklyActivity(playerId: string, category: WeeklyLeaderboardCateg
   const player = players.get(playerId);
   if (!isHumanPilot(player) || !progressionEnabled(player) || amount <= 0) return;
   profileStore.recordWeeklyLeaderboard(player.pilotId, player.cityId, category, amount, highest);
-  for (const [socket, recipientId] of playerSockets) {
+  const forRecipient = profileStore.weeklyLeaderboardSnapshot(player.cityId);
+  for (const [socket, recipientId] of playerSockets.inCity(player.cityId)) {
     const recipient = players.get(recipientId);
     if (recipient?.cityId !== player.cityId || socket.readyState !== WebSocket.OPEN) continue;
-    sendSocketMessage(socket, { type: 'weeklyLeaderboards', weeklyLeaderboards: weeklyLeaderboardSnapshot(player.cityId, recipientId) });
+    sendSocketMessage(socket, { type: 'weeklyLeaderboards', weeklyLeaderboards: forRecipient(recipient.pilotId, recipientId) });
   }
 }
 
 function weeklyLeaderboardSnapshot(cityId: CityId, playerId: string): object[] {
-  const pilotId = players.get(playerId)?.pilotId ?? playerId;
-  return (['stunt', 'kills', 'wantedSurvival', 'events', 'territories', 'precisionLanding', 'mastery'] as const)
-    .map(category => {
-      const board = profileStore.weeklyLeaderboard(cityId, category, pilotId);
-      // Clients only need to distinguish their own entry from other ranks.
-      board.top.forEach((row, index) => { row.pilotId = row.pilotId === pilotId ? playerId : 'rank-' + (index + 1); });
-      return { category, ...board };
-    });
+  return profileStore.weeklyLeaderboardSnapshot(cityId)(players.get(playerId)?.pilotId ?? playerId, playerId);
 }
 
 function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, amount = 1, airportId?: string): void {
@@ -4391,11 +4386,12 @@ function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, 
   const seasonalActivity = activity === 'distance' || activity === 'stunt' || activity === 'heat3' ? undefined : activity;
   const seasonResult = seasonalActivity ? profileStore.recordSeasonActivity(player.pilotId, player.cityId, seasonalActivity, `${seasonalActivity}:${randomUUID()}`, amount) : undefined;
   if (seasonResult?.awarded) recordAnalytics(playerId, 'season_points_earned', { amount: seasonResult.points, source: seasonalActivity });
-  sendProfile(playerId, seasonResult?.profile ?? result.profile, undefined, undefined, result.completed.length || result.bonusCredits ? 'Objective Complete' : undefined);
+  // Build the authoritative profile once, after objective and seasonal writes.
+  sendProfile(playerId, undefined, undefined, undefined, result.completed.length || result.bonusCredits ? 'Objective Complete' : undefined);
   if (activity !== 'distance' || amount >= 250) awardMastery(playerId, activity, activity === 'distance' ? Math.min(30, amount * (masteryValues.distance ?? 0)) : undefined);
   if (activity !== 'distance') {
-    const cycle = result.profile.objectives[player.cityId];
-    const item = [...(cycle?.daily ?? []), ...(cycle?.weekly ?? [])].find((candidate) => candidate.activity === activity && !candidate.completed);
+    const cycle = result.cycle;
+    const item = [...cycle.daily, ...cycle.weekly].find((candidate) => candidate.activity === activity && !candidate.completed);
     if (item) sendToPlayer(playerId, { type: 'objectiveProgress', label: item.label, progress: item.progress, target: item.target });
   }
   for (const item of result.completed) {
@@ -4404,10 +4400,10 @@ function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, 
   }
   if (result.bonusCredits) {
     sendToPlayer(playerId, { type: 'objectiveComplete', objectiveId: 'cycle-bonus', label: 'Daily Flight Plan complete', credits: result.bonusCredits });
-    if (result.profile.objectives[player.cityId]?.dailyBonusAwarded) {
+    if (result.cycle.dailyBonusAwarded) {
       recordAnalytics(playerId, 'daily_flight_plan_completed', { source: player.cityId });
       recordAnalytics(playerId, 'daily_flight_plan_reward_claimed', { amount: result.bonusCredits, source: player.cityId });
-      const dailySeason = profileStore.recordSeasonActivity(player.pilotId, player.cityId, 'dailyComplete', `daily:${result.profile.objectives[player.cityId]?.dailyId ?? 'unknown'}`);
+      const dailySeason = profileStore.recordSeasonActivity(player.pilotId, player.cityId, 'dailyComplete', `daily:${result.cycle.dailyId}`);
       if (dailySeason.awarded) recordAnalytics(playerId, 'season_points_earned', { amount: dailySeason.points, source: 'dailyComplete' });
     }
   }
@@ -11031,8 +11027,11 @@ server.on('connection', (socket, request) => {
         equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
         cityId: player.cityId,
         displayName: player.displayName,
-        lifeState: player.lifeState,
-        boostActive: player.boostActive,
+        // Periodic transforms are independent snapshots. The client decodes
+        // absent lifeState as alive and absent boostActive as false, even
+        // immediately after a respawn or a dropped frame. Keep joins explicit.
+        lifeState: firstValidTransform || player.lifeState !== 'alive' ? player.lifeState : undefined,
+        boostActive: firstValidTransform || player.boostActive ? player.boostActive : undefined,
         health: player.health,
         maxHealth: player.skyDuelMode ? skyDuelHealth : maxHealthForAircraft(player.aircraftType, player),
       };
@@ -11047,7 +11046,9 @@ server.on('connection', (socket, request) => {
       } else if (firstValidTransform) {
         broadcastToCity(player.cityId, { ...update, type: 'playerState', health: player.health });
         broadcastLeaderboard(player.cityId);
-      } else {
+      } else if (isPublicCityActor(playerId, player)) {
+        // Private flights have no peer for movement. The local client
+        // discards its own state, but still needs the initial playerState.
         broadcastToCity(player.cityId, update, socket);
       }
     } catch {

@@ -1090,6 +1090,7 @@ let currentHubSponsor: PublicSponsor | null = null;
 let hubSponsorExpiresAt = 0;
 let hubSponsorTimer: ReturnType<typeof setTimeout> | undefined;
 let hubSponsorRequest = 0;
+const deferHubCards = isFreeFlyLaunchMode(new URLSearchParams(location.search).get(LAUNCH_MODE_PARAM) ?? '') && Boolean(activeCityFromUrl());
 const homeHangar = new HomeHangar(homeHangarElement, {
   explore: () => { hapticsManager.emit('selection'); void requestHubFly('solo-free-fly'); },
   missions: () => { hapticsManager.emit('selection'); recordProductIntent('fly_clicked'); void requestHubFly('missions'); },
@@ -1099,7 +1100,7 @@ const homeHangar = new HomeHangar(homeHangarElement, {
     currentHubSponsor && performance.now() < hubSponsorExpiresAt && trigger.classList.contains('is-sponsored') ? 'details' : undefined,
     currentHubSponsor?.advertiserId, currentHubSponsor ? 'HUB' : undefined); },
   settings: () => { if (entryState !== 'HANGAR') return; hapticsManager.emit('selection'); void openHubPilotMenu('CONTROLS', false); },
-}, homeHangarData());
+}, homeHangarData(), deferHubCards ? 'lazy' : 'eager');
 
 async function refreshHubSponsor(): Promise<void> {
   const request = ++hubSponsorRequest;
@@ -2488,6 +2489,8 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   else url.searchParams.delete('journeyAttempt');
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 
+  // Fetch the hidden instruments alongside the selected world, before the first flight frame.
+  for (const icon of gameRoot.querySelectorAll<HTMLImageElement>('img.flight-hud-gauge-art')) icon.loading = 'eager';
   await city.loadWorld();
   await import('./main');
   notifySharedMenuPreferences();
@@ -2827,6 +2830,16 @@ async function start(): Promise<void> {
     : entryState === 'MISSION_JOURNEY' ? missionJourneyElement
     : entryState === 'HANGAR' && homeHangar.isVisible() ? homeHangarElement : null;
   if (startupMenuRoot) prepareMenuEntrance(startupMenuRoot);
+  if (startupMenuRoot === homeHangarElement) {
+    // The mode artwork contains the button labels. On slow links the rest of
+    // the hub can be ready first. A stalled image must never block entry.
+    const cards = homeHangarElement.querySelectorAll<HTMLImageElement>('.home-hangar-card-image');
+    const ready = Promise.allSettled(Array.from(cards, card => card.decode()));
+    let timeout: number | undefined;
+    const limit = new Promise<void>(resolve => { timeout = window.setTimeout(resolve, 2_000); });
+    await Promise.race([ready, limit]);
+    window.clearTimeout(timeout);
+  }
   startupLoading.update(1);
   await startupLoading.finish();
   menuEntrancesEnabled = true;

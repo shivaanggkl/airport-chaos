@@ -41,11 +41,25 @@ const releaseChecks = (): Plugin => ({
       throw new Error('Token store preview requires an explicit staging build.');
     }
   },
-  writeBundle({ dir }) {
-    // Vite copies public/ verbatim. Only prune the generated copies, never the source textures.
+  writeBundle({ dir }, bundle) {
+    // Vite copies public/ verbatim. Only prune retired media from the generated output.
     if (!dir || resolve(dir) !== resolve(import.meta.dirname, 'dist')) throw new Error('Unexpected client build destination.');
     for (const name of ['firehawk-royal-blue-gold', 'firehawk-royal-blue-gold-finish', 'firehawk-crimson-red-gold']) {
       rmSync(resolve(dir, 'assets/models/aircraft', name + '.png'), { force: true });
+    }
+    const code = Object.values(bundle).map(part => part.type === 'chunk' ? part.code
+      : typeof part.source === 'string' ? part.source : '').join('\n');
+    for (const file of [
+      'launch/airport-chaos-launch-poster.jpg', 'launch/airport-chaos-launch.mp4', 'launch/airport-chaos-launch.webm',
+      'launch/airport-chaos-loading.avif', 'launch/airport-chaos-loading.jpg', 'launch/airport-chaos-startup.avif',
+      'city-journey/mission-dallas-journey.avif', 'city-journey/mission-dallas.jpg',
+      'hub/free-fly-globe.png', 'hub/multiplayer-card.jpg',
+      'mission-journey/dfw-sky-rush.jpg', 'stories/m19-dr-boss/storyboard-09.jpg',
+      'multiplayer/city.png', 'multiplayer/first-to-star.jpg', 'multiplayer/fleet.png', 'multiplayer/modes.jpg',
+      'multiplayer/sky-duel-title.svg', 'multiplayer/sky.png', 'multiplayer/squad.png', 'multiplayer/trophy.png',
+    ]) {
+      if (code.includes(file)) throw new Error(`Retired media still referenced in the build: ${file}`);
+      rmSync(resolve(dir, 'media', file), { force: true });
     }
   },
 });

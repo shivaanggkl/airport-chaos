@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "NODE_ENV=${NODE_ENV:-development} tsx watch --env-file-if-exists=../.env src/index.ts",
-    "build": "npm run build:collision && tsc",
+    "build": "npm run build:collision && tsc && node ../scripts/precompress-static.mjs",
     "start": "node --env-file-if-exists=../.env dist/index.js",
     "build:collision": "tsx ../scripts/build-dallas-collision.ts",
     "predev": "npm run build:collision"

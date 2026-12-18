@@ -78,7 +78,8 @@ export class HomeHangar {
   private measureTimer: ReturnType<typeof setTimeout> | undefined;
   private data: HomeHangarData;
 
-  constructor(private readonly element: HTMLElement, handlers: HomeHangarHandlers, initialData: HomeHangarData) {
+  constructor(private readonly element: HTMLElement, handlers: HomeHangarHandlers, initialData: HomeHangarData,
+    cardLoading: HTMLImageElement['loading'] = 'eager') {
     this.data = initialData;
     this.stage = element.querySelector<HTMLElement>('[data-home-hangar-stage]')!;
     this.aircraft = element.querySelector<HTMLElement>('[data-home-aircraft-name]')!;
@@ -99,7 +100,7 @@ export class HomeHangar {
       art.remove();copy.remove();
       const index=cards.length;cards.push(card);
       action.setAttribute('aria-label', multiplayer ? `${label}, Multiplayer` : label);
-      const visual = createMenuCarouselArtwork(image, 'home-hangar-card-image', multiplayer ? 'MULTIPLAYER' : 'SINGLE PLAYER');
+      const visual = createMenuCarouselArtwork(image, 'home-hangar-card-image', multiplayer ? 'MULTIPLAYER' : 'SINGLE PLAYER', cardLoading);
       card.append(visual);
       if (image === skyDuelCard) {
         visual.classList.add('sky-duel-presence-host');
