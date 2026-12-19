@@ -2,17 +2,16 @@ import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { PushStore, type PushMetric } from './push-store.js';
 import { fcmProvider } from './push-provider.js';
-import { analyticsHost, type AnalyticsStore } from './analytics.js';
+import type { AnalyticsContext, AnalyticsStore } from './analytics.js';
 
-export function startPush(path: string, analytics: AnalyticsStore, origin: string) {
+export function startPush(path: string, analytics: AnalyticsStore, host: Pick<AnalyticsContext, 'environment' | 'host'>) {
   try {
     const ready = Boolean(fcmProvider());
-    const host = analyticsHost(origin ? new URL(origin).host : undefined);
     const instance = randomUUID();
-    const metric: PushMetric = (pilotId, action, type, eventId) => {
+    const metric: PushMetric = (pilotId, action, type) => {
       // Analytics has its own connection. Never contend with a pending registration transaction.
       setImmediate(() => analytics.recordEvent({ pilotId,...host },'native_push',
-        {source:action,metadata:{type,eventId,action,...(action === 'sent' ? {providerAccepted:true,deliveryConfirmed:false} : {})}}));
+        {source:action,metadata:{type,action,...(action === 'sent' ? {providerAccepted:true,deliveryConfirmed:false} : {})}}));
     };
     const store = new PushStore(path,metric);
     store.db.exec('PRAGMA busy_timeout=10');

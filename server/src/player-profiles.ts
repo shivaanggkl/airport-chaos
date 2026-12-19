@@ -1472,11 +1472,6 @@ export class PlayerProfileStore {
     return Boolean(this.database.prepare("SELECT 1 FROM pilot_referrals WHERE referred_pilot_id=? AND status='pending' AND attribution_version=1").get(pilotId));
   }
 
-  registerNetworkIdentity(pilotId: string, networkId: string | undefined, now = Date.now()): void {
-    if (!networkId || !/^[a-f0-9]{64}$/i.test(networkId)) return;
-    this.database.prepare('INSERT INTO pilot_network_security VALUES(?,?,?) ON CONFLICT(pilot_id) DO UPDATE SET network_id=excluded.network_id,updated_at=excluded.updated_at').run(pilotId, networkId, now);
-  }
-
   qualifyReferral(pilotId: string, now = Date.now()): { rewarded: boolean; inviterRewarded: boolean; inviterId?: string; profile?: PlayerProfile } {
     const row = this.database.prepare('SELECT referrer_pilot_id,status FROM pilot_referrals WHERE referred_pilot_id=? AND attribution_version=1').get(pilotId) as { referrer_pilot_id: string; status: string } | undefined;
     if (!row || row.status === 'rewarded') return { rewarded: false, inviterRewarded: false };

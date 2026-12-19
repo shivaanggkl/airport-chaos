@@ -39,6 +39,9 @@ test('all public legal and support routes render standalone pages', () => {
     assert.ok(page, `${route} did not render`);
     assert.match(page, new RegExp(`<h1>${title.replace('&', '&amp;')}</h1>`));
     assert.doesNotMatch(page, /CHOOSE A CITY/);
+    assert.ok(page.includes(legalConfig.legalEntityName));
+    assert.ok(page.includes(`mailto:${legalConfig.supportEmail}`));
+    for (const route of Object.values(legalConfig.policyRoutes)) assert.ok(page.includes(`href="${route}"`));
   }
   assert.match(viteConfig, /const page = policyPage\(pathname\)/);
   assert.match(viteConfig, /configureServer[^\n]+publicPageMiddleware/);
@@ -51,6 +54,23 @@ test('all public legal and support routes render standalone pages', () => {
   assert.match(brand, /export function legalPolicyHref\(path: string\)/);
   assert.match(policyPage('/terms'), /h2\{[^}]+color:#F9B00A/);
   assert.match(policyPage('/terms'), /a\{color:#F9B00A\}/);
+});
+
+test('privacy and support explain pilot-linked analytics, retention and deletion request boundaries', () => {
+  const privacy = policyPage('/privacy');
+  assert.match(privacy, /first-party analytics linked to pilot and session identifiers/);
+  assert.match(privacy, /analytics sessions older than 180 days/);
+  assert.match(privacy, /Google Mobile Ads/);
+  assert.doesNotMatch(privacy, /anonymous pilot identifier|no advertising tracking SDK/);
+  for (const page of [privacy, policyPage('/support')]) {
+    assert.match(page, /id="account-deletion"/);
+    assert.match(page, /Settings → Account → Request Account Deletion/);
+    assert.match(page, /account stays active while the request is reviewed/);
+    assert.ok(page.includes(`mailto:${legalConfig.supportEmail}?subject=Airport%20Chaos%20account%20deletion`));
+  }
+  assert.match(brand, /Capacitor\.isNativePlatform\(\) \? apiUrl\(path\)\.href : path/);
+  assert.match(pilotMenu, /label: 'REQUEST ACCOUNT DELETION'/);
+  assert.match(bootstrap, /apiUrl\('\/api\/account\/deletion-request'\)[\s\S]*?pilotHeaders\(expectedPilotId\)[\s\S]*?JSON\.stringify\(\{ expectedPilotId \}\)/);
 });
 
 test('desktop controls bar is centered, single-line, gold, and still hidden for touch layouts', () => {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -55,11 +55,13 @@ test('production enforces session, request and QA boundaries even with tester fl
   initializeDatabase(database);
   const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
   const testerCode = 'synthetic-isolation-check';
+  const adminPassword = randomUUID();
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
       NODE_ENV: 'production', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
       REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
+      AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
       AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
       AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
     },
@@ -127,7 +129,13 @@ test('production enforces session, request and QA boundaries even with tester fl
   const socketUrl = `ws://127.0.0.1:${address.port}/?city=milwaukee&chaosqa=1&protocol=${PROTOCOL_VERSION}`;
   socket = new WebSocket(socketUrl, { origin });
   assert.equal((await once(socket, 'close', { signal: AbortSignal.timeout(5_000) }))[0], 4003);
-  socket = new WebSocket(socketUrl, { origin, headers: { Cookie: cookie } });
+  const flightTab = randomUUID();
+  const reserved = await fetch(`${endpoint}/api/gameplay/admission`, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId },
+    body: JSON.stringify({ action: 'reserve', flightTab }),
+  });
+  assert.equal(reserved.status, 200);
+  socket = new WebSocket(`${socketUrl}&flightTab=${flightTab}`, { origin, headers: { Cookie: cookie } });
   const welcome = await receivePacket(socket, 'welcome');
   assert.equal(welcome.profile.pilotId, profile.pilotId);
   assert.equal(welcome.profile.testerCodeEnabled, false);
@@ -159,8 +167,52 @@ test('production enforces session, request and QA boundaries even with tester fl
     else assert.equal(result.dailyReward?.claimCount, 1);
   }
   assert.equal(new PlayerProfileStore(database).walletBalances(profile.pilotId)?.credits, profile.credits + 25);
+  const requestDeletion = (expectedPilotId: string, source = origin) => fetch(endpoint + '/api/account/deletion-request', {
+    method: 'POST', headers: { Origin: source, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedPilotId }),
+  });
+  assert.equal((await requestDeletion(profile.pilotId, 'https://untrusted.invalid')).status, 403);
+  assert.equal((await requestDeletion(legacy.pilotId)).status, 409);
+  for (let i = 0; i < 2; i++) {
+    const request = await requestDeletion(profile.pilotId);
+    assert.equal(request.status, 202);
+    assert.deepEqual(await request.json(), { requested: true });
+  }
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) });
   socket.send('x'.repeat(maxRealtimePayload + 1));
   assert.equal((await closed)[0], 1009);
-  assert.equal(await (await fetch(`${endpoint}/health`)).text(), 'ok');
+  const health = await fetch(`${endpoint}/health`);
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('cache-control'), 'no-store');
+  assert.equal(await health.text(), 'ok');
+  const authorization = 'Basic ' + Buffer.from('admin:' + adminPassword).toString('base64');
+  for (const page of ['analytics', 'monitoring']) {
+    const route = endpoint + '/admin/' + page;
+    const denied = await fetch(route, { headers: { Cookie: cookie } });
+    assert.equal(denied.status, 401);
+    assert.equal(await denied.text(), 'Authentication required');
+    const response = await fetch(route, { headers: { Authorization: authorization, Origin: origin } });
+    assert.equal(response.status, 200, page);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.has('access-control-allow-origin'), false);
+    const body = await response.text();
+    for (const privateValue of [adminPassword, cookie, database, profile.pilotId, flightTab]) {
+      assert.equal(body.includes(privateValue), false);
+    }
+    if (page === 'analytics') {
+      assert.match(body, /DAU \/ WAU \/ MAU/);
+      assert.match(body, /Deletion requests/);
+      assert.doesNotMatch(body, /Business metrics unavailable/);
+      assert.match(response.headers.get('content-type')!, /text\/html/);
+    } else {
+      const report = JSON.parse(body);
+      assert.equal(report.ready, true);
+      assert.equal(report.admission.limit, 6);
+      assert.equal(report.admission.rejectedLaunches, 0);
+      assert.equal(report.reservationToJoin.measured, 1);
+      assert.ok(report.storage.databaseBytes > 0);
+      assert.ok(report.counts.authenticationFailures >= 2);
+      assert.ok(report.counts.wsInvalidMessages >= 2);
+    }
+  }
 });

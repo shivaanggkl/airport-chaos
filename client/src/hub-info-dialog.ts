@@ -1,3 +1,4 @@
+import { legalConfig } from '../../shared/legal-config.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { SPONSOR_CONTACT_EMAIL } from './company-contact';
 import { createContextPageTitle } from './context-page-shell';
@@ -128,10 +129,41 @@ export class HubInfoDialog {
 
   openGuestProgress(trigger: HTMLElement, protect: () => void): void {
     this.heading.textContent = 'PLAYING AS GUEST';
-    this.lead.textContent = 'Your progress is saved on this device.';
-    this.description.textContent = 'Sign in to keep it safe.';
+    this.lead.textContent = 'Guest access depends on this device’s session.';
+    this.description.textContent = 'Sign in to protect your progress.';
     this.showAction(trigger, 'SIGN IN', protect);
     this.actionClose.textContent = 'CONTINUE AS GUEST';
+  }
+
+  openDeletionRequest(trigger: HTMLElement, pilotName: string, submit?: () => Promise<boolean>): void {
+    const help = `You can also request removal by email at ${legalConfig.supportEmail}.`;
+    this.heading.textContent = 'ACCOUNT DELETION';
+    this.lead.textContent = submit ? `Request deletion for ${pilotName}?` : 'Pilot session unavailable';
+    this.description.textContent = submit
+      ? 'This includes your profile and saved progress. Your account stays active during review.'
+      : 'Reconnect to your pilot or sign in to send a request.';
+    this.balance.hidden = this.contact.hidden = this.copy.hidden = true;
+    this.primary.hidden = !submit;
+    this.primary.textContent = 'SEND REQUEST';
+    this.actionClose.textContent = submit ? 'CANCEL' : 'CLOSE';
+    this.status.textContent = submit ? '' : help;
+    const confirm = async () => {
+      if (!submit || this.primary.hidden) return;
+      this.primary.hidden = true;
+      this.actionClose.textContent = 'CLOSE';
+      this.actionClose.focus();
+      this.status.textContent = 'Sending request…';
+      const requested = await submit().catch(() => false);
+      if (!this.dialog.open || this.primary.onclick !== confirm) return;
+      this.lead.textContent = pilotName;
+      this.description.textContent = requested
+        ? 'Your account remains active while we review the request.'
+        : 'Could not confirm your request. Check your connection and pilot, then try again.';
+      this.status.textContent = requested ? 'Request received for review.' : help;
+    };
+    this.primary.onclick = confirm;
+    this.open(trigger);
+    this.actionClose.focus();
   }
 
   openPurchaseSignIn(trigger: HTMLElement, signIn: () => void): void {
@@ -181,6 +213,7 @@ export class HubInfoDialog {
   close(): void {
     if (!this.dialog.open) return;
     this.dialog.close();
+    this.primary.onclick = null;
     this.returnFocus?.focus();
     this.returnFocus = undefined;
     this.actionClose.textContent = 'CLOSE';

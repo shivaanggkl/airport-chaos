@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AnalyticsStore } from './analytics.js';
-import { checkIntegrity, checkSchema, databaseVersion, recordMigration, schemaVersion } from './database-schema.js';
+import { checkIntegrity, checkSchema, databaseVersion, migratePrivacyRecords, recordMigration, schemaVersion } from './database-schema.js';
 import { FirehawkPayments } from './firehawk-payments.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { NativePurchaseLedger } from './native-purchases.js';
@@ -50,10 +50,15 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     // database in staging or production, or bypass a recorded schema version.
     const partialFixture = local && !databaseVersion(db) &&
       !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='database_release'").get();
-    if (!fresh && !partialFixture && checkSchema(db) === schemaVersion) {
+    const version = fresh || partialFixture ? 0 : checkSchema(db);
+    if (version === 1 || version === schemaVersion) {
       if (releaseEnvironment() === 'staging') {
         stage = 'verifying the staging cutover snapshot';
         verifyStagingCutover(db, path, 'current');
+      }
+      if (version === 1) {
+        stage = 'adding privacy request and activation records';
+        migratePrivacyRecords(db);
       }
       db.exec('COMMIT');
       return;

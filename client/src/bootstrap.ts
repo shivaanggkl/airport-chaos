@@ -1213,6 +1213,8 @@ function hubMissionContext(): { city: CityDefinition; activeCity?: string; activ
 
 function hubPilotMenuData(): PilotMenuData {
   const profile = authoritativeHomeProfile;
+  const expectedPilotId = profile?.pilotId;
+  const pilotName = profile?.pilotName ?? garageIdentity.displayName;
   const { city, activeCity, active } = hubMissionContext();
   const missionState = profile?.missions?.[city.id];
   const objectiveCycle = profile?.objectives?.[notificationSection === 'daily' ? 'dallas' : city.id];
@@ -1273,7 +1275,10 @@ function hubPilotMenuData(): PilotMenuData {
       notice: hubAccountNotice,
       providers: hubAccount.providers,
       availableProviders: configuredProviders(hubProviders),
-      pilotName: profile?.pilotName ?? garageIdentity.displayName,
+      pilotName,
+      pilotId: expectedPilotId,
+      requestDeletion: trigger => hubInfoDialog.openDeletionRequest(trigger, pilotName,
+        expectedPilotId ? () => requestAccountDeletion(expectedPilotId) : undefined),
       level: pilotProgress.level,
       xp: pilotProgress.xp,
       credits: garageProfile.credits,
@@ -1376,6 +1381,14 @@ function hubPilotMenuData(): PilotMenuData {
     } },
     guide: { enabled: false, open: () => undefined, replay: () => undefined },
   };
+}
+
+async function requestAccountDeletion(expectedPilotId: string): Promise<boolean> {
+  if (expectedPilotId !== authoritativeHomeProfile?.pilotId || expectedPilotId !== garageIdentity.pilotId) return false;
+  const response = await apiFetch(apiUrl('/api/account/deletion-request'), {
+    method: 'POST', headers: pilotHeaders(expectedPilotId), body: JSON.stringify({ expectedPilotId }),
+  });
+  return response.status === 202 && (await response.json() as { requested?: boolean }).requested === true;
 }
 
 async function hubAccountRequest(path: 'logout' | 'pilot-name', payload: Record<string, string> = {}): Promise<PilotMenuAccountResult> {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -53,9 +53,18 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
   const { port } = probe.address() as { port: number };
   await new Promise<void>(resolve => probe.close(() => resolve()));
   const origin = 'http://127.0.0.1:' + port;
+  const adminPassword = randomUUID();
+  const status = async () => {
+    const response = await fetch(origin + '/admin/monitoring', {
+      headers: { Authorization: 'Basic ' + Buffer.from('admin:' + adminPassword).toString('base64') },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: { NODE_ENV: 'test', PORT: String(port), AIRPORT_CHAOS_PROFILE_DB: path,
+      AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
       AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED: '1', AIRPORT_CHAOS_TRIAL_IP_SECRET: randomUUID() },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -149,6 +158,12 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
   await queued.next('skyDuelWaiting');
   assert.equal(sockets.size, 6);
 
+  const launches = db.prepare(`SELECT environment,json_extract(metadata,'$.mode') mode FROM analytics_events
+    WHERE event_name='session_started' ORDER BY mode`).all();
+  assert.deepEqual(launches.map(row => row.mode),
+    ['air-assault', 'journey', 'public-free-fly', 'sky-duel', 'solo-free-fly', 'training']);
+  assert.ok(launches.every(row => row.environment === 'synthetic'));
+
   // Restarting training retires its current socket without giving up the reserved seat.
   assert.equal((await tutorial(training)).status, 200);
   assert.equal(await firstTraining.closed, realtimeClose.replaced);
@@ -168,6 +183,12 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
   assert.equal(before.attempts[0]?.attempt_id, existing.attemptId);
   for (const url of ['/api/auth/status', '/api/profile', '/api/store/catalog', '/api/journey/dallas'])
     assert.equal((await fetch(origin + url, { headers: { Cookie: cookie(waiting.cookie) } })).status, 200, url);
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM analytics_events
+    WHERE event_name='session_started' AND json_extract(metadata,'$.mode')='training'`).get()?.n, 2);
+  const fullStatus = await status();
+  assert.equal(fullStatus.ready, true);
+  assert.equal(fullStatus.admission.active, 6);
+  assert.equal(fullStatus.admission.utilization, 1);
   await full(await admission(waiting));
   await full(await launch(waiting));
   await full(await tutorial(waiting));
@@ -175,6 +196,9 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
   await full(await post(waiting, '/api/realtime-ticket?flightTab=' + waiting.flightTab, {}, 'capacitor://localhost'));
   await open(waiting, 'sky-duel').rejected();
   await open(trial, 'free-fly').rejected();
+  const afterRejections = await status();
+  assert.equal(afterRejections.admission.rejectedLaunches - fullStatus.admission.rejectedLaunches, 7);
+  assert.equal(afterRejections.counts.unavailable, fullStatus.counts.unavailable);
   assert.deepEqual(protectedData(), before);
 
   // An old tab's delayed close must not release the replacement or its reconnect hold.

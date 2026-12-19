@@ -1,4 +1,4 @@
-import { addColumn, withSavepoint } from './database-schema.js';
+import { addColumn, deletionRequestSchema, withSavepoint } from './database-schema.js';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -113,6 +113,7 @@ export class PilotSessionStore {
         FOREIGN KEY(account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
         FOREIGN KEY(pilot_id) REFERENCES player_profiles(pilot_id) ON DELETE RESTRICT
       );
+      ${deletionRequestSchema}
       CREATE TABLE IF NOT EXISTS pilot_session_migrations (
         pilot_id TEXT PRIMARY KEY, migrated_at INTEGER NOT NULL
       );
@@ -228,6 +229,17 @@ export class PilotSessionStore {
     const row = this.database.prepare('SELECT token_hash,pilot_id,account_id,expires_at,revoked_at FROM pilot_sessions WHERE token_hash=?').get(tokenHash) as SessionRow | undefined;
     if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
     return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash, expiresAt: row.expires_at };
+  }
+
+  // Intake only. A guest request never extends to an account linked later.
+  requestAccountDeletion(identity: SessionIdentity, now = Date.now()): boolean {
+    const session = this.resolveTokenHash(identity.tokenHash, now);
+    if (!session || session.pilotId !== identity.pilotId || session.accountId !== identity.accountId) return false;
+    const link = this.database.prepare('SELECT account_id FROM account_profile_links WHERE pilot_id=?').get(session.pilotId);
+    if (link?.account_id !== session.accountId) return false;
+    this.database.prepare(`INSERT INTO account_deletion_requests(pilot_id,account_id,requested_at)
+      VALUES(?,?,?) ON CONFLICT(pilot_id,account_id) DO NOTHING`).run(session.pilotId, session.accountId ?? '', now);
+    return true;
   }
 
   issueWebSocketTicket(identity: SessionIdentity, now = Date.now()): { ticket: string; expiresAt: number } | undefined {

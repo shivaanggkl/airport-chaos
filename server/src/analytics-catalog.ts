@@ -1,3 +1,11 @@
+import { cityRegistry } from '../../shared/city-registry.mjs';
+import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
+import { publicStoreCatalog } from '../../shared/store-catalog.mjs';
+
+const products = new Map(publicStoreCatalog().map(item => [item.id, item.kind]));
+products.set('cargo', 'aircraft'); // Historical aircraft dimension only.
+const cosmeticIds = new Set(cosmeticCatalog.map(item => item.id));
+
 /** Client events describe intent only. Outcomes are recorded by their authoritative server paths. */
 export const clientIntentProperties = {
   hub_viewed: [], fly_clicked: [], city_selected: ['cityId'], rewards_viewed: [],
@@ -25,6 +33,12 @@ export function parseClientIntent(value: unknown): { event: ClientIntentEvent; c
   const allowed = new Set<string>(['event', 'sessionId', ...clientIntentProperties[event]]);
   if (Object.keys(payload).some(key => !allowed.has(key))) return undefined;
   for (const key of clientIntentProperties[event]) if (typeof payload[key] !== 'string' || !safeDimension.test(payload[key])) return undefined;
+  if (typeof payload.cityId === 'string' && !Object.hasOwn(cityRegistry, payload.cityId)) return undefined;
+  if (typeof payload.aircraftType === 'string' && products.get(payload.aircraftType) !== 'aircraft') return undefined;
+  if (typeof payload.cosmeticId === 'string' && !cosmeticIds.has(payload.cosmeticId)) return undefined;
+  if (typeof payload.itemId === 'string' && products.get(payload.itemId) !== payload.itemType) return undefined;
+  if (typeof payload.category === 'string' && !['featured', 'aircraft', 'effects', 'cities'].includes(payload.category)) return undefined;
+  if (typeof payload.currency === 'string' && !['credits', 'sky_tokens'].includes(payload.currency)) return undefined;
   return { event, sessionId: payload.sessionId,
     cityId: typeof payload.cityId === 'string' ? payload.cityId : undefined,
     aircraftType: typeof payload.aircraftType === 'string' ? payload.aircraftType : undefined,

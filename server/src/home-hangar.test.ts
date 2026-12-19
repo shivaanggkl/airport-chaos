@@ -60,7 +60,7 @@ test('account UI offers Google, Apple, or device-bound guest play without passwo
   assert.doesNotMatch(menu, /LINKED ACCOUNTS|LINK \$\{method\.label\}/);
   assert.match(menu, /CHOOSE HOW TO PLAY/);
   assert.match(menu, /Continue with \$\{provider === 'google' \? 'Google' : 'Apple'\}/);
-  assert.match(menu, /pilot-auth-divider[\s\S]*PLAY AS GUEST[\s\S]*Playing as Guest — progress is saved on this device[\s\S]*legalConfig\.policyRoutes\.terms[\s\S]*legalConfig\.policyRoutes\.privacy/);
+  assert.match(menu, /pilot-auth-divider[\s\S]*PLAY AS GUEST[\s\S]*Playing as Guest — access depends on this device’s session[\s\S]*legalConfig\.policyRoutes\.terms[\s\S]*legalConfig\.policyRoutes\.privacy/);
   assert.doesNotMatch(menu, /pilot-account-auth-form|authMode|Password|CREATE ACCOUNT/);
   assert.match(menu, /if \(actionPending\) return;[\s\S]*querySelectorAll<HTMLButtonElement \| HTMLInputElement>\('button, input'\)[\s\S]*aria-busy/);
   assert.match(css, /\.pilot-menu-card \.pilot-provider-google[\s\S]*background: #fff/);
@@ -92,7 +92,7 @@ test('Pilot Hub leaves space for launch cards and keeps legal links in the Pilot
   const menu = read('client/src/pilot-menu.ts');
   assert.doesNotMatch(html, /id="home-brand-signature"/);
   assert.doesNotMatch(bootstrap, /mountCompactBrandFooter/);
-  assert.match(menu, /private legalSupportSections\(\)[\s\S]*Terms of Use[\s\S]*Privacy Policy[\s\S]*Refund Policy[\s\S]*Support/);
+  assert.match(menu, /private legalSupportSections\(\)[\s\S]*Terms of Use[\s\S]*Privacy Notice[\s\S]*Refund Policy[\s\S]*Support/);
 });
 
 test('flight entry keeps the city visible until gameplay is ready and the launch wait is visible', () => {
@@ -149,7 +149,7 @@ test('Pilot Hub routes to canonical Garage and profile screens without duplicate
   assert.match(menu, /this\.activeSection === 'AUDIO'/);
   assert.match(menu, /this\.activeSection === 'HELP'[\s\S]*OPEN CONTROLS[\s\S]*Hints On/);
   assert.match(menu, /this\.activeSection === 'WORLD \/ CITIES'/);
-  assert.match(menu, /private legalSupportSections\(\)[\s\S]*Terms of Use[\s\S]*Privacy Policy[\s\S]*Refund Policy[\s\S]*Support/);
+  assert.match(menu, /private legalSupportSections\(\)[\s\S]*Terms of Use[\s\S]*Privacy Notice[\s\S]*Refund Policy[\s\S]*Support/);
   assert.doesNotMatch(menu, /label: 'CITY GUIDE'|label: 'EXIT FLIGHT'|label: 'WORLD \/ CITIES'/);
   assert.match(menu, /label: 'RESTART \/ RESPAWN'[\s\S]*intent: 'danger'/);
   assert.doesNotMatch(home, /openPanel|renderPanel|ACTIVE MISSION|DAILY FLIGHT PLAN|PILOT PROFILE/);
