@@ -123,6 +123,7 @@ export class MobileInputControls {
   private demoActive = false;
   private throttlePointer: number | undefined;
   private throttleTarget: number | undefined;
+  private renderedThrottleIndex?: number;
   private boostPointer: number | undefined;
   private readonly boostButton: HTMLButtonElement | null;
   private aimPointer: number | undefined;
@@ -473,9 +474,11 @@ export class MobileInputControls {
   }
 
   private renderThrottle(throttle: number) {
+    const index = mobileThrottleStops.indexOf(mobileThrottleSelection(throttle));
+    if (this.renderedThrottleIndex === index) return;
     const lever = this.root.querySelector<HTMLElement>('[data-touch-throttle]');
     if (!lever) return;
-    const index = mobileThrottleStops.indexOf(mobileThrottleSelection(throttle));
+    this.renderedThrottleIndex = index;
     lever.style.setProperty('--throttle-y', `${(1 - index / 3) * 100}%`);
     lever.setAttribute('aria-valuenow', String(index));
     lever.setAttribute('aria-valuetext', mobileThrottleNames[index]!);

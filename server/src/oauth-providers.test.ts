@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { createAuthorizationUrl, exchangeAndVerifyProviderCode, nativeProviderConfig, pkceChallenge, verifyNativeProviderToken, verifyProviderIdToken, type OAuthProvider } from './oauth-providers.js';
+import { createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, verifyNativeProviderToken, verifyProviderIdToken, type OAuthProvider } from './oauth-providers.js';
 
 const now = 1_700_000_000_000;
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -178,3 +178,47 @@ test('provider tokens and server credentials are absent from client-authoritativ
   assert.doesNotMatch(client, /\bid_token\b|\baccess_token\b|GOOGLE_CLIENT_SECRET|APPLE_PRIVATE_KEY/);
   assert.match(client, /authorizationUrl/);
 });
+
+for (const provider of ['google', 'apple'] as const) {
+  test(provider + ' deletion revokes only the matching verified grant and fails closed on provider errors', async () => {
+    const config = { provider, clientId: provider + '-client', redirectUri: 'https://example.invalid/return',
+      keyId: 'test-key', teamId: 'test-team',
+      privateKey: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString() };
+    const code = { code: 'test-only', nonce: 'expected-nonce', codeVerifier: 'fixture' };
+    const seconds = Math.floor(Date.now() / 1000);
+    const signed = token(provider, { iat: seconds - 2, exp: seconds + 300 });
+    let revocations = 0;
+    let status = 503;
+    let provideToken = true;
+    const grants: URLSearchParams[] = [];
+    const fetcher = (async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/token')) return Response.json({ id_token: signed,
+        ...(provideToken ? provider === 'google' ? { access_token: 'mock-access' } : { refresh_token: 'mock-refresh' } : {}) });
+      if (url.endsWith('/revoke')) {
+        revocations++;
+        grants.push(new URLSearchParams(String(init?.body)));
+        assert.equal(init?.method, 'POST');
+        assert.equal(init?.redirect, 'error');
+        assert.equal(url, provider === 'google' ? 'https://oauth2.googleapis.com/revoke' : 'https://appleid.apple.com/auth/revoke');
+        return new Response('', { status });
+      }
+      return Response.json({ keys: [jwk] });
+    }) as typeof fetch;
+    const accepted = (identity: { subject: string }) => identity.subject === provider + '-subject';
+    await assert.rejects(verifyAndRevokeForDeletion(config, { ...code, nonce: 'wrong' }, accepted, fetcher));
+    assert.equal(await verifyAndRevokeForDeletion(config, code, () => false, fetcher), 'mismatch');
+    assert.equal(revocations, 0);
+    assert.equal(await verifyAndRevokeForDeletion(config, code, accepted, fetcher), 'pending');
+    status = 200;
+    assert.equal(await verifyAndRevokeForDeletion(config, code, accepted, fetcher), 'revoked');
+    provideToken = false;
+    assert.equal(await verifyAndRevokeForDeletion(config, code, accepted, fetcher), 'pending');
+    assert.equal(revocations, 2);
+    for (const body of grants) {
+      assert.equal(body.get('token'), provider === 'google' ? 'mock-access' : 'mock-refresh');
+      assert.equal(body.has('client_secret'), provider === 'apple');
+      assert.equal(body.has('id_token'), false);
+    }
+  });
+}

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import type { AnalyticsStore } from './analytics.js';
+import { scheduleDatabaseBackup } from './database-schedule.js';
+import { startPush } from './push-runtime.js';
+
+test('maintenance waits for a running archive and cancels all future work', async t => {
+  const env = process.env;
+  process.env = { AIRPORT_CHAOS_BACKUP_DAILY: 'true', AIRPORT_CHAOS_BACKUP_BUCKET: 'fixture' };
+  const child = new EventEmitter();
+  const spawn = t.mock.method(childProcess, 'spawn', () => child);
+  syncBuiltinESMExports();
+  t.after(() => {
+    process.env = env;
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  const drain = scheduleDatabaseBackup('local');
+  t.mock.timers.tick(60_000);
+  assert.equal(spawn.mock.callCount(), 1);
+  let drained = false;
+  const done = drain().then(() => { drained = true; });
+  await nextTurn();
+  assert.equal(drained, false);
+  child.emit('close', 0);
+  await done;
+  t.mock.timers.tick(2 * 86_400_000);
+  assert.equal(spawn.mock.callCount(), 1);
+});
+
+test('maintenance drains deferred metrics exactly once before closing the push store', async t => {
+  const env = process.env;
+  process.env = { NODE_ENV: 'test', AIRPORT_CHAOS_PUSH_ENABLED: 'false' };
+  t.after(() => { process.env = env; });
+  const dir = mkdtempSync(join(tmpdir(), 'airport-push-drain-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'test.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE wallet_transactions(id)');
+  db.close();
+  const recordEvent = t.mock.fn();
+  const push = startPush(file, { recordEvent } as unknown as AnalyticsStore, { environment: 'synthetic', host: 'local' });
+  assert.ok(push && !push.ready);
+  push.store.db.exec("INSERT INTO push_accounts(pilot,active,zone,consent) VALUES('pilot',0,'UTC',1)");
+  push.store.flight('server', 'socket', 'pilot', true);
+  const expected = push.store.db.prepare('SELECT count(*) AS n FROM push_jobs').get()!.n;
+  assert.ok(Number(expected) > 0);
+  assert.equal(recordEvent.mock.callCount(), 0);
+  await Promise.all([push.drain(), push.drain()]);
+  assert.equal(recordEvent.mock.callCount(), expected);
+  assert.equal(push.store.db.isOpen, false);
+});

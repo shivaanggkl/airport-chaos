@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { horizontalDistanceSquared, isFiniteGuidancePosition, opponentAltitudeGuidance } from '../../client/src/opponent-altitude-guidance.ts';
-import { journeyDallas13, journeyDallas14, journeyDallas16, journeyDallas17, journeyDallas18 } from '../../shared/journey-mission.mjs';
+import { journeyDallas08, journeyDallas09, journeyDallas10, journeyDallas12, journeyDallas13, journeyDallas14, journeyDallas16, journeyDallas17, journeyDallas18 } from '../../shared/journey-mission.mjs';
 
 class Element {
  children=[]; className=''; textContent=''; hidden=false;
@@ -105,58 +105,62 @@ test('Sky Duel gates both human and AI guidance on live match and current oppone
 });
 
 const healthRowsSource=main.slice(main.indexOf('  const activeMissionId = journeyAttempt.missionId;',main.indexOf('const crossfireMission =')),main.indexOf('  if (legendaryMission) {',main.indexOf('  const activeMissionId = journeyAttempt.missionId;',main.indexOf('const crossfireMission ='))));
-test('M10 reuses health rows for both opponents, independent damage, kills and retry',()=>{
- const rows=Array.from({length:3},()=>({row:{hidden:false,style:{setProperty(_key,value){this.percent=value;}}},name:{textContent:''},value:{textContent:''}}));
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyAttempt:{missionId:journeyDallas16.id,status:'RACING',enemyHealths:[225,100],crossfireKills:0},surpriseMission:false,firstContactMission:false,showdownMission:false,ironMission:false,crossfireMission:journeyDallas16,breakoutMission:false,elevatorMission:false,escortHudMissions:[],journeyDallas16,remotePlayers:new Map(),recordEscortHudHealth:()=>{},escortHealthRows:rows,escortHudAircraft:[],escortHudHealth:[],aircraftDefinitions:{privateJet:{callsign:'NIGHTOWL'},trainer:{callsign:'BLUEJAY'}},monsterBossHud:{classList:{toggle(){}}},escortHealthHud:{classList:{toggle(){}}}});
- const render=()=>vm.runInContext(transpile('{'+healthRowsSource+'}'),ctx);
- render();
- assert.equal(rows[0].name.textContent,'NIGHTOWL');assert.equal(rows[1].name.textContent,'BLUEJAY');
- assert.equal(rows[0].value.textContent,'225 / 300 HP');assert.equal(rows[0].row.style.percent,'75%');
- assert.equal(rows[1].value.textContent,'100 / 300 HP');assert.equal(rows[2].row.hidden,true);
- ctx.journeyAttempt.crossfireKills=1;render();
- assert.equal(rows[0].value.textContent,'0 / 300 HP');assert.equal(rows[0].row.style.percent,'0%');
- assert.equal(rows[1].value.textContent,'100 / 300 HP');
- ctx.journeyAttempt.crossfireKills=0;ctx.journeyAttempt.enemyHealths=[300,300];render();
- assert.equal(rows[0].value.textContent,'300 / 300 HP');assert.equal(rows[1].value.textContent,'300 / 300 HP');
+const renderRows = new vm.Script(transpile('{'+healthRowsSource+'}'));
+function healthFixture(mission, health) {
+ const rows=Array.from({length:4},()=>({row:{hidden:false,style:{setProperty(key,value){assert.equal(key,'--escort-health');this.percent=value;}}},name:{textContent:''},value:{textContent:''}}));
+ const attempt={missionId:mission.id,status:'RACING',crossfireKills:0,...health};
+ const ctx=vm.createContext({
+  journeyDallas08,journeyDallas09,journeyDallas10,journeyDallas12,journeyDallas13,journeyDallas14,
+  journeyDallasTwinHunters01,journeyDallas16,journeyDallas17,journeyDallas18,journeyAttempt:attempt,
+  survivalMission:false,surpriseMission:mission===journeyDallas14,firstContactMission:mission===journeyDallas13,
+  showdownMission:mission===journeyDallas18,ironMission:mission===journeyDallas17,crossfireMission:journeyCrossfireMission(mission.id),
+  breakoutMission:false,elevatorMission:false,escortHudMissions:[],remotePlayers:new Map(),recordEscortHudHealth(){},
+  escortHealthRows:rows,escortHudAircraft:[],escortHudHealth:[],
+  aircraftDefinitions:{cargo:{callsign:'MAMMOTH'},fighter:{callsign:'FIREHAWK'},privateJet:{callsign:'NIGHTOWL'},trainer:{callsign:'BLUEJAY'}},
+  monsterBossHud:{classList:{toggle(){}}},escortHealthHud:{classList:{toggle(){}}},
+ });
+ // The compact HUD prints remaining HP and represents maximum HP through the bar.
+ return (names, remaining, maximum, changes={}) => {
+  Object.assign(attempt,changes);
+  renderRows.runInContext(ctx);
+  const visible=rows.filter(r=>!r.row.hidden);
+  assert.deepEqual(visible.map(r=>r.name.textContent),names);
+  assert.deepEqual(visible.map(r=>r.value.textContent),remaining.map(hp=>`${hp} HP`));
+  assert.deepEqual(visible.map(r=>r.row.style.percent),remaining.map((hp,i)=>`${hp/maximum[i]*100}%`));
+  assert(rows.slice(names.length).every(r=>r.row.hidden));
+ };
+}
+
+test('Double Threat reuses health rows for both opponents, independent damage, kills and retry',()=>{
+ const check=healthFixture(journeyDallas16,{enemyHealths:[225,100]});
+ const names=['NIGHTOWL','BLUEJAY'],max=[300,300];
+ check(names,[225,100],max);
+ check(names,[0,100],max,{crossfireKills:1});
+ check(names,max,max,{crossfireKills:0,enemyHealths:[...max]});
 });
 
-test('M11 shares the opponent rows with independent Mammoth, Nightowl and Bluejay HP',()=>{
- const rows=Array.from({length:3},()=>({row:{hidden:false,style:{setProperty(_key,value){this.percent=value;}}},name:{textContent:''},value:{textContent:''}}));
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyAttempt:{missionId:journeyDallas17.id,status:'RACING',enemyHealths:[225,150,100],crossfireKills:0},surpriseMission:false,firstContactMission:false,showdownMission:false,ironMission:true,crossfireMission:false,breakoutMission:false,elevatorMission:false,escortHudMissions:[],journeyDallas17,remotePlayers:new Map(),recordEscortHudHealth:()=>{},escortHealthRows:rows,escortHudAircraft:[],escortHudHealth:[],aircraftDefinitions:{cargo:{callsign:'MAMMOTH'},privateJet:{callsign:'NIGHTOWL'},trainer:{callsign:'BLUEJAY'}},monsterBossHud:{classList:{toggle(){}}},escortHealthHud:{classList:{toggle(){}}}});
- const render=()=>vm.runInContext(transpile('{'+healthRowsSource+'}'),ctx);
- render();
- assert.deepEqual(rows.map(r=>r.name.textContent),['MAMMOTH','NIGHTOWL','BLUEJAY']);
- assert.deepEqual(rows.map(r=>r.value.textContent),['225 / 300 HP','150 / 300 HP','100 / 200 HP']);
- assert.deepEqual(rows.map(r=>r.row.style.percent),['75%','50%','50%']);
- assert(rows.every(r=>!r.row.hidden));
- ctx.journeyAttempt.crossfireKills=5;render();
- assert.deepEqual(rows.map(r=>r.value.textContent),['0 / 300 HP','150 / 300 HP','0 / 200 HP']);
- ctx.journeyAttempt.crossfireKills=0;ctx.journeyAttempt.enemyHealths=[300,300,200];render();
- assert.deepEqual(rows.map(r=>r.value.textContent),['300 / 300 HP','300 / 300 HP','200 / 200 HP']);
+test('Iron Hunter shares the opponent rows with independent Mammoth, Nightowl and Bluejay HP',()=>{
+ const check=healthFixture(journeyDallas17,{enemyHealths:[225,150,100]});
+ const names=['MAMMOTH','NIGHTOWL','BLUEJAY'],max=[300,300,200];
+ check(names,[225,150,100],max);
+ check(names,[0,150,0],max,{crossfireKills:5});
+ check(names,max,max,{crossfireKills:0,enemyHealths:[...max]});
 });
 
-test('M12 shares four health rows and distinguishes both Firehawks through kills and retry',()=>{
- const rows=Array.from({length:4},()=>({row:{hidden:false,style:{setProperty(_key,value){this.percent=value;}}},name:{textContent:''},value:{textContent:''}}));
+test('Final Showdown shares four health rows and distinguishes both Firehawks through kills and retry',()=>{
  assert.match(main,/length: escortHealthRowCount/);
  assert.match(main,/Math.max\(journeyDallas18.enemies.length, \.\.\.escortHudMissions.map\(mission => mission.escortCount\)\)/);
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyAttempt:{missionId:journeyDallas18.id,status:'RACING',enemyHealths:[250,125,150,100],crossfireKills:0},surpriseMission:false,firstContactMission:false,showdownMission:true,ironMission:false,crossfireMission:false,breakoutMission:false,elevatorMission:false,escortHudMissions:[],journeyDallas18,remotePlayers:new Map(),recordEscortHudHealth:()=>{},escortHealthRows:rows,escortHudAircraft:[],escortHudHealth:[],aircraftDefinitions:{fighter:{callsign:'FIREHAWK'},privateJet:{callsign:'NIGHTOWL'},trainer:{callsign:'BLUEJAY'}},monsterBossHud:{classList:{toggle(){}}},escortHealthHud:{classList:{toggle(){}}}});
- const render=()=>vm.runInContext(transpile('{'+healthRowsSource+'}'),ctx);
- render();
- assert.deepEqual(rows.map(r=>r.name.textContent),['FIREHAWK 1','FIREHAWK 2','NIGHTOWL','BLUEJAY']);
- assert.deepEqual(rows.map(r=>r.value.textContent),['250 / 300 HP','125 / 300 HP','150 / 200 HP','100 / 200 HP']);
- assert(rows.every(r=>!r.row.hidden));
- ctx.journeyAttempt.crossfireKills=10;render();
- assert.deepEqual(rows.map(r=>r.value.textContent),['250 / 300 HP','0 / 300 HP','150 / 200 HP','0 / 200 HP']);
- ctx.journeyAttempt.crossfireKills=0;ctx.journeyAttempt.enemyHealths=[300,300,200,200];render();
- assert.deepEqual(rows.map(r=>r.value.textContent),['300 / 300 HP','300 / 300 HP','200 / 200 HP','200 / 200 HP']);
+ const check=healthFixture(journeyDallas18,{enemyHealths:[250,125,150,100]});
+ const names=['FIREHAWK 1','FIREHAWK 2','NIGHTOWL','BLUEJAY'],max=[300,300,200,200];
+ check(names,[250,125,150,100],max);
+ check(names,[250,0,150,0],max,{crossfireKills:10});
+ check(names,max,max,{crossfireKills:0,enemyHealths:[...max]});
 });
 
 for(const mission of [journeyDallas13,journeyDallas14])test(`${mission.name}: shares one HP row with authoritative damage and retry health`,()=>{
- const rows=Array.from({length:4},()=>({row:{hidden:false,style:{setProperty(_key,value){this.percent=value;}}},name:{textContent:''},value:{textContent:''}}));
- const ctx=vm.createContext({journeyCrossfireMission,journeyDallasTwinHunters01,journeyAttempt:{missionId:mission.id,status:'RACING',targetHealth:mission.enemyHealth/2},surpriseMission:mission===journeyDallas14,firstContactMission:mission===journeyDallas13,showdownMission:false,ironMission:false,crossfireMission:false,breakoutMission:false,elevatorMission:false,escortHudMissions:[],journeyDallas13,journeyDallas14,remotePlayers:new Map(),recordEscortHudHealth:()=>{},escortHealthRows:rows,escortHudAircraft:[],escortHudHealth:[],aircraftDefinitions:{privateJet:{callsign:'NIGHTOWL'},trainer:{callsign:'BLUEJAY'}},monsterBossHud:{classList:{toggle(){}}},escortHealthHud:{classList:{toggle(){}}}});
- const render=()=>vm.runInContext(transpile('{'+healthRowsSource+'}'),ctx);
- render();assert.equal(rows[0].name.textContent,mission===journeyDallas13?'NIGHTOWL':'BLUEJAY');assert.equal(rows[0].value.textContent,`${mission.enemyHealth/2} / ${mission.enemyHealth} HP`);assert.equal(rows[0].row.style.percent,'50%');
- assert(rows.slice(1).every(r=>r.row.hidden));
- ctx.journeyAttempt.targetHealth=0;render();assert.equal(rows[0].value.textContent,`0 / ${mission.enemyHealth} HP`);
- ctx.journeyAttempt.targetHealth=mission.enemyHealth;render();assert.equal(rows[0].value.textContent,`${mission.enemyHealth} / ${mission.enemyHealth} HP`);
+ const check=healthFixture(mission,{targetHealth:mission.enemyHealth/2});
+ const names=[mission===journeyDallas13?'NIGHTOWL':'BLUEJAY'],max=[mission.enemyHealth];
+ check(names,[mission.enemyHealth/2],max);
+ check(names,[0],max,{targetHealth:0});
+ check(names,max,max,{targetHealth:mission.enemyHealth});
 });

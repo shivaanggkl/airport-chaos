@@ -1,4 +1,4 @@
-import { addColumn, withSavepoint } from './database-schema.js';
+import { addColumn, deletionRequestSchema, withSavepoint } from './database-schema.js';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -31,7 +31,7 @@ export type AuthResult = {
   expiresAt?: number; guestPreserved?: boolean; createdAccount?: boolean; referralAttributed?: boolean;
 };
 export type ProviderName = 'google' | 'apple';
-export type OAuthAction = 'login' | 'link';
+export type OAuthAction = 'login' | 'link' | 'delete';
 export type OAuthFlow = {
   provider: ProviderName; action: OAuthAction; session: SessionIdentity; nonce: string;
   codeVerifier?: string; redirectUri: string; returnTo: string; referralCode?: string;
@@ -44,6 +44,11 @@ type SessionRow = {
 };
 
 function hashToken(token: string): string { return createHash('sha256').update(token).digest('hex'); }
+// Private request evidence. No credential, provider subject or email in metadata.
+export function deletionProofKey(pilotId: string, accountId: string) {
+  return 'deletion-proof:' + hashToken(JSON.stringify([pilotId, accountId]));
+}
+
 function cookieValue(cookieHeader: string | undefined): string | undefined {
   for (const part of (cookieHeader ?? '').split(';')) {
     const [name, ...value] = part.trim().split('=');
@@ -113,6 +118,7 @@ export class PilotSessionStore {
         FOREIGN KEY(account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
         FOREIGN KEY(pilot_id) REFERENCES player_profiles(pilot_id) ON DELETE RESTRICT
       );
+      ${deletionRequestSchema}
       CREATE TABLE IF NOT EXISTS pilot_session_migrations (
         pilot_id TEXT PRIMARY KEY, migrated_at INTEGER NOT NULL
       );
@@ -230,6 +236,54 @@ export class PilotSessionStore {
     return { pilotId: row.pilot_id, accountId: row.account_id ?? undefined, tokenHash: row.token_hash, expiresAt: row.expires_at };
   }
 
+  // Intake only. A guest request never extends to an account linked later.
+  requestAccountDeletion(identity: SessionIdentity, now = Date.now()): boolean {
+    // Registered sessions are rotated only on successful sign-up or sign-in.
+    // Activity never refreshes this clock. Guests have only their current secret cookie.
+    if (identity.accountId && !this.database.prepare(`SELECT 1 FROM pilot_sessions WHERE token_hash=?
+      AND created_at BETWEEN ? AND ?`).get(identity.tokenHash, now - 300_000, now)) return false;
+    return this.recordDeletion(identity, now, 'session');
+  }
+
+  requestProviderDeletion(flow: OAuthFlow, verified: {
+    provider: ProviderName; subject: string; tokenHash: string; expiresAt: number;
+  }, now = Date.now()): boolean {
+    const { session, provider } = flow;
+    if (flow.action !== 'delete' || !session.accountId || provider !== verified.provider || verified.expiresAt <= now) return false;
+    if (!this.database.prepare(`SELECT 1 FROM auth_identities WHERE account_id=? AND provider=? AND provider_subject=?`)
+      .get(session.accountId, provider, verified.subject)) return false;
+    return withSavepoint(this.database, () => {
+      const used = this.database.prepare('INSERT OR IGNORE INTO provider_token_replays VALUES(?,?,?,?)')
+        .run(verified.tokenHash, provider, now, verified.expiresAt);
+      return !!used.changes && this.recordDeletion(session, now, provider, hashToken(flow.nonce));
+    });
+  }
+
+  private recordDeletion(identity: SessionIdentity, now: number, method: 'session' | ProviderName, binding?: string): boolean {
+    const session = this.resolveTokenHash(identity.tokenHash, now);
+    if (!session || session.pilotId !== identity.pilotId || session.accountId !== identity.accountId) return false;
+    const link = this.database.prepare('SELECT account_id FROM account_profile_links WHERE pilot_id=?').get(session.pilotId);
+    if (link?.account_id !== session.accountId) return false;
+    const account = session.accountId ?? '';
+    return withSavepoint(this.database, () => {
+      this.database.prepare(`INSERT INTO account_deletion_requests(pilot_id,account_id,requested_at)
+        VALUES(?,?,?) ON CONFLICT(pilot_id,account_id) DO NOTHING`).run(session.pilotId, account, now);
+      const key = deletionProofKey(session.pilotId, account);
+      const proof = { method, binding, verifiedAt: now, revocation: method === 'session' ? 'none' : 'pending' };
+      this.database.prepare(`INSERT INTO profile_store_metadata(key,value) VALUES(?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, JSON.stringify(proof));
+      return true;
+    });
+  }
+
+  markProviderRevoked(flow: OAuthFlow): void {
+    const { pilotId, accountId } = flow.session;
+    if (!accountId || flow.action !== 'delete') return;
+    this.database.prepare(`UPDATE profile_store_metadata SET value=json_set(value, '$.revocation', 'revoked')
+      WHERE key=? AND json_extract(value, '$.method')=? AND json_extract(value, '$.binding')=?`)
+      .run(deletionProofKey(pilotId, accountId), flow.provider, hashToken(flow.nonce));
+  }
+
   issueWebSocketTicket(identity: SessionIdentity, now = Date.now()): { ticket: string; expiresAt: number } | undefined {
     const session = this.resolveTokenHash(identity.tokenHash, now);
     if (!session || session.pilotId !== identity.pilotId) return undefined;
@@ -312,7 +366,7 @@ export class PilotSessionStore {
     now = Date.now(),
     referralCode?: unknown,
   ): { state: string; nonce: string; codeVerifier?: string } | undefined {
-    if (action === 'link' || identity.accountId) return undefined;
+    if (action === 'link' || (action === 'delete' ? !identity.accountId : !!identity.accountId)) return undefined;
     const state = randomBytes(32).toString('base64url');
     const nonce = randomBytes(32).toString('base64url');
     const codeVerifier = provider === 'google' ? randomBytes(48).toString('base64url') : undefined;
@@ -322,7 +376,7 @@ export class PilotSessionStore {
       state_hash,provider,action,session_token_hash,account_id,nonce,code_verifier,redirect_uri,return_to,referral_code,created_at,expires_at,consumed_at
     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)`).run(
       hashToken(state), provider, action, identity.tokenHash, identity.accountId ?? null, nonce,
-      codeVerifier ?? null, redirectUri, returnTo, normalizedReferralCode ?? null, now, now + 10 * 60_000,
+      codeVerifier ?? null, redirectUri, returnTo, normalizedReferralCode ?? null, now, now + (action === 'delete' ? 5 : 10) * 60_000,
     );
     return { state, nonce, codeVerifier };
   }
@@ -340,7 +394,7 @@ export class PilotSessionStore {
       if (!row) { this.database.exec('ROLLBACK'); return undefined; }
       const consumed = this.database.prepare('UPDATE oauth_flows SET consumed_at=? WHERE state_hash=? AND consumed_at IS NULL').run(now, stateHash);
       const session = this.resolveTokenHash(row.session_token_hash, now);
-      if (!consumed.changes || !session || (row.action === 'link' && (!row.account_id || session.accountId !== row.account_id))) {
+      if (!consumed.changes || !session || (row.action !== 'login' && (!row.account_id || session.accountId !== row.account_id))) {
         this.database.exec('ROLLBACK'); return undefined;
       }
       this.database.exec('COMMIT');
@@ -353,7 +407,7 @@ export class PilotSessionStore {
     verified: { provider: ProviderName; subject: string; email?: string; displayName?: string; avatarUrl?: string; tokenHash: string; expiresAt: number },
     now = Date.now(),
   ): ProviderAuthResult {
-    if (flow.action === 'link') return { ok: false, error: 'ACCOUNT_LINKING_DISABLED' };
+    if (flow.action !== 'login') return { ok: false, error: 'ACCOUNT_LINKING_DISABLED' };
     if (flow.provider !== verified.provider || verified.expiresAt <= now) return { ok: false, error: 'Provider authentication failed.' };
     const email = normalizeAccountEmail(verified.email);
     const avatarUrl = normalizeProviderAvatarUrl(verified.provider, verified.avatarUrl);
@@ -409,6 +463,12 @@ export class PilotSessionStore {
       const issued = this.insertSession(pilotId, accountId, now, accountSessionLifetimeMs);
       this.database.prepare('UPDATE player_profiles SET legacy_imported=1 WHERE pilot_id=?').run(pilotId);
       this.database.prepare('UPDATE accounts SET updated_at=? WHERE account_id=?').run(now, accountId);
+      // Signing in again can create another grant after a successful revocation.
+      if (this.database.prepare('SELECT 1 FROM account_deletion_requests WHERE pilot_id=? AND account_id=?').get(pilotId, accountId)) {
+        this.database.prepare(`UPDATE profile_store_metadata
+          SET value=json_set(json_remove(value,'$.binding'),'$.revocation','pending') WHERE key=?`)
+          .run(deletionProofKey(pilotId, accountId));
+      }
       this.database.exec('COMMIT');
       return {
         ok: true, identity: { pilotId, accountId, tokenHash: issued.tokenHash }, cookie: issued.cookie,

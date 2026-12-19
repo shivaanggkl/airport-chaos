@@ -1,3 +1,4 @@
+import { apiUrl } from './transport';
 import { Capacitor } from '@capacitor/core';
 import { legalConfig } from '../../shared/legal-config.mjs';
 
@@ -17,7 +18,7 @@ export const gameBrand = {
 } as const;
 
 export function legalPolicyHref(path: string): string {
-  return Capacitor.isNativePlatform() ? new URL(path, gameBrand.gameUrl).href : path;
+  return Capacitor.isNativePlatform() ? apiUrl(path).href : path;
 }
 
 let logoPromise: Promise<HTMLImageElement | null> | undefined;

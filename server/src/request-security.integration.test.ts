@@ -1,15 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { on, once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { createBackup } from './database-backup.js';
+import { cutoverEvidence } from './staging-cutover.js';
 import { initializeDatabase } from './database-migration.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
@@ -54,12 +57,22 @@ test('production enforces session, request and QA boundaries even with tester fl
   const database = join(directory, 'profiles.sqlite');
   initializeDatabase(database);
   const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
+  const candidate = 'd'.repeat(40);
+  const env = process.env;
+  try {
+    process.env = { ...env, RENDER_GIT_COMMIT: '045e74959206b8f35f6ca21fc66681c15752f6a7' };
+    const entry = await createBackup(database, 'predeploy');
+    const evidence = await cutoverEvidence(join(database + '.backups', entry!.id), 'production', candidate);
+    writeFileSync(database + '.cutover-' + candidate + '.json', JSON.stringify(evidence), { mode: 0o600 });
+  } finally { process.env = env; }
   const testerCode = 'synthetic-isolation-check';
+  const adminPassword = randomUUID();
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
-      NODE_ENV: 'production', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
+      NODE_ENV: 'production', AIRPORT_CHAOS_APP_REVISION: candidate, PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
       REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
+      AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
       AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
       AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
     },
@@ -127,7 +140,13 @@ test('production enforces session, request and QA boundaries even with tester fl
   const socketUrl = `ws://127.0.0.1:${address.port}/?city=milwaukee&chaosqa=1&protocol=${PROTOCOL_VERSION}`;
   socket = new WebSocket(socketUrl, { origin });
   assert.equal((await once(socket, 'close', { signal: AbortSignal.timeout(5_000) }))[0], 4003);
-  socket = new WebSocket(socketUrl, { origin, headers: { Cookie: cookie } });
+  const flightTab = randomUUID();
+  const reserved = await fetch(`${endpoint}/api/gameplay/admission`, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId },
+    body: JSON.stringify({ action: 'reserve', flightTab }),
+  });
+  assert.equal(reserved.status, 200);
+  socket = new WebSocket(`${socketUrl}&flightTab=${flightTab}`, { origin, headers: { Cookie: cookie } });
   const welcome = await receivePacket(socket, 'welcome');
   assert.equal(welcome.profile.pilotId, profile.pilotId);
   assert.equal(welcome.profile.testerCodeEnabled, false);
@@ -159,8 +178,60 @@ test('production enforces session, request and QA boundaries even with tester fl
     else assert.equal(result.dailyReward?.claimCount, 1);
   }
   assert.equal(new PlayerProfileStore(database).walletBalances(profile.pilotId)?.credits, profile.credits + 25);
+  const requestDeletion = (expectedPilotId: string, source = origin) => fetch(endpoint + '/api/account/deletion-request', {
+    method: 'POST', headers: { Origin: source, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedPilotId }),
+  });
+  assert.equal((await requestDeletion(profile.pilotId, 'https://untrusted.invalid')).status, 403);
+  assert.equal((await requestDeletion(legacy.pilotId)).status, 409);
+  for (let i = 0; i < 2; i++) {
+    const request = await requestDeletion(profile.pilotId);
+    assert.equal(request.status, 202);
+    assert.deepEqual(await request.json(), { requested: true });
+  }
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) });
   socket.send('x'.repeat(maxRealtimePayload + 1));
   assert.equal((await closed)[0], 1009);
-  assert.equal(await (await fetch(`${endpoint}/health`)).text(), 'ok');
+  const health = await fetch(`${endpoint}/health`);
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('cache-control'), 'no-store');
+  assert.equal(await health.text(), 'ok');
+  const authorization = 'Basic ' + Buffer.from('admin:' + adminPassword).toString('base64');
+  for (const page of ['analytics', 'monitoring']) {
+    const route = endpoint + '/admin/' + page;
+    const denied = await fetch(route, { headers: { Cookie: cookie } });
+    assert.equal(denied.status, 401);
+    assert.equal(await denied.text(), 'Authentication required');
+    const response = await fetch(route, { headers: { Authorization: authorization, Origin: origin } });
+    assert.equal(response.status, 200, page);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.has('access-control-allow-origin'), false);
+    const body = await response.text();
+    for (const privateValue of [adminPassword, cookie, database, profile.pilotId, flightTab]) {
+      assert.equal(body.includes(privateValue), false);
+    }
+    if (page === 'analytics') {
+      assert.match(body, /Optional analytics paused/);
+      assert.doesNotMatch(body, /DAU \/ WAU \/ MAU/);
+      assert.match(body, /Accounts and rewards/);
+      const reporting = new DatabaseSync(database, { readOnly: true });
+      try {
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_sessions').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_events').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM pilot_daily_reward_claims').get()?.n, 1);
+      } finally { reporting.close(); }
+      assert.match(body, /Deletion requests/);
+      assert.doesNotMatch(body, /Business metrics unavailable/);
+      assert.match(response.headers.get('content-type')!, /text\/html/);
+    } else {
+      const report = JSON.parse(body);
+      assert.equal(report.ready, true);
+      assert.equal(report.admission.limit, 6);
+      assert.equal(report.admission.rejectedLaunches, 0);
+      assert.equal(report.reservationToJoin.measured, 1);
+      assert.ok(report.storage.databaseBytes > 0);
+      assert.ok(report.counts.authenticationFailures >= 2);
+      assert.ok(report.counts.wsInvalidMessages >= 2);
+    }
+  }
 });

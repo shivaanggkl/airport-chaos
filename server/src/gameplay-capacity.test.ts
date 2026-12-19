@@ -15,10 +15,13 @@ test('reservations expire after 30 seconds, including retries and native tickets
   const launch = capacity.reserve('one', 'tab');
   assert.ok(launch);
   t.mock.timers.tick(29_999);
+  assert.equal(capacity.reservationStart('one', 'tab'), Date.now() - 29_999);
+  assert.equal(capacity.reservationStart('one', 'other'), undefined);
   assert.equal(capacity.reserve('one', 'tab'), launch);
   assert.equal(capacity.reserve('one', 'tab', true), launch);
   assert.equal(capacity.connect('two', {}), false);
   t.mock.timers.tick(1);
+  assert.equal(capacity.reservationStart('one', 'tab'), undefined);
   assert.equal(capacity.connect('two', {}), true);
   assert.deepEqual(capacity.diagnostics(), { active: 1, reservations: 0, reconnectHolds: 0, rejectedLaunches: 1 });
 });

@@ -21,6 +21,7 @@ import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFly
 import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
 import { CityVisualLayer, type CityVisualConfig, type CityVisualQuality, type CityTimeOfDay } from './city-visuals';
 import { DallasScenery } from './dallas-scenery';
+import { cityPreparationBudget, terrainGridIndices } from './city-preparation';
 
 export const WORLD_METERS_PER_UNIT = 1;
 export const WORLD_SIZE = 50_000;
@@ -852,24 +853,38 @@ export const adPlacements: ReadonlyArray<AdPlacement> = ([
   { id: 'dallas-fighter-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'vaden-software', targetAircraftType: 'fighter' },
 ] satisfies AdPlacementSpec[]).map(resolveAdPlacement);
 
-function makeTerrain(): THREE.Mesh {
-  const geometry = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, dallasElevation.width - 1, dallasElevation.height - 1);
-  geometry.rotateX(-Math.PI / 2);
-  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
-  const colors: number[] = [];
-  const terrainColor = new THREE.Color();
-  for (let index = 0; index < positions.count; index += 1) {
-    const x = positions.getX(index);
-    const z = positions.getZ(index);
-    positions.setY(index, getTerrainHeight(x, z));
+async function makeTerrain(checkpoint: () => Promise<void>): Promise<THREE.Mesh> {
+  const { width, height } = dallasElevation;
+  const count = width * height;
+  const dx = WORLD_SIZE / (width - 1), dz = WORLD_SIZE / (height - 1);
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  for (let index = 0; index < count; index += 1) {
+    if (index % 4096 === 0) await checkpoint();
+    const column = index % width, row = Math.floor(index / width);
+    // Sample the same float32 coordinates as the original rotated plane.
+    const x = Math.fround(column * dx - WORLD_SIZE / 2);
+    const z = Math.fround(row * dz - WORLD_SIZE / 2);
+    positions[index * 3] = x;
+    positions[index * 3 + 1] = getTerrainHeight(x, z);
+    positions[index * 3 + 2] = z;
+    uvs[index * 2] = column / (width - 1);
+    uvs[index * 2 + 1] = 1 - row / (height - 1);
     const variation = Math.sin(x * 0.0017 + z * 0.0009) * 0.024 + Math.cos(z * 0.0023) * 0.015;
     // Land-use polygons from the offline OSM dataset add the actual developed, airport,
     // park, industrial, and farm surfaces. This is only an unobtrusive base for gaps.
-    terrainColor.setRGB(0.34 + variation, 0.5 + variation, 0.27 + variation * 0.75);
-    colors.push(terrainColor.r, terrainColor.g, terrainColor.b);
+    colors[index * 3] = 0.34 + variation;
+    colors[index * 3 + 1] = 0.5 + variation;
+    colors[index * 3 + 2] = 0.27 + variation * 0.75;
   }
-  positions.needsUpdate = true;
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(terrainGridIndices(width, height, 'bottomLeft'), 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  await checkpoint();
   geometry.computeVertexNormals();
   terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   return new THREE.Mesh(geometry, terrainMaterial);
@@ -918,19 +933,28 @@ function addAirportBox(
 
 function addRunway(scene: THREE.Scene, airport: AirportDefinition, lateral: number, length = airport.runwayLength, width = airport.runwayWidth): void {
   addAirportBox(scene, airport, lateral, 0, width, 0.18, length, airportMaterials.runway, 0.03);
+  // Keep each strip in runway-local coordinates, so distant airports retain
+  // sub-metre marking precision and each runway can still be culled separately.
+  const markings: THREE.Matrix4[] = [];
+  const stripe = (x: number, z: number, w: number, depth: number, y: number) => {
+    markings.push(new THREE.Matrix4().makeScale(w, 0.025, depth).setPosition(x, y + 0.025 / 2, z));
+  };
   for (let longitudinal = -length * 0.34; longitudinal <= length * 0.34; longitudinal += 120) {
-    addAirportBox(scene, airport, lateral, longitudinal, 0.95, 0.025, 48, airportMaterials.marking, 0.215);
+    stripe(0, longitudinal, 0.95, 48, 0.215);
   }
-  for (const edge of [-1, 1]) {
-    addAirportBox(scene, airport, lateral + edge * (width / 2 - 1.25), 0, 0.4, 0.025, length * 0.94, airportMaterials.marking, 0.215);
-  }
+  for (const edge of [-1, 1]) stripe(edge * (width / 2 - 1.25), 0, 0.4, length * 0.94, 0.215);
   const thresholdOffset = length * 0.42;
   for (const side of [-1, 1]) {
-    addAirportBox(scene, airport, lateral, side * thresholdOffset, width * 0.78, 0.025, 2.8, airportMaterials.marking, 0.217);
-    for (let stripe = -4; stripe <= 4; stripe += 1) {
-      addAirportBox(scene, airport, lateral + stripe * (width * 0.07), side * (thresholdOffset - 22), width * 0.036, 0.025, 28, airportMaterials.marking, 0.217);
+    stripe(0, side * thresholdOffset, width * 0.78, 2.8, 0.217);
+    for (let index = -4; index <= 4; index += 1) {
+      stripe(index * (width * 0.07), side * (thresholdOffset - 22), width * 0.036, 28, 0.217);
     }
   }
+  const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(), airportMaterials.marking, markings.length);
+  paint.position.copy(localPosition(airport, lateral, 0));
+  paint.rotation.y = airport.heading;
+  markings.forEach((matrix, index) => paint.setMatrixAt(index, matrix));
+  scene.add(paint);
   // The matching edge/approach lights are batched by CityVisualLayer.
 }
 
@@ -1072,7 +1096,7 @@ function addCityBox(
 }
 
 const towerFacadeStrip = new THREE.PlaneGeometry(1, 1);
-function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0): void {
+function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0, districtBays?: THREE.InstancedMesh): void {
   const podiumHeight = Math.min(28, height * 0.14);
   const shaftHeight = (height - podiumHeight) * 0.8;
   const crownHeight = height - podiumHeight - shaftHeight;
@@ -1081,11 +1105,11 @@ function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: 
   addCityBox(scene, obstacles, x, z, width * 0.72, crownHeight, depth * 0.72, material, rotation, false, podiumHeight + shaftHeight);
   obstacles.push(...landmarkBounds({kind:'stepped',x,z,width,depth,height},getTerrainHeight));
   // Thin face markings give existing Downtown and Las Colinas glass shafts
-  // readable vertical bays. They are batched per tower and add no solid volume.
-  const strips = new THREE.InstancedMesh(towerFacadeStrip, landmarkMaterials.steel, 8);
+  // readable vertical bays. Only nearby towers sharing the same district visibility are grouped.
+  const strips = districtBays ?? new THREE.InstancedMesh(towerFacadeStrip, landmarkMaterials.steel, 8);
   const dummy = new THREE.Object3D();
   const baseY = getTerrainHeight(x, z);
-  let index = 0;
+  let index = districtBays?.count ?? 0;
   for (const side of [-1, 1]) for (const offset of [-0.24, 0.24]) {
     for (const [localX, localZ, faceRotation] of [
       [offset * width, side * depth * 0.501, side > 0 ? 0 : Math.PI],
@@ -1100,8 +1124,11 @@ function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: 
       strips.setMatrixAt(index++, dummy.matrix);
     }
   }
-  strips.name = 'dallas-office-facade-bays';
-  scene.add(strips);
+  strips.count = index;
+  if (!strips.parent) {
+    strips.name = 'dallas-office-facade-bays';
+    scene.add(strips);
+  }
 }
 
 const signaturePrism = new THREE.CylinderGeometry(1, 1, 1, 6);
@@ -1158,12 +1185,12 @@ function addReunionTower(scene: THREE.Object3D, obstacles: ObstacleBounds[]): vo
   obstacles.push(...landmarkBounds(dallasLandmarks.find(b=>b.kind==='reunion')!,getTerrainHeight));
 }
 
-function addDallasSkyline(world: THREE.Scene, downtown: THREE.Group, obstacles: ObstacleBounds[]): void {
+function addDallasSkyline(world: THREE.Scene, downtown: THREE.Group, obstacles: ObstacleBounds[], districtBays?: THREE.InstancedMesh): void {
   const materials = [landmarkMaterials.glassDark, landmarkMaterials.glassBlue, landmarkMaterials.glassGreen, landmarkMaterials.steel];
   for (const b of dallasLandmarks) {
     const scene = inDallasCore(b.x, b.z) ? downtown : world;
     if (b.kind === 'reunion') addReunionTower(scene, obstacles);
-    else if (b.kind === 'stepped') addSteppedTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, materials[b.material!], b.rotation);
+    else if (b.kind === 'stepped') addSteppedTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, materials[b.material!], b.rotation, scene === downtown ? districtBays : undefined);
     else if (b.kind === 'signature') addSignatureTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, b.style!);
     else {
       const baseY = getTerrainHeight(b.x,b.z);
@@ -1260,7 +1287,8 @@ const cityVisualConfig: CityVisualConfig = {
   ],
 };
 
-export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { obstacleBounds: ObstacleBounds[]; mountainBounds: MountainBounds[]; waterBounds: WaterBounds[] } {
+export async function createWorld(scene: THREE.Scene, depthOffsetDirection = -1, signal?: AbortSignal) {
+  const checkpoint = cityPreparationBudget(signal);
   const obstacleBounds: ObstacleBounds[] = [];
   const mountainBounds: MountainBounds[] = [];
   const waterBounds: WaterBounds[] = [];
@@ -1278,14 +1306,20 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { ob
   horizon.rotation.x = -Math.PI / 2;
   horizon.position.y = dallasElevation.baseElevation - 8;
   horizon.renderOrder = -3;
-  scene.add(horizon, makeTerrain());
+  scene.add(horizon, await makeTerrain(checkpoint));
+  await checkpoint();
 
   for (const airport of airports) addAirport(scene, airport, obstacleBounds);
+  await checkpoint();
   const downtown = new THREE.Group();
   downtown.name = DALLAS_DOWNTOWN_GROUP;
   scene.add(downtown);
-  addDallasSkyline(scene, downtown, obstacleBounds);
+  const coreTowers = dallasLandmarks.filter(b => b.kind === 'stepped' && inDallasCore(b.x, b.z));
+  const districtBays = new THREE.InstancedMesh(towerFacadeStrip, landmarkMaterials.steel, coreTowers.length * 8);
+  districtBays.count = 0;
+  addDallasSkyline(scene, downtown, obstacleBounds, districtBays);
   addDowntownDistrict(scene, downtown, obstacleBounds, airports, getTerrainHeight);
+  await checkpoint();
   addTrinityRiver(scene, waterBounds);
   dallasScenery?.dispose();
   dallasScenery = new DallasScenery(scene, waterBounds, getTerrainHeight, visualQuality);
@@ -1360,6 +1394,8 @@ export function disposeWorldStreaming(): void {
   cityVisualLayer?.dispose(); cityVisualLayer = undefined;
   dallasStreamer?.dispose(); dallasStreamer = undefined;
   disposeStreamedMaterials();
+  terrainMaterial = undefined;
+  horizonMaterial = undefined;
   streamedRoofMaterial = undefined;
   streamedTreeCrownMaterial = undefined;
   streamedBuildingMaterials = [];

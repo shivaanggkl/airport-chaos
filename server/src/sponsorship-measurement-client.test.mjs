@@ -21,11 +21,11 @@ test('P6 episode rules require one second, three seconds out, and 30-second sepa
   assert.equal(episode.update(true, 43_001), false);
 });
 
-test('P6 catalog refresh preserves a continuous world exposure episode for the same creative', t => {
+test('P6 catalog refresh preserves a continuous world exposure episode for the same creative', async t => {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   const scene = new Scene();
-  const manager = new AdPlacementManager(scene, 'dallas', [], false);
+  const manager = await AdPlacementManager.create(scene, 'dallas', [], false);
   manager.setSponsorMeasurementEnabled(true);
   const sponsor = { cityId: 'dallas', placementId: 'dallas-dfw-terminal-sign', campaignId: 'campaign-a', creativeId: 'creative-a', assetUrl: '/local-qa.png' };
   manager.setWorldSponsors([sponsor]);

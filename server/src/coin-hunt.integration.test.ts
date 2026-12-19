@@ -20,7 +20,10 @@ test('live bonus round: validated pickups, airborne recovery, reconnect, cash-ou
  const directory=mkdtempSync(join(tmpdir(),'coins-live-')),path=join(directory,'profiles.sqlite');
  const sessions=new PilotSessionStore(path),identity=sessions.issue(undefined,false);
  const profiles=new PlayerProfileStore(path);const initial=profiles.getOrCreate(identity.pilotId,'Pilot').credits;
- const db=new DatabaseSync(path);db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?, 'tutorial_v1','completed',?,?,0)").run(identity.pilotId,Date.now(),Date.now());
+ const db=new DatabaseSync(path);
+ // Later bonus prerequisites are seeded while the server is saving the first round.
+ db.exec('PRAGMA busy_timeout=5000');
+ db.prepare("INSERT OR REPLACE INTO pilot_tutorial_state(pilot_id,version,status,updated_at,completed_at,required) VALUES(?, 'tutorial_v1','completed',?,?,0)").run(identity.pilotId,Date.now(),Date.now());
  const store=new JourneyAttemptStore(path);
  seedJourneyPrerequisites(db,identity.pilotId,mission.id,Date.now());
  const attempt=store.launch(identity.pilotId,'trainer',Date.now(),mission.id);

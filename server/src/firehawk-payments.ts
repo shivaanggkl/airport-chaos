@@ -8,7 +8,6 @@ import { releaseEnvironment } from './release-config.js';
 export type StripeMode = 'test' | 'live';
 export type PurchaseMetrics = {
   purchases: number; grossRevenue: number; refundedPurchases: number; refundedAmount: number; netRevenue: number;
-  rows: Array<{ pilotId: string; reference: string; amount: number; refundedAmount: number; status: string; paidAt: number; email?: string }>;
 };
 export type PurchaseMetricsByMode = Record<StripeMode, PurchaseMetrics>;
 
@@ -275,14 +274,11 @@ export class FirehawkPayments {
 
   metrics(): PurchaseMetricsByMode {
     const forMode = (mode: StripeMode): PurchaseMetrics => {
-      const rows = this.database.prepare(`SELECT COALESCE(entitled_pilot_id,pilot_id) pilot_id,checkout_session_id,amount,refunded_amount,status,paid_at,customer_email FROM firehawk_purchases WHERE stripe_mode=? ORDER BY paid_at DESC LIMIT 30`).all(mode) as Array<{ pilot_id: string; checkout_session_id: string; amount: number; refunded_amount: number; status: string; paid_at: number; customer_email?: string }>;
       const summary = this.database.prepare(`SELECT COALESCE(SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END),0) purchases,COALESCE(SUM(amount),0) gross_revenue,
         COALESCE(SUM(CASE WHEN refunded_amount>0 THEN 1 ELSE 0 END),0) refunded_purchases,COALESCE(SUM(refunded_amount),0) refunded_amount,
         COALESCE(SUM(amount-refunded_amount),0) net_revenue FROM firehawk_purchases WHERE stripe_mode=?`).get(mode) as { purchases: number; gross_revenue: number; refunded_purchases: number; refunded_amount: number; net_revenue: number };
       return { purchases: summary.purchases, grossRevenue: summary.gross_revenue, refundedPurchases: summary.refunded_purchases,
-        refundedAmount: summary.refunded_amount, netRevenue: summary.net_revenue,
-        rows: rows.map(row => ({ pilotId: row.pilot_id, reference: row.checkout_session_id.slice(-12), amount: row.amount,
-          refundedAmount: row.refunded_amount, status: row.status, paidAt: row.paid_at, email: row.customer_email })) };
+        refundedAmount: summary.refunded_amount, netRevenue: summary.net_revenue };
     };
     return { live: forMode('live'), test: forMode('test') };
   }

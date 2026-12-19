@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { terrainGridIndices } from './city-preparation';
 
 import {createTerrainHeightSampler} from '../../shared/milwaukee-terrain.mjs';
 export {createTerrainHeightSampler};
@@ -8,14 +9,14 @@ import type {TerrainHeightSampler} from '../../shared/milwaukee-terrain.mjs';
 const TERRAIN_HALF_SIZE = 6_000;
 const TERRAIN_SEGMENTS = 160;
 
-export function createTerrainMesh(heightAt: TerrainHeightSampler, material: THREE.Material): THREE.Mesh {
+export async function createTerrainMesh(heightAt: TerrainHeightSampler, material: THREE.Material, checkpoint: () => Promise<void>): Promise<THREE.Mesh> {
   const verticesPerSide = TERRAIN_SEGMENTS + 1;
   const positions = new Float32Array(verticesPerSide * verticesPerSide * 3);
   const uvs = new Float32Array(verticesPerSide * verticesPerSide * 2);
-  const indices: number[] = [];
   let vertex = 0;
   let uv = 0;
   for (let row = 0; row <= TERRAIN_SEGMENTS; row += 1) {
+    if (row % 16 === 0) await checkpoint();
     const z = THREE.MathUtils.lerp(-TERRAIN_HALF_SIZE, TERRAIN_HALF_SIZE, row / TERRAIN_SEGMENTS);
     for (let column = 0; column <= TERRAIN_SEGMENTS; column += 1) {
       const x = THREE.MathUtils.lerp(-TERRAIN_HALF_SIZE, TERRAIN_HALF_SIZE, column / TERRAIN_SEGMENTS);
@@ -28,19 +29,11 @@ export function createTerrainMesh(heightAt: TerrainHeightSampler, material: THRE
       uv += 2;
     }
   }
-  for (let row = 0; row < TERRAIN_SEGMENTS; row += 1) {
-    for (let column = 0; column < TERRAIN_SEGMENTS; column += 1) {
-      const a = row * verticesPerSide + column;
-      const b = a + 1;
-      const c = a + verticesPerSide;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
+  geometry.setIndex(new THREE.BufferAttribute(terrainGridIndices(verticesPerSide, verticesPerSide, 'topRight'), 1));
+  await checkpoint();
   geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = -2;

@@ -160,6 +160,11 @@ export class GameStore {
   }
   close(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); this.category = 'FEATURED'; }
   hide(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); }
+  releasePreviewsForFlight(): void {
+    if (this.isOpen()) return;
+    this.previews?.dispose();
+    this.previews = undefined;
+  }
   update(profile: GarageProfile | undefined, authenticated: boolean): void {
     this.profile = profile; this.authenticated = authenticated; this.profilePending = false;
     this.loading = !this.catalog; this.error = ''; this.render();

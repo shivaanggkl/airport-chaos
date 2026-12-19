@@ -15,7 +15,8 @@ function fixture(cityId,mode='solo-free-fly'){
   enterCity:async(city, time, training, mode)=>calls.push([city,resolveCityTimePreset(city, time),training,mode]),
   showSelector(){assert.fail('unexpected launch error');},startTrainingFromHub:()=>calls.push('training'),
   authoritativeHomeProfile:{tutorial:{}},cityCapabilities:()=>({tutorialEnabled:cityId==='milwaukee'}),city});
- vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
+ // The isolated handler runs as a script, after Vite's release substitution.
+ vm.runInContext(ts.transpileModule(code.replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
  return {ctx,calls,activate(){vm.runInContext('activateCityJourneyCard(0)',ctx);}};
 }
 test('Free Fly Training City card opens existing Milwaukee practice flight without starting training',()=>{

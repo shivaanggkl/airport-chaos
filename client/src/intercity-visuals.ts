@@ -211,10 +211,15 @@ export class IntercityVisuals {
 }
 /** Own only city scenery resources. Aircraft and persistent HUD resources are never traversed. */
 export function disposeCityScene(scene: THREE.Scene): void {
+    scene.userData.sceneryRetired = true;
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), textures = new Set<THREE.Texture>();
     scene.traverse(object => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line) {
+            // Instance attributes belong to this mesh even when the model is cached.
+            if (object instanceof THREE.InstancedMesh) object.dispose();
+            if (object.userData.sharedAsset) return;
             geometries.add(object.geometry);
+            if (object.userData.sharedMaterial) return;
             for (const material of Array.isArray(object.material) ? object.material : [object.material])
                 materials.add(material);
         }
@@ -231,10 +236,47 @@ export function disposeCityScene(scene: THREE.Scene): void {
         material.dispose();
     for (const texture of textures)
         texture.dispose();
-    disposeOsmGroups(scene.children.filter((object): object is THREE.Group => object instanceof THREE.Group));
+    disposeOsmGroups(scene.children.filter((object): object is THREE.Group => object instanceof THREE.Group), false);
     scene.clear();
     scene.removeFromParent();
 }
+/** Start the first view's programs and texture uploads in budgeted slices.
+ * compile() submits work without waiting on every shader before queuing the next.
+ * Use the actual lighting, geometry and materials without an extra render pass.
+ */
+export async function prepareLaunchGpu(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, checkpoint: () => Promise<void>): Promise<void> {
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
+    // compile traverses its target for lights each time. Keep that target small.
+    const lighting = new THREE.Scene();
+    lighting.fog = scene.fog;
+    lighting.environment = scene.environment;
+    const seen = new Set<THREE.Material>();
+    const firstView: THREE.Mesh[] = [];
+    scene.traverseVisible(object => {
+        if (object instanceof THREE.Light) lighting.add(object.clone(false));
+        if (!(object instanceof THREE.Mesh) || object.children.length || !object.layers.test(camera.layers)) return;
+        const material = object.material;
+        if (Array.isArray(material) || !material.visible || seen.has(material)) return;
+        if (object.frustumCulled && !view.intersectsObject(object)) return;
+        seen.add(material);
+        firstView.push(object);
+    });
+    const gl = renderer.getContext();
+    for (const object of firstView) {
+        if (gl.isContextLost()) return;
+        if (!object.parent) continue;
+        renderer.compile(object, camera, lighting);
+        await checkpoint();
+        const map = (object.material as THREE.MeshBasicMaterial).map;
+        if (map instanceof THREE.CanvasTexture) {
+            renderer.initTexture(map);
+            await checkpoint();
+        }
+    }
+}
+
 /** Upload and compile small batches under cloud cover, rather than stalling the arrival frame. */
 export async function prepareCityGpu(renderer: THREE.WebGLRenderer, world: THREE.Scene, camera: THREE.Camera, lighting: THREE.Scene, deadline: number, fog: THREE.Scene['fog'], signal:AbortSignal,extraRoots:readonly THREE.Object3D[]=[]): Promise<void> {
     const stage = new THREE.Scene();
@@ -243,7 +285,6 @@ export async function prepareCityGpu(renderer: THREE.WebGLRenderer, world: THREE
         stage.add(object.clone()); });
     const meshes: THREE.Object3D[] = [];
     const roots:readonly THREE.Object3D[]=[world,...extraRoots];
-    world.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
     const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
     for(const root of roots){root.updateWorldMatrix(true,true);root.traverse(object=>{
@@ -262,13 +303,18 @@ export async function prepareCityGpu(renderer: THREE.WebGLRenderer, world: THREE
                 if (roots.includes(parent)&&parent.parent!==null)
                     return true; return false; };
             const batch = meshes.slice(start, start + 8).filter(belongsToWorld).map(object => {
-                const proxy = object.clone(false);
+                // Avoid cloning every instance matrix and color just to rebind them below.
+                const proxy = object instanceof THREE.InstancedMesh
+                    ? new THREE.InstancedMesh(object.geometry, object.material, 0)
+                    : object.clone(false);
                 proxy.matrixAutoUpdate = false;
                 proxy.matrix.copy(object.matrixWorld);
                 proxy.frustumCulled = false;
                 proxy.visible = true;
                 if (proxy instanceof THREE.InstancedMesh && object instanceof THREE.InstancedMesh) {
+                    proxy.count = object.count;
                     proxy.instanceMatrix = object.instanceMatrix;
+                    proxy.morphTexture = object.morphTexture;
                     proxy.instanceColor = object.instanceColor;
                 }
                 stage.add(proxy);

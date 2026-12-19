@@ -133,7 +133,7 @@ test('admin purchase reporting separates LIVE revenue from TEST sandbox value', 
   const metrics = payments.metrics();
   assert.equal(metrics.test.grossRevenue, firehawkProduct.amountCents);
   assert.equal(metrics.live.grossRevenue, firehawkProduct.amountCents);
-  const analytics = new AnalyticsStore(databasePath);
+  const analytics = new AnalyticsStore(databasePath, undefined, true);
   analytics.recordEvent({ pilotId: 'test-metrics-pilot-01', environment: 'production', host: 'fly.vadensoftware.com' }, 'fighter_checkout_created', { metadata: { stripeMode: 'test' } });
   analytics.recordEvent({ pilotId: 'live-metrics-pilot-01', environment: 'production', host: 'fly.vadensoftware.com' }, 'fighter_checkout_created', { metadata: { stripeMode: 'live' } });
   const html = analytics.dashboardHtml(true, Date.now(), metrics, 'test');

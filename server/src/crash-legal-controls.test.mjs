@@ -39,6 +39,9 @@ test('all public legal and support routes render standalone pages', () => {
     assert.ok(page, `${route} did not render`);
     assert.match(page, new RegExp(`<h1>${title.replace('&', '&amp;')}</h1>`));
     assert.doesNotMatch(page, /CHOOSE A CITY/);
+    assert.ok(page.includes(legalConfig.legalEntityName));
+    assert.ok(page.includes(`mailto:${legalConfig.supportEmail}`));
+    for (const route of Object.values(legalConfig.policyRoutes)) assert.ok(page.includes(`href="${route}"`));
   }
   assert.match(viteConfig, /const page = policyPage\(pathname\)/);
   assert.match(viteConfig, /configureServer[^\n]+publicPageMiddleware/);
@@ -53,6 +56,23 @@ test('all public legal and support routes render standalone pages', () => {
   assert.match(policyPage('/terms'), /a\{color:#F9B00A\}/);
 });
 
+test('privacy and support explain pilot-linked analytics, retention and deletion request boundaries', () => {
+  const privacy = policyPage('/privacy');
+  assert.match(privacy, /first-party analytics linked to pilot and session identifiers/);
+  assert.match(privacy, /analytics sessions older than 180 days/);
+  assert.match(privacy, /Google Mobile Ads/);
+  assert.doesNotMatch(privacy, /anonymous pilot identifier|no advertising tracking SDK/);
+  for (const page of [privacy, policyPage('/support')]) {
+    assert.match(page, /id="account-deletion"/);
+    assert.match(page, /Settings → Account → Request Account Deletion/);
+    assert.match(page, /account stays active while the request is reviewed/);
+    assert.ok(page.includes(`mailto:${legalConfig.supportEmail}?subject=Airport%20Chaos%20account%20deletion`));
+  }
+  assert.match(brand, /Capacitor\.isNativePlatform\(\) \? apiUrl\(path\)\.href : path/);
+  assert.match(pilotMenu, /label: 'REQUEST ACCOUNT DELETION'/);
+  assert.match(bootstrap, /apiUrl\('\/api\/account\/deletion-request'\)[\s\S]*?pilotHeaders\(expectedPilotId\)[\s\S]*?JSON\.stringify\(\{ expectedPilotId \}\)/);
+});
+
 test('desktop controls bar is centered, single-line, gold, and still hidden for touch layouts', () => {
   const bar = css.match(/\.desktop-controls-help\s*\{[^}]+\}/s)?.[0] ?? '';
   assert.match(bar, /left:\s*50%/);
@@ -64,4 +84,17 @@ test('desktop controls bar is centered, single-line, gold, and still hidden for 
   assert.match(css, /\.desktop-controls-help kbd\s*\{[^}]+color:\s*var\(--ui-gold\)/s);
   assert.match(css, /\.touch-controls-active \.desktop-controls-help\{display:none!important\}/);
   assert.doesNotMatch(css, /desktop-controls-help:not\(\.is-collapsed\)\{right:/);
+});
+
+test('deletion results are separate from public information and never imply immediate erasure', () => {
+  assert.doesNotMatch(policyPage('/support'), /request received/i);
+  assert.match(policyPage('/support', 'pending'), /could not confirm disconnection/);
+  assert.match(policyPage('/support', 'revoked'), /stays active during review/);
+  assert.doesNotMatch(policyPage('/support', 'mismatch'), /request received/i);
+  for (const route of Object.values(legalConfig.policyRoutes)) {
+    assert.match(policyPage(route), /Airport Chaos is operated by Ecleva LLC, which also operates the Vaden Software brand/);
+  }
+  assert.match(policyPage('/privacy'), /Optional game analytics are paused/);
+  assert.match(policyPage('/privacy'), /Public sponsor measurement is off/);
+  assert.match(policyPage('/terms'), /does not reserve space or take payment/);
 });

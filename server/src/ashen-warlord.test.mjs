@@ -1,8 +1,9 @@
-// Legacy Ashen engine/rig coverage; displayed M19–M24 profiles have their own tests.
-// Historical journey-dallas-19 is displayed M24, not the beginner M19 encounter.
+// Legacy Ashen engine and rig coverage.
+// Historical journey-dallas-19 is the final encounter, displayed as M27.
 import {DALLAS_WORLD_SCALE as S} from '../../shared/dallas-world-scale.mjs';
 import {cityRegistry} from '../../shared/city-registry.mjs';
-import {createFinalWarlordEncounter} from './final-warlord.js';
+import {createFinalWarlordEncounter, finalWarlordSpecies} from './final-warlord.js';
+import {pursuitWarlordSpecies} from './pursuit-warlord.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,8 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { readTitanAnimationAsset, TitanAnimationSampler,calibrateTitanGait,titanGaitTime } from '../../shared/titan-animation.mjs';
 import { ashenWarlordModel as model } from '../../shared/ashen-warlord-model.mjs';
 import { ashenWarlordGeometry as geometry } from '../../shared/ashen-warlord-geometry.mjs';
-import { journeyDallas19 } from '../../shared/journey-mission.mjs';
+import { isMonsterJourneyMission, journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
+import { journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
 import { titanAnchor } from '../../shared/titan-pose.mjs';
 import { createAshenWarlordEncounter, ashenWarlordSpecies } from './ashen-warlord.js';
 import { createAshenPose } from './ashen-warlord-pose.js';
@@ -23,6 +25,12 @@ const bytes = readFileSync(new URL('../../client/public/assets/models/monsters/a
 const loader = new GLTFLoader();
 loader.register(() => ({ name: 'HEADLESS_TEXTURES', loadTexture: async () => new THREE.Texture() }));
 const source = loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+test('all playable monster encounters use the shipped Ashen Warlord rig', () => {
+    const encounters = new Map([[journeyDallas23.id, pursuitWarlordSpecies], [journeyDallas19.id, finalWarlordSpecies]]);
+    assert.deepEqual(new Set(journeyPlayableMainIds.filter(isMonsterJourneyMission)), new Set(encounters.keys()));
+    assert.equal(model.url, '/assets/models/monsters/ashen-warlord.glb');
+    for (const [id, species] of encounters) assert.equal(species.model, model.url, id);
+});
 test('authoritative source geometry, 65-bone finger rig, texture and all 13 supplied clips are preserved', async () => {
     const g = await source;
     let triangles = 0, bones = 0, mesh;
@@ -172,7 +180,7 @@ test('chest bonus and 100 ordinary Bluejay hits remain authoritative; replay and
     assert.equal(body.engine.snapshot().projectiles.length, 0);
     disposeM19(body);
 });
-test('Visible M24 (internal mission 19) victory, timeout, replay and progression mirror engine health into the transactional first-clear ledger exactly once', async () => {
+test('Visible M27 (internal mission 19) victory, timeout, replay and progression mirror engine health into the transactional first-clear ledger exactly once', async () => {
     const { DatabaseSync } = await import('node:sqlite'), { mkdtempSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { JourneyAttemptStore } = await import('./journey-attempts.js'), { titanAnchor } = await import('../../shared/titan-pose.mjs');
     const dir = mkdtempSync(join(tmpdir(), 'm19-combat-')), path = join(dir, 'profile.sqlite'), db = new DatabaseSync(path);
     db.exec("CREATE TABLE player_profiles (pilot_id TEXT PRIMARY KEY, credits INTEGER NOT NULL, sky_tokens INTEGER NOT NULL);INSERT INTO player_profiles VALUES ('pilot',0,0)");
@@ -184,23 +192,26 @@ test('Visible M24 (internal mission 19) victory, timeout, replay and progression
             store.approach('pilot', a.attemptId, now + 100);
             store.startMonsterArrival('pilot', a.attemptId, now + 200);
             const e = createFinalWarlordEncounter(a.attemptId, 'p', now + 200, () => 135, []);
+            assert.equal(e.engine.snapshot().health, 6000);
             let result;
-            for (let i = 1; i <= 60; i++) {
+            for (let i = 1; i <= journeyDallas19.bossHealth / 25; i++) {
                 const p = e.frame.limbs.body, direction = { x: Math.sin(e.frame.yaw), y: 0, z: Math.cos(e.frame.yaw) }, amount = e.engine.damage({ encounterId: e.attemptId, source: 'p', sequence: i, delta: 0, from: { x: p.x + direction.x * 1000, y: p.y, z: p.z + direction.z * 1000 }, to: p, radius: 1, amount: 25 });
                 assert.equal(amount, 25);
                 result = store.hitMonster('pilot', a.attemptId, now + 500 + i * 250, amount);
                 assert.equal(result.monsterHealth, e.engine.snapshot().health);
+                if (i === 239) assert.equal(result.monsterHealth, 25);
             }
+            assert.equal(result.monsterHealth, 0);
             assert.equal(result.status, 'COMPLETED');
-            assert.equal(store.hitMonster('pilot', a.attemptId, now + 27000, 25), undefined);
+            assert.equal(store.hitMonster('pilot', a.attemptId, now + 61000, 25), undefined);
             return result;
         };
         assert.equal(win(1000).firstClearCredits, 4000);
-        assert.equal(win(40000).firstClearCredits, 0);
-        const a = store.launch('pilot', 'trainer', 80000, 'journey-dallas-19');
-        store.approach('pilot', a.attemptId, 80100);
-        const start = store.startMonsterArrival('pilot', a.attemptId, 80200);
-        assert.equal(start.deadlineAt, 80200+journeyDallas19.timeLimitMs);
+        assert.equal(win(70000).firstClearCredits, 0);
+        const a = store.launch('pilot', 'trainer', 140000, 'journey-dallas-19');
+        store.approach('pilot', a.attemptId, 140100);
+        const start = store.startMonsterArrival('pilot', a.attemptId, 140200);
+        assert.equal(start.deadlineAt, 140200+journeyDallas19.timeLimitMs);
         assert.equal(store.hitMonster('pilot', a.attemptId, start.deadlineAt, 25), undefined);
         assert.equal(store.fail('pilot', a.attemptId, 'TIME_UP', start.deadlineAt).status, 'FAILED');
     }

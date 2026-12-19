@@ -111,6 +111,8 @@ export type PilotMenuData = {
   account: {
     state: 'guest' | 'account'; email?: string; pilotName: string;
     notice?: PilotMenuAccountResult;
+    pilotId?: string;
+    requestDeletion?: (trigger: HTMLElement) => void;
     providers: { password: boolean; google: boolean; apple: boolean };
     availableProviders: readonly ('google' | 'apple')[];
     level: number; xp: number; credits: number; score: number; ownedAircraft: number; badges: number; legendaryPilot?: boolean;
@@ -438,12 +440,36 @@ export class PilotMenu {
     return button;
   }
 
+  private dataLicenses(): HTMLElement {
+    const licenses = section('DATA LICENSES');
+    licenses.append(
+      textElement('p', `The maps for ${cityDisplayNames.dallas} and ${cityDisplayNames.milwaukee} use data from © OpenStreetMap contributors.`),
+      textElement('p', 'OpenStreetMap data is licensed under the Open Database License (ODbL) 1.0.', 'pilot-menu-muted'),
+    );
+    const links = document.createElement('div');
+    links.className = 'pilot-menu-license-links';
+    const dataLink = (label: string, path: string) =>
+      externalLink(label, Capacitor.isNativePlatform() ? apiUrl(path).href : path);
+    links.append(
+      externalLink('OpenStreetMap copyright', 'https://www.openstreetmap.org/copyright'),
+      externalLink('ODbL 1.0 license', 'https://opendatacommons.org/licenses/odbl/1-0/'),
+      dataLink('Art and audio credits', '/assets/ASSET-LICENSES.txt'),
+      dataLink('Software notices', '/assets/SOFTWARE-NOTICES.txt'),
+      dataLink('Data sources and downloads', '/osm-data-license.txt'),
+      dataLink(`${cityDisplayNames.dallas} world data`, '/data/dallas/manifest.json'),
+      dataLink(`${cityDisplayNames.dallas} overview map`, '/data/dallas/map.json'),
+      dataLink(`${cityDisplayNames.milwaukee} world data`, '/data/milwaukee/city-osm.json'),
+    );
+    licenses.append(links);
+    return licenses;
+  }
+
   private legalSupportSections(): HTMLElement[] {
     const legal = section('LEGAL / SUPPORT');
     const links = document.createElement('div'); links.className = 'pilot-menu-license-links';
     links.append(
       externalLink('Terms of Use', legalPolicyHref(legalConfig.policyRoutes.terms)),
-      externalLink('Privacy Policy', legalPolicyHref(legalConfig.policyRoutes.privacy)),
+      externalLink('Privacy Notice', legalPolicyHref(legalConfig.policyRoutes.privacy)),
       externalLink('Refund Policy', legalPolicyHref(legalConfig.policyRoutes.refund)),
       externalLink('Support', legalPolicyHref(legalConfig.policyRoutes.support)),
     );
@@ -462,7 +488,7 @@ export class PilotMenu {
       const status = textElement('p', '', 'pilot-menu-muted'); status.setAttribute('role', 'status');
       privacy.hidden = true;
       void privacyManager.current().then(value => { privacy.hidden = !value.required; }).catch(() => undefined);
-      supportContent.append(privacy, status, externalLink('Report a video ad', 'mailto:support@vadensoftware.com?subject=Rewarded%20video%20ad%20concern'),
+      supportContent.append(privacy, status, externalLink('Report a video ad', `mailto:${legalConfig.supportEmail}?subject=Rewarded%20video%20ad%20concern`),
         textElement('p', 'Describe the ad and concern. Do not include account secrets or personal information. This does not automatically identify the video.', 'pilot-menu-muted'));
     }
 
@@ -476,6 +502,7 @@ export class PilotMenu {
       this.advertisingOpen = !this.advertisingOpen;
       sponsorInfo.hidden = !this.advertisingOpen;
     } }), sponsorInfo);
+    supportContent.append(this.dataLicenses());
     if (this.options.appShell) { moreSupport.append(advertising); legal.append(moreSupport); return [legal]; }
     return [legal, advertising];
   }
@@ -551,7 +578,7 @@ export class PilotMenu {
       case 'NOTIFICATIONS': return JSON.stringify([this.activeSection, data.notifications]);
       case 'MISSION': return JSON.stringify([this.activeSection, data.flightMission]);
       case 'PROFILE': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.availableProviders, data.account.xp, data.profileSummary, data.account.notice]);
-      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.availableProviders, data.account.notice]);
+      case 'ACCOUNT': return JSON.stringify([this.activeSection, data.account.pilotId, data.account.state, data.account.pilotName, data.account.level, data.account.email, data.account.providers, data.account.availableProviders, data.account.notice]);
       case 'MISSIONS': return JSON.stringify([this.activeSection, data.missions.activeId,
         data.missions.activeCity, data.missions.entries.map(({ id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds }) =>
           [id, name, detail, difficulty, credits, score, completions, cooldownUntil, territoryIds]),
@@ -866,14 +893,14 @@ export class PilotMenu {
         const divider = document.createElement('div'); divider.className = 'pilot-auth-divider'; divider.append(document.createElement('span'), textElement('b', 'OR'), document.createElement('span'));
         const guest = actionButton({ label: 'PLAY AS GUEST', run: account.continueAsGuest });
         guest.classList.add('pilot-auth-guest');
-        const guestNote = textElement('p', 'Playing as Guest — progress is saved on this device. Sign in to protect it.', 'pilot-auth-guest-note');
+        const guestNote = textElement('p', 'Playing as Guest — access depends on this device’s session. Sign in to protect progress.', 'pilot-auth-guest-note');
         const legal = document.createElement('p'); legal.className = 'pilot-auth-legal';
         legal.append(
           document.createTextNode('By continuing, you agree to our '), externalLink('Terms of Use', legalPolicyHref(legalConfig.policyRoutes.terms)),
-          document.createTextNode(' and acknowledge our '), externalLink('Privacy Policy', legalPolicyHref(legalConfig.policyRoutes.privacy)), document.createTextNode('.'),
+          document.createTextNode(' and acknowledge our '), externalLink('Privacy Notice', legalPolicyHref(legalConfig.policyRoutes.privacy)), document.createTextNode('.'),
         );
         if (account.availableProviders.length) profile.append(providers, divider);
-        else guestNote.textContent = 'Guest progress is saved on this device.';
+        else guestNote.textContent = 'Guest access depends on this device’s session.';
         profile.append(guest, guestNote, message, legal);
       } else {
         profile.classList.add('pilot-profile-panel');
@@ -1027,10 +1054,14 @@ export class PilotMenu {
         } });
         actions.append(logout, notice);
       } else identity.append(textElement('p', state.availableProviders.length
-        ? 'Your progress is saved on this device. Sign in to protect it.'
-        : 'Your progress is saved on this device. Sign-in is currently unavailable.'));
+        ? 'Guest access depends on this device’s session. Sign in to protect progress.'
+        : 'Guest access depends on this device’s session. Sign-in is currently unavailable.'));
       if (this.options.appShell && (state.state === 'account' || state.availableProviders.length)) {
         actions.prepend(actionButton({ label: state.state === 'account' ? 'OPEN PILOT PROFILE' : 'SIGN IN', intent: 'primary', run: () => this.switchTo('PROFILE') }));
+      }
+      if (state.requestDeletion) {
+        const request = actionButton({ label: 'REQUEST ACCOUNT DELETION', run: () => state.requestDeletion?.(request) });
+        actions.append(request);
       }
       account.append(identity, actions);
       content.append(account);
@@ -1647,27 +1678,7 @@ export class PilotMenu {
       content.append(...this.legalSupportSections());
     }
 
-    if (this.activeSection === 'DATA LICENSES') {
-      const licenses = section('DATA LICENSES');
-      licenses.append(
-        textElement('p', `The maps for ${cityDisplayNames.dallas} and ${cityDisplayNames.milwaukee} use data from © OpenStreetMap contributors.`),
-        textElement('p', 'OpenStreetMap data is licensed under the Open Database License (ODbL) 1.0.', 'pilot-menu-muted'),
-      );
-      const links = document.createElement('div');
-      links.className = 'pilot-menu-license-links';
-      const dataLink = (label: string, path: string) =>
-        externalLink(label, Capacitor.isNativePlatform() ? apiUrl(path).href : path);
-      links.append(
-        externalLink('OpenStreetMap copyright', 'https://www.openstreetmap.org/copyright'),
-        externalLink('ODbL 1.0 license', 'https://opendatacommons.org/licenses/odbl/1-0/'),
-        dataLink('Data sources and downloads', '/osm-data-license.txt'),
-        dataLink(`${cityDisplayNames.dallas} world data`, '/data/dallas/manifest.json'),
-        dataLink(`${cityDisplayNames.dallas} overview map`, '/data/dallas/map.json'),
-        dataLink(`${cityDisplayNames.milwaukee} world data`, '/data/milwaukee/city-osm.json'),
-      );
-      licenses.append(links);
-      content.append(licenses);
-    }
+    if (this.activeSection === 'DATA LICENSES') content.append(this.dataLicenses());
     if (flightMenu && this.activeSection !== 'MISSION') content.append(this.flightActions(data));
     content.scrollTop = scrollTop;
   }

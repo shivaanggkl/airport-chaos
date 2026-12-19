@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AnalyticsStore } from './analytics.js';
-import { checkIntegrity, checkSchema, databaseVersion, recordMigration, schemaVersion } from './database-schema.js';
+import { checkIntegrity, checkSchema, databaseVersion, migratePrivacyRecords, recordMigration, schemaVersion } from './database-schema.js';
 import { FirehawkPayments } from './firehawk-payments.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { NativePurchaseLedger } from './native-purchases.js';
@@ -18,13 +18,15 @@ import { SponsorshipReportStore } from './sponsorship-delivery.js';
 import { SponsorshipInquiryStore } from './sponsorship-inquiries.js';
 import { SponsorshipManagementStore } from './sponsorship-management.js';
 import { SponsorshipMeasurementStore } from './sponsorship-measurement.js';
-import { verifyStagingCutover } from './staging-cutover.js';
+import { recordInitialRelease, releaseRevision, verifyReleaseCutover } from './staging-cutover.js';
 import { TrialNetworkGuard } from './trial-network-guard.js';
 
 export const sqliteSuffixes = ['', '-shm', '-wal', '-journal'] as const;
 
 // Only the local dev server and the deliberate operator init command may create storage.
 export function initializeDatabase(path: string): void {
+  const scope = releaseEnvironment();
+  if (scope === 'production' || scope === 'staging') releaseRevision();
   mkdirSync(dirname(path), { recursive: true });
   if (sqliteSuffixes.some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false })))
     throw new Error('[database] Initialization refused. Storage already exists.');
@@ -50,21 +52,22 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     // database in staging or production, or bypass a recorded schema version.
     const partialFixture = local && !databaseVersion(db) &&
       !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='database_release'").get();
-    if (!fresh && !partialFixture && checkSchema(db) === schemaVersion) {
-      if (releaseEnvironment() === 'staging') {
-        stage = 'verifying the staging cutover snapshot';
-        verifyStagingCutover(db, path, 'current');
+    const version = fresh || partialFixture ? 0 : checkSchema(db);
+    const scope = releaseEnvironment();
+    if (!fresh && (scope === 'staging' || scope === 'production')) {
+      stage = 'verifying the ' + scope + ' cutover snapshot';
+      verifyReleaseCutover(db, path, scope, version);
+    }
+    if (version === 1 || version === schemaVersion) {
+      if (version === 1) {
+        stage = 'adding privacy request and activation records';
+        migratePrivacyRecords(db);
       }
       db.exec('COMMIT');
       return;
     }
     if (databaseVersion(db) !== 0) throw new Error('Unsupported migration.');
     if (!fresh) checkIntegrity(db);
-    if (!fresh && releaseEnvironment() === 'staging') {
-      stage = 'verifying the staging cutover snapshot';
-      verifyStagingCutover(db, path, 'legacy');
-    }
-
     // Reuse store DDL on one connection. Runtime stores keep their own connections.
     stage = 'profiles, economy and accounts';
     const profiles = new PlayerProfileStore(path, false, false, db);
@@ -89,6 +92,7 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     new PushStore(path, undefined, db);
     stage = 'checking integrity and recording migration';
     recordMigration(db);
+    if (fresh && (scope === 'production' || scope === 'staging')) recordInitialRelease(db, scope);
     db.exec('COMMIT');
   } catch (error) {
     if (db?.isTransaction) db.exec('ROLLBACK');

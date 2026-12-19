@@ -53,6 +53,43 @@ test('closing or switching the map clears captured touches and right clicks neve
  send('pointerdown',3,500,250,{button:2});assert.equal(map.pointers.size,0);
 });
 
+test('a hidden city switch skips map drawing and discards an obsolete layer even on a round trip', async () => {
+  const {map}=fixture();
+  const dallas={bounds:map.layer.bounds,staticUrl:'dallas'};
+  const milwaukee={bounds:map.layer.bounds,staticUrl:'milwaukee'};
+  const cached:string[]=[];
+  let draws=0;
+  Object.assign(map,{
+    openState:false, staticCanvas:{}, geographyCanvas:{}, roadPaths:new Map(),
+    drawStatic(){draws++;}, buildGeographyCache(data:{city:string}){cached.push(data.city);},
+    renderLegend(){}, element:{classList:{toggle(){}}},
+  });
+  Object.assign(context,{AbortController,fetch: async () => ({ok:true,json:async()=>({city:'late Dallas'})})});
+  map.setCity(dallas,[]);
+  const oldRequest=map.loadStaticLayer('dallas');
+  const signal=map.staticLoading.signal;
+  map.setCity(milwaukee,[]);
+  map.setCity(dallas,[]);
+  map.resize();
+  await oldRequest;
+  assert.equal(signal.aborted,true);
+  assert.deepEqual(cached,[]);
+  assert.equal(draws,0);
+  assert.equal(map.isVisible(),false);
+  context.fetch=async () => ({ok:true,json:async()=>({city:'current Dallas'})});
+  await map.loadStaticLayer('dallas');
+  assert.deepEqual(cached,['current Dallas']);
+  map.update({position:{x:0,z:0}});
+  map.setOpen(true);
+  assert.equal(draws,1);
+  assert.equal(map.canvas.width,1000);
+  map.setOpen(false);
+  map.embeddedHost={};
+  assert.equal(map.isVisible(),true);
+  map.resize();
+  assert.equal(draws,2);
+});
+
 test('landscape map can drag Dallas edge airports inward without snapping away from a recentered player',()=>{
  const {map,send}=fixture();map.layer.bounds={minX:-75000,maxX:75000,minZ:-75000,maxZ:75000};
  map.scale=.01;map.centerX=-68400;map.centerZ=-40800;

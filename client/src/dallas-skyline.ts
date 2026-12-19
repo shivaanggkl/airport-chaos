@@ -43,15 +43,22 @@ export function createDallasFacadeMaterial(index:number,windowGlow=.09):THREE.Me
   const material=new THREE.MeshStandardMaterial({color:dallasFacadePalette[index],roughness:index===5||index===6||index===7?.72:.3,metalness:.22});
   const glow = { value: windowGlow };
   const glowColor = { value: new THREE.Color(0.30, 0.38, 0.36) };
+  // Keep one program for all facade materials. Orientation, grid spacing,
+  // repeat interval and stripe brightness stay specific to each palette entry.
+  const vertical = index % 2 === 0;
+  const grid = { value: new THREE.Vector4(4 + index % 4, 4 + index % 3,
+    vertical ? 2 + index % 4 : 3 + index % 5, vertical ? 0.91 : 0.90) };
   material.onBeforeCompile=shader=>{
+    shader.uniforms.facadeGrid = grid;
+    shader.uniforms.facadeVertical = { value: vertical };
     shader.uniforms.facadeGlow = glow;
     shader.uniforms.facadeGlowColor = glowColor;
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 facadePosition;');
     shader.vertexShader=shader.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>\nfacadePosition = (instanceMatrix * vec4(transformed,1.0)).xyz;`);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 facadePosition;\nuniform float facadeGlow;\nuniform vec3 facadeGlowColor;');
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 facadePosition;\nuniform vec4 facadeGrid;\nuniform bool facadeVertical;\nuniform float facadeGlow;\nuniform vec3 facadeGlowColor;');
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       float column=facadePosition.x+facadePosition.z;
-      vec2 cell=vec2(column/${4+index%4}.0,facadePosition.y/${4+index%3}.0);
+      vec2 cell=vec2(column,facadePosition.y)/facadeGrid.xy;
       vec2 grid=fract(cell);
       vec2 aa=max(fwidth(cell),vec2(.015));
       float detail=1.0-smoothstep(.15,.65,max(aa.x,aa.y));
@@ -59,14 +66,13 @@ export function createDallasFacadeMaterial(index:number,windowGlow=.09):THREE.Me
       float windowY=smoothstep(.22-aa.y,.22+aa.y,grid.y)*(1.0-smoothstep(.92-aa.y,.92+aa.y,grid.y));
       float windowMask=mix(.7,windowX*windowY,detail);
       float variation=fract(sin(dot(floor(cell),vec2(12.9898,78.233)))*43758.5453);
-      float band=mod(floor(cell.y),${3+index%5}.0);
-      float stripe=mod(floor(cell.x),${2+index%4}.0);
+      float stripe=mod(floor(facadeVertical ? cell.x : cell.y),facadeGrid.z);
       diffuseColor.rgb *= mix(.76,1.06,windowMask);
-      diffuseColor.rgb *= ${index%2===0?'mix(.91,1.06,step(.8,stripe))':'mix(.90,1.06,step(.8,band))'};
+      diffuseColor.rgb *= mix(facadeGrid.w,1.06,step(.8,stripe));
       totalEmissiveRadiance += facadeGlowColor*windowMask*step(.83,variation)*detail*facadeGlow;
     `);
   };
-  material.customProgramCacheKey=()=>`dallas-facade-${index}-${windowGlow.toFixed(3)}`;
+  material.customProgramCacheKey=()=>'dallas-facade-grid';
   return material;
 }
 

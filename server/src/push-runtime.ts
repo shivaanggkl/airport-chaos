@@ -1,18 +1,27 @@
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { PushStore, type PushMetric } from './push-store.js';
 import { fcmProvider } from './push-provider.js';
-import { analyticsHost, type AnalyticsStore } from './analytics.js';
+import type { AnalyticsContext, AnalyticsStore } from './analytics.js';
 
-export function startPush(path: string, analytics: AnalyticsStore, origin: string) {
+export function startPush(path: string, analytics: AnalyticsStore, host: Pick<AnalyticsContext, 'environment' | 'host'>) {
   try {
     const ready = Boolean(fcmProvider());
-    const host = analyticsHost(origin ? new URL(origin).host : undefined);
     const instance = randomUUID();
-    const metric: PushMetric = (pilotId, action, type, eventId) => {
+    let draining: Promise<void> | undefined;
+    let stopDelivery: (() => Promise<void>) | undefined;
+    let pending = 0;
+    function defer(write: () => void) {
+      pending++;
+      setImmediate(() => {
+        try { write(); } finally { pending--; }
+      });
+    }
+    const metric: PushMetric = (pilotId, action, type) => {
       // Analytics has its own connection. Never contend with a pending registration transaction.
-      setImmediate(() => analytics.recordEvent({ pilotId,...host },'native_push',
-        {source:action,metadata:{type,eventId,action,...(action === 'sent' ? {providerAccepted:true,deliveryConfirmed:false} : {})}}));
+      defer(() => analytics.recordEvent({ pilotId,...host },'native_push',
+        {source:action,metadata:{type,action,...(action === 'sent' ? {providerAccepted:true,deliveryConfirmed:false} : {})}}));
     };
     const store = new PushStore(path,metric);
     store.db.exec('PRAGMA busy_timeout=10');
@@ -24,21 +33,36 @@ export function startPush(path: string, analytics: AnalyticsStore, origin: strin
         : new Worker(url,{workerData:{path}});
       worker.on('message',(args: Parameters<PushMetric>) => metric(...args));
       worker.on('error',() => console.warn('[push] Delivery unavailable.'));
+      const exited = new Promise<number>(resolve => worker.once('exit', resolve));
       worker.unref();
-      setInterval(() => {
+      const lease = setInterval(() => {
         try { store.db.prepare('INSERT OR REPLACE INTO push_instances VALUES(?,?)').run(instance,Date.now()); }
         catch { /* a missed lease is retried at the next heartbeat */ }
       },30_000).unref();
+      stopDelivery = async () => {
+        clearInterval(lease);
+        worker.ref();
+        worker.postMessage('drain');
+        if (await exited !== 0) throw new Error('[push] Worker exited before draining.');
+      };
+    }
+    async function drain() {
+      await stopDelivery?.();
+      // A queued flight write can itself queue analytics on another turn.
+      while (pending) await nextTurn();
+      store.db.close();
     }
     return {
       ready,store,
+      drain: () => draining ??= drain(),
       flight(socket: string,pilot: string,connected: boolean) {
-        if (!ready) return;
-        setImmediate(() => {
+        if (!ready || draining) return;
+        defer(() => {
           try { store.flight(instance,socket,pilot,connected); } catch { /* never block flight entry/exit */ }
         });
       },
       viewed(pilot: string) {
+        if (draining) return;
         try { store.viewed(pilot,true,true); } catch { /* best effort */ }
       },
     };

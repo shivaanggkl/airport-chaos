@@ -110,9 +110,12 @@ const ARROW_HALF_HEIGHT = 23;
 const MARKER_HALF_WIDTH = 70;
 const MARKER_HALF_HEIGHT = 15;
 
-function overlaps(x: number, y: number, halfWidth: number, halfHeight: number, rect: ScreenRect): boolean {
-  return x + halfWidth > rect.left - 7 && x - halfWidth < rect.right + 7 &&
-    y + halfHeight > rect.top - 7 && y - halfHeight < rect.bottom + 7;
+function overlaps(x: number, y: number, halfWidth: number, halfHeight: number, obstacles: readonly ScreenRect[]): boolean {
+  for (const rect of obstacles) {
+    if (x + halfWidth > rect.left - 7 && x - halfWidth < rect.right + 7 &&
+        y + halfHeight > rect.top - 7 && y - halfHeight < rect.bottom + 7) return true;
+  }
+  return false;
 }
 
 /** Uses the active camera, including orbit/zoom. Behind-camera targets use
@@ -148,7 +151,7 @@ export function projectMissionObjective(
       }
       let bestDistance = Infinity;
       for (let candidateY = top; candidateY <= bottom; candidateY += 8) {
-        if (obstacles.some(rect => overlaps(candidateX, candidateY, arrowHalfWidth, ARROW_HALF_HEIGHT, rect))) continue;
+        if (overlaps(candidateX, candidateY, arrowHalfWidth, ARROW_HALF_HEIGHT, obstacles)) continue;
         const distance = Math.abs(candidateY - desiredY);
         if (distance < bestDistance) { bestDistance = distance; x = candidateX; y = candidateY; }
       }
@@ -175,7 +178,7 @@ export function projectMissionObjective(
         gateY >= safe.top && gateY <= height - safe.bottom &&
         markerY >= safe.top + MARKER_HALF_HEIGHT + 8 &&
         markerY <= height - safe.bottom - MARKER_HALF_HEIGHT - 8 &&
-        !obstacles.some((rect) => overlaps(gateX, markerY, MARKER_HALF_WIDTH, MARKER_HALF_HEIGHT, rect))) {
+        !overlaps(gateX, markerY, MARKER_HALF_WIDTH, MARKER_HALF_HEIGHT, obstacles)) {
         return { kind: 'marker', x: gateX, y: markerY, angle: 0 };
       }
       return { kind: 'arrow', x, y, angle: Math.atan2(gateY - y, gateX - x) };
@@ -200,7 +203,7 @@ export function projectMissionObjective(
       x >= safe.left + MARKER_HALF_WIDTH + 8 && x <= width - safe.right - MARKER_HALF_WIDTH - 8 &&
       (x + MARKER_HALF_WIDTH < width * .35 || x - MARKER_HALF_WIDTH > width * .65) &&
       y >= safeTop && y <= safeBottom &&
-      !obstacles.some((rect) => overlaps(x, y, MARKER_HALF_WIDTH, MARKER_HALF_HEIGHT, rect))) {
+      !overlaps(x, y, MARKER_HALF_WIDTH, MARKER_HALF_HEIGHT, obstacles)) {
       return { kind: 'marker', x, y, angle: 0 };
     }
     projected.set(centerX, centerY, depth);
@@ -230,7 +233,7 @@ export function projectMissionObjective(
   for (const x of [sideLeft, sideRight]) {
     for (let y = safeTop; y <= safeBottom; y += 18) {
       const candidateY = Math.min(y, safeBottom);
-      if (obstacles.some((rect) => overlaps(x, candidateY, arrowHalfWidth, ARROW_HALF_HEIGHT, rect))) continue;
+      if (overlaps(x, candidateY, arrowHalfWidth, ARROW_HALF_HEIGHT, obstacles)) continue;
       const score = Math.hypot(x - desiredX, candidateY - desiredY);
       if (score < bestScore) { bestScore = score; bestX = x; bestY = candidateY; }
     }
@@ -463,58 +466,52 @@ export class ObjectiveGuidance {
         };
       }
     }
-    if (target.fixedTop || target.dock) {
-      const cue = fixedGateDirection(player, target.position, heading, target.radius,
-        this.horizontalCue, this.verticalCue);
-      this.horizontalCue = cue.horizontal;
-      this.verticalCue = cue.vertical;
-      this.arrowIcon.textContent = cue.arrow;
+    if (now >= this.nextLabelAt) {
       const label = `${target.label} · ${formatObjectiveDistance(this.distanceMeters)}`;
-      if (label !== this.lastLabel && now >= this.nextLabelAt) {
+      if (label !== this.lastLabel) {
         this.lastLabel = label;
         this.nextLabelAt = now + 150;
         this.marker.textContent = label;
         this.arrowText.textContent = label;
       }
+    }
+    if (target.fixedTop || target.dock) {
+      const cue = fixedGateDirection(player, target.position, heading, target.radius,
+        this.horizontalCue, this.verticalCue);
+      this.horizontalCue = cue.horizontal;
+      this.verticalCue = cue.vertical;
+      if (this.arrowIcon.textContent !== cue.arrow) this.arrowIcon.textContent = cue.arrow;
+      if (this.arrowIcon.style.transform) this.arrowIcon.style.transform = '';
       if (target.dock) {
-        this.marker.hidden = true;
-        this.arrow.hidden = false;
-        this.arrow.style.transform = '';
-      } else {
-        const placement = projectMissionObjective(camera, target.position, target.radius,
-          innerWidth, innerHeight, this.obstacles, this.safeInsets, this.projected, this.local, target.bottomCue, target.peripheralCue);
-        this.marker.hidden = placement.kind !== 'marker';
-        this.arrow.hidden = placement.kind !== 'arrow';
-        const visible = placement.kind === 'marker' ? this.marker : this.arrow;
-        visible.style.transform = `translate(-50%, -50%) translate(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px)`;
+        this.setHidden(true, false);
+        if (this.arrow.style.transform) this.arrow.style.transform = '';
+        return;
       }
-      this.arrowIcon.style.transform = '';
-      return;
     }
     const placement = projectMissionObjective(camera, target.position, target.radius,
       innerWidth, innerHeight, this.obstacles, this.safeInsets, this.projected, this.local, target.bottomCue, target.peripheralCue);
-    const label = `${target.label} · ${formatObjectiveDistance(this.distanceMeters)}`;
-    if (label !== this.lastLabel && now >= this.nextLabelAt) {
-      this.lastLabel = label;
-      this.nextLabelAt = now + 150;
-      this.marker.textContent = label;
-      this.arrowText.textContent = label;
-    }
-    this.marker.hidden = placement.kind !== 'marker' || target.onscreenMarker === false;
-    this.arrow.hidden = placement.kind !== 'arrow';
+    const hideMarker = placement.kind !== 'marker' || (!target.fixedTop && target.onscreenMarker === false);
+    this.setHidden(hideMarker, placement.kind !== 'arrow');
+    if (hideMarker && placement.kind === 'marker') return;
     const visible = placement.kind === 'marker' ? this.marker : this.arrow;
     visible.style.transform = `translate(-50%, -50%) translate(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px)`;
-    if (placement.kind === 'arrow') this.arrowIcon.style.transform = `rotate(${placement.angle.toFixed(3)}rad)`;
+    if (!target.fixedTop && placement.kind === 'arrow') this.arrowIcon.style.transform = `rotate(${placement.angle.toFixed(3)}rad)`;
+  }
+
+  private setHidden(hideMarker: boolean, hideArrow: boolean): void {
+    if (this.marker.hidden !== hideMarker) this.marker.hidden = hideMarker;
+    if (this.arrow.hidden !== hideArrow) this.arrow.hidden = hideArrow;
   }
 
   hide(): void {
-    this.marker.hidden = true;
-    this.arrow.hidden = true;
+    this.setHidden(true, true);
     this.hintVisible = false;
   }
 
   dispose(): void { this.arrow.remove(); this.layer.remove(); }
 }
+
+const gateArrows = [['↙', '←', '↖'], ['↓', '↑', '↑'], ['↘', '→', '↗']] as const;
 
 /** Stable aircraft-relative cues for Mission 4's fixed navigation box. */
 export function fixedGateDirection(player: Readonly<{ x: number; y: number; z: number }>,
@@ -529,6 +526,5 @@ export function fixedGateDirection(player: Readonly<{ x: number; y: number; z: n
     ? Math.abs(angle) > Math.PI * .85 && previousHorizontal ? previousHorizontal : Math.sign(angle) : 0;
   const height = target.y - player.y;
   const vertical = Math.abs(height) > radius * (previousVertical ? .35 : .55) ? Math.sign(height) : 0;
-  const arrows = [['↙', '←', '↖'], ['↓', '↑', '↑'], ['↘', '→', '↗']];
-  return { arrow: arrows[horizontal + 1]![vertical + 1]!, horizontal, vertical };
+  return { arrow: gateArrows[horizontal + 1]![vertical + 1]!, horizontal, vertical };
 }

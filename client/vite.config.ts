@@ -49,6 +49,11 @@ const releaseChecks = (): Plugin => ({
     }
     const code = Object.values(bundle).map(part => part.type === 'chunk' ? part.code
       : typeof part.source === 'string' ? part.source : '').join('\n');
+    // Capacitor also copies this output. Keep the original GLBs available to the rig tests.
+    for (const file of ['monster-arrival.glb', 'armored-apex.glb']) {
+      if (code.includes(file)) throw new Error(`Archived monster still referenced in the build: ${file}`);
+      rmSync(resolve(dir, 'assets/models/monsters', file), { force: true });
+    }
     for (const file of [
       'launch/airport-chaos-launch-poster.jpg', 'launch/airport-chaos-launch.mp4', 'launch/airport-chaos-launch.webm',
       'launch/airport-chaos-loading.avif', 'launch/airport-chaos-loading.jpg', 'launch/airport-chaos-startup.avif',

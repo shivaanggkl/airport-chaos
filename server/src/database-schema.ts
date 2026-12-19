@@ -23,7 +23,25 @@ export function withSavepoint<T>(db: DatabaseSync, operation: () => T): T {
   }
 }
 
-export const schemaVersion = 1;
+export const schemaVersion = 2;
+
+export const deletionRequestSchema = `CREATE TABLE IF NOT EXISTS account_deletion_requests (
+  pilot_id TEXT NOT NULL, account_id TEXT NOT NULL, requested_at INTEGER NOT NULL,
+  PRIMARY KEY(pilot_id,account_id)
+);`;
+export const activationReceiptSchema = 'CREATE TABLE IF NOT EXISTS pilot_activation_receipts (pilot_id TEXT PRIMARY KEY);';
+
+// Called inside the migration transaction only after checking the previous fingerprint.
+export function migratePrivacyRecords(db: DatabaseSync): void {
+  if (!db.isTransaction || databaseVersion(db) !== 1) throw new Error('Unexpected database migration state.');
+  db.exec(deletionRequestSchema + activationReceiptSchema);
+  db.exec(`PRAGMA user_version=${schemaVersion}`);
+  const result = db.prepare('UPDATE database_release SET version=?,fingerprint=?,migrated_at=? WHERE version=1')
+    .run(schemaVersion, schemaDigest(db), new Date().toISOString());
+  if (result.changes !== 1) throw new Error('Missing database release.');
+  checkSchema(db);
+  checkIntegrity(db);
+}
 
 function schemaDigest(db: DatabaseSync): string {
   const objects = db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all();
@@ -43,7 +61,7 @@ export function databaseVersion(db: DatabaseSync): number {
 // Reject incomplete stores before CREATE IF NOT EXISTS could hide lost data.
 export function checkSchema(db: DatabaseSync): number {
   const version = databaseVersion(db);
-  if (version !== 0 && version !== schemaVersion) throw new Error('Unsupported database version.');
+  if (version !== 0 && version !== 1 && version !== schemaVersion) throw new Error('Unsupported database version.');
   const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => row.name));
   const required = [
     'player_profiles', 'pilot_progression', 'pilot_cosmetics', 'pilot_equipped_cosmetics', 'pilot_tutorial_state',
@@ -59,6 +77,7 @@ export function checkSchema(db: DatabaseSync): number {
     'provider_token_replays', 'pvp_reward_wins', 'rewarded_ad_attempts', 'rewarded_ad_provider_transactions',
     'rewarded_ad_windows', 'sky_token_purchase_contexts', 'websocket_tickets', 'weekly_reward_claims',
   ];
+  if (version === schemaVersion) required.push('account_deletion_requests', 'pilot_activation_receipts');
   if (required.some(table => !tables.has(table)) || (version === 0 && tables.has('database_release')))
     throw new Error('Missing or incomplete player database.');
   db.prepare('SELECT pilot_id,credits,sky_tokens,sky_token_deficit,economy_version,owned_aircraft,aircraft_entitlements FROM player_profiles LIMIT 0').get();

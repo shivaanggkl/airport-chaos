@@ -50,7 +50,7 @@ import { hapticsManager } from './haptics-manager';
 import { rewardedAdProvider, type RewardedAdAttempt } from './rewarded-ads';
 import { Share } from '@capacitor/share';
 import { Capacitor } from '@capacitor/core';
-import { recordProductIntent } from './product-analytics';
+import { recordProductIntent, syntheticAnalytics } from './product-analytics';
 import { persistMobileControlPlacement, persistPitchInverted, preferredGraphicsQuality, preferredMobileControlLayout, preferredPitchInverted, resetPreferredMobileControlLayout } from './mobile-input';
 import milwaukeeJourneyImage from './help-assets/runway.avif';
 
@@ -373,7 +373,8 @@ function pilotHeaders(pilotId = garageIdentity.pilotId) {
   return { 'Content-Type': 'application/json', 'X-Expected-Pilot': pilotId };
 }
 function recordGarageBusinessEvent(event: 'fighter_modal_viewed' | 'fighter_purchase_clicked'): void {
-  const url = apiUrl('/api/profile'); url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
+  if (!syntheticAnalytics) return;
+  const url = apiUrl('/api/profile');
   void apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ analyticsEvent: event }) }).catch(() => undefined);
 }
 let garageProfile: GarageProfile = { credits: garageIdentity.credits, skyTokens: 0, selectedAircraft: garageIdentity.selectedAircraft, unlockedAircraft: ['trainer'] };
@@ -1213,6 +1214,8 @@ function hubMissionContext(): { city: CityDefinition; activeCity?: string; activ
 
 function hubPilotMenuData(): PilotMenuData {
   const profile = authoritativeHomeProfile;
+  const expectedPilotId = profile?.pilotId;
+  const pilotName = profile?.pilotName ?? garageIdentity.displayName;
   const { city, activeCity, active } = hubMissionContext();
   const missionState = profile?.missions?.[city.id];
   const objectiveCycle = profile?.objectives?.[notificationSection === 'daily' ? 'dallas' : city.id];
@@ -1273,7 +1276,10 @@ function hubPilotMenuData(): PilotMenuData {
       notice: hubAccountNotice,
       providers: hubAccount.providers,
       availableProviders: configuredProviders(hubProviders),
-      pilotName: profile?.pilotName ?? garageIdentity.displayName,
+      pilotName,
+      pilotId: expectedPilotId,
+      requestDeletion: trigger => hubInfoDialog.openDeletionRequest(trigger, pilotName,
+        expectedPilotId ? () => requestAccountDeletion(expectedPilotId) : undefined),
       level: pilotProgress.level,
       xp: pilotProgress.xp,
       credits: garageProfile.credits,
@@ -1376,6 +1382,35 @@ function hubPilotMenuData(): PilotMenuData {
     } },
     guide: { enabled: false, open: () => undefined, replay: () => undefined },
   };
+}
+
+async function requestAccountDeletion(expectedPilotId: string): Promise<string> {
+  const current = () => expectedPilotId === authoritativeHomeProfile?.pilotId && expectedPilotId === garageIdentity.pilotId;
+  if (!current()) return '';
+  const response = await apiFetch(apiUrl('/api/account/deletion-request'), {
+    method: 'POST', headers: pilotHeaders(expectedPilotId), body: JSON.stringify({ expectedPilotId }),
+  });
+  const result = await response.json() as { requested?: boolean; reauthenticate?: boolean; authorizationUrl?: string; challenge?: NativeAuthChallenge };
+  if (!current()) return '';
+  if (result.reauthenticate) return 'Log out, sign in to this same account and send the request within five minutes.';
+  if (response.status === 202 && result.requested === true) return 'Request received. Your pilot stays active during review.';
+  if (!response.ok) return '';
+  if (result.authorizationUrl && !nativeAuthPlatform) {
+    window.location.assign(result.authorizationUrl);
+    return 'Confirm your identity with your sign-in provider.';
+  }
+  const challenge = result.challenge;
+  if (!challenge || !nativeAuthPlatform || challenge.platform !== nativeAuthPlatform) return '';
+  const credential = await acquireNativeCredential(challenge);
+  if (credential.cancelled || !current()) return 'Request cancelled.';
+  const body = JSON.stringify({ provider: challenge.provider, state: challenge.state, idToken: credential.idToken });
+  credential.idToken = '';
+  const complete = await apiFetch(apiUrl('/api/auth/native/complete'), { method: 'POST', headers: pilotHeaders(expectedPilotId), body });
+  if (complete.status !== 202 || !(await complete.json()).requested) return '';
+  await clearNativeProviderState();
+  return challenge.provider === 'apple'
+    ? 'Request received. To disconnect, open iPhone Settings → your name → Sign in with Apple → Airport Chaos → Delete.'
+    : 'Request received. To disconnect, open Google Account → Third-party connections → Airport Chaos → Stop using Sign in with Google.';
 }
 
 async function hubAccountRequest(path: 'logout' | 'pilot-name', payload: Record<string, string> = {}): Promise<PilotMenuAccountResult> {
@@ -2381,7 +2416,7 @@ function returnFromCitySelection(): void {
   const url = new URL(window.location.href);
   url.searchParams.delete(CITY_QUERY_PARAM);
   url.searchParams.delete('time');
-  window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+  window.location.replace(url.href);
 }
 
 cityHelp.addEventListener('click', () => {
@@ -2524,6 +2559,10 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
     cancelAdmission();
     throw error;
   }
+  // Flight has taken over #garage-overlay with its own controls. Retire the
+  // displaced menu view only after the game imports have succeeded.
+  garage.dispose();
+  gameStore.releasePreviewsForFlight();
   notifySharedMenuPreferences();
   gameRoot.hidden = false;
   missionJourney.hide();

@@ -8,7 +8,7 @@ export function activePlayerLimit(value = process.env.AIRPORT_CHAOS_MAX_ACTIVE_P
 }
 
 type Lease = { tab?: string; until: number };
-type Reservation = Lease & { kind: 'reservation'; mission?: { id: string; attemptId: string } };
+type Reservation = Lease & { kind: 'reservation'; startedAt: number; mission?: { id: string; attemptId: string } };
 type Seat<S> = {
   active?: { socket: S; tab?: string };
   reservation?: Reservation;
@@ -23,7 +23,7 @@ export class GameplayCapacity<S extends object> {
   private readonly seats = new Map<string, Seat<S>>();
   private rejected = 0;
 
-  constructor(private readonly limit = activePlayerLimit()) {}
+  constructor(readonly limit = activePlayerLimit()) {}
 
   private update(key: string, seat: Seat<S>, now = Date.now()) {
     if (seat.timer) clearTimeout(seat.timer);
@@ -62,9 +62,15 @@ export class GameplayCapacity<S extends object> {
     // Native ticket requests cannot extend a reconnect hold or a loading deadline.
     if (seat.reservation && seat.reservation.tab === tab) return seat.reservation;
     if (ticket && (seat.active || seat.hold || seat.reservation)) return { kind: 'existing' } as const;
-    seat.reservation = { kind: 'reservation', tab, until: Date.now() + 30_000 };
+    const startedAt = Date.now();
+    seat.reservation = { kind: 'reservation', tab, startedAt, until: startedAt + 30_000 };
     this.update(key, seat);
     return seat.reservation;
+  }
+
+  reservationStart(key: string, tab?: string) {
+    const slot = this.seats.get(key)?.reservation;
+    return slot && tab && slot.tab === tab && slot.until > Date.now() ? slot.startedAt : undefined;
   }
 
   cancel(key: string, tab?: string, expected?: Reservation) {

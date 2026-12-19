@@ -25,8 +25,8 @@ export const scaledDallasWorld: CityWorldModule = {
   airports,
   centralAirport: airports[0]!,
   getTerrainHeight: (x, z) => world.getTerrainHeight(x / scale, z / scale) * scale,
-  createWorld: (scene, depthOffsetDirection) => {
-    const result = world.createWorld(scene, depthOffsetDirection);
+  createWorld: async (scene, depthOffsetDirection, signal) => {
+    const result = await world.createWorld(scene, depthOffsetDirection, signal);
     scene.scale.setScalar(scale);
     return {
       obstacleBounds: result.obstacleBounds.map(scaleObstacle),

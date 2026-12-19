@@ -518,7 +518,7 @@ test('training HUD provides authoritative fresh entry, persistent exits, and fre
   assert.match(server, /landingFlightState\.set\(playerId,\{baselineY:approach\.position\.y-8,airborne:true\}\)/);
   assert.match(main, /message\.type==='tutorialLandingApproach'/);
   assert.match(main, /message\.type==='tutorialStepResult'/);
-  assert.match(main, /message\.type==='tutorialRunReset'[\s\S]*?postTrainingSlides\('start'\)\.then\(started=>\{\s*if\(!trainingSlidesOpen\)return;\s*if\(started\)trainingSlides\.restart\(\);\s*else showProgressMessage\('SERVER REQUIRED TO RESTART TRAINING'\)/);
+  assert.match(main, /message\.type==='tutorialRunReset'[\s\S]*?postTrainingSlides\('start'\)\.then\(started=>\{\s*if\(!currentSocket\(\)\|\|!trainingSlidesOpen\)return;\s*if\(started\)trainingSlides\.restart\(\);\s*else showProgressMessage\('SERVER REQUIRED TO RESTART TRAINING'\)/);
   assert.match(main, /message\.reason==='crash'&&message\.trainingSlideIndex!==undefined\)\{\s*trainingSlides\.retryStage\(message\.trainingSlideIndex\)/);
   assert.match(main, /guidedTrainingCrash[\s\S]*requestTutorialRunReset\('crash'\)/);
   assert.match(server, /resetTutorialRun\(player\.pilotId,message\.tutorialResetReason==='crash'\)[\s\S]*resetHumanToSafeRunway\(playerId,player,profile,Date\.now\(\),true,'trainer'\)/);

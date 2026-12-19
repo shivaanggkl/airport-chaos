@@ -38,7 +38,7 @@ test('weather still changes appearance and records entry without displaying a no
   const code = find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'updateLocalWeather').getText(ast);
   const packets: unknown[] = [];
   const context = run(`${code}\nupdateLocalWeather(10000);`, {
-    weatherZoneCheckAt: 0, weatherAnalyticsAt: 0, guidedTutorialActive: false,
+    syntheticAnalytics: true, weatherZoneCheckAt: 0, weatherAnalyticsAt: 0, guidedTutorialActive: false,
     activeWeatherZone: undefined, configuredWeatherZones: [], airplane: { position: {} },
     weatherZoneAt: () => ({ id: 'wind', type: 'windy' }), enabledWeatherZoneIds: () => new Set(),
     document: { body: { dataset: {} } }, connectionReady: () => true,
@@ -48,20 +48,28 @@ test('weather still changes appearance and records entry without displaying a no
   assert.equal(context.activeWeatherZone.type, 'windy');
   assert.equal(context.document.body.dataset.weather, 'windy');
   assert.deepEqual(packets, [{ type: 'analyticsEvent', event: 'chaos_weather_zone_entered', source: 'windy' }]);
+  context.syntheticAnalytics = false;
+  context.activeWeatherZone = undefined;
+  runInContext('updateLocalWeather(20000)', context);
+  assert.equal(context.activeWeatherZone.type, 'windy');
+  assert.equal(packets.length, 1, 'real flights still update weather without transmitting an event');
 });
 
 test('event, social, Chaos and challenge score processing stays intact without popups', () => {
   for (const type of ['eventReward', 'socialReward', 'chaosState', 'challengeComplete']) {
     const feedback: number[][] = [], records: number[] = [];
+    const cues: string[] = [];
     let updates = 0;
     const context = run(branch(type), {
       message: { score: 25, reason: 'verified event' }, score: 100,
+      audioManager: { playCue: (cue: string) => cues.push(cue) },
       queueRewardFeedback: (...values: number[]) => feedback.push(values),
       recordBestScore: (value: number) => records.push(value),
       flightRecap: { eventResults: [] }, sendPlayerUpdate: () => updates++,
       showProgressMessage: () => assert.fail('gameplay notification must not display'),
     });
     assert.equal(context.score, 125);
+    assert.deepEqual(cues, type === 'eventReward' ? ['20B'] : []);
     assert.deepEqual(feedback, [[0, 25]]); assert.deepEqual(records, [125]);
     if (type === 'eventReward') assert.equal(context.flightRecap.eventResults[0], 'verified event');
     assert.equal(updates, type === 'eventReward' || type === 'socialReward' ? 1 : 0);

@@ -1,11 +1,10 @@
-Airport Chaos third-party assets
+Airport Chaos — Art, audio and map credits
 
-Aircraft GLBs
-- Skyrift Scout, Gravitas Cargo, Wayfarer Jet and Redspear Fighter are original
-  Airport Chaos assets generated from project-owned procedural source geometry.
-- No third-party aircraft geometry, textures, branding or registrations are used.
+Aircraft
+Airport Chaos uses procedural aircraft models for Bluejay, Nightowl,
+Firehawk and Mammoth.
 
-Airport terminal/control-tower and downtown landmark GLBs
+Airport terminal, control tower, hangar and downtown landmarks
 - Kenney City Kit (Commercial) 2.1 — https://kenney.nl/assets/city-kit-commercial
 - Kenney City Kit (Industrial) 2.0 — https://kenney.nl/assets/city-kit-industrial
 License: Creative Commons Zero 1.0 (CC0)
@@ -24,6 +23,29 @@ https://creativecommons.org/licenses/by/4.0/
 Modifications: Reduced level by 12 dB and encoded to AAC/M4A and Ogg Vorbis.
 The full stereo recording is used without trimming.
 
+Pilot Hub music by kontraamusic (CC0)
+- Outside The Box — https://freesound.org/people/kontraamusic/sounds/790954/
+- Benjamin — https://freesound.org/people/kontraamusic/sounds/786562/
+- Epidemic — https://freesound.org/people/kontraamusic/sounds/786574/
+
+Selected sound effects (CC0)
+- Energy Weapon Reload by Qvantor
+  https://qvantor.itch.io/sci-fi-weapon-sfx-lasers-blasters-charge-ups-zaps
+- Passenger Jet Liftoff by PostProdDog
+  https://freesound.org/people/PostProdDog/sounds/536510/
+- UI Confirm by unfa
+  https://freesound.org/people/unfa/sounds/584184/
+
+Monster hit by qubodup
+Meat Slime Hit Layer 1 and Layer 3, mixed, filtered and faded
+https://freesound.org/people/qubodup/sounds/877025/
+https://freesound.org/people/qubodup/sounds/877027/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Additional game sound effects
+Sonniss GDC 2026 Game Audio Bundle
+https://sonniss.com/gdc-bundle-license/
+
 Dr. Boss M1 drinking and swallowing audio (33A)
 - "Swallowing Liquid 3, high pitched.mp3" by UnderASpell
   https://freesound.org/people/UnderASpell/sounds/693250/
@@ -31,3 +53,29 @@ License: Creative Commons Zero 1.0 (CC0)
 https://creativecommons.org/publicdomain/zero/1.0/
 Modifications: Isolated one swallow from 1.560 to 2.130 seconds, converted to mono,
 filtered and level-matched, faded the edges, and encoded to AAC/M4A and Ogg Vorbis.
+
+Dr. Boss cinematics
+The two stories use edited versions of "Unsolved Investigation" by isaiah658
+(CC0). The first story's full credits, including voice and sound sources,
+are in /media/stories/m19-dr-boss/credits.txt.
+https://opengameart.org/content/unsolved-investigation
+
+The first story's character dialogue was synthesized with Piper,
+en_US-libritts_r-medium, reader 2816, then edited, equalized and mixed.
+https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD
+
+LibriTTS-R: A Restored Multi-Speaker Text-to-Speech Corpus (2023)
+Yuma Koizumi, Heiga Zen, Shigeki Karita, Yifan Ding, Kohei Yatabe, Nobuyuki Morioka,
+Michiel Bacchiani, Yu Zhang, Wei Han and Ankur Bapna.
+https://www.openslr.org/141/
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Maps and elevation
+© OpenStreetMap contributors, Open Database License 1.0
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+See /osm-data-license.txt for data sources and downloads.
+
+Sky Plains terrain uses U.S. Geological Survey 3D Elevation Program data.
+https://www.usgs.gov/3d-elevation-program/

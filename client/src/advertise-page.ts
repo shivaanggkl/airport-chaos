@@ -1,3 +1,4 @@
+import { legalConfig } from '../../shared/legal-config.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './advertise-page.css';
 import { advertisingPackages, advertisingPackage, advertisingEmailWaitlistConsent, type AdvertisingPackage } from '../../shared/advertising-packages.mjs';
@@ -9,7 +10,7 @@ import { recordSponsorMeasurement, setSponsorMeasurementCatalog } from './sponso
 
 export type BusinessRoute = 'advertise' | 'sponsors' | 'details';
 type Options = { route: BusinessRoute; sponsorId?: string; detailIntentSource?: 'HUB'; onNavigate: (route: BusinessRoute, sponsorId?: string) => void; onClose: () => void; embeddedHeader?: boolean; onRouteChange?: (route: BusinessRoute) => void };
-const email = 'support@vadensoftware.com';
+const email = legalConfig.supportEmail;
 
 export function mountAdvertiseExperience(root: HTMLElement, options: Options): { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } {
   const originalTitle = document.title;
@@ -45,12 +46,12 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
         }).join('')}
       </section>
       <footer class="adp-footer">
-        <small>Introductory prices may change.</small>
+        <small>${legalConfig.legalEntityName} · Introductory prices may change.</small>
         <nav aria-label="Advertising links">
           <button type="button" data-sponsors hidden>Sponsors</button>
           <a href="mailto:${email}?subject=Airport%20Chaos%20Sponsorship">Contact Us</a>
-          <a href="${legalPolicyHref('/privacy')}" target="_blank" rel="noopener noreferrer">Privacy</a>
-          <a href="${legalPolicyHref('/terms')}" target="_blank" rel="noopener noreferrer">Terms</a>
+          <a href="${legalPolicyHref(legalConfig.policyRoutes.privacy)}" target="_blank" rel="noopener noreferrer">Privacy</a>
+          <a href="${legalPolicyHref(legalConfig.policyRoutes.terms)}" target="_blank" rel="noopener noreferrer">Terms</a>
         </nav>
       </footer>
     </main>
@@ -66,7 +67,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
         <input type="hidden" name="packageId" value="" />
         <p data-package-context></p>
         <label class="adp-email-label">Email<input name="workEmail" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com" /></label>
-        <p class="adp-privacy-note">${advertisingEmailWaitlistConsent} <a href="${legalPolicyHref('/privacy')}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p>
+        <p class="adp-privacy-note">${advertisingEmailWaitlistConsent} <a href="${legalPolicyHref(legalConfig.policyRoutes.privacy)}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p>
         <p class="adp-form-status" role="status" aria-live="polite" data-status></p>
         <button class="adp-button context-action context-action--gold" type="submit" disabled data-submit>JOIN WAITLIST</button>
         <div class="adp-fallback" data-fallback hidden>
@@ -76,8 +77,8 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
         </div>
       </form>
     </dialog>
-    <main class="adp-directory" data-sponsors-view hidden><section class="adp-directory-panel"><span class="adp-eyebrow">AIRPORT CHAOS PARTNERS</span><h1>OUR SPONSORS</h1><div data-sponsor-list><p>Sponsors will appear here soon.</p></div><button class="adp-button context-action context-action--gold" type="button" data-become>JOIN WAITLIST</button></section></main>
-    <main class="adp-directory" data-details-view hidden><section class="adp-directory-panel adp-sponsor-details"><span class="adp-eyebrow">SPONSORED</span><img data-detail-logo alt="" hidden /><h1 data-detail-name>Checking sponsor…</h1><p data-detail-description></p><a class="adp-button context-action context-action--blue" data-detail-website hidden target="_blank" rel="noopener noreferrer">VISIT WEBSITE</a><button class="adp-button context-action context-action--blue" type="button" data-report-toggle hidden>REPORT SPONSOR AD</button><form data-report-form hidden><label>Reason<select name="reason" required><option value="INAPPROPRIATE">Inappropriate content</option><option value="MISLEADING">Misleading advertisement</option><option value="OFFENSIVE">Offensive content</option><option value="SUSPICIOUS_WEBSITE">Broken or suspicious website</option><option value="OTHER">Other concern</option></select></label><label>Optional details<textarea name="description" maxlength="300" rows="3"></textarea></label><button class="adp-button context-action context-action--gold" type="submit">SEND REPORT</button><p data-report-status role="status" aria-live="polite"></p></form><button class="adp-button context-action context-action--blue" type="button" data-detail-back>CLOSE DETAILS</button></section></main>`;
+    <main class="adp-directory" data-sponsors-view hidden><section class="adp-directory-panel"><span class="adp-eyebrow">AIRPORT CHAOS · ${legalConfig.legalEntityName}</span><h1>OUR SPONSORS</h1><div data-sponsor-list><p>Sponsors will appear here soon.</p></div><button class="adp-button context-action context-action--gold" type="button" data-become>JOIN WAITLIST</button></section></main>
+    <main class="adp-directory" data-details-view hidden><section class="adp-directory-panel adp-sponsor-details"><span class="adp-eyebrow">SPONSORED · AIRPORT CHAOS · ${legalConfig.legalEntityName}</span><img data-detail-logo alt="" hidden /><h1 data-detail-name>Checking sponsor…</h1><small>Visiting this sponsor opens an external site.</small><p data-detail-description></p><a class="adp-button context-action context-action--blue" data-detail-website hidden target="_blank" rel="noopener noreferrer">VISIT WEBSITE</a><button class="adp-button context-action context-action--blue" type="button" data-report-toggle hidden>REPORT SPONSOR AD</button><form data-report-form hidden><label>Reason<select name="reason" required><option value="INAPPROPRIATE">Inappropriate content</option><option value="MISLEADING">Misleading advertisement</option><option value="OFFENSIVE">Offensive content</option><option value="SUSPICIOUS_WEBSITE">Broken or suspicious website</option><option value="OTHER">Other concern</option></select></label><label>Optional details<textarea name="description" maxlength="300" rows="3"></textarea></label><button class="adp-button context-action context-action--gold" type="submit">SEND REPORT</button><p data-report-status role="status" aria-live="polite"></p></form><button class="adp-button context-action context-action--blue" type="button" data-detail-back>CLOSE DETAILS</button></section></main>`;
 
   root.dataset.header = options.embeddedHeader ? 'shared' : 'public';
   const pageTitle = createContextPageTitle('ADVERTISE', 2);
@@ -266,7 +267,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
         body: JSON.stringify({ campaignId: selectedSponsor.campaignId, creativeId: selectedSponsor.creativeId, reason: fields.get('reason'), description: fields.get('description') }), signal: AbortSignal.timeout(10_000) });
       if (!response.ok || (await response.json() as { status?: string }).status !== 'RECEIVED') throw new Error('Report not confirmed');
       reportStatus.textContent = 'Report received. Thank you for helping keep Airport Chaos safe.'; reportForm.reset();
-    } catch { reportStatus.textContent = 'Report could not be sent. Please try again or contact support@vadensoftware.com.'; }
+    } catch { reportStatus.textContent = `Report could not be sent. Please try again or contact ${email}.`; }
     finally { button.disabled = false; }
   });
   root.querySelector<HTMLElement>('[data-back]')!.addEventListener('click', () => options.onClose());

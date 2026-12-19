@@ -681,6 +681,8 @@ export class AmbientTrafficSystem {
         const puff = new THREE.Sprite(cloudMaterial);
         puff.position.set(offsetX * cloud.width, offsetY * cloud.depth, offsetZ * cloud.depth);
         puff.scale.set(cloud.width * scale, cloud.depth * scale, 1);
+        puff.updateMatrix();
+        puff.matrixAutoUpdate = false;
         cluster.add(puff);
       }
       this.cloudGroup.add(cluster);
@@ -754,7 +756,14 @@ export class AmbientTrafficSystem {
     }
     this.cloudClusters.sort((left, right) => left.priority - right.priority);
     for (let index = 0; index < this.cloudClusters.length; index += 1) {
-      this.cloudClusters[index].group.visible = index < this.maxVisibleCloudClusters && this.cloudClusters[index].distance <= 22_000;
+      const { group, distance } = this.cloudClusters[index];
+      const visible = index < this.maxVisibleCloudClusters && distance <= 22_000;
+      if (group.visible === visible) continue;
+      // Three updates matrices even for hidden children. Keep inactive clusters
+      // in the pool, outside the scene until the same visibility test selects them.
+      group.visible = visible;
+      if (visible) this.cloudGroup.add(group);
+      else this.cloudGroup.remove(group);
     }
   }
 

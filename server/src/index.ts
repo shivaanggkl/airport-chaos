@@ -1,8 +1,12 @@
 import { staticAsset } from './static-assets.js';
 import { GameplayCapacity } from './gameplay-capacity.js';
+import { ServiceMonitor } from './service-monitor.js';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { deliverFrame } from './socket-delivery.js';
 import { startStagingCapacity, type CapacityCounters } from './staging-capacity.js';
+import { DeploymentDrain } from './deployment-drain.js';
+import { pausePath, releaseControl, standby } from './release-snapshot.js';
+import { releaseRevision } from './staging-cutover.js';
 import { scheduleDatabaseBackup } from './database-schedule.js';
 import { migrateDatabase } from './database-migration.js';
 import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
@@ -42,7 +46,7 @@ import {transportPose,transportTuning,transportFootprintRadius,transportLockPart
 import { aircraftHitRadii, remoteAircraftCollisionRadius, remoteAircraftContactRadius, remoteAircraftScale, remoteAircraftVisualScale } from '../../shared/remote-aircraft-visual-rules.mjs';
 import {createTransportEncounter,transportBuildingCoverage,transportAltitude,transportImpact,transportAircraftImpact,transportHullImpact,transportFortressImpact,transportFortressTarget,transportFortressAimTarget,transportProjectileDisposition,stepTransportEncounter,type TransportEncounter} from './giant-incoming.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, readFileSync } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
@@ -92,14 +96,14 @@ import { nearMissCrossing, StuntEvidence } from './stunt-evidence.js';
 import { projectileImpactFraction } from '../../shared/projectile-collision.mjs';
 import { AIM_ENVELOPE, AIM_SWITCH_MARGIN, COMBAT_RANGE, botFireIntervalMs, fireIntervalMs, nextFireDelayMs, projectileDamageForAircraft, aimTargetScore, aimGoal, biasAim, stepAim, interpolateAim, insideDynamicLock, localFiringDirection, ballisticShotSpeed, PROTOCOL_VERSION } from '../../shared/protocol.mjs';
 import { startPush } from './push-runtime.js';
-import { AnalyticsStore, analyticsHost, validAdminPassword, type AnalyticsContext, type AnalyticsEventName } from './analytics.js';
+import { AnalyticsStore, analyticsDeployment, validAdminPassword, type AnalyticsContext, type AnalyticsEventName } from './analytics.js';
 import { parseClientIntent } from './analytics-catalog.js';
 import { FirehawkPayments } from './firehawk-payments.js';
 import { localQaEnabled, serverConfiguration, testerCodeHash as configuredTesterCodeHash } from './release-config.js';
 import { SkyTokenPayments } from './sky-token-payments.js';
 import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googleVoidedPurchaseNotification, type NativePurchaseProvider } from './native-purchases.js';
 import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnection, type SessionIdentity } from './session-auth.js';
-import { createAuthorizationUrl, exchangeAndVerifyProviderCode, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
+import { createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
 import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 import { acceptedFlightMs, scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
@@ -673,7 +677,7 @@ function skyDuelFinish(session: SkyDuelSession, outcome: DuelOutcome, now: numbe
     if (session.aiOpponent && playerId === session.playerB) continue;
     if (!hasOpenPlayerSocket(playerId)) cleanupHumanPlayer(playerId);
   }
-  console.info('[sky-duel] settled', { matchId: session.id, outcome, scoreA: session.scoreA, scoreB: session.scoreB });
+  console.info('[sky-duel] settled', { outcome, scoreA: session.scoreA, scoreB: session.scoreB });
 }
 
 function skyDuelScoreDestruction(session: SkyDuelSession, victimId: string, now: number): void {
@@ -948,10 +952,17 @@ const cityEvents = new Map<CityId, CityEvent>();
 const lastEventTypes = new Map<CityId, DynamicEventType>();
 const admission = new GameplayCapacity<WebSocket>();
 const release = serverConfiguration();
+const analyticsScope = analyticsDeployment(release.environment, process.env.NODE_ENV);
 let capacity: CapacityCounters | undefined;
 const profileDatabasePath = release.database;
+const deployment = new DeploymentDrain();
+const runtime = process.env.RENDER === 'true' ? releaseRevision() : undefined;
+if (runtime && lstatSync(pausePath(profileDatabasePath, runtime), { throwIfNoEntry: false })) {
+  await standby(profileDatabasePath, release.environment, runtime, Number(process.env.PORT));
+}
 migrateDatabase(profileDatabasePath, release.environment === 'local' || (release.environment === 'unknown' && !process.env.NODE_ENV));
 console.info('[database] Player storage ready. Migration verified.');
+const monitor = new ServiceMonitor(profileDatabasePath);
 const webAuthProviders = { google: providerConfig('google'), apple: providerConfig('apple') };
 const localJourneyQaUnlockAll = localJourneyQaUnlockEnabled();
 const stagingJourneyQaUnlockAll = stagingJourneyQaUnlockEnabled() || localJourneyQaUnlockAll;
@@ -1051,7 +1062,7 @@ function tickAirAssault(now: number): void {
     sendAirAssault(ownerId, now);
   }
 }
-setInterval(() => tickAirAssault(Date.now()), 50);
+deployment.every(() => tickAirAssault(Date.now()), 50);
 
 
 const recoveredSkyDuelMatches = skyDuelStore.refundInterrupted();
@@ -1101,7 +1112,8 @@ const playerJourneyLoveTakeoff = new Set<string>();
 const playerJourneyAddisonTakeoff = new Set<string>();
 const playerJourneyExecutiveTakeoff = new Set<string>();
 const playerJourneyRunwayPrep = new Set<string>();
-const analyticsStore = new AnalyticsStore(profileDatabasePath);
+const syntheticAnalytics = release.environment === 'local' && analyticsScope.environment === 'synthetic';
+const analyticsStore = new AnalyticsStore(profileDatabasePath, undefined, syntheticAnalytics);
 const firehawkPayments = new FirehawkPayments(profileDatabasePath, undefined, process.env, profileStore.purchaseDatabase);
 const skyTokenPayments = new SkyTokenPayments(firehawkPayments.mode);
 const nativePurchaseLedger = new NativePurchaseLedger(profileDatabasePath, process.env, profileStore.purchaseDatabase);
@@ -1122,7 +1134,14 @@ for (const owner of nativePurchaseLedger.activeEntitlementOwners()) {
 }
 const pilotSessions = new PilotSessionStore(profileDatabasePath);
 pilotSessions.prune();
-analyticsStore.prune();
+function pruneTelemetry(): void {
+  analyticsStore.prune();
+  try { trialNetworkGuard.prune(); }
+  catch (error) { monitor.checkDatabaseError(error); console.error('[trial] network window cleanup failed'); }
+  try { sponsorshipMeasurementStore.pruneDedupe(); }
+  catch (error) { monitor.checkDatabaseError(error); console.error('[sponsorship] deduplication cleanup failed'); }
+}
+pruneTelemetry();
 const securityLimiter = new BoundedRateLimiter(20_000);
 const acceptedSponsorReports = new Map<string, number>();
 const securityLimits = {
@@ -1344,7 +1363,7 @@ const fireBlockedDebugAt = new Map<string, number>();
 
 const port = Number(process.env.PORT ?? 8091);
 const configuredWebOrigin = release.webOrigin;
-const push = startPush(profileDatabasePath,analyticsStore,configuredWebOrigin);
+const push = startPush(profileDatabasePath, analyticsStore, analyticsScope);
 const clientDist = resolve(fileURLToPath(new URL('../../client/dist/', import.meta.url)));
 const contentTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -1506,7 +1525,7 @@ function analyticsPlatform(request: IncomingMessage): NonNullable<AnalyticsConte
 }
 
 function recordTokenAircraftUnlock(request: IncomingMessage, profile: PlayerProfile, aircraftType: AircraftType, tokens: number, source: 'garage' | 'cosmetic'): void {
-  const context = { pilotId: profile.pilotId, aircraftType, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) };
+  const context = { pilotId: profile.pilotId, aircraftType, platform: analyticsPlatform(request), ...analyticsScope };
   analyticsStore.recordEvent(context, 'aircraft_unlocked', { source: 'sky_tokens' });
   analyticsStore.recordEvent(context, 'sky_token_spent', { amount: tokens, source });
   if (aircraftType === 'fighter') {
@@ -1522,6 +1541,7 @@ function nativeProviderDisplayName(value: unknown): string | undefined {
 }
 
 function redirectOAuthResult(response: ServerResponse, returnTo: string, provider: OAuthProvider, result: 'success' | 'collision' | 'failed', linked = false): void {
+  if (result === 'failed') monitor.counts.authenticationFailures++;
   const target = new URL(returnTo);
   target.searchParams.set('auth', result);
   target.searchParams.set('provider', provider);
@@ -1538,14 +1558,21 @@ function validRequestTarget(request: IncomingMessage): boolean {
 let shuttingDown = false;
 const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000 }, (request, response) => {
   if (shuttingDown) { response.writeHead(503, { Connection: 'close' }); response.end(); return; }
-  handleHttpRequest(request, response).catch(error => {
+  if (deployment.paused) {
+    const health = request.method === 'GET' && request.url === '/health' && monitor.ready();
+    response.writeHead(health ? 200 : 503, { 'Cache-Control': 'no-store', Connection: 'close' });
+    response.end(health ? 'ok' : 'Maintenance');
+    return;
+  }
+  deployment.track(handleHttpRequest(request, response).catch(error => {
+    monitor.checkDatabaseError(error);
     if (!(error instanceof InvalidBody)) capacity?.error(error);
     if (response.destroyed || response.writableEnded) return;
     if (response.headersSent) { response.destroy(); return; }
     const status = error instanceof InvalidBody ? error.status : 500;
     if (status === 500) console.error('[server] Request failed');
     jsonResponse(response, status, { error: status === 500 ? 'Service unavailable.' : 'Invalid request body.' });
-  });
+  }));
 });
 
 async function handleHttpRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -1561,13 +1588,18 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (!requestOrigin || !trustedOrigin) { response.writeHead(403); response.end(); return; }
     response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST', 'Access-Control-Allow-Headers': 'Content-Type, X-Expected-Pilot' }); response.end(); return;
   }
-  if (request.url === '/health') {
-    response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('ok');
+  const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+  if (requestUrl.pathname === '/health') {
+    const ready = monitor.ready();
+    response.writeHead(ready ? 200 : 503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(ready ? 'ok' : 'unavailable');
     return;
   }
 
-  const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+  if (requestUrl.pathname.startsWith('/api/') || requestUrl.pathname.startsWith('/admin/')) {
+    response.once('finish', () => monitor.response(requestUrl.pathname, response.statusCode,
+      response.statusCode === 503 && response.hasHeader('Retry-After')));
+  }
   if (rejectsApiRequestOrigin(request, requestUrl.pathname, configuredWebOrigin)) {
     jsonResponse(response, 403, { error: 'Request origin is not allowed.' }); return;
   }
@@ -1743,7 +1775,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const granted = rewardedAdStore.grantVerifiedReward(verified);
       if (granted.ok && granted.rewarded && !granted.duplicate && granted.pilotId) {
         if (granted.rewardCredits) syncWalletProfile(granted.pilotId);
-        const context: AnalyticsContext = { pilotId: granted.pilotId, platform: granted.platform, ...analyticsHost(request.headers.host) };
+        const context: AnalyticsContext = { pilotId: granted.pilotId, platform: granted.platform, ...analyticsScope };
         analyticsStore.recordEvent(context, 'rewarded_ad_verified', { source: 'admob' });
         analyticsStore.recordEvent(context, 'rewarded_ad_reward_granted', {
           amount: granted.rewardCredits, source: 'admob', metadata: { provider: 'ADMOB' },
@@ -1751,7 +1783,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       }
       if (!granted.ok) console.warn('[rewarded-ad] verified callback rejected', granted.code ?? 'unknown');
       jsonResponse(response, granted.code === 'BALANCE_LIMIT' ? 503 : 200, { ok: granted.ok, rewarded: granted.rewarded, duplicate: granted.duplicate });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
+      monitor.counts.webhookProcessingErrors++;
       console.warn('[rewarded-ad] verified callback settlement unavailable');
       jsonResponse(response, 503, { error: 'Reward settlement unavailable.' });
     }
@@ -1837,6 +1871,24 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const current = pilotSessions.resolveSession(request.headers.cookie);
     if (!flow || flow.redirectUri.startsWith('native:') ||
         (current && current.tokenHash !== flow.session.tokenHash)) { jsonResponse(response, 400, { error: 'Provider authentication failed.' }); return; }
+    if (flow.action === 'delete') {
+      const config = webAuthProviders[provider];
+      const code = form?.get('code');
+      let result: 'mismatch' | 'pending' | 'revoked' = 'mismatch';
+      try {
+        if (config && config.redirectUri === flow.redirectUri && code && !form?.get('error')) {
+          result = await verifyAndRevokeForDeletion(config, { code, nonce: flow.nonce, codeVerifier: flow.codeVerifier },
+            verified => pilotSessions.requestProviderDeletion(flow, verified));
+          if (result === 'revoked') pilotSessions.markProviderRevoked(flow);
+        }
+      } catch (error) { monitor.checkDatabaseError(error); }
+      response.writeHead(result === 'mismatch' ? 403 : 202, {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      });
+      response.end(policyPage('/support', result));
+      return;
+    }
     try {
       const config = webAuthProviders[provider];
       const code = form?.get('code') ?? '';
@@ -1859,8 +1911,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         redirectOAuthResult(response, flow.returnTo, provider, result.collision ? 'collision' : 'failed'); return;
       }
       profileStore.getOrCreate(result.identity.pilotId, verified.displayName ?? 'Pilot');
-      if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host), platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
-      if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host) }, 'referral_signup_attributed');
+      if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope, platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
+      if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope }, 'referral_signup_attributed');
       response.appendHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
       closeSessionConnections(flow.session.tokenHash);
       redirectOAuthResult(response, flow.returnTo, provider, 'success', flow.action === 'link');
@@ -1940,14 +1992,22 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         } catch {
           jsonResponse(response, 401, { error: 'Provider authentication failed.' }); return;
         }
+        if (flow.action === 'delete') {
+          if (!pilotSessions.requestProviderDeletion(flow, verified)) {
+            jsonResponse(response, 403, { error: 'Verify the same sign-in account.' }); return;
+          }
+          // Native sign-in returns only an ID token. It cannot revoke an OAuth grant.
+          jsonResponse(response, 202, { requested: true, disconnect: provider });
+          return;
+        }
         if (provider === 'apple') verified.displayName = nativeProviderDisplayName(payload.displayName);
         const result = pilotSessions.completeProviderAuth(flow, verified);
         if (!result.ok || !result.identity || !result.cookie || !result.expiresAt) {
           jsonResponse(response, result.collision ? 409 : 401, { error: result.error ?? 'Provider authentication failed.' }); return;
         }
         const profile = reconcilePaidFirehawk(profileStore.getOrCreate(result.identity.pilotId, verified.displayName ?? 'Pilot'));
-        if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host), platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
-        if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsHost(request.headers.host) }, 'referral_signup_attributed');
+        if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope, platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
+        if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope }, 'referral_signup_attributed');
         response.setHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
         closeSessionConnections(flow.session.tokenHash);
         jsonResponse(response, 200, {
@@ -2028,7 +2088,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         return;
       }
       response.writeHead(404); response.end('Not found'); return;
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
       console.error('[auth] account request failed');
       jsonResponse(response, 500, { error: 'Account service is temporarily unavailable.' });
       return;
@@ -2038,8 +2099,10 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     const payload = await readJson(request, 65_536);
     const signedPayload = typeof payload?.signedPayload === 'string' ? payload.signedPayload : '';
+    let authenticated = false;
     try {
       const notification = await nativePurchaseVerifier.decodeAppleNotification(signedPayload);
+      authenticated = true;
       if (notification.tokenPurchase && !notification.tokenPurchase.active) {
         const pack = skyTokenPacks[notification.tokenPurchase.packId];
         refundNativeTokens('apple', notification.tokenPurchase.providerTransactionId, pack.tokens);
@@ -2047,7 +2110,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       if (notification.purchase && !notification.purchase.active) revokeNativeFirehawk('apple', notification.purchase.providerTransactionId, notification.purchase.providerOriginalId);
       nativePurchaseLedger.recordNotification('apple', notification.notificationId);
       jsonResponse(response, 200, { received: true });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
+      if (authenticated) monitor.counts.webhookProcessingErrors++;
       console.warn('[apple-iap] notification rejected');
       jsonResponse(response, 400, { error: 'Invalid notification.' });
     }
@@ -2080,7 +2145,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         nativePurchaseLedger.recordNotification('google', notificationId);
       }
       jsonResponse(response, 200, { received: true });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
+      monitor.counts.webhookProcessingErrors++;
       console.warn('[google-play] notification rejected');
       jsonResponse(response, 400, { error: 'Invalid notification.' });
     }
@@ -2101,7 +2168,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (!skyTokenPack(packId)) { jsonResponse(response, 400, { error: 'Unknown Token pack.' }); return; }
     const context = profileStore.createSkyTokenPurchaseContext(identity.pilotId, identity.session.accountId, provider, packId as SkyTokenPackId);
     if (!context) { jsonResponse(response, 400, { error: 'Unable to start purchase.' }); return; }
-    analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, 'sky_token_purchase_started', { source: provider });
+    analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope }, 'sky_token_purchase_started', { source: provider });
     jsonResponse(response, 200, context); return;
   }
   if (requestUrl.pathname === '/api/sky-tokens/native/verify') {
@@ -2127,10 +2194,11 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         amountCents: verified.amountCents, currency: verified.currency, environment: verified.environment,
         purchasedAt: verified.purchasedAt, contextId, accountBinding: verified.accountBinding });
       if (grant.applied) syncWalletProfile(identity.pilotId);
-      if (grant.applied) analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) },
+      if (grant.applied) analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope },
         'sky_token_purchase_succeeded', { amount: skyTokenPacks[verified.packId].tokens, source: provider });
       jsonResponse(response, 200, { profile: grant.profile, reference: grant.reference, applied: grant.applied });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
       console.warn('[sky-tokens] native verification rejected');
       jsonResponse(response, 400, { error: 'Unable to verify purchase. Please try again.' });
     }
@@ -2198,15 +2266,16 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       }
       if (!grant.duplicate) syncWalletProfile(identity.pilotId);
       if (provider === 'google' && !verified.acknowledged) await nativePurchaseVerifier.acknowledgeGoogle(purchaseToken);
-      if (!grant.duplicate && purchaseIntent === 'purchase') analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_completed', {
+      if (!grant.duplicate && purchaseIntent === 'purchase') analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope, aircraftType: 'fighter' }, 'fighter_purchase_completed', {
         amount: verified.amountCents, source: provider, metadata: { environment: verified.environment },
       });
       if (purchaseIntent === 'restore') analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request),
-        aircraftType: 'fighter', ...analyticsHost(request.headers.host) }, 'firehawk_restore_succeeded', { source: contextId });
+        aircraftType: 'fighter', ...analyticsScope }, 'firehawk_restore_succeeded', { source: contextId });
       jsonResponse(response, 200, { profile: reconcilePaidFirehawk(profile), transactionId: verified.providerTransactionId });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
       console.warn(`[${provider ?? 'native'}-purchase] verification rejected`);
-      analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'firehawk_purchase_failed', { source: provider ?? 'native' });
+      analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope, aircraftType: 'fighter' }, 'firehawk_purchase_failed', { source: provider ?? 'native' });
       jsonResponse(response, 400, { error: 'Unable to verify purchase. Try again.' });
     }
     return;
@@ -2214,12 +2283,18 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
   if (requestUrl.pathname === '/api/stripe/webhook') {
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     const rawBody = await readRawBody(request);
+    let signed = false;
     try {
       if (!rawBody) throw new Error('INVALID_BODY');
       const event = firehawkPayments.verifyEvent(rawBody, request.headers['stripe-signature'] as string | undefined);
+      signed = true;
+      monitor.recordStripeEvent(event.type);
       if (!['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded',
           'refund.created', 'refund.updated', 'charge.refund.updated'].includes(event.type)) {
-        if (event.type.startsWith('charge.dispute.')) console.warn('[stripe] Unsupported dispute, manual reconciliation required.');
+        if (event.type.startsWith('charge.dispute.')) {
+          monitor.counts.disputes++;
+          console.warn('[stripe] Unsupported dispute, manual reconciliation required.');
+        }
         jsonResponse(response, 200, { received: true, ignored: true }); return;
       }
       const tokenCheckout = await skyTokenPayments.paidCheckout(event);
@@ -2227,7 +2302,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         const grant = profileStore.recordVerifiedSkyTokenPurchase({ ...tokenCheckout, provider: 'stripe' });
         if (grant.applied) syncWalletProfile(tokenCheckout.pilotId);
         if (grant.applied && tokenCheckout.initialRefundedQuantity < skyTokenPacks[tokenCheckout.packId].tokens)
-          analyticsStore.recordEvent({ pilotId: tokenCheckout.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_succeeded',
+          analyticsStore.recordEvent({ pilotId: tokenCheckout.pilotId, ...analyticsScope }, 'sky_token_purchase_succeeded',
             { amount: skyTokenPacks[tokenCheckout.packId].tokens - tokenCheckout.initialRefundedQuantity, source: 'stripe' });
       }
       const evidence = await firehawkPayments.verifiedRefund(event);
@@ -2243,7 +2318,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
           const reversal = profileStore.refundVerifiedSkyTokenPurchase('stripe', tokenPurchase.transactionId, refundedQuantity);
           if (reversal.applied) {
             syncWalletProfile(tokenPurchase.pilotId);
-            analyticsStore.recordEvent({ pilotId: tokenPurchase.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_refunded',
+            analyticsStore.recordEvent({ pilotId: tokenPurchase.pilotId, ...analyticsScope }, 'sky_token_purchase_refunded',
               { amount: reversal.delta, source: 'stripe' });
           }
         } else {
@@ -2257,7 +2332,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
           });
           if (refund) {
             if (updatedProfile) syncRefundedFirehawkProfile(refund.pilotId, updatedProfile);
-            analyticsStore.recordEvent({ pilotId: refund.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_refunded', {
+            analyticsStore.recordEvent({ pilotId: refund.pilotId, ...analyticsScope, aircraftType: 'fighter' }, 'fighter_purchase_refunded', {
               amount: refund.refundDelta, source: 'stripe', metadata: { stripeMode: refund.stripeMode, fullRefund: refund.fullRefund },
             });
           }
@@ -2271,11 +2346,13 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       });
       if (purchase && purchase.refundedAmount < firehawkProduct.amountCents) {
         syncWalletProfile(purchase.pilotId);
-        analyticsStore.recordEvent({ pilotId: purchase.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'fighter_purchase_completed',
+        analyticsStore.recordEvent({ pilotId: purchase.pilotId, ...analyticsScope, aircraftType: 'fighter' }, 'fighter_purchase_completed',
           { amount: firehawkProduct.amountCents - purchase.refundedAmount, source: 'stripe', metadata: { stripeMode: purchase.stripeMode } });
       }
       response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"received":true}');
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
+      if (signed) monitor.counts.webhookProcessingErrors++;
       console.warn('[stripe] webhook rejected');
       response.writeHead(400, { 'Content-Type': 'application/json' }); response.end('{"error":"Invalid webhook"}');
     }
@@ -2315,7 +2392,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     }
     try {
       const checkout = await skyTokenPayments.createCheckout(identity.pilotId, identity.session.accountId, packId as SkyTokenPackId, configuredWebOrigin);
-      analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsHost(request.headers.host) }, 'sky_token_purchase_started', { source: 'stripe' });
+      analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsScope }, 'sky_token_purchase_started', { source: 'stripe' });
       jsonResponse(response, 200, checkout);
     } catch {
       jsonResponse(response, 503, { error: 'Token checkout is unavailable. Please try again.' });
@@ -2347,7 +2424,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (!identity.session.accountId) { jsonResponse(response, 401, { error: 'Sign in to view purchase status.' }); return; }
     const status = firehawkPayments.status(identity.pilotId, sessionId);
     if (status.status === 'completed') reconcilePaidFirehawk(profileStore.getOrCreate(identity.pilotId, identity.pilotName));
-    if (status.recoveryCode) analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'purchase_recovery_created', { source: 'stripe' });
+    if (status.recoveryCode) analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsScope, aircraftType: 'fighter' }, 'purchase_recovery_created', { source: 'stripe' });
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(status)); return;
   }
   if (requestUrl.pathname === '/api/firehawk/restore') {
@@ -2377,11 +2454,13 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (previous) syncRefundedFirehawkProfile(previous.pilotId, previous);
     syncWalletProfile(identity.pilotId);
     securityLimiter.clear('recovery-pilot', identity.pilotId);
-    analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsHost(request.headers.host), aircraftType: 'fighter' }, 'purchase_recovery_succeeded', { source: restored.reference });
+    analyticsStore.recordEvent({ pilotId: identity.pilotId, ...analyticsScope, aircraftType: 'fighter' }, 'purchase_recovery_succeeded', { source: restored.reference });
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify({ profile: reconcilePaidFirehawk(profile), recoveryCode: restored.recoveryCode, reference: restored.reference })); return;
   }
-  if (requestUrl.pathname === '/admin/analytics') {
+  if (requestUrl.pathname === '/admin/analytics' || requestUrl.pathname === '/admin/monitoring') {
+    response.removeHeader('Access-Control-Allow-Origin');
+    response.removeHeader('Access-Control-Allow-Credentials');
     if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { Allow: 'GET, HEAD' }); response.end(); return; }
     const clientIp = trustedClientIp(request);
     const adminLimit = limitedBy('admin-ip', clientIp, securityLimits.adminIp);
@@ -2391,11 +2470,70 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       response.end('Authentication required'); return;
     }
     securityLimiter.clear('admin-ip', clientIp);
-    const includeDevelopment = requestUrl.searchParams.get('environment') === 'all';
+    if (requestUrl.pathname === '/admin/monitoring') {
+      const slots = admission.diagnostics();
+      const occupied = slots.active + slots.reservations + slots.reconnectHolds;
+      jsonResponse(response, 200, {
+        environment: release.environment, ...monitor.report(), analyticsFailures: analyticsStore.failedOperations,
+        admission: { ...slots, limit: admission.limit, occupied, utilization: occupied / admission.limit },
+      });
+      return;
+    }
+    let html: string;
+    try { html = analyticsStore.dashboardHtml(analyticsScope.environment, Date.now(), firehawkPayments.metrics(), firehawkPayments.mode); }
+    catch (error) { monitor.checkDatabaseError(error); jsonResponse(response, 503, { error: 'Report unavailable.' }); return; }
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" });
-    response.end(analyticsStore.dashboardHtml(!includeDevelopment, Date.now(), firehawkPayments.metrics(), firehawkPayments.mode)); return;
+    response.end(html); return;
+  }
+  if (requestUrl.pathname === '/api/account/deletion-request') {
+    if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
+    if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Invalid request.' }); return; }
+    const identity = authenticatedIdentity(request, response);
+    if (!identity) return;
+    const limited = limitedBy('deletion-request-pilot', identity.pilotId, { limit: 5, windowMs: 3_600_000 });
+    if (limited.limited) { rateLimited(response, limited.retryAfterMs); return; }
+    const body = await readJson(request, 512);
+    if (body.expectedPilotId !== identity.pilotId || Object.keys(body).length !== 1) {
+      jsonResponse(response, 409, { error: 'Check the current pilot and try again.' }); return;
+    }
+    try {
+      const account = pilotSessions.status(identity.session);
+      if (account.state === 'account') {
+        const provider = account.providers.apple ? 'apple' : account.providers.google ? 'google' : undefined;
+        if (provider) {
+          const platform = nativeAuthPlatform(request);
+          const limit = limitedBy(platform ? 'native-auth-start-ip' : 'oauth-start-ip', identity.clientIp, securityLimits.oauthStartIp);
+          if (limit.limited) { rateLimited(response, limit.retryAfterMs); return; }
+          if (platform) {
+            const config = nativeProviderConfig(provider, platform);
+            if (!config) { jsonResponse(response, 409, { error: 'Use the original sign-in platform.' }); return; }
+            const marker = `native:${platform}`;
+            const flow = pilotSessions.beginOAuthFlow(identity.session, provider, 'delete', marker, marker);
+            if (!flow) { jsonResponse(response, 403, { error: 'Sign in again.' }); return; }
+            jsonResponse(response, 200, { challenge: { provider, platform, state: flow.state, nonce: flow.nonce,
+              iosClientId: config.iosClientId, serverClientId: config.serverClientId } });
+            return;
+          }
+          const config = webAuthProviders[provider];
+          if (!config) { jsonResponse(response, 409, { error: 'Use the original sign-in platform.' }); return; }
+          const flow = pilotSessions.beginOAuthFlow(identity.session, provider, 'delete', config.redirectUri, '/support');
+          if (!flow) { jsonResponse(response, 403, { error: 'Sign in again.' }); return; }
+          response.appendHeader('Set-Cookie', oauthStateCookie(provider, flow.state, secureCookieRequest(request)));
+          jsonResponse(response, 200, { authorizationUrl: createAuthorizationUrl(config, {
+            state: flow.state, nonce: flow.nonce, codeChallenge: flow.codeVerifier ? pkceChallenge(flow.codeVerifier) : undefined,
+          }) });
+          return;
+        }
+      }
+      if (!pilotSessions.requestAccountDeletion(identity.session)) {
+        jsonResponse(response, 409, { reauthenticate: true }); return;
+      }
+      jsonResponse(response, 202, { requested: true });
+    } catch (error) { monitor.checkDatabaseError(error); jsonResponse(response, 503, { error: 'Unable to record request.' }); }
+    return;
   }
   if (requestUrl.pathname === '/api/analytics/intent') {
+    if (!syntheticAnalytics) { response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return; }
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     const session = pilotSessions.resolveSession(request.headers.cookie);
     if (!session || !sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
@@ -2407,7 +2545,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       pilotId: session.pilotId, sessionId: `${session.pilotId}:${intent.sessionId}`,
       journeyId: `${session.pilotId}:${intent.sessionId}`,
       cityId: intent.cityId, aircraftType: intent.aircraftType,
-      platform: analyticsPlatform(request), ...analyticsHost(request.headers.host),
+      platform: analyticsPlatform(request), ...analyticsScope,
     };
     analyticsStore.startSession(context);
     analyticsStore.recordEvent(context, intent.event, intent.cosmeticId || intent.itemId ? { source: intent.itemId ?? intent.cosmeticId,
@@ -2446,7 +2584,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     profileStore.getOrCreate(session.pilotId, 'Pilot');
     if (request.method === 'GET') {
       const dailyReward = profileStore.dailyRewardState(session.pilotId);
-      if (dailyReward?.claimable) analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, 'daily_reward_available',
+      if (dailyReward?.claimable) analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsScope }, 'daily_reward_available',
         { source: String(dailyReward.lastClaimedAt ?? 0), metadata: { day: dailyReward.nextDay } });
       jsonResponse(response, 200, { dailyReward, serverNow: Date.now() });
       return;
@@ -2468,10 +2606,11 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         return;
       }
       syncWalletProfile(session.pilotId);
-      analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, 'daily_reward_claimed',
+      analyticsStore.recordEvent({ pilotId: session.pilotId, platform: analyticsPlatform(request), ...analyticsScope }, 'daily_reward_claimed',
         { amount: result.credits, metadata: { day: result.day, delaySeconds: before?.nextEligibleAt ? Math.max(0, Math.round((Date.now() - before.nextEligibleAt) / 1_000)) : 0 } });
       jsonResponse(response, 200, { ...result, serverNow: Date.now() });
-    } catch {
+    } catch (error) {
+      monitor.checkDatabaseError(error);
       console.warn('[daily-reward] claim failed');
       jsonResponse(response, 503, { error: 'Unable to claim reward. Please try again.' });
     }
@@ -2588,7 +2727,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       if (Object.keys(payload).length > 0) { jsonResponse(response, 400, { error: 'Invalid request.' }); return; }
       const created = rewardedAdStore.createAttempt(session.pilotId, platform);
       if (!created.ok) {
-        if (created.code === 'LIMIT_REACHED') analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsHost(request.headers.host) }, 'rewarded_ad_limit_reached', { source: platform });
+        if (created.code === 'LIMIT_REACHED') analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsScope }, 'rewarded_ad_limit_reached', { source: platform });
         const message = created.code === 'CLAIM_REQUIRED' ? 'Claim your free hourly reward to unlock videos.'
           : created.code === 'LIMIT_REACHED' ? 'All video rewards are claimed for this reward window.'
           : created.code === 'ACTIVE_ATTEMPT' ? 'Another rewarded video is already active.'
@@ -2596,7 +2735,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
             : 'Rewarded videos are unavailable.';
         jsonResponse(response, created.code === 'UNSUPPORTED' ? 404 : 409, { error: message, rewardedAds: created.status }); return;
       }
-      analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsHost(request.headers.host) }, 'rewarded_ad_requested', {
+      analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsScope }, 'rewarded_ad_requested', {
         amount: created.attempt.rewardCredits, source: platform, metadata: { provider: created.attempt.provider, remaining: created.status.remaining },
       });
       jsonResponse(response, 201, { attempt: created.attempt, rewardedAds: created.status }); return;
@@ -2613,7 +2752,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const eventName = event === 'started' ? 'rewarded_ad_started'
         : event === 'qualified' ? 'rewarded_ad_pending'
           : event === 'closed' ? 'rewarded_ad_dismissed' : 'rewarded_ad_failed';
-      analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsHost(request.headers.host) }, eventName, {
+      analyticsStore.recordEvent({ pilotId: session.pilotId, ...analyticsScope }, eventName, {
         amount: status.rewardCredits, source: platform, metadata: { provider: 'ADMOB', remaining: status.remaining },
       });
       jsonResponse(response, 200, { rewardedAds: status }); return;
@@ -2780,8 +2919,9 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       let error: string | undefined;
       let storeUnlockChanged = false;
       if (payload?.analyticsEvent === 'fighter_modal_viewed' || payload?.analyticsEvent === 'fighter_purchase_clicked') {
+        if (!syntheticAnalytics) { response.writeHead(204, { 'Cache-Control': 'no-store' }); response.end(); return; }
         profile = profileStore.getOrCreate(identity.pilotId, identity.pilotName);
-        const host = analyticsHost(request.headers.host);
+        const host = analyticsScope;
         analyticsStore.recordEvent({ pilotId: identity.pilotId, ...host }, payload.analyticsEvent, { source: 'start_garage' });
       } else if (payload.legacy !== undefined) {
         if (!payload.legacy || typeof payload.legacy !== 'object' || Array.isArray(payload.legacy)) {
@@ -2795,7 +2935,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         const previous = profileStore.consumeExpiredFighterTrial(identity.pilotId)?.selectedAircraft;
         profile = profileStore.equipAircraft(identity.pilotId, payload.equipAircraft);
         if (profile && profile.selectedAircraft !== previous) analyticsStore.recordEvent({ pilotId: identity.pilotId,
-          platform: analyticsPlatform(request), aircraftType: profile.selectedAircraft, ...analyticsHost(request.headers.host) }, 'aircraft_equipped');
+          platform: analyticsPlatform(request), aircraftType: profile.selectedAircraft, ...analyticsScope }, 'aircraft_equipped');
       }
       else if (typeof payload?.purchaseCosmetic === 'string' || typeof payload?.equipCosmetic === 'string') {
         const purchasing = typeof payload.purchaseCosmetic === 'string';
@@ -2816,7 +2956,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
           if (result.ok && (purchasing ? result.purchased : true)) {
             const item = cosmeticCatalog.find(entry => entry.id === (purchasing ? payload.purchaseCosmetic : payload.equipCosmetic));
             if (item) analyticsStore.recordEvent({ pilotId: identity.pilotId, aircraftType: item.aircraftRestriction,
-              platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) }, purchasing ? 'cosmetic_unlocked' : 'cosmetic_equipped',
+              platform: analyticsPlatform(request), ...analyticsScope }, purchasing ? 'cosmetic_unlocked' : 'cosmetic_equipped',
               { source: item.id, metadata: purchasing ? { currency: currency === 'SKY_TOKENS' ? 'sky_tokens' : 'credits' } : {} });
           }
         }
@@ -2833,7 +2973,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         profile = result.profile; error = result.ok ? undefined : result.reason;
         if (result.ok && profile && typeof payload.purchaseAircraft === 'string' && !before.unlockedAircraft.includes(payload.purchaseAircraft as AircraftType) && profile.unlockedAircraft.includes(payload.purchaseAircraft as AircraftType)) {
           storeUnlockChanged = true;
-          const host = analyticsHost(request.headers.host);
+          const host = analyticsScope;
           analyticsStore.recordEvent({ pilotId: identity.pilotId, ...host, aircraftType: payload.purchaseAircraft }, 'aircraft_unlocked', { source: 'credits' });
         }
       } else if (payload?.purchaseAircraftWithSkyTokens !== undefined) {
@@ -2856,7 +2996,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         const result = redeemTesterCode(identity.pilotId, payload.testerCode, identity.clientIp);
         profile = result.profile; error = result.ok ? undefined : result.reason;
         if (result.ok && profile?.unlockedAircraft.includes('fighter') && !before.unlockedAircraft.includes('fighter')) {
-          const host = analyticsHost(request.headers.host);
+          const host = analyticsScope;
           analyticsStore.recordEvent({ pilotId: identity.pilotId, ...host, aircraftType: 'fighter' }, 'aircraft_unlocked', { source: 'tester_code' });
         }
       } else if(payload?.tutorialSlides&&typeof payload.tutorialSlides==='object'){
@@ -2886,7 +3026,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
               if(player.pilotId!==identity.pilotId||!player.tutorialMode)continue;
               removeTrainingTarget(id);removePlayerProjectiles(id);
             }
-            analyticsStore.recordEvent({pilotId:identity.pilotId,...analyticsHost(request.headers.host)},'tutorial_completed',{source:'training_screenplay',metadata:{tutorialVersion:'tutorial_v1'}});
+            analyticsStore.recordEvent({pilotId:identity.pilotId,...analyticsScope},'tutorial_completed',{source:'training_screenplay',metadata:{tutorialVersion:'tutorial_v1'}});
           }
         }else error='Invalid training slide action';
       } else if(payload?.tutorialFilm){
@@ -2928,7 +3068,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
             if (tutorialState.freshRun === true) profileStore.resetTutorialRun(identity.pilotId);
           }
           profile=profileStore.setTutorialState(identity.pilotId,tutorialState.status);
-          if(profile)analyticsStore.recordEvent({pilotId:identity.pilotId,...analyticsHost(request.headers.host)},tutorialState.status==='started'?'tutorial_started':tutorialState.status==='completed'?'tutorial_completed':'tutorial_skipped',{metadata:{tutorialVersion:'tutorial_v1'}});
+          if(profile)analyticsStore.recordEvent({pilotId:identity.pilotId,...analyticsScope},tutorialState.status==='started'?'tutorial_started':tutorialState.status==='completed'?'tutorial_completed':'tutorial_skipped',{metadata:{tutorialVersion:'tutorial_v1'}});
         }else error='Invalid tutorial state';
       } else if (payload?.abandonMission && typeof payload.abandonMission === 'object') {
         const abandonMission = payload.abandonMission as { cityId?: unknown; expectedAttemptId?: unknown };
@@ -2945,7 +3085,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
           : typeof payload.purchaseAircraft === 'string' ? payload.purchaseAircraft
             : typeof payload.purchaseAircraftWithSkyTokens === 'string' ? payload.purchaseAircraftWithSkyTokens : undefined;
         if (itemId && /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(itemId) && (storeUnlockChanged || error || !profile)) {
-          analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsHost(request.headers.host) },
+          analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope },
             storeUnlockChanged ? 'store_unlock_succeeded' : 'store_unlock_failed', { source: itemId });
         }
       }
@@ -3008,9 +3148,15 @@ const server = new WebSocketServer({
   maxPayload: maxRealtimePayload,
   perMessageDeflate: false,
   verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) => {
-    if (shuttingDown || !validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) return false;
+    if (shuttingDown || deployment.paused) return false;
+    if (!validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) {
+      monitor.counts.wsHandshakeRejected++;
+      return false;
+    }
     const ip = trustedClientIp(req);
-    return (connectionsByIp.get(ip) ?? 0) < 64 && !limitedBy('socket-ip', ip, securityLimits.socketIp).limited;
+    const allowed = (connectionsByIp.get(ip) ?? 0) < 64 && !limitedBy('socket-ip', ip, securityLimits.socketIp).limited;
+    if (!allowed) monitor.counts.wsHandshakeRejected++;
+    return allowed;
   },
 });
 
@@ -3034,6 +3180,8 @@ function shutDown(): void {
 }
 process.once('SIGTERM', shutDown);
 process.once('SIGINT', shutDown);
+process.on('uncaughtExceptionMonitor', () => console.error('[server] Fatal application error.'));
+httpServer.once('close', () => monitor.close());
 
 httpServer.listen(port, '0.0.0.0', () => {
   const closeCapacity = startStagingCapacity({
@@ -3043,7 +3191,18 @@ httpServer.listen(port, '0.0.0.0', () => {
     observe: stats => { capacity = stats; },
   });
   if (closeCapacity) httpServer.once('close', closeCapacity);
-  scheduleDatabaseBackup(release.environment);
+  const stopBackups = scheduleDatabaseBackup(release.environment);
+  if (runtime) {
+    const idle = () => {
+      const seats = admission.diagnostics();
+      return !shuttingDown && !server.clients.size && !seats.active && !seats.reservations && !seats.reconnectHolds &&
+        !skyDuelSessions.size && !skyDuelQueue.size && !airAssaultEncounters.size && !playerJourneyAttempts.size &&
+        !pausedJourneyPlayers.size && !pausedTrainingPlayers.size && !journeyContinuations.size && !portalFlights.size;
+    };
+    releaseControl(profileDatabasePath, release.environment, runtime, idle, () => deployment.stop(async () => {
+      await Promise.all([stopBackups(), push?.drain()]);
+    }));
+  }
   console.log(`[server] healthy and listening on http://0.0.0.0:${port}`);
 });
 
@@ -4297,7 +4456,7 @@ function reportPilotXp(playerId: string, source: string, result: XpAwardResult, 
   }
   recordAnalytics(playerId, 'pilot_xp_earned', { source, amount: result.amount, metadata: { level: result.afterLevel, day: utcDayId(now) } }, now);
   const player = players.get(playerId);
-  if (player) recordAnalytics(playerId, 'pilot_xp_daily_total', { amount: profileStore.xpDailyTotal(player.pilotId, now), source: utcDayId(now) }, now);
+  if (syntheticAnalytics && player) recordAnalytics(playerId, 'pilot_xp_daily_total', { amount: profileStore.xpDailyTotal(player.pilotId, now), source: utcDayId(now) }, now);
   if (result.afterLevel > result.beforeLevel) {
     const profile = profileStore.getOrCreate(players.get(playerId)!.pilotId, players.get(playerId)!.displayName);
     sendToPlayer(playerId, { type: 'pilotLevelUp', previousLevel: result.beforeLevel, level: result.afterLevel, title: profile.pilotProgress.title });
@@ -4325,7 +4484,7 @@ function qualifyReferralFromFlight(playerId: string, now = Date.now()): void {
   recordAnalytics(playerId, 'referral_new_player_rewarded', { amount: 500 }, now);
   const referredContext = analyticsContexts.get(playerId);
   const inviterContext: AnalyticsContext = { pilotId: result.inviterId!,
-    environment: referredContext?.environment ?? 'production', host: referredContext?.host ?? 'unknown' };
+    environment: referredContext?.environment ?? analyticsScope.environment, host: referredContext?.host ?? analyticsScope.host };
   if (!result.inviterRewarded) { analyticsStore.recordEvent(inviterContext, 'referral_cap_reached', {}, now); return; }
   analyticsStore.recordEvent(inviterContext, 'referral_inviter_rewarded', { amount: 750 }, now);
   for (const [otherId, other] of players) if (isHumanPilot(other) && other.pilotId === result.inviterId) {
@@ -5058,7 +5217,7 @@ function releaseTerritoryDefender(territory: TerritoryRuntime): void {
   territory.defenseLastMoveAt = undefined;
   territory.defenseLastPosition = undefined;
   if (defender?.bot) {
-    if (stabilityDiagnosticsEnabled) console.info(`TERRITORY_DEFENDER territory=${territory.definition.id} bot=${defender.pilotId} state=released`);
+    if (stabilityDiagnosticsEnabled) console.info(`TERRITORY_DEFENDER territory=${territory.definition.id} state=released`);
     const wasTemporary = defender.bot.defenseSpawned === true;
     defender.bot.defenseTerritoryId = undefined;
     defender.bot.defenseTargetId = undefined;
@@ -5075,7 +5234,7 @@ function logMissingTerritoryDefense(territory: TerritoryRuntime, attackerId: str
   territory.defenseMissingSince ??= now;
   if (now - territory.defenseMissingSince < 5_000 || now - (territory.defenseLastDiagnosticAt ?? 0) < 5_000) return;
   territory.defenseLastDiagnosticAt = now;
-  console.warn(`TERRITORY_DEFENSE_MISSING territory=${territory.definition.id} owner=${territory.controllerId ?? 'none'} attacker=${attackerId} reason=${reason}`);
+  console.warn(`TERRITORY_DEFENSE_MISSING territory=${territory.definition.id} reason=${reason}`);
 }
 
 function updateTerritoryDefense(territory: TerritoryRuntime, attackerId: string | undefined, now: number): void {
@@ -5184,7 +5343,7 @@ function updateTerritoryDefense(territory: TerritoryRuntime, attackerId: string 
     defender.bot.defenseTargetId = attackerId;
     beginHunterApproach(defender, defender.bot, attackerId!, activeAttacker, now);
     sendToPlayer(attackerId!, { type: 'territoryNotice', territoryId: territory.definition.id, kind: 'defenderInbound' });
-    if (stabilityDiagnosticsEnabled) console.info(`TERRITORY_DEFENDER territory=${territory.definition.id} bot=${defender.pilotId} target=${attackerId} state=approach`);
+    if (stabilityDiagnosticsEnabled) console.info(`TERRITORY_DEFENDER territory=${territory.definition.id} state=approach`);
   }
   if (defender.bot!.defenseTargetId !== attackerId || !isHunterCombatPhase(defender.bot!.phase) || defender.bot!.combatTargetId !== attackerId) {
     defender.bot!.defenseTargetId = attackerId;
@@ -6327,7 +6486,7 @@ function logFireBlocked(playerId: string, reason: string, now = Date.now()): voi
   const key = `${playerId}:${reason}`;
   if (now - (fireBlockedDebugAt.get(key) ?? 0) < 1_000) return;
   fireBlockedDebugAt.set(key, now);
-  console.info(`[combat] FIRE_BLOCKED ${reason} player=${playerId.slice(0, 8)}`);
+  console.info(`[combat] FIRE_BLOCKED ${reason}`);
 }
 
 function logLockShotReject(
@@ -6353,7 +6512,7 @@ function logLockShotReject(
   const angle = offset && distance > 0
     ? Math.acos(Math.max(-1, Math.min(1, dot(forwardDirection(transform), normalize(offset)))))
     : Number.NaN;
-  console.info(`[combat] LOCK_SHOT_REJECT ${reason} distance=${Number.isFinite(distance) ? distance.toFixed(1) : 'n/a'}m angle=${Number.isFinite(angle) ? (angle * 180 / Math.PI).toFixed(2) : 'n/a'}deg player=${ownerId.slice(0, 8)}`);
+  console.info(`[combat] LOCK_SHOT_REJECT ${reason} distance=${Number.isFinite(distance) ? distance.toFixed(1) : 'n/a'}m angle=${Number.isFinite(angle) ? (angle * 180 / Math.PI).toFixed(2) : 'n/a'}deg`);
 }
 
 function validatedShotAim(player: PlayerState, reference: unknown, now: number): { x: number; y: number } | undefined {
@@ -6633,7 +6792,7 @@ function applyCombatHit(ownerId: string, victimId: string, cityId: CityId, now: 
   recordOpponentDamage(victim.bot?.opponent ?? victim.npcOpponent);
   if (victim.health > 0 && !owner.isBot) provokeJourneyHunter(ownerId, owner, victimId, now);
   if (stabilityDiagnosticsEnabled && players.get(ownerId)?.bot?.defenseTerritoryId) {
-    console.info(`DEFENDER_HIT target=${victimId} health=${victim.health} territory=${players.get(ownerId)!.bot!.defenseTerritoryId}`);
+    console.info(`DEFENDER_HIT health=${victim.health} territory=${players.get(ownerId)!.bot!.defenseTerritoryId}`);
   }
   airportRepairStays.delete(victimId);
   const damageMessage = {
@@ -6667,7 +6826,7 @@ function applyCombatHit(ownerId: string, victimId: string, cityId: CityId, now: 
       killerId: ownerId, killerDisplayName: owner.displayName, victimDisplayName: victim.displayName, killerScore: owner.score, killerReward: 0,
     });
     sendToPlayer(trainingOwnerId, { type: 'tutorialSignal', signal: 'targetHit' });
-    setTimeout(()=>{
+    deployment.later(()=>{
       const currentOwner=players.get(trainingOwnerId);
       if(currentOwner?.tutorialMode&&profileStore.tutorialStepsResolved(currentOwner.pilotId))createTrainingTarget(trainingOwnerId,currentOwner);
     },1_500);
@@ -8468,7 +8627,7 @@ function updateBots(now: number, expertOnly = false): void {
     const combatNavigation = hunterNavigationTarget(botId, player, bot, now);
     if (stabilityDiagnosticsEnabled && (bot.personality === 'hunter' || bot.defenseTerritoryId) && previousPhase !== bot.phase) {
       const tracked = bot.combatTargetId ? players.get(bot.combatTargetId) : undefined;
-      console.log(`HUNTER target=${bot.combatTargetId ?? 'none'} state=${bot.phase} dist=${tracked ? Math.round(Math.hypot(tracked.position.x - player.position.x, tracked.position.y - player.position.y, tracked.position.z - player.position.z)) : '-'}`);
+      console.log(`HUNTER state=${bot.phase} dist=${tracked ? Math.round(Math.hypot(tracked.position.x - player.position.x, tracked.position.y - player.position.y, tracked.position.z - player.position.z)) : '-'}`);
     }
     const combatTarget = combatNavigation?.target;
     const combatSolution = combatTarget ? botFireSolution(player, combatTarget[1], Boolean(bot.defenseTerritoryId)) : undefined;
@@ -8526,7 +8685,7 @@ function updateBots(now: number, expertOnly = false): void {
       if (stabilityDiagnosticsEnabled && bot.noFireReason && now - (bot.noFireLoggedAt ?? 0) >= 2_000) {
         bot.noFireLoggedAt = now;
         if (bot.defenseTerritoryId) console.log(`DEFENDER_NO_FIRE dist=${Math.round(solution.distance)} vertical=${Math.round(solution.vertical)} angle=${Math.round(solution.angle * 180 / Math.PI)} reason=${bot.noFireReason}`);
-        else console.log(`HUNTER_NO_FIRE ${bot.noFireReason} target=${bot.combatTargetId}`);
+        else console.log(`HUNTER_NO_FIRE ${bot.noFireReason}`);
       }
       bot.nextFireAt = now + (canShoot ? firingProfile.shotIntervalMs : 200);
 
@@ -8748,7 +8907,7 @@ function logTransformReject(playerId: string, player: PlayerState, reason: strin
   if(attemptId&&[journeyDallasCaptureThree01.id,journeyDallasTerritoryHold01.id,journeyDallasTerritoryDomination01.id,journeyDallasTerritoryDefense01.id].includes(journeyStore.activeSnapshot(player.pilotId,attemptId)?.missionId as typeof journeyDallasTerritoryDefense01.id))player.journeyDefenseRejectedAt=now;
   if (!stabilityDiagnosticsEnabled || now - (transformRejectLogAt.get(playerId) ?? 0) < 2_000) return;
   transformRejectLogAt.set(playerId, now);
-  console.warn(`PLAYER_TRANSFORM_REJECT player=${playerId.slice(0, 8)} aircraft=${player.aircraftType} reason=${reason} distance=${distance.toFixed(1)}m allowed=${allowed.toFixed(1)}m`);
+  console.warn(`PLAYER_TRANSFORM_REJECT aircraft=${player.aircraftType} reason=${reason} distance=${distance.toFixed(1)}m allowed=${allowed.toFixed(1)}m`);
 }
 
 function broadcastRepair(playerId: string, player: PlayerState, sourceId: string, full: boolean, cooldownMs?: number): void {
@@ -8975,7 +9134,7 @@ function updateFighterTrialExpiries(now: number): void {
 }
 
 let lastProjectileUpdate = Date.now();
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   const deltaSeconds = Math.min(0.1, (now - lastProjectileUpdate) / 1000);
   // Count entire missed periods of the 50 ms authoritative combat step.
@@ -8986,17 +9145,17 @@ setInterval(() => {
   finally { skyDuelCombatStep = false; finishSkyDuelCombatStep(now); }
 }, 50);
 
-setInterval(() => updateDynamicEvents(Date.now()), eventTickMs);
-setInterval(() => skyDuelTick(Date.now()), 1_000);
-setInterval(() => {
+deployment.every(() => updateDynamicEvents(Date.now()), eventTickMs);
+deployment.every(() => skyDuelTick(Date.now()), 1_000);
+deployment.every(() => {
   updateCityHeat(Date.now());
   // Existing compact roster doubles as presence, independent of render FPS.
   // Periodic snapshots also recover a dropped join/remove under backpressure.
   for (const cityId of cityIds) broadcastLeaderboard(cityId);
 }, 1_000);
-setInterval(() => updateTerritories(Date.now()), territoryTickMs);
-setInterval(() => tickMissions(Date.now()), 1_000);
-setInterval(() => {
+deployment.every(() => updateTerritories(Date.now()), territoryTickMs);
+deployment.every(() => tickMissions(Date.now()), 1_000);
+deployment.every(() => {
   const now = Date.now();
   expirePausedJourneys(now); expirePausedTraining(now);
   for (const [pilotId, deadline] of pilotFireDeadlines) {
@@ -9035,7 +9194,7 @@ function startReadyJourneyEncounter(playerId: string, player: PlayerState, attem
     if (started) sendJourneyState(playerId, started);
   }
 }
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [playerId, attemptId] of playerJourneyAttempts) {
     if (pausedJourneyAttempts.has(attemptId)) continue;
@@ -9049,18 +9208,18 @@ setInterval(() => {
   }
   updateReinforcementWaves(now);
 }, 250);
-setInterval(() => expirePvpChallenges(Date.now()), 1_000);
-setInterval(() => updateFighterTrialExpiries(Date.now()), 500);
+deployment.every(() => expirePvpChallenges(Date.now()), 1_000);
+deployment.every(() => updateFighterTrialExpiries(Date.now()), 500);
 // Keep patrol/runway handling and snapshot traffic at 5 Hz; only active expert combat uses 20 Hz.
-setInterval(() => updateBots(Date.now()), botTickMs);
-setInterval(() => updateBots(Date.now(), true), botTickMs / 4);
-setInterval(() => { for (const cityId of cityIds) reconcileBots(cityId); }, botPopulationTickMs);
-setInterval(() => updateRepairStations(Date.now()), repairCheckMs);
-setInterval(() => {
+deployment.every(() => updateBots(Date.now()), botTickMs);
+deployment.every(() => updateBots(Date.now(), true), botTickMs / 4);
+deployment.every(() => { for (const cityId of cityIds) reconcileBots(cityId); }, botPopulationTickMs);
+deployment.every(() => updateRepairStations(Date.now()), repairCheckMs);
+deployment.every(() => {
   const now = Date.now();
   updateFormations(now);
 }, 500);
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [socket, id] of playerSockets) {
     if (socket.readyState !== WebSocket.OPEN) continue;
@@ -9074,16 +9233,20 @@ setInterval(() => {
   pruneEphemeralRuntimeState(now);
   logStabilityDiagnostics();
 }, 30_000);
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [playerId, context] of analyticsContexts) {
     const player = players.get(playerId);
     if (isHumanPilot(player)) analyticsStore.heartbeat(context.sessionId!, player.aircraftType, now);
   }
 }, 60_000);
-setInterval(() => {
-  try { pilotSessions.prune(); profileStore.pruneRewardReceipts(); analyticsStore.prune(); nativePurchaseLedger.prune(); }
-  catch { console.error('[profiles] reward receipt prune failed'); }
+deployment.every(() => {
+  pruneTelemetry();
+  try { pilotSessions.prune(); profileStore.pruneRewardReceipts(); nativePurchaseLedger.prune(); }
+  catch (error) {
+    monitor.checkDatabaseError(error);
+    console.error('[profiles] reward receipt prune failed');
+  }
 }, 6 * 60 * 60_000);
 
 function cityFromRequest(request: IncomingMessage): CityId {
@@ -9401,7 +9564,7 @@ function cleanupHumanPlayer(playerId: string, socket?: WebSocket): void {
   reconcileMostWanted(player.cityId, Date.now());
   if (wasPublic) broadcastToCity(player.cityId, { type: 'remove', playerId }, socket);
   broadcastLeaderboard(player.cityId);
-  if (stabilityDiagnosticsEnabled) console.log(`[server] player disconnected: ${playerId} (${playerSockets.size} humans online)`);
+  if (stabilityDiagnosticsEnabled) console.log(`[server] player disconnected (${playerSockets.size} humans online)`);
 }
 
 const temporaryFlightClosures = new Set([
@@ -9444,7 +9607,7 @@ function removeHumanConnection(socket: WebSocket, closeCode?: number, reason?: s
   }
   if ((!disconnectedBonus && pausePlayerJourney(playerId)) || pausePlayerTraining(playerId)) {
     broadcastToCity(player.cityId, { type: 'remove', playerId }, socket);
-    if (stabilityDiagnosticsEnabled) console.log(`[server] flight paused: ${playerId}`);
+    if (stabilityDiagnosticsEnabled) console.log(`[server] flight paused`);
     return;
   }
   cleanupHumanPlayer(playerId, socket);
@@ -9454,7 +9617,10 @@ server.on('connection', (socket, request) => {
   if (capacity) capacity.joins++;
   // ws emits an error after rejecting malformed frames. Let it send its
   // protocol close code and use the same cleanup path as a normal close.
-  socket.on('error', () => { if (socket.readyState === WebSocket.OPEN) socket.terminate(); });
+  socket.on('error', () => {
+    monitor.counts.wsErrors++;
+    if (socket.readyState === WebSocket.OPEN) socket.terminate();
+  });
   const ip = trustedClientIp(request);
   connectionsByIp.set(ip, (connectionsByIp.get(ip) ?? 0) + 1);
   socket.once('close', () => {
@@ -9472,6 +9638,7 @@ server.on('connection', (socket, request) => {
   }
   const identity = sessionIdentity(request);
   if (!identity) {
+    monitor.counts.authenticationFailures++;
     sendSocketMessage(socket, { type: 'sessionRequired' });
     socket.close(realtimeClose.authExpired, 'Secure session required');
     return;
@@ -9611,6 +9778,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
   const skyDuelRecovery = reconnectingDuelPlayerId ? 'match' : pendingResult ? 'result' :
     skyDuelMode && connectionParams.get('resume') === '1' ? 'unavailable' : undefined;
   if (reconnectingDuelPlayerId) playerId = reconnectingDuelPlayerId;
+  const reservedAt = admission.reservationStart(identity.session.tokenHash, flightTab);
   if (!admission.connect(identity.session.tokenHash, socket, flightTab)) {
     socket.close(realtimeClose.serverFull, 'SERVER_FULL'); return;
   }
@@ -9851,6 +10019,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
   players.get(playerId)!.lastBoostInputMs = 0;
   players.get(playerId)!.flightTab = flightTab;
   playerSockets.set(socket, playerId);
+  if (reservedAt !== undefined) monitor.launch(Date.now() - reservedAt);
   if (journeyAttempt) {
     playerJourneyAttempts.set(playerId, journeyAttempt.attemptId);
     if(journeyAttempt.missionId===journeyDallasMostWantedSurvival01.id)players.get(playerId)!.journeySurvivalAttemptId=journeyAttempt.attemptId;
@@ -9872,27 +10041,28 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
   const clientIp = trustedClientIp(request);
   playerClientIps.set(playerId, clientIp);
   const trialNetworkId = trialNetworkGuard.identify(clientIp);
-  if (trialNetworkId) { playerTrialNetworkIds.set(playerId, trialNetworkId); profileStore.registerNetworkIdentity(profile.pilotId, trialNetworkId); }
-  const host = analyticsHost(request.headers.host);
-  const journeyToken = new URL(request.url ?? '/', 'http://localhost').searchParams.get('analyticsSession');
+  if (trialNetworkId) playerTrialNetworkIds.set(playerId, trialNetworkId);
+  const host = analyticsScope;
+  const journeyToken = syntheticAnalytics && new URL(request.url ?? '/', 'http://localhost').searchParams.get('analyticsSession');
   const journeyId = journeyToken && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(journeyToken) ? `${profile.pilotId}:${journeyToken}` : undefined;
   const analyticsContext: AnalyticsContext = { pilotId: profile.pilotId, sessionId: playerId, journeyId, cityId, aircraftType: activeAircraftType, platform: analyticsPlatform(request), ...host };
-  if (!restoringPausedJourney && !restoringPausedTraining) {
+  if (syntheticAnalytics && !restoringPausedJourney && !restoringPausedTraining) {
     analyticsContexts.set(playerId, analyticsContext);
-    analyticsStore.startSession(analyticsContext);
+    const mode = tutorialMode ? 'training' : requestedJourneyAttemptId ? 'journey' : skyDuelMode ? 'sky-duel'
+      : airAssaultMode ? 'air-assault' : cityCapabilities(cityId)?.practiceMode ? 'practice'
+      : soloExploreMode ? 'solo-free-fly' : 'public-free-fly';
+    analyticsStore.startSession(analyticsContext, Date.now(), mode);
   }
-  if (!tutorialMode && !restoringPausedJourney && !restoringPausedTraining) {
+  if (syntheticAnalytics && !tutorialMode && !restoringPausedJourney && !restoringPausedTraining) {
     const startedAt = Date.now();
     flightAnalytics.set(playerId, { startedAt, airborneMs: 0, distanceMeters: 0, startingScore: players.get(playerId)?.score ?? 0, kills: 0, landings: 0, missions: 0 });
-    analyticsStore.recordEvent(analyticsContext, 'flight_started', {}, startedAt);
-    analyticsStore.recordEvent(analyticsContext, 'game_started', {}, startedAt);
   }
   if (!restoringPausedJourney && !restoringPausedTraining) {
     analyticsStore.recordEvent(analyticsContext,'city_entered',{source:'direct'});
   }
-  if (stabilityDiagnosticsEnabled) console.log(`[server] player connected: ${playerId} (${playerSockets.size} humans online)`);
+  if (stabilityDiagnosticsEnabled) console.log(`[server] player connected (${playerSockets.size} humans online)`);
   if (stabilityDiagnosticsEnabled) console.info('[connection]', {
-    sessionId: playerId, cityId, kind: connectionKind,
+    cityId, kind: connectionKind,
     humans: [...players.values()].filter(player => !player.isBot && player.cityId === cityId).length,
   });
   // Populate a newly occupied city before its first snapshot, so a late join
@@ -10055,7 +10225,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
     const receivedAt = Date.now();
     if (receivedAt >= identity.session.expiresAt) { socket.close(realtimeClose.authExpired, 'Session expired'); return; }
     if (isBinary || !Buffer.isBuffer(data)) { socket.close(1003, 'Text messages required'); return; }
-    if (!inputBudget.accept(data.length, receivedAt)) return;
+    if (!inputBudget.accept(data.length, receivedAt)) { monitor.counts.wsRateLimited++; return; }
     try {
       const message = JSON.parse(data.toString()) as {
         type?: string; attemptId?: unknown; matchId?: unknown;
@@ -10110,7 +10280,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         routeId?: unknown; transitionId?:unknown;
       } & Partial<Transform>;
       if (hasClientOpponentOverride(message)) { socket.close(1008, 'Opponent configuration is server-owned'); return; }
-      if (!validRealtimeMessage(message, data.length)) return;
+      if (!validRealtimeMessage(message, data.length)) { monitor.counts.wsInvalidMessages++; return; }
       const player = players.get(playerId);
       if (!player) return;
       if(message.type?.startsWith('portal')){handlePortalMessage(playerId,player,message);return;}
@@ -10275,6 +10445,8 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
       if (pausedJourneyPlayers.has(playerId)) return;
 
       if (message.type === 'analyticsEvent') {
+        // Two legacy messages also settle a trial or cancel a planned reminder.
+        if (!syntheticAnalytics && message.event !== 'fighter_trial_completed' && message.event !== 'daily_flight_plan_viewed') return;
         const now = Date.now();
         if (message.event === 'crash' && player.lifeState === 'alive' && player.hasRespawnTransform && now - player.lastStateAt <= 2_000 && (lastClientCrashAnalytics.get(playerId) ?? 0) <= now - 5_000) {
           lastClientCrashAnalytics.set(playerId, now);
@@ -10564,7 +10736,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
       if (message.type === 'missionAccept') {
         if (player.tutorialMode || playerJourneyAttempts.has(playerId)) return;
         if (typeof message.missionId !== 'string') return;
-        if (stabilityDiagnosticsEnabled && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-accept]', { requested: message.missionId, replace: message.replaceMission, expected: message.expectedAttemptId, active: profileStore.missionState(player.pilotId, player.cityId)?.active?.attemptId });
+        if (stabilityDiagnosticsEnabled && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-accept]', { replace: message.replaceMission === true, expected: Boolean(message.expectedAttemptId), active: Boolean(profileStore.missionState(player.pilotId, player.cityId)?.active) });
         const definition = missionForCity(player.cityId, message.missionId);
         if (!definition) return;
         const unavailableReason = missionAcceptanceUnavailableReason(playerId, player, definition);
@@ -10601,7 +10773,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
           profile = profileStore.updateMissionAttempt(player.pilotId, player.cityId, initialized) ?? profile;
         }
         sendProfile(playerId, profile);
-        if (stabilityDiagnosticsEnabled && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-issued]', profile.missions[player.cityId]?.active?.attemptId);
+        if (stabilityDiagnosticsEnabled && process.env.AIRPORT_CHAOS_MISSION_DEBUG === '1') console.log('[mission-issued]', Boolean(profile.missions[player.cityId]?.active));
         sendToPlayer(playerId, { type: 'missionResult', ok: true, missionId: definition.id, attemptId: profile.missions[player.cityId]?.active?.attemptId });
         // Existing server ownership counts on the accepted attempt immediately;
         // no new capture event is required to initialize its checklist/timer.
@@ -10789,7 +10961,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         if (!challenge || challenge.opponentId !== playerId || challenge.status !== 'pending' || Date.now() > challenge.expiresAt) return;
         if (message.accept !== true) { pvpChallenges.delete(challenge.id); for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeCancelled', challengeId: challenge.id }); return; }
         challenge.status = 'countdown'; challenge.startsAt = Date.now() + 3_000; challenge.expiresAt = challenge.startsAt + (challenge.mode === 'dogfight' ? 300_000 : 480_000);
-        setTimeout(() => { if (pvpChallenges.get(challenge.id) === challenge) { challenge.status = 'active'; for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge }); } }, 3_000);
+        deployment.later(() => { if (pvpChallenges.get(challenge.id) === challenge) { challenge.status = 'active'; for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge }); } }, 3_000);
         for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge });
         recordAnalytics(playerId, 'pvp_challenge_accepted', { metadata: { mode: challenge.mode } }); return;
       }
@@ -11104,7 +11276,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
       }
       if (isHumanPilot(player) && flight?.airborne && player.lifeState === 'alive') {
         const aboveTerrain = player.position.y >= botTerrainHeight(player.cityId, player.position.x, player.position.z) + 8;
-        if (wasAirborne && aboveTerrain && velocityLength >= 10) {
+        if (syntheticAnalytics && wasAirborne && aboveTerrain && velocityLength >= 10) {
           const metrics = flightAnalytics.get(playerId);
           if (metrics) metrics.airborneMs += flightMs;
         }
@@ -11117,7 +11289,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
           }
         }
         const acceptedTravel = firstValidTransform ? 0 : Math.min(traveled, velocityCap * stateSeconds * 1.15);
-        const metrics = flightAnalytics.get(playerId);
+        const metrics = syntheticAnalytics && flightAnalytics.get(playerId);
         if (metrics) metrics.distanceMeters += acceptedTravel;
         player.missionDistanceMeters = (player.missionDistanceMeters ?? 0) + acceptedTravel;
         if (progressionEnabled(player)) {
@@ -11197,11 +11369,14 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
       }
     } catch (error) {
       capacity?.error(error);
-      // Ignore malformed client messages.
+      monitor.checkDatabaseError(error);
+      if (error instanceof SyntaxError) monitor.counts.wsInvalidMessages++;
+      else monitor.counts.wsHandlerErrors++;
     }
   });
 
   socket.on('close', (code,reason) => {
+    if (!shuttingDown && (code === 1006 || code === 1011)) monitor.counts.unexpectedDisconnects++;
     push?.flight(pushSocket,identity.pilotId,false);
     if(code===1000&&['Exit flight','Change city'].includes(reason.toString())){
       const id=playerSockets.get(socket),player=id?players.get(id):undefined;
@@ -11214,11 +11389,13 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
 }
 
 server.on('error', error => {
+  monitor.counts.wsErrors++;
   capacity?.error(error);
   console.error('[server] WebSocket error');
 });
 
 httpServer.on('error', error => {
+  monitor.counts.httpErrors++;
   capacity?.error(error);
   console.error('[server] HTTP error');
 });
@@ -11322,7 +11499,7 @@ function finishPortalRecovery(id:string,p:PlayerState,f:PortalFlight,now:number)
   sendPortal(id,f);
 }
 function rollbackPortal(id: string, p: PlayerState, f: PortalFlight) { const gate = portalGate(f.from)!; f.pose = portalExit(gate, f.pose, f.entry, (x, z) => portalGround(f.from, x, z), true, f.entryGround); f.phase = 'CANCELLED'; f.finishedAt = Date.now(); f.updatedAt = Date.now(); p.cityId = f.from; playerSockets.refreshCity(id); p.portalTransit = true; applyPortalPose(p, f.pose); landingFlightState.set(id, { baselineY: p.position.y - 8, airborne: true }); portalStore.save(f); sendPortal(id, f); }
-setInterval(() => { const now = Date.now(); for (const [id, f] of portalFlights) {
+deployment.every(() => { const now = Date.now(); for (const [id, f] of portalFlights) {
     const p = players.get(id);
     if (!p || !p.portalTransit)
         continue;

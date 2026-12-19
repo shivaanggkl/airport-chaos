@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { apiUrl } from './transport';
 
 export type PublicSponsor = {
@@ -46,6 +47,8 @@ function validated(value: unknown): SponsorCatalog {
     (result.hub !== null && !validSponsor(result.hub)) || !Array.isArray(result.sponsors) || result.sponsors.length > 4 ||
     !result.sponsors.every(validSponsor) || !Array.isArray(result.world) || result.world.length > 3 ||
     !result.world.every(validWorld) || new Set(result.world.map(item => item.placementId)).size !== result.world.length) throw new Error('Invalid catalog');
+  // A catalog cannot enable optional measurement in a released or native app.
+  if (import.meta.env?.DEV !== true || Capacitor.isNativePlatform()) result.measurementEnabled = false;
   return result as SponsorCatalog;
 }
 

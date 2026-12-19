@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ownRenderer } from './renderer-lifetime';
 import { aircraftDefinitions, aircraftPresentationDimensions } from './aircraft';
 import { attachAircraftAsset } from './assets';
 import { createDetailShadow, measureDetailOrbit } from './aircraft-detail-frame';
@@ -25,6 +26,7 @@ function appearanceId(item: StoreItem): string | undefined {
 
 export class StoreAircraftPreviews {
   private readonly renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  private readonly lifetime = new AbortController();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
   private readonly previews = new Map<string, Preview>();
   private cards: Card[] = [];
@@ -36,6 +38,8 @@ export class StoreAircraftPreviews {
   private height = 0;
 
   constructor(private readonly rail: HTMLElement, private readonly grid: HTMLElement) {
+    const { signal } = this.lifetime;
+    signal.addEventListener('abort', ownRenderer(this.renderer), { once: true });
     this.camera.position.set(0, Math.sin(defaultPitch) * 30, Math.cos(defaultPitch) * 30);
     this.camera.rotation.x = -defaultPitch;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -43,12 +47,12 @@ export class StoreAircraftPreviews {
     this.renderer.autoClear = false;
     this.renderer.domElement.className = 'store-preview-canvas';
     this.rail.prepend(this.renderer.domElement);
-    this.grid.addEventListener('scroll', () => this.start(), { passive: true });
-    window.addEventListener('resize', () => this.start());
+    this.grid.addEventListener('scroll', () => this.start(), { passive: true, signal });
+    window.addEventListener('resize', () => this.start(), { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.stop();
       else this.start();
-    });
+    }, { signal });
   }
 
   setCards(cards: ReadonlyArray<{ art: HTMLElement; item: StoreItem }>): void {
@@ -87,6 +91,17 @@ export class StoreAircraftPreviews {
     this.lastFrameAt = undefined;
   }
 
+  dispose(): void {
+    this.stop();
+    this.detail?.view.dispose();
+    this.detail = undefined;
+    this.cards = [];
+    this.previews.clear();
+    this.renderer.domElement.remove();
+    // Retire this context without disposing model assets shared with flight.
+    this.lifetime.abort();
+  }
+
   private getPreview(item: StoreItem): Preview {
     const cached = this.previews.get(item.id);
     if (cached) return cached;
@@ -119,6 +134,7 @@ export class StoreAircraftPreviews {
     const preview: Preview = { scene, aircraft, size: new THREE.Box3().setFromObject(aircraft).getSize(new THREE.Vector3()) };
     this.previews.set(item.id, preview);
     void attachAircraftAsset(aircraft, fallback, item.aircraftType, dimensions.length, dimensions.span, model => {
+      if (this.lifetime.signal.aborted) return;
       const yaw = aircraft.rotation.y;
       aircraft.rotation.y = 0;
       aircraft.updateWorldMatrix(true, true);
