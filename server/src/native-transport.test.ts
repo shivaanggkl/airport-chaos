@@ -113,13 +113,13 @@ test('client uses one transport for REST and WebSocket and has no Capacitor serv
   const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
   const checkout = readFileSync(new URL('../../client/src/firehawk-checkout.ts', import.meta.url), 'utf8');
   const capacitor = readFileSync(new URL('../../capacitor.config.ts', import.meta.url), 'utf8');
-  assert.match(main, /await realtimeUrl\(\)/);
+  assert.match(main, /await realtimeUrl\(flightTab\)/);
   assert.match(main, /apiFetch\(apiUrl\(/);
   assert.match(bootstrap, /apiFetch/);
   assert.match(checkout, /apiFetch/);
   assert.match(transport, /Capacitor\.getPlatform\(\) === 'ios'/);
   assert.match(transport, /SecureSessionHttp\.request/);
-  assert.match(transport, /apiFetch\('\/api\/realtime-ticket'/);
+  assert.match(transport, /apiFetch\('\/api\/realtime-ticket\?flightTab=' \+ encodeURIComponent\(flightTab\)/);
   assert.doesNotMatch(transport, /localStorage|sessionStorage/);
   assert.match(transport, /fetch\(url, \{ \.\.\.init, credentials: 'include'/);
   assert.doesNotMatch(main, /new URL\(import\.meta\.env\.VITE_WS_URL/);

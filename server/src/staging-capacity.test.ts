@@ -5,7 +5,18 @@ import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { CapacityCounters, startStagingCapacity } from './staging-capacity.js';
+import { CapacityCounters, cpuWindow, startStagingCapacity } from './staging-capacity.js';
+
+test('quota counters distinguish short throttling from absent or reset samples', () => {
+  const first = 'usage_usec 20000\nnr_periods 5\nnr_throttled 1\nthrottled_usec 500';
+  const last = 'usage_usec 1020000\nnr_periods 105\nnr_throttled 4\nthrottled_usec 42000';
+  const allocation = 100 / 5_000_000;
+  assert.deepEqual(cpuWindow(first, last, allocation),
+    { containerCpu: 20, periods: 100, throttledPeriods: 3, throttledMs: 41.5 });
+  assert.equal(cpuWindow(first, first, allocation).throttledMs, 0);
+  for (const previous of ['', last]) assert.deepEqual(cpuWindow(previous, first, allocation),
+    { containerCpu: null, periods: null, throttledPeriods: null, throttledMs: null });
+});
 
 const origin = 'https://airport-chaos-staging.onrender.com';
 const env = {

@@ -264,6 +264,12 @@ export class HomeHangar {
 
   isSkyDuelEnabled(): boolean { return this.duelLock?.hidden === true; }
 
+  selectSkyDuel(): void {
+    if (!this.duelCard?.parentElement) return;
+    this.modeIndex = Array.from(this.duelCard.parentElement.children).indexOf(this.duelCard);
+    this.refreshModes();
+  }
+
   isSkyDuelSelected(): boolean {
     return this.isVisible() && this.duelCard?.classList.contains('is-selected') === true;
   }

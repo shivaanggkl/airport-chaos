@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 
-const outgoing = '744621ebc213d2e16ee650a3e78ba2d670760d4f';
+const outgoing = {
+  legacy: '744621ebc213d2e16ee650a3e78ba2d670760d4f',
+  current: 'de24b0d9c0a352cd8917edf051dbd7edac83c421',
+};
+const receipt = 'staging_cutover_07b2';
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 // Run on the verified snapshot and again inside the migration transaction. Hash
@@ -45,9 +49,17 @@ export function committedStateSha256(db: DatabaseSync): string {
   return hash.digest('hex');
 }
 
-export function verifyStagingCutover(db: DatabaseSync, path: string): void {
+export function verifyStagingCutover(db: DatabaseSync, path: string, source: keyof typeof outgoing): void {
   const revision = process.env.RENDER_GIT_COMMIT;
   if (!revision || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Missing staging revision.');
+  // This release also cuts over an already migrated database. Only a committed
+  // handoff allows subsequent starts without the short-lived evidence file.
+  const done = db.prepare('SELECT value FROM profile_store_metadata WHERE key=?').get(receipt);
+  if (done) {
+    if (source !== 'current' || typeof done.value !== 'string' || !/^[a-f0-9]{40}$/.test(done.value))
+      throw new Error('Invalid staging cutover receipt.');
+    return;
+  }
   const fd = openSync(path + '.07b-' + revision + '.json', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const file = fstatSync(fd);
@@ -55,11 +67,12 @@ export function verifyStagingCutover(db: DatabaseSync, path: string): void {
         (file.mode & 0o777) !== 0o600 || file.size > 2048) throw new Error('Invalid staging evidence file.');
     const evidence = JSON.parse(readFileSync(fd, 'utf8'));
     const age = Date.now() - evidence.verifiedAt;
-    if (evidence.outgoing !== outgoing || evidence.candidate !== revision ||
+    if (evidence.outgoing !== outgoing[source] || evidence.candidate !== revision ||
         !Number.isSafeInteger(evidence.verifiedAt) || age < 0 || age > 30 * 60_000 ||
         typeof evidence.backupSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.backupSha256) ||
         evidence.committedStateSha256 !== committedStateSha256(db))
       throw new Error('Missing, stale or mismatched staging snapshot.');
+    db.prepare('INSERT INTO profile_store_metadata (key,value) VALUES (?,?)').run(receipt, revision);
   } finally {
     closeSync(fd);
   }

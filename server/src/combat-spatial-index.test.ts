@@ -24,6 +24,16 @@ test('broad phase preserves every exact swept hit and its earliest fraction', ()
   }
 });
 
+test('sweeps preserve axis order and insertion order in occupied cells', () => {
+  const targets = [[1,0,0], [-1,1,1], [-1,-1,2], [-1,-1,-2], [-1,-1,-2]].map(([x,y,z], id) =>
+    ({ id, cityId: 'dallas', position: { x, y, z } }));
+  const index = new CombatSpatialIndex<typeof targets[number]>(1);
+  index.rebuild(targets);
+  const out: typeof targets = [];
+  index.query('dallas', { x: 1, y: 1, z: 2 }, { x: -1, y: -1, z: -2 }, 0, out);
+  assert.deepEqual(out.map(t => t.id), [3, 4, 2, 1, 0]);
+});
+
 test('overlapping sessions keep exact candidate order without cross-session targets', () => {
   const sessions = ['', 'journey:a', 'journey:b', 'duel:a', 'assault:a', 'training:a'];
   const targets = sessions.flatMap(partition => Array.from({ length: 8 }, (_, id) => ({

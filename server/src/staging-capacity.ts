@@ -9,6 +9,7 @@ type Mode = keyof ReturnType<typeof modesAtZero>;
 type Source = {
   clients: ReadonlySet<Peer>;
   matches(): number;
+  admission?(): { active: number; reservations: number; reconnectHolds: number; rejectedLaunches: number };
   observe(stats?: CapacityCounters): void;
 };
 
@@ -72,12 +73,25 @@ function groupValue(name: string) {
   catch { return ''; }
 }
 
+// A low average over ten seconds can hide short quota stalls. Missing or reset
+// kernel counters mean unknown, even when the process CPU sample is valid.
+export function cpuWindow(before: string, after: string, allocation: number) {
+  function delta(field: string, scale = 1) {
+    const pattern = new RegExp('^' + field + ' (\\d+)$', 'm');
+    const from = Number(pattern.exec(before)?.[1]);
+    const to = Number(pattern.exec(after)?.[1]);
+    return to >= from ? (to - from) * scale : null;
+  }
+  return { containerCpu: delta('usage_usec', allocation), periods: delta('nr_periods'),
+    throttledPeriods: delta('nr_throttled'), throttledMs: delta('throttled_usec', 0.001) };
+}
+
 function measure(socket: Socket, source: Source, database: string, revision: string) {
   const stats = new CapacityCounters();
   const run = monitorEventLoopDelay({ resolution: 10 });
   const window = monitorEventLoopDelay({ resolution: 10 });
   const [quota, period] = groupValue('cpu.max').split(' ').map(Number);
-  const groupCpu = () => quota / period === cores ? Number(groupValue('cpu.stat').match(/^usage_usec (\d+)/m)?.[1]) : NaN;
+  const groupCpu = () => quota / period === cores ? groupValue('cpu.stat') : '';
   const groupRam = Number(groupValue('memory.max')) === memory;
   let start = performance.now(), last = start, cpu = process.cpuUsage(), container = groupCpu();
   let prior = counts(), peakRss = 0, peakContainerMemory = 0, samples = 0, sumRss = 0;
@@ -119,12 +133,12 @@ function measure(socket: Socket, source: Source, database: string, revision: str
       for (const key of Object.keys(delta) as (keyof typeof delta)[]) delta[key] = stats.counters[key] - prior[key];
       const rss = process.memoryUsage.rss();
       const event = { type, at, revision, rss, joins: stats.joins, totalResults: stats.totalResults,
-        ...stats.activity(source.clients, at), matches: source.matches(),
+        ...stats.activity(source.clients, at), matches: source.matches(), admission: source.admission?.(),
         db: statSync(database).size, wal: statSync(database + '-wal', { throwIfNoEntry: false })?.size ?? 0, free: bsize * bavail,
         ...(type === 'window' && { ...delta, elapsedMs, buffered: stats.buffered,
           p95: window.count ? window.percentile(95) / 1e6 : null,
           cpu: (next.user - cpu.user + next.system - cpu.system) * allocation,
-          containerCpu: (usage - container) * allocation, peakContainerMemory: peakContainerMemory || null,
+          ...cpuWindow(container, usage, allocation), peakContainerMemory: peakContainerMemory || null,
           meanRss: samples ? sumRss / samples : rss, peakRss: Math.max(peakRss, rss) }) };
       prior = { ...stats.counters };
       cpu = next;

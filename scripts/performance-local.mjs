@@ -1,4 +1,5 @@
 // npm run build, then node scripts/performance-local.mjs mixed 10 [seconds=180] [warmup=60]
+// Append --combat-passes for the 07B public/mixed flight pattern, still on loopback.
 // One load level per process. Inspect CPU, memory, lag and disconnects before increasing it.
 // 'soak' includes a live SQLite snapshot and waits for the pause windows after departure.
 import { fork } from 'node:child_process';
@@ -15,7 +16,9 @@ const count = Number(process.argv[3] ?? 10);
 const soaking = scenario === 'soak';
 const seconds = Number(process.argv[4] ?? (soaking ? 1800 : 180));
 const warmup = Number(process.argv[5] ?? 60);
+const passes = process.argv[6] === '--combat-passes';
 if (!['idle','mixed','public','combat','churn','portal','soak'].includes(scenario) ||
+    (process.argv.length > 6 && (!passes || !['public','mixed'].includes(scenario) || process.argv.length !== 7)) ||
     !Number.isInteger(count) || count < 0 || count > 200 || (count === 0) !== (scenario === 'idle') ||
     !Number.isInteger(seconds) || seconds < 5 || seconds > 3600 ||
     !Number.isInteger(warmup) || warmup < 0 || warmup > 120) throw Error('Invalid local test arguments');
@@ -58,7 +61,7 @@ async function snapshot(command) {
 for (const name of ['SIGINT','SIGTERM']) process.once(name, () => controller.abort());
 try {
   const activity = count ? await import('./performance-pilots.mjs') : undefined;
-  const pilots = count ? await activity.prepare({ db, count, scenario }) : [];
+  const pilots = count ? await activity.prepare({ db, count, scenario, passes }) : [];
   child = fork(new URL('./performance-probe.mjs', import.meta.url), [], {
     env: { NODE_ENV: 'test', PORT: '0', AIRPORT_CHAOS_PROFILE_DB: db,
       PERF_IPV6: count > 60 ? '1' : '0',
@@ -75,9 +78,9 @@ try {
   reader.exec('PRAGMA busy_timeout = 1000');
   journal = reader.prepare('PRAGMA journal_mode').get().journal_mode;
   const origin = 'http://127.0.0.1:' + port;
-  output({ phase: 'start', scenario, count, warmup, seconds, journal,
+  output({ phase: 'start', scenario, count, passes, warmup, seconds, journal,
     baseline: await snapshot('sample'), storage: storage() });
-  if (count) stop = await activity.run({ pilots, origin, scenario, stats, signal });
+  if (count) stop = await activity.run({ pilots, origin, scenario, passes, stats, signal });
   await wait(warmup * 1000, null, { signal });
   if (events.pilotFailed || events.unexpected) throw Error('A pilot failed during warm-up');
   let previous = await snapshot('reset');

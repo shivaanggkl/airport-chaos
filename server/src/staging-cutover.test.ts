@@ -15,7 +15,14 @@ function digest(db: DatabaseSync) {
   finally { db.exec('ROLLBACK'); }
 }
 
-test('staging requires a recent matching snapshot before the first migration, including changes only in WAL', async t => {
+const legacy = '744621ebc213d2e16ee650a3e78ba2d670760d4f';
+const current = 'de24b0d9c0a352cd8917edf051dbd7edac83c421';
+
+for (const [version, outgoing] of [[0, legacy], [schemaVersion, current]] as const)
+  test(`staging v${version} requires a matching snapshot including WAL, then restarts without evidence`,
+    t => checkHandoff(t, version, outgoing));
+
+async function checkHandoff(t: import('node:test').TestContext, version: number, outgoing: string) {
   const dir = mkdtempSync(join(tmpdir(), 'cutover-'));
   const path = join(dir, 'fixture.sqlite');
   const candidate = 'a'.repeat(40);
@@ -28,9 +35,9 @@ test('staging requires a recent matching snapshot before the first migration, in
   initializeDatabase(path);
   const db = new DatabaseSync(path);
   t.after(() => db.close());
-  db.exec(`INSERT INTO player_profiles(pilot_id,pilot_name,economy_version) VALUES('guest','Guest',5);
-    DROP TRIGGER database_first_player; DROP TABLE database_release; PRAGMA user_version=0;
-    PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+  db.exec(`INSERT INTO player_profiles(pilot_id,pilot_name,economy_version,credits) VALUES('guest','Guest',5,100);
+    PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;`);
+  if (version === 0) db.exec(`DROP TRIGGER database_first_player; DROP TABLE database_release; PRAGMA user_version=0;
     CREATE TABLE extra(value);
     INSERT INTO extra VALUES ('a'||char(0)||'b'),(X'610062'),(9007199254740993),(1.25),(NULL)`);
   process.env = { ...env, RENDER: 'true', NODE_ENV: 'production', IS_PULL_REQUEST: 'false',
@@ -43,17 +50,17 @@ test('staging requires a recent matching snapshot before the first migration, in
   snapshot.close();
   assert.equal(digest(db), expected);
   function authorize(overrides = {}) {
-    writeFileSync(file, JSON.stringify({ outgoing: '744621ebc213d2e16ee650a3e78ba2d670760d4f', candidate,
+    writeFileSync(file, JSON.stringify({ outgoing, candidate,
       verifiedAt: Date.now(), backupSha256: 'b'.repeat(64), committedStateSha256: expected, ...overrides }), { mode: 0o600 });
   }
   function blocked() {
     const before = digest(db);
     assert.throws(() => migrateDatabase(path), /staging cutover snapshot/);
     assert.equal(digest(db), before);
-    assert.equal(checkSchema(db), 0);
+    assert.equal(checkSchema(db), version);
   }
   blocked();
-  for (const invalid of [{ candidate: 'c'.repeat(40) }, { outgoing: 'd'.repeat(40) },
+  for (const invalid of [{ candidate: 'c'.repeat(40) }, { outgoing: version === 0 ? current : legacy },
     { verifiedAt: Date.now() - 31 * 60_000 }, { verifiedAt: Date.now() + 60_000 }, { backupSha256: '' }]) {
     authorize(invalid);
     blocked();
@@ -62,16 +69,36 @@ test('staging requires a recent matching snapshot before the first migration, in
   chmodSync(file, 0o400);
   blocked();
   chmodSync(file, 0o600);
-  db.exec("UPDATE extra SET value='a'||char(0)||'c' WHERE rowid=1");
-  blocked();
-  db.exec("UPDATE extra SET value='a'||char(0)||'b' WHERE rowid=1");
-  assert.equal(digest(db), expected);
+  if (version === 0) {
+    db.exec("UPDATE extra SET value='a'||char(0)||'c' WHERE rowid=1");
+    blocked();
+    db.exec("UPDATE extra SET value='a'||char(0)||'b' WHERE rowid=1");
+    assert.equal(digest(db), expected);
+  } else {
+    db.exec('UPDATE player_profiles SET credits=101');
+    blocked();
+    // Returning to the same balance still advances the durable credit revision.
+    db.exec('UPDATE player_profiles SET credits=100');
+    blocked();
+    await backup(db, path + '.updated');
+    const updated = new DatabaseSync(path + '.updated', { readOnly: true });
+    authorize({ committedStateSha256: digest(updated) });
+    updated.close();
+  }
   migrateDatabase(path);
   rmSync(file);
+  assert.equal(db.prepare("SELECT value FROM profile_store_metadata WHERE key='staging_cutover_07b2'").get()?.value, candidate);
+  db.exec('UPDATE player_profiles SET credits=102');
+  const after = digest(db);
   migrateDatabase(path);
+  assert.equal(digest(db), after);
   assert.equal(checkSchema(db), schemaVersion);
   assert.equal(db.prepare('SELECT count(*) AS n FROM database_release').get()?.n, 1);
-});
+  if (version === schemaVersion) {
+    db.exec("UPDATE profile_store_metadata SET value='' WHERE key='staging_cutover_07b2'");
+    blocked();
+  }
+}
 
 test('committed state distinguishes schema, rowid, storage classes and exact large integers', () => {
   const db = new DatabaseSync(':memory:');

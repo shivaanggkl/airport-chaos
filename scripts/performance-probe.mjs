@@ -1,5 +1,6 @@
 // Loaded only in the disposable server child of performance-local.mjs (Node 22.15+).
-import { createHistogram, monitorEventLoopDelay } from 'node:perf_hooks';
+import { createHistogram, monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks';
+import { CapacityCounters } from '../server/dist/staging-capacity.js';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { registerHooks } from 'node:module';
 import { once } from 'node:events';
@@ -10,6 +11,11 @@ if (!process.send || process.env.NODE_ENV !== 'test' || !process.env.AIRPORT_CHA
 process.on('disconnect', () => process.exit(1));
 
 const histograms = new Map();
+const capacity = new CapacityCounters();
+const gc = createHistogram();
+new PerformanceObserver(list => {
+  for (const entry of list.getEntries()) gc.record(Math.max(1, Math.round(entry.duration * 1e6)));
+}).observe({ entryTypes: ['gc'] });
 const lag = monitorEventLoopDelay({ resolution: 10 });
 const windowLag = monitorEventLoopDelay({ resolution: 10 });
 lag.enable();
@@ -54,6 +60,7 @@ function instrument(proto, method) {
       const result = original.apply(this, args);
       if (method === 'exec') {
         if (/^BEGIN/i.test(args[0])) transactions.set(this, { start });
+        if (/^COMMIT/i.test(args[0])) record('db.commit', start);
         if (/^(?:COMMIT|ROLLBACK)/i.test(args[0])) {
           const tx = transactions.get(this);
           if (tx && /^COMMIT/i.test(args[0])) record(tx.wallet ? 'db.walletTransaction' : 'db.transaction', tx.start);
@@ -87,6 +94,7 @@ for (const method of ['get','all','run']) instrument(StatementSync.prototype, me
 // Expose counts in this child only. Never create an HTTP diagnostics route,
 // write a modified build, change a rate limit or import probes in release code.
 const entry = import.meta.resolve('../server/dist/index.js');
+globalThis.performanceCapacity = capacity;
 globalThis.countReject = () => rejected++;
 globalThis.countDrop = () => dropped++;
 const hook = registerHooks({ load(url, context, next) {
@@ -102,6 +110,8 @@ const hook = registerHooks({ load(url, context, next) {
     source = source.replace(needle, replacement);
   }
   source += `
+    capacity = globalThis.performanceCapacity;
+    globalThis.performancePeers = server.clients;
     globalThis.performanceServer = httpServer;
     globalThis.activeCounts = () => ({
       sockets: playerSockets.size, humans: [...players.values()].filter(p => !p.isBot).length,
@@ -124,12 +134,22 @@ if (process.env.PERF_IPV6 === '1') {
   await once(v6, 'listening');
   performanceServer.once('close', () => v6.close());
 }
-let start, cpu;
+let start, cpu, initial;
+// Same accepted-movement and recipient counters as 07B, without a listener.
+const activeSeconds = { 'free-fly': 0, missions: 0, 'air-assault': 0, 'sky-duel': 0 };
+let sampling;
 function reset() {
   start = performance.now();
   cpu = process.cpuUsage();
   dropped = rejected = lockErrors = slowTicks = missed = 0;
   histograms.clear();
+  gc.reset();
+  initial = { ...capacity.counters };
+  capacity.buffered = 0;
+  for (const mode in activeSeconds) activeSeconds[mode] = 0;
+  clearInterval(sampling);
+  sampling = interval(() => capacity.activity(globalThis.performancePeers, Date.now(), activeSeconds), 1000);
+  sampling.unref();
   lag.reset();
   windowLag.reset();
 }
@@ -139,6 +159,8 @@ process.on('message', command => {
   const elapsed = (performance.now() - start) / 1000;
   const { user, system } = process.cpuUsage(cpu);
   const data = { elapsed, cpuMs: (user + system) / 1000, ...process.memoryUsage(),
+    gc: summary(gc), activeSeconds, bufferedPeak: capacity.buffered,
+    counters: Object.fromEntries(Object.entries(capacity.counters).map(([k, v]) => [k, v - initial[k]])),
     ...activeCounts(), lag: summary(lag), windowP95: windowLag.percentile(95) / 1e6, dropped, rejected, lockErrors, slowTicks, missed };
   windowLag.reset();
   if (command === 'summary') data.timing = Object.fromEntries([...histograms].map(([k, v]) => [k, summary(v)]));

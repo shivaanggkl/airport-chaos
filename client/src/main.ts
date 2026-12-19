@@ -121,7 +121,8 @@ import { weatherZoneAt, weatherZonesForCity, type WeatherZone } from '../../shar
 import { combatThreatDirection } from '../../shared/combat-warning.mjs';
 import { killNotice } from '../../shared/kill-notice.mjs';
 import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DESTRUCTION_EFFECTS, groundContactVisualOffset, runwayVisualSurfaceOffset, smoothAirborneGroundContactOffset } from '../../shared/aircraft-visual-rules.mjs';
-import { apiFetch, apiUrl, realtimeUrl, RealtimeSessionExpired } from './transport';
+import { admissionClaimed, cancelAdmission, exitDisconnectedFlight, flightTab, requestGameplay } from './gameplay-admission';
+import { apiFetch, apiUrl, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
@@ -7754,6 +7755,8 @@ function updateTrainingScreenplay(delta:number):void{
 }
 let screenplayDallasUnlockAt:number|undefined;
 function navigateToDallasUnlock():void{
+  realtimeStopped = true;
+  closeRealtimeSocket('Exit flight');
   const url=new URL(window.location.href);url.searchParams.delete(CITY_QUERY_PARAM);url.searchParams.delete('time');url.searchParams.delete('training');
   url.searchParams.set('entry','city');
   if(screenplayDallasUnlockAt!==undefined)url.searchParams.set('dallasUnlock',String(screenplayDallasUnlockAt));
@@ -8036,6 +8039,8 @@ async function endTrainingAndNavigate(destination:'city'|'hub',completion:'fligh
   const url=new URL(window.location.href);url.searchParams.delete(CITY_QUERY_PARAM);url.searchParams.delete('time');url.searchParams.delete('training');
   if(firstDallasUnlockAt!==undefined)url.searchParams.set('dallasUnlock',String(firstDallasUnlockAt));
   if(destination==='city')url.searchParams.set('entry','city');else url.searchParams.delete('entry');
+  realtimeStopped = true;
+  closeRealtimeSocket('Exit flight');
   window.location.assign(`${url.pathname}${url.search}${url.hash}`);
   return true;
 }
@@ -12662,7 +12667,7 @@ window.addEventListener('resize', () => {
 });
 
 async function realtimeSocketUrl(): Promise<URL> {
-  const url = await realtimeUrl();
+  const url = await realtimeUrl(flightTab);
   url.searchParams.set(CITY_QUERY_PARAM, cityId);
   url.searchParams.set('pilotId', connectedPilot ?? persistedPlayer.pilotId);
   url.searchParams.set('flightTab', flightTab);
@@ -12770,7 +12775,7 @@ let realtimeConnectInFlight = false;
 let realtimeGeneration = 0;
 let stopConnectivityMonitor: () => void = () => undefined;
 const REALTIME_WELCOME_TIMEOUT_MS = 10_000;
-const flightTab = createPilotId();
+let waitingForCapacity = false;
 const tabOwnerKey = 'airport-chaos-active-flight-tab';
 let sessionPilot: string | undefined;
 let connectedPilot: string | undefined;
@@ -12804,7 +12809,15 @@ function clearReconnectTimer(): void {
   reconnectTimer = undefined;
 }
 
+function releaseDisconnectedSeat(): void {
+  if (!connectedPilot) return;
+  if (!socket || socket.readyState === WebSocket.CLOSED) exitDisconnectedFlight();
+  else if (socket.readyState === WebSocket.CLOSING)
+    socket.addEventListener('close', exitDisconnectedFlight, { once: true });
+}
+
 function closeRealtimeSocket(reason: string): void {
+  if (reason === 'Exit flight' || reason === 'Return to hub') releaseDisconnectedSeat();
   ++realtimeGeneration;
   clearReconnectTimer();
   const current = socket;
@@ -12814,7 +12827,7 @@ function closeRealtimeSocket(reason: string): void {
 }
 
 function canConnect(): boolean {
-  return !realtimeStopped && !realtimePaused && networkOnline && !protocolBlocked && !flightExitPending && !tutorialExitPending && !identityTransitionInProgress;
+  return !waitingForCapacity && !realtimeStopped && !realtimePaused && networkOnline && !protocolBlocked && !flightExitPending && !tutorialExitPending && !identityTransitionInProgress;
 }
 
 async function replaceRealtimeSocket(restartReason?: string): Promise<void> {
@@ -12850,12 +12863,39 @@ async function replaceRealtimeSocket(restartReason?: string): Promise<void> {
     bindSocketEvents(replacement);
   } catch (error) {
     if (generation !== realtimeGeneration || !canConnect()) return;
+    if (error instanceof RealtimeServerFull) { void waitForCapacity(error.retryAfterMs); return; }
     if (error instanceof RealtimeSessionExpired) return stopRejectedConnection(realtimeClose.authExpired);
     setConnectionWarning(true);
   } finally {
     realtimeConnectInFlight = false;
     scheduleRealtimeReconnect(generation !== realtimeGeneration);
   }
+}
+
+// A full server needs a manual retry. Keep the loaded flight and its exact
+// attempt intact, including paused checkpoints, while the player decides.
+async function waitForCapacity(delay: number): Promise<void> {
+  if (waitingForCapacity || realtimeStopped || flightExitPending) return;
+  waitingForCapacity = true;
+  clearReconnectTimer();
+  setConnectionWarning(false);
+  admissionClaimed(); // The rejected socket has no reservation.
+  const response = await requestGameplay({ reconnectDelayMs: delay, inFlight: true });
+  if (realtimeStopped || flightExitPending) return;
+  if (!response) {
+    realtimeStopped = true;
+    // Do not abandon a mission or consume a checkpoint on Back.
+    const url = new URL('/', location.href);
+    url.searchParams.set('entry', 'flight-back');
+    url.searchParams.set('mode', trainingFlight ? 'training' : launchMode);
+    url.searchParams.set('fromCity', cityId);
+    if (journeyMode && history.state?.flightMission) url.searchParams.set('mission', history.state.flightMission);
+    location.replace(url.href);
+    return;
+  }
+  if (response.status === 401) return stopRejectedConnection(realtimeClose.authExpired);
+  waitingForCapacity = false;
+  scheduleRealtimeReconnect(true);
 }
 
 function scheduleRealtimeReconnect(immediate = false): void {
@@ -13007,6 +13047,7 @@ function stopRejectedConnection(code: number): void {
     identityTransitionInProgress = true;
     window.clearTimeout(progressSaveTimer);
   }
+  cancelAdmission();
   protocolBlocked = true;
   protocolReady = false;
   profileHydrated = false;
@@ -13252,6 +13293,7 @@ function requestFlightExit(openFirehawkGarage = false): void {
 async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = false): Promise<void> {
   if (flightExitPending) return;
   flightExitPending = true;
+  cancelAdmission();
   if (drBossStoryLaunch) abortFlightLaunchCinematic();
   resetCrashPresentation();
   pendingTransportResultId=null;
@@ -13309,6 +13351,7 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
   if (pilotMenu.isOpen()) pilotMenu.close(false);
   realtimeStopped = true;
   clearReconnectTimer();
+  releaseDisconnectedSeat();
   if (socket && socket.readyState !== WebSocket.CLOSED) {
     const closingSocket = socket;
     const closed = completedJourneyExit || soloExploreMode ? undefined : new Promise<boolean>((resolve) => {
@@ -13366,9 +13409,11 @@ async function retryJourneyMission(): Promise<void> {
   if (retryButton.disabled) return;
   retryButton.disabled = true;
   try {
-    const response = await apiFetch(apiUrl(`/api/journey/dallas/${journeyAttempt.missionId.replace('journey-dallas-', 'mission-')}/launch`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    const response = await requestGameplay({
+      url: apiUrl(`/api/journey/dallas/${journeyAttempt.missionId.replace('journey-dallas-', 'mission-')}/launch`),
+      init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, inFlight: true,
     });
+    if (!response) return;
     if (!response.ok) throw new Error('Retry was not authorized');
     const result = await response.json() as { attempt?: { attemptId?: string } };
     if (!result.attempt?.attemptId) throw new Error('Retry attempt was missing');
@@ -13408,6 +13453,7 @@ async function retryJourneyMission(): Promise<void> {
     await replaceRealtimeSocket('Journey retry');
     updateJourneyHud();
   } catch {
+    cancelAdmission();
     showProgressMessage('MISSION RETRY UNAVAILABLE · CHECK CONNECTION');
   } finally {
     retryButton.disabled = false;
@@ -14188,6 +14234,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     // World streaming has its own deadlines. Do not time out a valid handshake
     // while preparing the authoritative city after a portal interruption.
     window.clearTimeout(welcomeTimeout);
+    admissionClaimed();
     connectedPilot = message.pilotId;
     resumeFlightSession = true;
     try { localStorage.setItem(tabOwnerKey, flightTab); } catch { /* server still checks the active tab */ }
@@ -15017,6 +15064,7 @@ boundSocket.addEventListener('close', (event) => {
   profileHydrated = false;
   if (protocolBlocked || realtimeStopped || flightExitPending) return;
   if (tutorialExitPending) return;
+  if (event.code === realtimeClose.serverFull) { void waitForCapacity(5000); return; }
   if (event.code === realtimeClose.sessionChanged && identityTransitionInProgress) return;
   if ((event.code >= 4000 && event.code < 5000) || [1002, 1003, 1007, 1008, 1009].includes(event.code)) {
     stopRejectedConnection(event.code);

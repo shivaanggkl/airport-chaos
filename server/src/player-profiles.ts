@@ -3,7 +3,7 @@ import { localQaEnabled, testerCodeHash } from './release-config.js';
 import { trialSecretConfigured, type TrialNetworkGuard } from './trial-network-guard.js';
 import {portalRules} from '../../shared/intercity-portals.mjs';
 import { mkdirSync, statSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { dirname } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { capabilitiesForCity } from '../../shared/city-capabilities.mjs';
@@ -101,6 +101,7 @@ export type MissionCityState = {
 
 export type ObjectiveActivity = 'stunt' | 'territoryCapture' | 'event' | 'discovery' | 'kill' | 'heat3' | 'challenge' | 'distance' | 'landing';
 export type ObjectiveItem = { id: string; label: string; activity: ObjectiveActivity; target: number; progress: number; reward: number; completed: boolean; rewarded: boolean };
+export type ObjectiveUpdate = { cycle: ObjectiveCycleState; completed: ObjectiveItem[]; bonusCredits: number };
 export type ObjectiveCycleState = { dailyId: string; weeklyId: string; daily: ObjectiveItem[]; weekly: ObjectiveItem[]; landingAirportIds?: string[]; dailyBonusAwarded: boolean; weeklyBonusAwarded: boolean };
 export type CityMastery = { xp: number; level: number; unlockedRewards: string[] };
 
@@ -356,6 +357,18 @@ export class PlayerProfileStore {
   private readonly qaDallasUnlocked: boolean;
   private readonly localQaAircraftUnlocked: boolean;
   private readonly localQaAircraftSeeded = new Set<string>();
+  // Reuse only the fixed SQL below on this connection. Parameters and rows
+  // are always fresh, including after another session commits or a rollback.
+  private readonly flightStatements = new Map<string, StatementSync>();
+  private flightStatement(sql: string): StatementSync {
+    let statement = this.flightStatements.get(sql);
+    if (!statement) {
+      statement = this.database.prepare(sql);
+      this.flightStatements.set(sql, statement);
+    }
+    return statement;
+  }
+
   private lastReceiptPruneAt = 0;
   private lastReceiptPruneCount = 0;
 
@@ -823,12 +836,12 @@ export class PlayerProfileStore {
   seasonProgress(pilotId: string, cityId: CityId, now = Date.now()): SeasonProgress | undefined {
     const season = activeSeasonAt(now, cityId);
     if (!season) return undefined;
-    const row = this.database.prepare('SELECT points,mission_json FROM pilot_seasons WHERE pilot_id=? AND season_id=?').get(pilotId, season.seasonId) as { points:number; mission_json:string } | undefined;
+    const row = this.flightStatement('SELECT points,mission_json FROM pilot_seasons WHERE pilot_id=? AND season_id=?').get(pilotId, season.seasonId) as { points:number; mission_json:string } | undefined;
     const points = boundedInteger(row?.points, 100_000_000);
     let missionProgress: Record<string, number> = {}; try { missionProgress = JSON.parse(row?.mission_json ?? '{}'); } catch { /* safe empty migration */ }
-    const claims = (this.database.prepare('SELECT reward_id FROM pilot_season_claims WHERE pilot_id=? AND season_id=?').all(pilotId, season.seasonId) as Array<{ reward_id:string }>).map(item=>item.reward_id);
+    const claims = (this.flightStatement('SELECT reward_id FROM pilot_season_claims WHERE pilot_id=? AND season_id=?').all(pilotId, season.seasonId) as Array<{ reward_id:string }>).map(item=>item.reward_id);
     const weekly = activeWeeklyEventAt(season, now);
-    const weeklyRow = weekly ? this.database.prepare('SELECT progress,completed_at,rewarded_at FROM pilot_weekly_events WHERE pilot_id=? AND weekly_event_id=?').get(pilotId, weekly.weeklyEventId) as { progress:number; completed_at?:number; rewarded_at?:number } | undefined : undefined;
+    const weeklyRow = weekly ? this.flightStatement('SELECT progress,completed_at,rewarded_at FROM pilot_weekly_events WHERE pilot_id=? AND weekly_event_id=?').get(pilotId, weekly.weeklyEventId) as { progress:number; completed_at?:number; rewarded_at?:number } | undefined : undefined;
     return { seasonId:season.seasonId,name:season.name,theme:season.theme,startsAt:season.startsAt,endsAt:season.endsAt,points,
       rewards:seasonRewardStates(season,points,claims).map(({id,points,label,state})=>({id,points,label,state})),
       missions:season.missions.map(mission=>({id:mission.id,label:mission.label,progress:Math.min(mission.target,boundedInteger(missionProgress[mission.id],mission.target)),target:mission.target,completed:boundedInteger(missionProgress[mission.id],mission.target)>=mission.target})),
@@ -962,11 +975,11 @@ export class PlayerProfileStore {
   }
 
   private normalizeActiveCosmetics(pilotId: string, ownedAircraft: readonly AircraftType[]): PlayerProfile['cosmetics'] {
-    const insertOwned = this.database.prepare('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
+    const insertOwned = this.flightStatement('INSERT OR IGNORE INTO pilot_cosmetics VALUES(?,?,?)');
     const now = Date.now();
 
     const activeIds = new Set(cosmeticCatalog.map(item => item.id));
-    const ownedIds = new Set((this.database.prepare('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(pilotId) as Array<{ cosmetic_id: string }>)
+    const ownedIds = new Set((this.flightStatement('SELECT cosmetic_id FROM pilot_cosmetics WHERE pilot_id=?').all(pilotId) as Array<{ cosmetic_id: string }>)
       .map(item => item.cosmetic_id).filter(id => activeIds.has(id)));
     if (!ownedIds.has(bluejayRoyalSkyId)) {
       insertOwned.run(pilotId, bluejayRoyalSkyId, now);
@@ -979,9 +992,9 @@ export class PlayerProfileStore {
     // Hide unavailable equipment in the live profile, retaining historical
     // selections on disk until the owner deliberately picks a replacement.
     const equipped: Record<string, string> = {};
-    const currentBySlot = new Map(this.database.prepare('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?')
+    const currentBySlot = new Map(this.flightStatement('SELECT category,cosmetic_id FROM pilot_equipped_cosmetics WHERE pilot_id=?')
       .all(pilotId).map(row => [String(row.category), String(row.cosmetic_id)]));
-    const equip = this.database.prepare('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)');
+    const equip = this.flightStatement('INSERT OR IGNORE INTO pilot_equipped_cosmetics VALUES(?,?,?)');
     const legacyIncludedPaint: Partial<Record<AircraftType, string>> = {
       cargo: 'mammoth-sand',
     };
@@ -1046,7 +1059,6 @@ export class PlayerProfileStore {
       this.localQaAircraftSeeded.add(pilotId);
       row = this.getRow(pilotId)!;
     }
-    this.ensurePilotProgression(row);
     return this.toProfile(row);
   }
 
@@ -1332,21 +1344,30 @@ export class PlayerProfileStore {
   dailyRewardState(pilotId: string, now = Date.now()): DailyRewardState | undefined {
     const profile = this.getRow(pilotId); if (!profile) return undefined;
     this.ensurePilotProgression(profile);
-    const legacy = this.database.prepare('SELECT cycle_day,last_claim_day FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { cycle_day?: number; last_claim_day?: string } | undefined;
-    const legacyDay = boundedInteger(legacy?.cycle_day, 7);
-    const legacyClaimedAt = legacy?.last_claim_day ? Date.parse(`${legacy.last_claim_day}T00:00:00.000Z`) : Number.NaN;
-    this.database.prepare(`INSERT OR IGNORE INTO pilot_daily_rewards(pilot_id,next_day,claim_count,last_claimed_at,updated_at)
-      VALUES(?,?,?,?,?)`).run(
-        pilotId,
-        legacyDay > 0 ? legacyDay % dailyRewardCredits.length + 1 : 1,
-        legacyDay,
-        Number.isFinite(legacyClaimedAt) ? legacyClaimedAt : null,
-        now,
-      );
-    const row = this.database.prepare('SELECT next_day,claim_count,last_claimed_at FROM pilot_daily_rewards WHERE pilot_id=?').get(pilotId) as
-      { next_day: number; claim_count: number; last_claimed_at?: number };
-    const nextDay = Math.max(1, Math.min(dailyRewardCredits.length, Math.floor(row.next_day)));
-    const lastClaimedAt = Number.isSafeInteger(row.last_claimed_at) ? row.last_claimed_at : undefined;
+    return this.dailyRewardForProfile(pilotId, now);
+  }
+
+  private dailyRewardForProfile(pilotId: string, now: number): DailyRewardState {
+    const read = this.flightStatement('SELECT next_day,claim_count,last_claimed_at FROM pilot_daily_rewards WHERE pilot_id=?');
+    let row = read.get(pilotId);
+    if (!row) {
+      const legacy = this.database.prepare('SELECT cycle_day,last_claim_day FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { cycle_day?: number; last_claim_day?: string } | undefined;
+      const legacyDay = boundedInteger(legacy?.cycle_day, 7);
+      const legacyClaimedAt = legacy?.last_claim_day ? Date.parse(`${legacy.last_claim_day}T00:00:00.000Z`) : Number.NaN;
+      this.database.prepare(`INSERT OR IGNORE INTO pilot_daily_rewards(pilot_id,next_day,claim_count,last_claimed_at,updated_at)
+        VALUES(?,?,?,?,?)`).run(
+          pilotId,
+          legacyDay > 0 ? legacyDay % dailyRewardCredits.length + 1 : 1,
+          legacyDay,
+          Number.isFinite(legacyClaimedAt) ? legacyClaimedAt : null,
+          now,
+        );
+      row = read.get(pilotId);
+      if (!row) throw Error('Daily reward initialization failed');
+    }
+    const reward = row as { next_day: number; claim_count: number; last_claimed_at?: number };
+    const nextDay = Math.max(1, Math.min(dailyRewardCredits.length, Math.floor(reward.next_day)));
+    const lastClaimedAt = Number.isSafeInteger(reward.last_claimed_at) ? reward.last_claimed_at : undefined;
     const nextEligibleAt = lastClaimedAt === undefined ? 0 : lastClaimedAt + DAILY_REWARD_COOLDOWN_MS;
     return {
       schedule: [...dailyRewardCredits],
@@ -1354,7 +1375,7 @@ export class PlayerProfileStore {
       nextAmount: dailyRewardForDay(nextDay)!,
       claimable: lastClaimedAt === undefined || now >= nextEligibleAt,
       claimedDays: nextDay === 1 ? [] : Array.from({ length: nextDay - 1 }, (_, index) => index + 1),
-      claimCount: boundedInteger(row.claim_count, Number.MAX_SAFE_INTEGER),
+      claimCount: boundedInteger(reward.claim_count, Number.MAX_SAFE_INTEGER),
       lastClaimedAt,
       nextEligibleAt,
     };
@@ -1563,24 +1584,32 @@ export class PlayerProfileStore {
   }
 
   recordAcceptedFlightDistance(pilotId: string, meters: number, now = Date.now()): XpAwardResult[] {
-    if (!Number.isFinite(meters) || meters <= 0 || meters > 50_000 || !Number.isSafeInteger(now)) return [];
+    return this.recordFlightProgress(pilotId, meters, now).awards;
+  }
+
+  recordFlightProgress(pilotId: string, meters: number, now: number, cityId?: CityId):
+      { awards: XpAwardResult[]; objective?: ObjectiveUpdate } {
+    if (!Number.isFinite(meters) || meters <= 0 || meters > 50_000 || !Number.isSafeInteger(now)) return { awards: [] };
     return this.wallet.transaction(() => {
       const row = this.getRow(pilotId);
-      if (!row) return [];
+      if (!row) return { awards: [] };
       this.ensurePilotProgression(row);
-      this.database.prepare('UPDATE player_profiles SET total_distance=MIN(100000000,total_distance+?) WHERE pilot_id=?')
+      this.flightStatement('UPDATE player_profiles SET total_distance=MIN(100000000,total_distance+?) WHERE pilot_id=?')
         .run(meters, pilotId);
-      this.database.prepare(`INSERT INTO pilot_verified_distance_progress(pilot_id,meters) VALUES(?,?)
+      this.flightStatement(`INSERT INTO pilot_verified_distance_progress(pilot_id,meters) VALUES(?,?)
         ON CONFLICT(pilot_id) DO UPDATE SET meters=meters+excluded.meters`).run(pilotId, meters);
-      const progress = this.database.prepare('SELECT meters,batches_consumed FROM pilot_verified_distance_progress WHERE pilot_id=?')
+      const progress = this.flightStatement('SELECT meters,batches_consumed FROM pilot_verified_distance_progress WHERE pilot_id=?')
         .get(pilotId) as { meters: number; batches_consumed: number };
       const reached = Math.floor(progress.meters / 5_000);
       const awards: XpAwardResult[] = [];
       for (let batch = progress.batches_consumed + 1; batch <= reached; batch += 1)
         awards.push(this.xpLedger.awardInTransaction({ pilotId, source: 'DISTANCE', eventId: `distance:${batch}`, now }));
       if (reached > progress.batches_consumed)
-        this.database.prepare('UPDATE pilot_verified_distance_progress SET batches_consumed=? WHERE pilot_id=?').run(reached, pilotId);
-      return awards;
+        this.flightStatement('UPDATE pilot_verified_distance_progress SET batches_consumed=? WHERE pilot_id=?').run(reached, pilotId);
+      // In ordinary flight both updates use the same row and commit. On an
+      // XP boundary keep the intermediate profile and XP notifications first.
+      const objective = cityId && !awards.length ? this.advanceObjectives(row, cityId, 'distance', meters) : undefined;
+      return { awards, objective };
     });
   }
 
@@ -1591,7 +1620,7 @@ export class PlayerProfileStore {
 
   recordAcceptedPracticeDistance(pilotId: string, meters: number): void {
     if (!Number.isFinite(meters) || meters <= 0 || meters > 50_000) return;
-    this.database.prepare('UPDATE player_profiles SET total_distance=MIN(100000000,total_distance+?) WHERE pilot_id=?')
+    this.flightStatement('UPDATE player_profiles SET total_distance=MIN(100000000,total_distance+?) WHERE pilot_id=?')
       .run(meters, pilotId);
   }
 
@@ -1746,9 +1775,9 @@ export class PlayerProfileStore {
   applyClientReward(_pilotId: string, _rewardId: string, _source: unknown): undefined { return undefined; }
 
   claimedSkyChallenges(pilotId: string): string[] {
-    const paid = (this.database.prepare("SELECT DISTINCT reference_id FROM wallet_transactions WHERE pilot_id=? AND currency='CREDITS' AND direction='CREDIT' AND reason='CHALLENGE_REWARD' AND reference_id IS NOT NULL")
+    const paid = (this.flightStatement("SELECT DISTINCT reference_id FROM wallet_transactions WHERE pilot_id=? AND currency='CREDITS' AND direction='CREDIT' AND reason='CHALLENGE_REWARD' AND reference_id IS NOT NULL")
       .all(pilotId) as Array<{ reference_id: string }>).map(row => row.reference_id);
-    const claims = (this.database.prepare("SELECT idempotency_key FROM wallet_idempotency_receipts WHERE pilot_id=? AND idempotency_key LIKE 'sky-challenge:%'")
+    const claims = (this.flightStatement("SELECT idempotency_key FROM wallet_idempotency_receipts WHERE pilot_id=? AND idempotency_key LIKE 'sky-challenge:%'")
       .all(pilotId) as Array<{ idempotency_key: string }>).map(row => row.idempotency_key.split(':').slice(2).join(':'));
     return [...new Set([...paid, ...claims])];
   }
@@ -1912,41 +1941,45 @@ export class PlayerProfileStore {
     return this.toProfile(this.getRow(pilotId)!);
   }
 
-  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): { cycle: ObjectiveCycleState; completed: ObjectiveItem[]; bonusCredits: number } | undefined {
+  recordObjectiveActivity(pilotId: string, cityId: CityId, activity: ObjectiveActivity, amount = 1, airportId?: string): ObjectiveUpdate | undefined {
     if (amount <= 0 || !Number.isFinite(amount)) return undefined;
     return this.wallet.transaction(() => {
       const row = this.getRow(pilotId);
-      if (!row) return undefined;
-      const all = this.objectiveStates(row);
-      const state = parseObjectives(all[cityId], cityId, (rowDiscoveries(row)[cityId] ?? []).length);
-      all[cityId] = state;
-      if (activity === 'landing') {
-        const capabilities = capabilitiesForCity(cityId);
-        if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
-        const landed = new Set(state.landingAirportIds ?? []);
-        if (landed.has(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
-        landed.add(airportId);
-        state.landingAirportIds = [...landed];
-        amount = 1;
-      }
-      const completed: ObjectiveItem[] = [];
-      for (const item of [...state.daily, ...state.weekly]) {
-        if (item.activity !== activity || item.completed) continue;
-        item.progress = Math.min(item.target, item.progress + Math.floor(amount));
-        if (item.progress >= item.target) {
-          item.completed = true;
-          if (!item.rewarded) { item.rewarded = true; completed.push(item); }
-        }
-      }
-      const bonusCredits = 0;
-      if (!state.dailyBonusAwarded && state.daily.every((item) => item.completed)) state.dailyBonusAwarded = true;
-      if (!state.weeklyBonusAwarded && state.weekly.every((item) => item.completed)) state.weeklyBonusAwarded = true;
-      const objectives = JSON.stringify(all);
-      if (objectives !== row.objectives) {
-        this.database.prepare('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(objectives, pilotId);
-      }
-      return { cycle: state, completed, bonusCredits };
+      return row && this.advanceObjectives(row, cityId, activity, amount, airportId);
     });
+  }
+
+  private advanceObjectives(row: ProfileRow, cityId: CityId, activity: ObjectiveActivity, amount: number, airportId?: string): ObjectiveUpdate {
+    const pilotId = row.pilot_id;
+    const all = this.objectiveStates(row);
+    const state = parseObjectives(all[cityId], cityId, (rowDiscoveries(row)[cityId] ?? []).length);
+    all[cityId] = state;
+    if (activity === 'landing') {
+      const capabilities = capabilitiesForCity(cityId);
+      if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
+      const landed = new Set(state.landingAirportIds ?? []);
+      if (landed.has(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
+      landed.add(airportId);
+      state.landingAirportIds = [...landed];
+      amount = 1;
+    }
+    const completed: ObjectiveItem[] = [];
+    for (const item of [...state.daily, ...state.weekly]) {
+      if (item.activity !== activity || item.completed) continue;
+      item.progress = Math.min(item.target, item.progress + Math.floor(amount));
+      if (item.progress >= item.target) {
+        item.completed = true;
+        if (!item.rewarded) { item.rewarded = true; completed.push(item); }
+      }
+    }
+    const bonusCredits = 0;
+    if (!state.dailyBonusAwarded && state.daily.every((item) => item.completed)) state.dailyBonusAwarded = true;
+    if (!state.weeklyBonusAwarded && state.weekly.every((item) => item.completed)) state.weeklyBonusAwarded = true;
+    const objectives = JSON.stringify(all);
+    if (objectives !== row.objectives) {
+      this.flightStatement('UPDATE player_profiles SET objectives = ? WHERE pilot_id = ?').run(objectives, pilotId);
+    }
+    return { cycle: state, completed, bonusCredits };
   }
 
   awardMasteryXp(pilotId: string, cityId: CityId, amount: number): { profile: PlayerProfile; gained: number; levelUp?: number; rewards: string[] } | undefined {
@@ -2097,48 +2130,48 @@ export class PlayerProfileStore {
   }
 
   private getRow(pilotId: string): ProfileRow | undefined {
-    return this.database.prepare('SELECT * FROM player_profiles WHERE pilot_id = ?').get(pilotId) as ProfileRow | undefined;
+    return this.flightStatement('SELECT * FROM player_profiles WHERE pilot_id = ?').get(pilotId) as ProfileRow | undefined;
   }
 
   private ensurePilotProgression(row: ProfileRow): void {
-    const existing = this.database.prepare('SELECT 1 FROM pilot_progression WHERE pilot_id=?').get(row.pilot_id);
+    const existing = this.flightStatement('SELECT 1 FROM pilot_progression WHERE pilot_id=?').get(row.pilot_id);
     if (existing) return;
     const discoveryCount = Object.values(rowDiscoveries(row)).reduce((sum, ids) => sum + (ids?.length ?? 0), 0);
     const missionCount = Object.values(parseMissionStates(row.missions)).reduce((sum, state) => sum + Object.values(state?.completions ?? {}).reduce((count, item) => count + item.count, 0), 0);
     const seededXp = Math.min(100_000_000,
       Math.floor(row.total_distance / 5_000) * 5 + row.successful_landings * 25 + discoveryCount * 15 +
       row.kills * 15 + row.challenge_completions * 50 + row.event_completions * 50 + missionCount * 40);
-    this.database.prepare('INSERT OR IGNORE INTO pilot_progression(pilot_id,xp,seeded) VALUES(?,?,1)').run(row.pilot_id, seededXp);
-    this.database.prepare(`INSERT OR IGNORE INTO pilot_xp_ledger(pilot_id,source,event_id,amount,day_id,awarded_at)
+    this.flightStatement('INSERT OR IGNORE INTO pilot_progression(pilot_id,xp,seeded) VALUES(?,?,1)').run(row.pilot_id, seededXp);
+    this.flightStatement(`INSERT OR IGNORE INTO pilot_xp_ledger(pilot_id,source,event_id,amount,day_id,awarded_at)
       VALUES(?,'MIGRATION_BASELINE','baseline',?,'migration',0)`).run(row.pilot_id, seededXp);
   }
 
   private pilotProgression(pilotId: string): PlayerProfile['pilotProgress'] {
-    const row = this.database.prepare('SELECT xp FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { xp?: number } | undefined;
+    const row = this.flightStatement('SELECT xp FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { xp?: number } | undefined;
     const xp = boundedInteger(row?.xp, 100_000_000);
     const level = pilotLevelForXp(xp);
     return { xp, level, title: pilotTitleForLevel(level), rankId: earnedRankIdForLevel(level), nextLevelXp: level >= 50 ? pilotXpForLevel(50) : pilotXpForLevel(level + 1) };
   }
 
   private streakState(pilotId: string): PlayerProfile['dailyStreak'] {
-    const row = this.database.prepare('SELECT current_streak,longest_streak,cycle_day,last_claim_day FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { current_streak?: number; longest_streak?: number; cycle_day?: number; last_claim_day?: string } | undefined;
+    const row = this.flightStatement('SELECT current_streak,longest_streak,cycle_day,last_claim_day FROM pilot_progression WHERE pilot_id=?').get(pilotId) as { current_streak?: number; longest_streak?: number; cycle_day?: number; last_claim_day?: string } | undefined;
     const cycleDay = boundedInteger(row?.cycle_day, 7);
     return { current: boundedInteger(row?.current_streak, 100_000), longest: boundedInteger(row?.longest_streak, 100_000), cycleDay, lastClaimDay: row?.last_claim_day, nextReward: dailyRewardCredits[cycleDay % 7] };
   }
 
   private records(pilotId: string): PlayerProfile['personalRecords'] {
-    const rows = this.database.prepare('SELECT record_type,value,city_id,achieved_at FROM pilot_records WHERE pilot_id=?').all(pilotId) as Array<{ record_type: string; value: number; city_id?: CityId; achieved_at: number }>;
+    const rows = this.flightStatement('SELECT record_type,value,city_id,achieved_at FROM pilot_records WHERE pilot_id=?').all(pilotId) as Array<{ record_type: string; value: number; city_id?: CityId; achieved_at: number }>;
     return Object.fromEntries(rows.map(item => [item.record_type, { value: item.value, cityId: item.city_id, achievedAt: item.achieved_at }]));
   }
 
   private referralState(pilotId: string): PlayerProfile['referral'] {
-    const row = this.database.prepare('SELECT status FROM pilot_referrals WHERE referred_pilot_id=?').get(pilotId) as { status?: PlayerProfile['referral']['status'] } | undefined;
+    const row = this.flightStatement('SELECT status FROM pilot_referrals WHERE referred_pilot_id=?').get(pilotId) as { status?: PlayerProfile['referral']['status'] } | undefined;
     const now = Date.now();
-    const totals = this.database.prepare(`SELECT COUNT(*) AS joined,
+    const totals = this.flightStatement(`SELECT COUNT(*) AS joined,
       SUM(CASE WHEN status='rewarded' THEN 1 ELSE 0 END) AS qualified,
       SUM(CASE WHEN inviter_rewarded_at IS NOT NULL THEN 1 ELSE 0 END) AS rewarded
       FROM pilot_referrals WHERE referrer_pilot_id=?`).get(pilotId) as { joined: number; qualified: number | null; rewarded: number | null };
-    const rolling = this.database.prepare('SELECT COUNT(*) AS count,MIN(inviter_rewarded_at) AS oldest FROM pilot_referrals WHERE referrer_pilot_id=? AND inviter_rewarded_at>?')
+    const rolling = this.flightStatement('SELECT COUNT(*) AS count,MIN(inviter_rewarded_at) AS oldest FROM pilot_referrals WHERE referrer_pilot_id=? AND inviter_rewarded_at>?')
       .get(pilotId, now - 30 * 86_400_000) as { count: number; oldest: number | null };
     const inviterRewardsInWindow = Math.min(10, rolling.count);
     return {
@@ -2159,7 +2192,7 @@ export class PlayerProfileStore {
     // Leave the selection and the live flight untouched.
     if (permanentlyUnlocked.includes('fighter') && (fighterTrial.status === 'pending' || fighterTrial.status === 'active')) {
       fighterTrial = { ...fighterTrial, status: 'consumed' };
-      this.database.prepare('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ? AND fighter_trial = ?')
+      this.flightStatement('UPDATE player_profiles SET fighter_trial = ? WHERE pilot_id = ? AND fighter_trial = ?')
         .run(JSON.stringify(fighterTrial), row.pilot_id, row.fighter_trial);
     }
     const unlockedAircraft = usableAircraftForRow(row);
@@ -2167,7 +2200,7 @@ export class PlayerProfileStore {
     const encodedOwnedAircraft = JSON.stringify(permanentlyUnlocked);
     if (row.owned_aircraft !== encodedOwnedAircraft || row.selected_aircraft !== selectedAircraft) {
       // A stale profile read must not undo a purchase or an equip on a second connection.
-      this.database.prepare(`UPDATE player_profiles SET owned_aircraft = ?, selected_aircraft = ?
+      this.flightStatement(`UPDATE player_profiles SET owned_aircraft = ?, selected_aircraft = ?
         WHERE pilot_id = ? AND owned_aircraft = ? AND selected_aircraft = ? AND aircraft_entitlements = ?`)
         .run(encodedOwnedAircraft, selectedAircraft, row.pilot_id, row.owned_aircraft, row.selected_aircraft, row.aircraft_entitlements);
     }
@@ -2203,17 +2236,17 @@ export class PlayerProfileStore {
       legacyImportPending: row.legacy_imported === 0,
       pilotProgress: this.pilotProgression(row.pilot_id),
       dailyStreak: this.streakState(row.pilot_id),
-      dailyReward: this.dailyRewardState(row.pilot_id)!,
+      dailyReward: this.dailyRewardForProfile(row.pilot_id, Date.now()),
       personalRecords: this.records(row.pilot_id),
       weeklyReward: (() => {
-        const reward = this.database.prepare('SELECT * FROM weekly_reward_claims WHERE pilot_id=? ORDER BY awarded_at DESC LIMIT 1').get(row.pilot_id) as { week_id: string; rank: number; category: string; credits: number; badge: string; badge_expires_at: number } | undefined;
+        const reward = this.flightStatement('SELECT * FROM weekly_reward_claims WHERE pilot_id=? ORDER BY awarded_at DESC LIMIT 1').get(row.pilot_id) as { week_id: string; rank: number; category: string; credits: number; badge: string; badge_expires_at: number } | undefined;
         return reward ? { weekId: reward.week_id, rank: reward.rank, category: reward.category, credits: reward.credits, badge: reward.badge, badgeExpiresAt: reward.badge_expires_at } : undefined;
       })(),
       referral: this.referralState(row.pilot_id),
       cosmetics,
       profileCosmetics: (() => {
-        const owned = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_ownership WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
-        const equipped = this.database.prepare('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_equipment WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
+        const owned = this.flightStatement('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_ownership WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
+        const equipped = this.flightStatement('SELECT category,cosmetic_id FROM pilot_profile_cosmetic_equipment WHERE pilot_id=?').all(row.pilot_id) as Array<{ category: string; cosmetic_id: string }>;
         const badge = equipped.find(item => item.category === 'premium_badge')?.cosmetic_id;
         const frame = equipped.find(item => item.category === 'avatar_frame')?.cosmetic_id;
         return {
@@ -2225,7 +2258,7 @@ export class PlayerProfileStore {
       })(),
       season: this.seasonProgress(row.pilot_id, 'dallas'),
       intercityRoute: this.activeIntercityRoute(row.pilot_id),
-      tutorial: (()=>{const state=this.database.prepare('SELECT version,status,completed_at FROM pilot_tutorial_state WHERE pilot_id=?').get(row.pilot_id) as {version?:string;status?:string;completed_at?:number}|undefined;const status=state?.status==='started'||state?.status==='completed'||state?.status==='skipped'?state.status:'new';return{version:'tutorial_v1' as const,status,completedAt:Number.isFinite(state?.completed_at)?state!.completed_at:undefined,dallasUnlocked:this.qaDallasUnlocked||Number.isFinite(state?.completed_at)};})(),
+      tutorial: (()=>{const state=this.flightStatement('SELECT version,status,completed_at FROM pilot_tutorial_state WHERE pilot_id=?').get(row.pilot_id) as {version?:string;status?:string;completed_at?:number}|undefined;const status=state?.status==='started'||state?.status==='completed'||state?.status==='skipped'?state.status:'new';return{version:'tutorial_v1' as const,status,completedAt:Number.isFinite(state?.completed_at)?state!.completed_at:undefined,dallasUnlocked:this.qaDallasUnlocked||Number.isFinite(state?.completed_at)};})(),
 };
   }
 
