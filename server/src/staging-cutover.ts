@@ -11,9 +11,9 @@ const initial = {
   staging: '4be482779cc64b79082308bbb49eb7ba702e9568',
   production: '045e74959206b8f35f6ca21fc66681c15752f6a7',
 };
-// The only intervening runtime permitted for the original v1 staging disk.
-// It is a direct child of initial.staging and starts no application writers.
-const stagingStandby = '2ef2d68b561240ae7dc3e0183473f34c06cbef61';
+// Only this verified health-only holder can authorize the original v1 disk.
+// The previous standby was superseded after its shutdown signal went unconfirmed.
+const stagingStandby = '67b2374e02cb43ae7cba784240e2677b5a2a02b3';
 type Scope = keyof typeof initial;
 const receipt = 'release_cutover';
 const revisionPattern = /^[a-f0-9]{40}$/;

@@ -48,9 +48,9 @@ Use a fresh private directory on an approved encrypted recovery host outside the
 ```bash
 outgoing=$(git rev-parse "origin/$branch")
 holder=$outgoing
-# First staging adoption only. The verified health-only child has no game entry.
-if [[ $scope == staging && $outgoing == 4be482779cc64b79082308bbb49eb7ba702e9568 ]]; then
-  holder=2ef2d68b561240ae7dc3e0183473f34c06cbef61
+# One-time v1 recovery only. The rejected deployment never committed.
+if [[ $scope == staging && $outgoing == 96d5481071e121c8123ea28db94768e27bc50e9a ]]; then
+  holder=67b2374e02cb43ae7cba784240e2677b5a2a02b3
   test "$(git rev-parse "$holder^")" = "$outgoing"
 fi
 git worktree add --detach "$root/candidate" "$holder"
@@ -79,13 +79,17 @@ remote() {
     -oPasswordAuthentication=no -oKbdInteractiveAuthentication=no -oForwardAgent=no \
     -oClearAllForwardings=yes -oConnectTimeout=10 "$target" "$@"
 }
-test "$(remote 'printf %s "$RENDER_GIT_COMMIT"')" = "$outgoing"
+live=$outgoing
+if [[ $holder != "$outgoing" ]]; then
+  live=2ef2d68b561240ae7dc3e0183473f34c06cbef61
+fi
+test "$(remote 'printf %s "$RENDER_GIT_COMMIT"')" = "$live"
 
 ```
 
 In Render → target service → Settings, enable [Maintenance Mode](https://render.com/docs/maintenance-mode). Check the custom and service hosts for 503 on public shell, health and API, and refused new WS upgrades. The old process, existing connections and private access can remain live. Drain pilots, confirm zero active sockets or matches, stop private writers, jobs and callbacks, and inspect outstanding operations. If drain cannot be confirmed, abort. Maintenance alone cannot guarantee write protection.
 
-**First staging handoff only.** The old scheduled cleanup writes even when idle. Never take the long lock against that application. After public isolation, wait out request deadlines, check private session/match counts, remaining continuations, payment callbacks, jobs and database activity. Confirm a previous recovery copy, the original image and health. Compare a private logical digest immediately before and after the swap. If clear, push only the pinned standby from the candidate checkout.
+**One-time v1 recovery only.** The original 4be48277 scheduled cleanup writes even when idle. Never take the long lock against that application. The first health-only stop from 2ef2d68b left no seal. 96d54810 refused the upgrade and Render returned to that standby. Before moving to its forward replacement, require that exact live standby, the rejected branch head, no committed migration, matching original v1 receipt and complete data digest. Archive the failed proof and marker privately under maintenance. Use a new snapshot and candidate. After public isolation, wait out request deadlines, check private session/match counts, remaining continuations, payment callbacks, jobs and database activity. Confirm a previous recovery copy, the original image and health. Compare a private logical digest immediately before and after the swap. If clear, push only the pinned standby from the candidate checkout.
 
 ```bash
 if [[ $holder != "$outgoing" ]]; then
@@ -138,7 +142,7 @@ SELECT (SELECT count(*) FROM accounts),(SELECT count(*) FROM wallet_transactions
  (SELECT count(*) FROM profile_reward_receipts);
 ```
 
-Only after approval of those results, issue the private proof below. It expires 30 minutes after snapshot creation. The incoming server recomputes the logical database digest inside the migration transaction. The operator is responsible for verifying off-host custody. Stop on a pre-existing proof. Preserve failed attempts separately.
+Only after approval of those results, issue the private proof below. It expires 25 minutes after snapshot creation. The incoming server recomputes the logical database digest inside the migration transaction. The operator is responsible for verifying off-host custody. Stop on a pre-existing proof. Preserve failed attempts separately.
 
 ```bash
 ops cutover-evidence "$dir" "$scope" "$candidate" >"$root/proof"
@@ -150,7 +154,14 @@ remote 'set -eu; umask 077; dst="$AIRPORT_CHAOS_PROFILE_DB.cutover-'"$candidate"
   rm "$tmp"' <"$root/proof"
 ```
 
-## 4. Deploy the application once
+## 4. Authorize the handoff and deploy once
+
+Use the private controller for the final acknowledgement. A shutdown signal may never reach the Node process. The holder checks the snapshot, timestamps, marker and live database digest before sealing. Never create a seal manually.
+
+```bash
+control handoff "$candidate"  # require sealed, matching ID, SHA and expiry
+control status              # confirm sealed and repeat the competing-writer check
+```
 
 Confirm the guard still holds, at least 10 minutes remain on it and no competing deploy is queued. Stop if the old instance exits early. Run from the candidate directory only with explicit deployment authorization.
 
@@ -161,7 +172,7 @@ git push origin "HEAD:refs/heads/$branch"
 test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$candidate"
 ```
 
-Watch Render Events through build, outgoing stop and new start. Require the **same SHA**. On graceful SIGTERM only, the holder seals the installed proof while still holding SQLite. Never create a seal manually. The incoming transaction requires both files, matching revision marker, fresh timestamps, backup hash and the exact logical database digest. If it drops earlier, halt promotion, cancel a pending build where possible and keep maintenance on until the database and deployment are verified. A new release records `release_cutover` in the same transaction as the upgrade. A subsequent restart of that revision needs no file. Never run a manual migration against active storage.
+Watch Render Events through build, outgoing stop and new start. Require the **same SHA**. The sealed holder keeps SQLite locked until replacement. An expired guard or a restart of the outgoing holder invalidates authorization. The incoming transaction requires both files, matching revision marker, fresh timestamps, backup hash and the exact logical database digest. If the guard drops early, halt promotion, cancel a pending build where possible and keep maintenance on until the database and deployment are verified. A new release records `release_cutover` in the same transaction as the upgrade. A subsequent restart of that revision needs no file. Never run a manual migration against active storage.
 
 ## 5. Verify staging
 
