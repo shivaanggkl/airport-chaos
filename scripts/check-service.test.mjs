@@ -129,7 +129,7 @@ test('three distinct pressure samples and full occupancy warn, then clear withou
 test('five-minute thresholds track payment, reward, transport and admission deltas and expire', async () => {
   const data = sample(), state = {};
   data.uptimeSeconds = 900;
-  data.lastWindow = { endedAt: new Date(now).toISOString() };
+  data.lastWindow = { endedAt: new Date(now).toISOString(), cpuPercentOfQuota: 2, rssPercentOfLimit: 20, loopP95Ms: 10 };
   data.counts.wsErrors = 12;
   assert.deepEqual(await check(data, state), []);
   Object.assign(data.counts, { unexpectedDisconnects: 3, paymentFailedEvents: 3, purchaseFailures: 3,
@@ -148,10 +148,67 @@ test('each incident is sent once, repeated after 30 minutes and cleared after tw
   const state = {};
   assert.deepEqual(notifications(state, ['API FAILED'], now), ['API FAILED']);
   assert.deepEqual(notifications(state, ['API FAILED', 'HIGH CPU'], now + 60_000), ['HIGH CPU']);
+  state.pressure = { cpu: 0 };
   assert.deepEqual(notifications(state, ['API FAILED'], now + 120_000), []);
-  assert.deepEqual(notifications(state, ['API FAILED'], now + 30 * 60_000), ['API FAILED']);
+  assert.deepEqual(notifications(state, ['API FAILED'], now + 30 * 60_000), ['API FAILED', 'VERIFY RECOVERY OF HIGH CPU']);
   assert.deepEqual(notifications(state, [], now + 31 * 60_000), []);
   assert.deepEqual(notifications(state, [], now + 32 * 60_000), ['CHECKS CLEAR - VERIFY RECOVERY']);
   assert.deepEqual(notifications(state, [], now + 33 * 60_000), []);
   assert.deepEqual(notifications(state, ['API FAILED'], now + 34 * 60_000), ['API FAILED']);
+});
+
+test('one unresolved warning cannot hide a recovery or suppress the next outage', () => {
+  const state = {}, backup = 'DAILY BACKUP DISABLED';
+  const tick = (seconds, ...other) => notifications(state, [backup, ...other], now + seconds * 1000);
+  assert.deepEqual(tick(0, 'API FAILED'), [backup, 'API FAILED']);
+  assert.deepEqual(tick(60), []);
+  assert.deepEqual(tick(89), []);
+  assert.deepEqual(tick(90), ['VERIFY RECOVERY OF API FAILED']);
+  assert.deepEqual(tick(120), []);
+  assert.deepEqual(tick(180, 'API FAILED'), ['API FAILED']);
+  assert.deepEqual(tick(240, 'API FAILED'), []);
+});
+
+test('unavailable probes cannot clear unresolved private checks or include arbitrary saved keys in mail', () => {
+  const state = { open: { 'private detail': now } };
+  const tick = (minutes, ...other) => notifications(state, ['DISK WARNING', ...other], now + minutes * 60_000);
+  assert.deepEqual(tick(0, 'BACKUP FAILED'), ['DISK WARNING', 'BACKUP FAILED']);
+  assert.deepEqual(tick(1), []);
+  assert.deepEqual(tick(2, 'REPORT UNAVAILABLE'), ['REPORT UNAVAILABLE']);
+  assert.deepEqual(tick(3, 'HEALTH FAILED'), ['HEALTH FAILED']);
+  assert.deepEqual(tick(4, 'HEALTH FAILED'), []);
+  assert.deepEqual(tick(5, 'BACKUP UNKNOWN'), ['BACKUP UNKNOWN']);
+  assert.deepEqual(tick(6, 'BACKUP UNKNOWN'), ['VERIFY RECOVERY OF HEALTH FAILED, REPORT UNAVAILABLE']);
+  assert.deepEqual(tick(7), []);
+  assert.deepEqual(tick(8), ['VERIFY RECOVERY OF BACKUP FAILED, BACKUP UNKNOWN']);
+});
+
+test('a missing resource limit or an in-progress backup cannot prove recovery', async () => {
+  const state = {}, data = sample();
+  const tick = async (minutes, memory, result) => {
+    const time = now + minutes * 60_000;
+    data.uptimeSeconds = 90 + minutes * 60;
+    data.lastWindow = { endedAt: new Date(time).toISOString(), cpuPercentOfQuota: 2, rssPercentOfLimit: memory, loopP95Ms: 10 };
+    Object.assign(data.storage.backup, { result, lastAttempt: data.lastWindow.endedAt });
+    return notifications(state, await check(data, state, time), time);
+  };
+  assert.deepEqual(await tick(0, 76, 'verified'), []);
+  assert.deepEqual(await tick(1, 76, 'verified'), []);
+  assert.deepEqual(await tick(2, 76, 'failed'), ['HIGH MEMORY', 'BACKUP FAILED']);
+  assert.deepEqual(await tick(3, null, 'running'), ['MISSING RESOURCE SAMPLE']);
+  assert.deepEqual(await tick(4, null, 'running'), []);
+  assert.deepEqual(await tick(5, 40, 'verified'), []);
+  assert.deepEqual(await tick(6, 40, 'verified'), ['CHECKS CLEAR - VERIFY RECOVERY']);
+  assert.deepEqual(await tick(7, 40, 'failed'), ['BACKUP FAILED']);
+});
+
+test('escalating disk, backup and admission problems cannot signal recovery', () => {
+  const state = {};
+  const first = ['DISK WARNING', 'DAILY BACKUP STALE', 'CHECK BACKUP JOB', 'CAPACITY FULL'];
+  const next = ['DISK CRITICAL', 'DAILY BACKUP DISABLED', 'BACKUP FAILED', 'CAPACITY EXCEEDED'];
+  assert.deepEqual(notifications(state, first, now), first);
+  assert.deepEqual(notifications(state, next, now + 60_000), next);
+  assert.deepEqual(notifications(state, next, now + 120_000), []);
+  assert.deepEqual(notifications(state, [], now + 180_000), []);
+  assert.deepEqual(notifications(state, [], now + 240_000), ['CHECKS CLEAR - VERIFY RECOVERY']);
 });

@@ -35,6 +35,34 @@ Off by default. Provision AWS CLI v2 with conditional put and delete support on 
 - Prove upload, independent download, verification and isolated restore with synthetic data first. After explicit approval set `AIRPORT_CHAOS_BACKUP_DAILY=true` and restart. A separate process runs at 03:00 UTC with a catch-up one minute after startup. `ops daily` retries a pending run. Monitor `ops status` and failure logs.
 - Remote retention keeps seven daily, four older weekly and three older monthly generations, the latest predeploy and manual copies pending review. Only verified generations count. Schedule and external storage require operator setup.
 
+### Preparing the Render worker
+
+The current production shell lacks `aws`. A workstation installation cannot run the hosted job. Keep the CLI out of the 1 GB data disk and public assets. Use this option only after approval of storage, charges and a staging rehearsal. An existing independent encrypted archive meeting the same recovery and alert checks is also acceptable.
+
+1. In [S3](https://console.aws.amazon.com/s3/buckets) select a dedicated approved bucket in the approved region. Apply the controls above. Deny requests with `aws:SecureTransport=false` on bucket and objects. In [IAM](https://console.aws.amazon.com/iam/) scope bucket inspection to that bucket, apply the exact `s3:prefix` condition only to ListBucket and restrict object permissions to `arn:aws:s3:::BUCKET/airport-chaos/production/*`. Never share that identity with staging or a local drill. Check version history retention separately if versioning is enabled. Keep an independent recovery copy outside the writer's delete authority.
+2. For Linux x86-64, select a maintained [versioned CLI v2 ZIP](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-version.html). On the trusted operator host verify the [AWS signature](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) against the published AWS CLI key before recording its SHA-256. Set nonsecret build inputs `AC_AWS_CLI_VERSION` and `AC_AWS_CLI_SHA256` to that exact release and digest. Never use an unpinned installer. Check architecture on the target.
+3. Rehearse this build command separately. It puts the executable on the npm script PATH. The game start command remains `npm start`. Require the same CLI checks in the built runtime and after a restart. Run this under Bash with a fresh build directory.
+
+```bash
+set -euo pipefail
+npm ci && npm run build || exit 1
+[[ $AC_AWS_CLI_VERSION =~ ^2\.[0-9]+\.[0-9]+$ && $AC_AWS_CLI_SHA256 =~ ^[a-f0-9]{64}$ ]]
+test "$(uname -m)" = x86_64
+mkdir .archive-cli
+curl -fsS "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$AC_AWS_CLI_VERSION.zip" -o .archive-cli/cli.zip
+printf '%s  .archive-cli/cli.zip\n' "$AC_AWS_CLI_SHA256" | sha256sum -c -
+unzip -q .archive-cli/cli.zip -d .archive-cli
+rm .archive-cli/cli.zip
+ln -s ../../.archive-cli/aws/dist/aws node_modules/.bin/aws
+export PATH="$PWD/node_modules/.bin:$PATH"
+aws --version
+aws s3api put-object --generate-cli-skeleton input | grep '"IfNoneMatch"'
+aws s3api delete-object --generate-cli-skeleton input | grep '"IfMatch"'
+```
+
+4. Keep this command under configuration control. A Blueprint sync can replace it. In a Render SSH shell use `export PATH="$PWD/node_modules/.bin:$PATH"` from the project root before `ops`. Check the worker's peak service memory during a synthetic backup. Abort on a failed checksum, credential error, OOM or excessive pressure. Verify download and isolated restore before relying on the archive.
+5. For a private drill, supply only the scoped local credentials and bucket settings on an isolated host. From the built checkout, set `NODE_ENV=test`, unset Render and web origin settings, point `AIRPORT_CHAOS_PROFILE_DB` at a new absolute file in a private empty directory and confirm the local scope. Use `ops init --authorize-empty` **only there**, then `ops backup manual --archive`. Restore that ID below using `airport-chaos/local/`. Confirm contents, checksum and `ops check` on the restored file. For operational testing on an approved staging host use its own prefix and existing store without initialization. Never run a drill on production.
+
 ## Restore and recover
 
 On a separate private recovery host use a clean shell with `export NODE_ENV=test AIRPORT_CHAOS_PROFILE_DB="$PWD/unused.sqlite"` and a private working directory. Export the correct bucket settings. Use a trusted backup ID and the correct environment prefix. Compare the manifest with the recorded revision and checksum. For a local snapshot use the original `dir` and skip the download.

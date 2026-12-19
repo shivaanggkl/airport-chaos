@@ -14,6 +14,16 @@ const rates = {
   authenticationFailures: 10, wsHandshakeRejected: 10, wsInvalidMessages: 10,
   wsRateLimited: 10, rateLimited: 10, rejectedRewardClaims: 10, webhookRejected: 10,
 };
+const publicLabels = ['WEBSITE FAILED', 'API FAILED', 'HEALTH FAILED'];
+const reportFailures = ['CHECK ADMIN ACCESS', 'REPORT UNAVAILABLE', 'INVALID REPORT'];
+const pressureFields = { 'HIGH CPU': 'cpu', 'HIGH MEMORY': 'memory', 'EVENT LOOP DELAY': 'loop' };
+// Only fixed labels can enter mail, including when recovering from a stored state.
+const knownLabels = new Set([
+  ...publicLabels, ...reportFailures, ...Object.keys(pressureFields), ...critical, ...Object.keys(rates),
+  'analyticsFailures', 'MISSING RESOURCE SAMPLE', 'NOT READY', 'RESTART - CHECK RELEASE AND LOGS',
+  'CAPACITY EXCEEDED', 'CAPACITY FULL', 'DISK CRITICAL', 'DISK WARNING', 'DISK UNKNOWN',
+  'DAILY BACKUP DISABLED', 'DAILY BACKUP STALE', 'BACKUP FAILED', 'BACKUP UNKNOWN', 'CHECK BACKUP JOB',
+]);
 
 function pressure({ lastWindow: window, uptimeSeconds }, state, now) {
   const at = Date.parse(window?.endedAt);
@@ -24,18 +34,21 @@ function pressure({ lastWindow: window, uptimeSeconds }, state, now) {
   const previous = state.pressure;
   if (!previous || previous.at !== at) {
     const consecutive = previous && at > previous.at && at - previous.at < 90_000;
-    const count = (name, above) => above ? 1 + (consecutive ? previous[name] : 0) : 0;
+    const count = (name, value, limit) => !Number.isFinite(value) ? null :
+      value > limit ? 1 + (consecutive ? previous[name] : 0) : 0;
     state.pressure = {
       at,
-      cpu: count('cpu', window.cpuPercentOfQuota > 70),
-      memory: count('memory', window.rssPercentOfLimit > 75),
-      loop: count('loop', window.loopP95Ms > 20),
+      cpu: count('cpu', window.cpuPercentOfQuota, 70),
+      memory: count('memory', window.rssPercentOfLimit, 75),
+      loop: count('loop', window.loopP95Ms, 20),
     };
   }
   const alerts = [];
-  if (state.pressure.cpu >= 3) alerts.push('HIGH CPU');
-  if (state.pressure.memory >= 3) alerts.push('HIGH MEMORY');
-  if (state.pressure.loop >= 3) alerts.push('EVENT LOOP DELAY');
+  if (uptimeSeconds > 120 && Object.values(pressureFields).some(field => state.pressure[field] == null))
+    alerts.push('MISSING RESOURCE SAMPLE');
+  for (const [label, field] of Object.entries(pressureFields)) {
+    if (state.pressure[field] >= 3) alerts.push(label);
+  }
   return alerts;
 }
 
@@ -82,6 +95,7 @@ function evaluate(report, state, now) {
   else if (level === 'warning') alerts.push('DISK WARNING');
   else if (level !== 'normal') alerts.push('DISK UNKNOWN');
   const backup = storage?.backup;
+  state.backupVerified = backup?.result === 'verified';
   if (!backup) alerts.push('BACKUP UNKNOWN');
   else {
     if (!backup.scheduled) alerts.push('DAILY BACKUP DISABLED');
@@ -136,18 +150,37 @@ export async function probe(state, password, request, pause, now = Date.now()) {
 }
 
 export function notifications(state, alerts, now) {
-  if (!alerts.length) {
-    if (!state.open) return [];
-    if (!state.clearAt) state.clearAt = now;
-    if (now - state.clearAt < 30_000) return [];
-    delete state.open;
-    delete state.clearAt;
-    return ['CHECKS CLEAR - VERIFY RECOVERY'];
+  const current = new Set(alerts);
+  const noReport = current.has('HEALTH FAILED') || reportFailures.some(label => current.has(label));
+  const open = state.open ??= {}, clearing = state.clearing ??= {};
+  const due = [...current].filter(name => open[name] == null || now - open[name] >= 30 * minute);
+  for (const name of due) open[name] = now;
+  const recovered = [];
+  for (const name of knownLabels) {
+    if (open[name] == null) continue;
+    // Missing telemetry and escalation are not recoveries.
+    if (current.has(name) || (noReport && !publicLabels.includes(name)) ||
+        (name in pressureFields && state.pressure?.[pressureFields[name]] !== 0) ||
+        (name === 'MISSING RESOURCE SAMPLE' && !state.pressure) ||
+        (name === 'CAPACITY FULL' && current.has('CAPACITY EXCEEDED')) ||
+        (name === 'DISK WARNING' && current.has('DISK CRITICAL')) ||
+        (name === 'DAILY BACKUP STALE' && current.has('DAILY BACKUP DISABLED')) ||
+        (name === 'CHECK BACKUP JOB' && current.has('BACKUP FAILED')) ||
+        (name === 'BACKUP FAILED' && state.backupVerified === false) ||
+        (current.has('DISK UNKNOWN') && name.startsWith('DISK ')) ||
+        (current.has('BACKUP UNKNOWN') && name.includes('BACKUP'))) {
+      delete clearing[name];
+      continue;
+    }
+    clearing[name] ??= now;
+    if (now - clearing[name] >= 30_000) {
+      delete open[name];
+      delete clearing[name];
+      recovered.push(name);
+    }
   }
-  delete state.clearAt;
-  state.open ??= {};
-  const due = alerts.filter(name => state.open[name] == null || now - state.open[name] >= 30 * minute);
-  for (const name of due) state.open[name] = now;
+  if (recovered.length) due.push(Object.keys(open).length
+    ? 'VERIFY RECOVERY OF ' + recovered.join(', ') : 'CHECKS CLEAR - VERIFY RECOVERY');
   return due;
 }
 
