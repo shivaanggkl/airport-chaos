@@ -47,7 +47,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
-import { PlayerProfileStore, normalizePilotName, type LegacyProfileImport, type ObjectiveActivity, type PlayerProfile, type ProfileProgress, type WeeklyLeaderboardCategory } from './player-profiles.js';
+import { PlayerProfileStore, normalizePilotName, type LegacyProfileImport, type ObjectiveActivity, type ObjectiveUpdate, type PlayerProfile, type ProfileProgress, type WeeklyLeaderboardCategory } from './player-profiles.js';
 import type { XpAwardResult } from './pilot-xp-ledger.js';
 import { PilotProfileSummaryStore } from './pilot-profile-summary.js';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
@@ -4390,7 +4390,10 @@ function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, 
   const player = players.get(playerId);
   if (!isHumanPilot(player) || !progressionEnabled(player)) return;
   const result = profileStore.recordObjectiveActivity(player.pilotId, player.cityId, activity, amount, airportId);
-  if (!result) return;
+  if (result) reportObjectiveActivity(playerId, player, activity, amount, result);
+}
+
+function reportObjectiveActivity(playerId: string, player: PlayerState, activity: ObjectiveActivity, amount: number, result: ObjectiveUpdate): void {
   const earnedCredits = result.completed.reduce((sum, item) => sum + item.reward, 0) + result.bonusCredits;
   if (earnedCredits > 0) recordAnalytics(playerId, 'credits_earned', { amount: earnedCredits, source: 'objective' });
   const seasonalActivity = activity === 'distance' || activity === 'stunt' || activity === 'heat3' ? undefined : activity;
@@ -7176,6 +7179,7 @@ function updateProjectiles(deltaSeconds: number): void {
     const previousX = projectile.position.x;
     const previousY = projectile.position.y;
     const previousZ = projectile.position.z;
+    const start = { x: previousX, y: previousY, z: previousZ };
     const step = Math.min(projectile.speed * deltaSeconds, COMBAT_RANGE - projectile.traveled);
     projectile.position.x += projectile.direction.x * step;
     projectile.position.y += projectile.direction.y * step;
@@ -7184,12 +7188,12 @@ function updateProjectiles(deltaSeconds: number): void {
 
     if (!projectile.airAssaultId && !projectile.skyDuelMatchId && !projectile.skyDuelPractice &&
       !transportEncounters.has(playerJourneyAttempts.get(projectile.ownerId) ?? '') &&
-      combatLineBlocked(owner, { x: previousX, y: previousY, z: previousZ }, projectile.position)) {
+      combatLineBlocked(owner, start, projectile.position)) {
       removeProjectile(projectile.projectileId); continue;
     }
     const missionAttemptId = playerJourneyAttempts.get(projectile.ownerId);
     if (projectile.cityId === 'dallas' && missionAttemptId && monsterEncounters.has(missionAttemptId) &&
-      (segmentBlockedByBuildings({ x: previousX, y: previousY, z: previousZ }, projectile.position, monsterDistrictBuildings) ||
+      (segmentBlockedByBuildings(start, projectile.position, monsterDistrictBuildings) ||
        projectile.position.y <= dallasTerrain.elevationAt(projectile.position.x, projectile.position.z))) {
       removeProjectile(projectile.projectileId);
       continue;
@@ -7202,7 +7206,6 @@ function updateProjectiles(deltaSeconds: number): void {
       if(targets.length&&projectile.privateAttemptId===missionAttempt.attemptId&&!owner.isBot&&
         missionAttempt.status==='RACING'&&missionAttempt.pausedAt===null&&now<missionAttempt.deadlineAt!){
         const elapsed=now-missionAttempt.startedAt!;
-        const start={x:previousX,y:previousY,z:previousZ};
         let target:typeof targets[number]|undefined,fraction:number|null=null;
         for(const item of targets){const contact=sharpshooterHitFraction(item,item.stage,start,projectile.position,elapsed,deltaSeconds,owner.position);
           if(contact!==null&&(fraction===null||contact<fraction)){target=item;fraction=contact;}}
@@ -7220,7 +7223,6 @@ function updateProjectiles(deltaSeconds: number): void {
     }
 
     if (transportMissionId === journeyDallas07.id || transportMissionId === journeyDallas08.id || transportMissionId === journeyDallas09.id || transportMissionId === journeyDallas10.id || transportMissionId === journeyDallas11.id || transportMissionId === journeyDallas12.id) {
-      const start={x:previousX,y:previousY,z:previousZ};
       if(applyTransportHit(projectile.ownerId,start,projectile.position,now,deltaSeconds,projectile.damage,projectile.projectileId,projectile)) {removeProjectile(projectile.projectileId);continue;}
       const blocked = segmentBlockedByBuildings(start, projectile.position, transportBuildings) ||
         projectile.position.y <= dallasTerrain.elevationAt(projectile.position.x, projectile.position.z);
@@ -7229,8 +7231,8 @@ function updateProjectiles(deltaSeconds: number): void {
       if (disposition === 'continue') continue;
     } else if (!projectile.airAssaultId && !projectile.skyDuelMatchId && !projectile.skyDuelPractice) {
       let monsterImpact: Parameters<typeof removeProjectile>[1];
-      if(applyMonsterHit(projectile.ownerId, projectile.cityId, { x: previousX, y: previousY, z: previousZ }, projectile.position, now, projectile.damage,deltaSeconds,impact=>{monsterImpact=impact;}) ||
-        applyEventAircraftHit(projectile.ownerId, projectile.cityId, { x: previousX, y: previousY, z: previousZ }, projectile.position, now, projectile.damage)) {
+      if ((missionAttemptId && applyMonsterHit(projectile.ownerId, projectile.cityId, start, projectile.position, now, projectile.damage,deltaSeconds,impact=>{monsterImpact=impact;})) ||
+        applyEventAircraftHit(projectile.ownerId, projectile.cityId, start, projectile.position, now, projectile.damage)) {
         removeProjectile(projectile.projectileId,monsterImpact);
         continue;
       }
@@ -7239,7 +7241,7 @@ function updateProjectiles(deltaSeconds: number): void {
     let hitPlayerId: string | null = null;
     let hitFraction = Infinity;
     const expertShot=Boolean((owner.bot?.opponent??owner.npcOpponent)?.profile.tactics.expert);
-    combatSpatialIndex.query(projectile.cityId, { x: previousX, y: previousY, z: previousZ }, projectile.position, maxCombatHitRadius + (maxTargetSpeed.get(projectile.cityId) ?? 0) * (deltaSeconds+(expertShot ? 0.15 : 0)), combatNearbyPlayers, combatPartition(projectile.ownerId, owner));
+    combatSpatialIndex.query(projectile.cityId, start, projectile.position, maxCombatHitRadius + (maxTargetSpeed.get(projectile.cityId) ?? 0) * (deltaSeconds+(expertShot ? 0.15 : 0)), combatNearbyPlayers, combatPartition(projectile.ownerId, owner));
     for (const { id: playerId, player } of combatNearbyPlayers) {
       if (
         playerId === projectile.ownerId ||
@@ -7264,7 +7266,7 @@ function updateProjectiles(deltaSeconds: number): void {
       const hitType = equalPilotHit ? 'trainer' : gameplayAircraftType(player);
       const radius = aircraftHitRadii[hitType] * targetScale * projectileHitRadiusMultiplier + projectileVisualRadius;
       const targetPosition=expertShot&&!player.isBot?hunterObservedPosition(player.position,player.velocity,player.lastStateAt,now):player.position;
-      const fraction = projectileImpactFraction({ x: previousX, y: previousY, z: previousZ }, projectile.position,
+      const fraction = projectileImpactFraction(start, projectile.position,
         targetPosition, player.velocity, deltaSeconds, radius);
       if (fraction !== null && fraction < hitFraction) { hitPlayerId = playerId; hitFraction = fraction; }
 
@@ -11008,13 +11010,14 @@ server.on('connection', (socket, request) => {
           player.distanceXpMeters = (player.distanceXpMeters ?? 0) + acceptedTravel;
           if (stateNow - (player.lastDistancePersistAt ?? 0) >= 1_000 && player.distanceXpMeters > 0) {
             const acceptedMeters = player.distanceXpMeters;
+            const { awards: distanceAwards, objective } = profileStore.recordFlightProgress(player.pilotId, acceptedMeters, stateNow, player.cityId);
             player.distanceXpMeters = 0;
             player.lastDistancePersistAt = stateNow;
-            const distanceAwards = profileStore.recordAcceptedFlightDistance(player.pilotId, acceptedMeters, stateNow);
             if (distanceAwards.some(result => result.awarded)) sendProfile(playerId, undefined, undefined, undefined, 'Flight Distance');
             for (const result of distanceAwards)
               reportPilotXp(playerId, 'DISTANCE', result, stateNow);
-            recordObjectiveActivity(playerId, 'distance', acceptedMeters);
+            if (objective) reportObjectiveActivity(playerId, player, 'distance', acceptedMeters, objective);
+            else recordObjectiveActivity(playerId, 'distance', acceptedMeters);
           }
         } else {
           player.distanceXpMeters = (player.distanceXpMeters ?? 0) + acceptedTravel;

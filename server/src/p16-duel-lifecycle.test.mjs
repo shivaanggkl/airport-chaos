@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import {competitiveModes,competitiveAircraftType} from '../../shared/competitive-modes.mjs';
-import {duelScoreWinner,duelTimeoutWinner} from './sky-duel-rules.js';
+import {duelAbsenceExpired,duelScoreWinner,duelTimeoutWinner} from './sky-duel-rules.js';
 import * as missions from '../../shared/journey-mission.mjs';
 import * as protocol from '../../shared/protocol.mjs';
 import * as visuals from '../../shared/remote-aircraft-visual-rules.mjs';
@@ -12,20 +12,20 @@ import {projectileImpactFraction} from '../../shared/projectile-collision.mjs';
 import {CombatSpatialIndex} from './combat-spatial-index.js';
 import {aircraftFlightEnvelope,playerFlightEnvelope} from '../../shared/aircraft-flight-envelope.mjs';
 const text=readFileSync(new URL('./index.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('index.ts',text,ts.ScriptTarget.Latest,true);
-const functions=['combatPartition','gameplayAircraftType','gameplayFlightEnvelope','skyDuelScoreDestruction','finishSkyDuelCombatStep','skyDuelSpawn','runwayCombatProtected','updateRespawningPlayers','markPlayerDestroyed','skyDuelTick','updateProjectiles','applyCombatHit','sameCombatContext','fireBlockReason','canFire'];
+const functions=['combatPartition','gameplayAircraftType','gameplayFlightEnvelope','skyDuelScoreDestruction','finishSkyDuelCombatStep','skyDuelSpawn','runwayCombatProtected','updateRespawningPlayers','markPlayerDestroyed','expireSkyDuel','skyDuelTick','updateProjectiles','applyCombatHit','sameCombatContext','fireBlockReason','canFire'];
 const code=ts.transpileModule(ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&functions.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function fixture(){
  const session={id:'match',playerA:'a',playerB:'b',phase:'active',startedAt:1000,countdownEndsAt:1000,scoreA:0,scoreB:0,respawnA:0,respawnB:0};
  const players=new Map(['a','b'].map(id=>[id,{pilotId:id,skyDuelMode:true,competitiveFlight:true,skyDuelMatchId:'match',aircraftType:'trainer',health:100,lifeState:'alive',spawnProtectedUntil:0,position:{x:0,y:0,z:0},lastStateAt:1000,hasRespawnTransform:true}]));
  const outcomes=[],removed=[],packets=[];
- const ctx=vm.createContext({...missions,...protocol,competitiveModes,competitiveAircraftType,playerFlightEnvelope,aircraftFlightEnvelope,duelScoreWinner,duelTimeoutWinner,players,
+ const ctx=vm.createContext({...missions,...protocol,competitiveModes,competitiveAircraftType,playerFlightEnvelope,aircraftFlightEnvelope,duelAbsenceExpired,duelScoreWinner,duelTimeoutWinner,players,
   skyDuelSessions:new Map([['match',session]]),skyDuelScoredMatches:new Set(),skyDuelCombatDeaths:new Set(),skyDuelCombatStep:true,
   removePlayerProjectiles:id=>removed.push(id),skyDuelFinish:(s,result)=>{outcomes.push(result);ctx.skyDuelSessions.delete(s.id);},
   setServerLock(){},clearLocksForTarget(){},skyDuelHealth:100,skyDuelRunwayElevations:[10,10],
   skyDuelRunwaySpawn:slot=>({position:{x:0,y:11.2,z:slot? -2250:2250},heading:slot?0:Math.PI}),
   sendToPlayer:(_id,packet)=>packets.push(packet),sendSkyDuelPeerState(){},pausedJourneyPlayers:new Set(),pausedTrainingPlayers:new Set(),
   sendSkyDuel(){},broadcastToCity(){},broadcastLeaderboard(){},Date:{now:()=>ctx.now},now:1000,
-  skyDuelRematches:new Map(),skyDuelQueue:new Map(),hasOpenPlayerSocket:()=>true,
+  skyDuelRematches:new Map(),skyDuelQueue:new Map(),pendingSkyDuelResults:new Map(),skyDuelStakesEnabled:true,hasOpenPlayerSocket:()=>true,
   landingFlightState:new Map(),runwayOrTaxiSpawnArea:()=>({id:'dfw'}),
  });
  vm.runInContext(code,ctx);

@@ -37,6 +37,39 @@ test('daily flight plan is compact, solo-achievable, and reward progress is idem
   assert.equal(repeat.completed.length, 0);
 });
 
+test('flight progress rolls back together and preserves XP notification order across sessions', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'airport-flight-progress-'));
+  const path = join(dir, 'profiles.sqlite');
+  const db = new DatabaseSync(path);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const profiles = new PlayerProfileStore(path, false, false, db);
+  const pilot = 'distance-pilot', now = Date.now();
+  const plan = profiles.getOrCreate(pilot, 'Pilot').objectives.dallas!;
+  plan.daily = [{ id: 'daily-distance', label: 'Distance', activity: 'distance', target: 12000,
+    progress: 0, reward: 0, completed: false, rewarded: false }];
+  db.prepare('UPDATE player_profiles SET objectives=? WHERE pilot_id=?').run(JSON.stringify({ dallas: plan }), pilot);
+  db.exec(`CREATE TEMP TRIGGER reject_objective BEFORE UPDATE OF objectives ON player_profiles
+    BEGIN SELECT RAISE(ABORT, 'failed objective'); END`);
+  assert.throws(() => profiles.recordFlightProgress(pilot, 3000, now, 'dallas'), /failed objective/);
+  assert.equal(profiles.getOrCreate(pilot, 'Pilot').totalDistance, 0);
+  assert.equal(db.prepare('SELECT meters FROM pilot_verified_distance_progress WHERE pilot_id=?').get(pilot), undefined);
+  db.exec('DROP TRIGGER reject_objective');
+  const first = profiles.recordFlightProgress(pilot, 3000, now, 'dallas');
+  assert.deepEqual(first.awards, []);
+  assert.equal(first.objective?.cycle.daily[0]?.progress, 3000);
+  const second = new PlayerProfileStore(path);
+  const crossing = second.recordFlightProgress(pilot, 2000, now + 1000, 'dallas');
+  assert.equal(crossing.awards.length, 1);
+  assert.equal(crossing.awards[0]?.amount, 5);
+  assert.equal(crossing.objective, undefined);
+  const intermediate = profiles.getOrCreate(pilot, 'Pilot');
+  assert.equal(intermediate.totalDistance, 5000);
+  assert.equal(intermediate.pilotProgress.xp, 5);
+  assert.equal(intermediate.objectives.dallas?.daily[0]?.progress, 3000);
+  second.recordObjectiveActivity(pilot, 'dallas', 'distance', 2000);
+  assert.equal(profiles.getOrCreate(pilot, 'Pilot').objectives.dallas?.daily[0]?.progress, 5000);
+});
+
 test('pilot XP migration is once-only and records only improve', () => {
   const db = store(); const first = db.getOrCreate('pilot-b', 'Pilot B');
   const xp = db.awardVerifiedXp({ pilotId: 'pilot-b', source: 'MISSION_FIRST', eventId: 'dallas:test-extreme',

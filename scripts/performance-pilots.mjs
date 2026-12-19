@@ -12,7 +12,7 @@ import { PilotSessionStore } from '../server/dist/session-auth.js';
 // Only report controlled labels. Underlying HTTP/WS errors may carry headers.
 class PilotError extends Error {}
 
-export async function prepare({ db, count, scenario }) {
+export async function prepare({ db, count, scenario, passes = false }) {
   if (!Number.isInteger(count) || count < 1 || count > 200 ||
       !['mixed', 'soak', 'public', 'combat', 'churn', 'portal'].includes(scenario)) throw Error('Invalid workload');
   closeSync(openSync(db, 'wx', 0o600));
@@ -25,8 +25,10 @@ export async function prepare({ db, count, scenario }) {
     const publicCount = mixed ? Math.round(count / 2) : count;
     const journey = Math.floor((count - duel - publicCount) * .625 + .5);
     return Array.from({ length: count }, (_, index) => {
-      const mode = index < publicCount ? 'free-fly' : index < publicCount + journey ? 'missions' :
-        index < count - duel ? 'air-assault' : 'sky-duel';
+      // Put the Duel pair(s) first for the same lane and firing offsets as 07B.
+      const slot = passes ? (index + count - duel) % count : index;
+      const mode = slot < publicCount ? 'free-fly' : slot < publicCount + journey ? 'missions' :
+        slot < count - duel ? 'air-assault' : 'sky-duel';
       const { cookie, pilotId } = sessions.issue(undefined, false);
       profiles.getOrCreate(pilotId, 'Pilot ' + index);
       // Existing test profiles, with completed onboarding and funds for rematches.
@@ -38,7 +40,7 @@ export async function prepare({ db, count, scenario }) {
   } finally { conn.close(); }
 }
 
-export async function run({ pilots, origin, scenario, stats, signal }) {
+export async function run({ pilots, origin, scenario, passes = false, stats, signal }) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error('Only IPv4 loopback is allowed');
   const control = new AbortController();
   const stopped = () => control.signal.aborted;
@@ -63,13 +65,13 @@ export async function run({ pilots, origin, scenario, stats, signal }) {
     const churn = scenario === 'churn' || (scenario === 'soak' && index === 1 && mode === 'free-fly');
     const duel = mode === 'sky-duel', assault = mode === 'air-assault';
     const combat = scenario === 'combat' || duel;
-    const ringStep = 70 + index % 13; // Stagger mission finishes without changing wall clocks.
+    const ringStep = passes ? 65 + index % 10 : 70 + index % 13;
     let visits = 0;
     // Spread one legitimate claim per profile over time, below the per-IP cap.
     const claimAt = Date.now() + 75_000 + Math.floor(index / 30) * 900_000 +
       Math.floor(index % 30 / 2) * (scenario === 'soak' ? 15_000 : 5_000);
     let claimed = !['soak', 'mixed'].includes(scenario);
-    await wait(index * 24);
+    await wait(index * (passes ? 400 : 24));
     while (!stopped()) {
       const attemptId = mode === 'missions' ? (await post(mission + '/launch')).attempt.attemptId : undefined;
       const launchMode = churn && visits % 2 ? 'solo-free-fly' : mode;
@@ -77,6 +79,7 @@ export async function run({ pilots, origin, scenario, stats, signal }) {
       url.searchParams.set('city', 'dallas');
       url.searchParams.set('launchMode', launchMode);
       url.searchParams.set('protocol', PROTOCOL_VERSION);
+      if (passes && mode === 'free-fly') url.searchParams.set('newFreeFly', '1');
       if (attemptId) url.searchParams.set('journeyAttempt', attemptId);
       // Bind real loopback addresses, never spoof forwarding headers. Above
       // the IPv4 + IPv6 pair the host must have additional IPv4 aliases.
@@ -130,7 +133,7 @@ export async function run({ pilots, origin, scenario, stats, signal }) {
               if (!m.skyDuelStakesEnabled) throw new PilotError('Isolated Sky Duel unavailable');
               send('skyDuelQueue');
             } else {
-              setPose(m.airborneSpawn ?? runway(m.spawnPosition));
+              setPose(m.airborneSpawn ?? (passes ? m.runwaySpawn : undefined) ?? runway(m.spawnPosition));
               state();
               if (assault) send('airAssaultReady');
             }
@@ -214,22 +217,23 @@ export async function run({ pilots, origin, scenario, stats, signal }) {
           if (assault && phase === 'takeoff') {
             p.z -= 9;
             if (elapsed > 80) p.y += 1.5;
-          } else if (combat) {
+          } else if (combat || (passes && !assault)) {
             // Opposing passes down parallel lanes. Weapons aim down the
             // lane, with damage, respawns and protection handled by the game.
-            const x = airport.x + (duel ? 0 : Math.floor(index / 2) * 450);
+            const lane = Math.floor(index / 2);
+            const x = airport.x + (duel ? 0 : passes ? lane % 6 * 400 : lane * 450);
             const sign = duel ? (p.z < airport.z ? 1 : -1) : index % 2 ? 1 : -1;
             const direction = leg || (leg = sign);
-            if (advance(pose, { x, y: ground + 700, z: airport.z + direction * 2100 }, 22)) leg = -direction;
+            if (advance(pose, { x, y: ground + 700, z: airport.z + direction * (passes ? 2200 : 2100) }, 22)) leg = -direction;
           } else {
             const angle = elapsed * .009 + index * .24;
             advance(pose, { x: airport.x + 5000 * Math.cos(angle), y: ground + 800 + 100 * Math.sin(angle),
               z: airport.z - 3000 + 5000 * Math.sin(angle) }, 65);
           }
-          state(!combat && tick % 250 < 10);
+          state(passes ? (!assault || phase === 'active') && (tick + index * 15) % 250 < 10 : !combat && tick % 250 < 10);
           send('lock', { aimHorizontal: 0, aimVertical: 0 });
           const now = performance.now();
-          if (elapsed > 90 && now >= nextShot && (combat || assault || (tick + index * 10) % 100 < 10)) {
+          if (elapsed > 90 && now >= nextShot && (combat || assault || (tick + index * 10) % 100 < (passes ? 30 : 10))) {
             send('fire', { clientShotId: 'p' + index + '-' + (++shot), stateSequence: sequence });
             nextShot = now + fireIntervalMs(assault ? aircraftType : 'privateJet');
           }

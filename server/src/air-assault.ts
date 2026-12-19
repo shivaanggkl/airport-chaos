@@ -321,13 +321,15 @@ export class AirAssaultEncounter {
           if(dodge) {e.waypoint=this.hooks.safeWaypoint?.(e.position,dodge)??dodge;e.dodgeAt=e.opponent.dodgeAt;e.dodgeUntil=e.opponent.dodgeUntil;e.trackingAt=e.dodgeUntil;}
         }
       } else if (now >= e.readyAt) {
-        const solution=ballisticIntercept(e.position,e.velocity,p.position,p.velocity);
         const dx=p.position.x-e.position.x,dz=p.position.z-e.position.z;
         const heading=Math.atan2(-dx,-dz)-e.rotation.y;
         const plan=planOpponentTactics(e.opponent,{
           enemy:{...e,aircraftType:e.opponent.definition.aircraft},target:{...p,aircraftType:p.aircraftType??'trainer'},
           targetId:this.ownerId,speed:e.speed,now,cruise:targetSpeed,
-          firingSolution:Boolean(solution)&&range<COMBAT_RANGE&&Math.abs(Math.atan2(Math.sin(heading),Math.cos(heading)))<.2,
+          // The solver is pure. Only solve a shot that can affect this decision.
+          firingSolution:range<COMBAT_RANGE && Math.abs(Math.atan2(Math.sin(heading),Math.cos(heading)))<.2 &&
+            (e.opponent.tactics?.targetId!==this.ownerId || now>=e.opponent.tactics.nextDecision) &&
+            Boolean(ballisticIntercept(e.position,e.velocity,p.position,p.velocity)),
           lockedByTarget:p.lockedTargetId===e.id,bullets:now >= (e.opponent.tactics?.nextDecision??0) ? [...this.hooks.bullets()] : [],
           floorAt:(x,z)=>this.hooks.elevation(x,z)+170,inside:airAssaultInside,
           safeWaypoint:this.hooks.safeWaypoint,
