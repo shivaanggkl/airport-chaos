@@ -1,6 +1,6 @@
 # First web launch from 045e7495
 
-**Hold public release.** Read-only review on 2026-12-19. Only a separate production authorization can start this procedure. The revision pins below describe the pre-Google-migration rehearsal. Before any production handoff, review and pin the newly accepted QA and staging revisions, verify matching trees and complete the [web sign-in cutover checks](provider-auth-setup.md#google). Never deploy the old pins to switch credentials.
+**Hold public release.** Read-only review on 2026-12-19. Require separate production authorization for the exact release pair below and complete the [web sign-in cutover checks](provider-auth-setup.md#google) before any production handoff.
 
 ## What was verified
 
@@ -20,37 +20,55 @@ Keep dated evidence privately. No credentials, player records or receipts in Git
 | Before public collection | Approve countries, audience, applicable child safeguards, retention periods by record type, guest verification, deletion responder and response timing in the [decision record](launch-review.md). Persistent guest IDs precede registration, names are visible and the waitlist accepts email even with paid ads off. There is no parental consent flow. Resolve any required controls and publish accurate periods before collection. See [FTC guidance](https://www.ftc.gov/business-guidance/resources/complying-coppa-frequently-asked-questions). Confirm the [reviewed deletion process](database-recovery.md#account-deletion), including provider revocation, disputes, retained financial evidence and replay of completed removals after recovery. |
 | Before offering sign-in | Follow the [Google project cutover](provider-auth-setup.md#google). Leave the shared project unchanged. Verify the production homepage, support mailbox, terms and privacy links. Use [Google’s branding process](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification) for public name display. [Apple](https://developer.apple.com/account/resources/identifiers/list/serviceId) → Airport Chaos Web → Sign in with Apple already lists the domain and callback. During approved smoke checks use controlled existing accounts with each provider and verify the same pilot returns. Preserve existing account access. |
 | Before handoff | [Stripe live Workbench](https://dashboard.stripe.com/workbench/webhooks) → Airport Chaos Firehawk Purchases. Match the endpoint signing secret privately to the deployed secret or verify existing signed success evidence. Reconcile any open sessions, failed deliveries, refunds and disputes. The active destination is `https://fly.vadensoftware.com/api/stripe/webhook`. It receives completed, async success, async failure and charge refunded. Review [additional refund, failure and dispute subscriptions](sky-token-commerce.md#verification-and-enablement) for coverage of existing obligations. Require equivalent manual reconciliation until coverage is proven. Keep verification keys and legacy price in place. No need for a new payment. See [Stripe event types](https://docs.stripe.com/api/events/types). |
-| Before opening | Designate a recovery operator, encrypted off-host destination and incident mailbox. Approve [private daily archives](database-recovery.md#private-archive-and-schedule) and [external checks](service-monitoring.md#owner-setup-after-release-authorization). Daily schedule, CLI and archive settings are absent from the production runtime. Render inherits failure-only notices. Confirm delivery, recovery and private restore. Neither provider setup nor delivery has been activated here. |
+| Before opening | Designate a recovery operator, encrypted off-host destination and incident mailbox. Approve [private daily archives](database-recovery.md#private-archive-and-schedule) and [external checks](service-monitoring.md#owner-setup-after-release-authorization). Production has no configured daily archive. The candidate bundles the S3 worker, disabled by default. Render inherits failure-only notices. Confirm delivery, recovery and private restore. Neither provider setup nor delivery has been activated here. |
 | Before deployment | Authorize the specific main merge, exclusive window, temporary command, Blueprint freeze and launch settings below. Keep one release operator in control. Estimate 45–75 minutes unavailable in a 90-minute window, longer if recovery is needed. The 25-minute snapshot guard is a separate hard limit. |
 | Later | Before sales, approve refund handling, verify [live pack settings](https://dashboard.stripe.com/products), quantity one and one-time USD type, test settlement and duplicates in isolation, then separately approve live activation. All four active default Price IDs and listed amounts matched the release ($1/$5/$12/$24 for 100/500/1,200/2,400). [Stripe signatures and retries](https://docs.stripe.com/webhooks) remain necessary with sales off. Confirm authority for any transactions under Vaden Software before using it as a contracting name. Ecleva LLC operates Airport Chaos, Vaden Consultancy is the DBA, Vaden Software is the public brand and support@vadensoftware.com is confirmed. |
 | Mobile only | Complete the [publisher checklist](launch-review.md) including [Apple deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/), [Google Play deletion URL](https://support.google.com/googleplay/android-developer/answer/13327111), audience, privacy forms, platform rights, native sign-in and sandbox purchases if offered. Keep native sales disabled. |
 
 ## Scope and cost
 
-The operator changes require no gameplay retest. Rehearse any new hosted CLI, build, archive and alert path with synthetic staging data under separate authorization, including restart and total memory during backup. The production-only helper rejects staging and must never be aimed at it. Revalidate any later app, permission-driven asset or policy change on staging.
+The operator changes require no gameplay retest. Rehearse any new worker, build, archive and alert path with synthetic staging data under separate authorization, including restart and total memory during backup. The production-only helper rejects staging and must never be aimed at it. Revalidate any later app, permission-driven asset or policy change on staging.
 
-No new recurring charge has been incurred. Use existing approved storage, mail and an independent runner if available. [Better Stack](https://betterstack.com/docs/uptime/check-frequency/) offers three-minute checks on its free plan. At 7 MiB per copy, 7 daily + 4 weekly + 3 monthly + 1 predeploy is about 105 MiB before manual copies and versions. At an [illustrative S3 Standard rate](https://docs.aws.amazon.com/pdfs/solutions/latest/live-streaming-on-aws-with-amazon-s3/live-streaming-on-aws-with-amazon-s3.pdf#page=21) of $0.023/GB-month, storage alone is about $0.0024/month. Check [regional fees](https://aws.amazon.com/s3/pricing/) for requests and transfers. Obtain approval for any new charges.
+No new recurring charge has been incurred. Use existing approved storage, mail and an independent runner if available. [Better Stack](https://betterstack.com/docs/uptime/check-frequency/) offers three-minute checks on its free plan. At the last 7 MiB production estimate, 15 copies use about 105 MiB. At [Oregon S3 Standard rates](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-west-2/index.json) of $0.023/GB-month, 100 PUT/LIST and 1,200 GET/HEAD requests add about $0.001 to $0.0024 of storage per month. Allow about $0.004/month for this archive alone before versions, growth, manual copies, retries, transfer, taxes or a monitoring host. Check [regional fees](https://aws.amazon.com/s3/pricing/). Obtain approval for any new charges.
+
+## Release pair
+
+Record the latest accepted full QA commit and its full staging merge commit in the release approval after reviewing the code and verifying the deployed staging revision and its checks. Include any backup, monitoring and operator changes. Set `approved_qa` and `approved_staging` from that record in Bash. Never derive approval from branch tips. Confirm the staging service still runs `approved_staging`. Stop on drift and repeat review and affected staging checks for any newer pair.
+
+```bash
+set -euo pipefail
+umask 077
+verify_release_pair() {
+  [[ ${approved_qa:?} =~ ^[0-9a-f]{40}$ ]]
+  [[ ${approved_staging:?} =~ ^[0-9a-f]{40}$ ]]
+  test "$(git ls-remote --exit-code origin refs/heads/qa | cut -f1)" = "$approved_qa"
+  test "$(git ls-remote --exit-code origin refs/heads/staging | cut -f1)" = "$approved_staging"
+  test "$(git rev-parse "$approved_staging^2")" = "$approved_qa"
+  git diff --exit-code "$approved_qa" "$approved_staging" --
+}
+```
 
 ## First production transition
 
 Use the [shared runbook](deployment-runbook.md) in Bash with `set -euo pipefail`, `umask 077`, no command tracing and an encrypted private recovery host. Never reuse a rehearsal SHA, proof, staging backup or seal. Stop at any mismatch, unknown session, SSH warning or failed command. Keep traffic closed on failure.
 
 1. **Before the window** verify the production identity and automatic main deploy. The [Blueprint](https://dashboard.render.com/blueprints) named airport-chaos-beta also has Auto Sync enabled on main. The approved tree changes two managed settings to `sync: false`. During the authorized freeze select Blueprint → Settings → Auto Sync → No to [prevent conflicting changes](https://render.com/docs/infrastructure-as-code). Keep the service commit trigger on. Require no jobs pending. Never apply a pending sync to the temporary command.
-2. Start in the clean, reviewed local QA checkout with dependencies installed. Set `root` to a new empty absolute directory outside Git on the encrypted host, owner-only 0700. Verify all three remote tips independently. Skip shared step 1 and any staging push. Use the following inputs for **only the step 2 merge and build block**. The old production commit must be the first parent. Review the local operator diff separately.
+2. Start in the clean, reviewed local QA checkout with dependencies installed. Set `root` to a new empty absolute directory outside Git on the encrypted host, owner-only 0700. Load the [release pair](#release-pair) above. Skip shared step 1 and any staging push. Use the following inputs for **only the step 2 merge and build block**. The old production commit must be the first parent.
 
 ```bash
 qa=$PWD
 branch=main
 scope=production
-source_sha=e1b1aa1ec045a874c9caceb62da4698bc9e7f10e
 git fetch origin
+verify_release_pair
+source_sha=$approved_staging
 test "$(git branch --show-current)" = qa
 test -z "$(git status --porcelain)"
-test "$(git rev-parse origin/qa)" = c0f2c465e307082e625fe7168f59a19bb8c7f29e
+test "$(git rev-parse HEAD)" = "$approved_qa"
+test "$(git rev-parse origin/qa)" = "$approved_qa"
 test "$(git rev-parse origin/staging)" = "$source_sha"
 test "$(git rev-parse origin/main)" = 045e74959206b8f35f6ca21fc66681c15752f6a7
-git diff --exit-code origin/qa "$source_sha" --
-git diff --stat "$source_sha" HEAD
+test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$(git rev-parse origin/main)"
 ```
 
 3. From the built candidate run `node "$qa/scripts/production-handoff.mjs" "$root/holder"`. Store the output privately. Confirm the generated command fits the [service settings](https://dashboard.render.com/web/srv-dahokh1594qs73ftqjdg/settings) and is preserved literally. Use the strict SSH function and identity checks from step 3. Check disk for **both** snapshots plus migration space, journals and reserve. Require one instance, healthy old image, time sync and an approved rollback operator.

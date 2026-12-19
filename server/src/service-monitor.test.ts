@@ -7,12 +7,12 @@ import test, { type TestContext } from 'node:test';
 import { schemaVersion } from './database-schema.js';
 import { ServiceMonitor } from './service-monitor.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, cgroup?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'service-monitor-'));
   const file = join(dir, 'db.sqlite');
   const db = new DatabaseSync(file);
   db.exec(`CREATE TABLE player_profiles(id); PRAGMA user_version=${schemaVersion}`);
-  const monitor = new ServiceMonitor(file);
+  const monitor = new ServiceMonitor(file, cgroup);
   t.after(() => {
     monitor.close();
     db.close();
@@ -42,6 +42,34 @@ test('cached readiness handles locks, schema loss and missing or replaced storag
   assert.equal(monitor.ready(35000), false);
   assert.equal(monitor.counts.readinessFailures, 5);
   assert.equal(monitor.counts.databaseErrors, 2);
+});
+
+test('aggregate CPU includes workers, charged memory uses the service limit and missing data stays unknown', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const root = mkdtempSync(join(tmpdir(), 'monitor-cgroup-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'cpu.max'), '50000 100000\n');
+  writeFileSync(join(root, 'cpu.stat'), 'usage_usec 500\nuser_usec 450\n');
+  writeFileSync(join(root, 'memory.max'), String(512 * 1024 ** 2));
+  writeFileSync(join(root, 'memory.current'), String(384 * 1024 ** 2));
+  const { monitor } = fixture(t, root);
+  const start = monitor.report().startedAt;
+  writeFileSync(join(root, 'cpu.stat'), 'usage_usec 1250\nuser_usec 900\n');
+  t.mock.timers.tick(60_000);
+  const sample = monitor.report().lastWindow;
+  assert.ok(sample);
+  assert.equal(sample.serviceCpuPercentOfQuota, 750 / (10 * sample.elapsedMs * 0.5));
+  assert.equal(sample.serviceMemoryBytes, 384 * 1024 ** 2);
+  assert.equal(sample.serviceMemoryPercentOfLimit, 75);
+  writeFileSync(join(root, 'cpu.stat'), 'usage_usec 0\n');
+  rmSync(join(root, 'memory.current'));
+  monitor.backupWorkerFailed = true;
+  t.mock.timers.tick(60_000);
+  const next = monitor.report();
+  assert.equal(next.startedAt, start);
+  assert.equal(next.lastWindow?.serviceCpuPercentOfQuota, null);
+  assert.equal(next.lastWindow?.serviceMemoryPercentOfLimit, null);
+  assert.equal(next.backupWorkerFailed, true);
 });
 
 test('minute sampling and request counters separate capacity, throttling and processing failures', t => {

@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { backupHealth } from './database-backup.js';
@@ -6,12 +7,34 @@ import { databaseVersion, schemaVersion } from './database-schema.js';
 
 // cgroup v2 limits may be absent or unlimited. Keep the raw process numbers
 // and leave ratios unknown rather than assuming a particular hosting plan.
-function groupLimit(name: 'cpu.max' | 'memory.max') {
+function groupStat(root: string, name: string) {
   try {
-    const [quota, period = 1] = readFileSync('/sys/fs/cgroup/' + name, 'utf8').trim().split(/\s+/).map(Number);
-    const limit = quota / period;
-    return Number.isFinite(limit) && limit > 0 ? limit : null;
-  } catch { return null; }
+    return readFileSync(join(root, name), 'utf8').trim();
+  } catch { return ''; }
+}
+
+function serviceResources(root: string) {
+  const [quota, period] = groupStat(root, 'cpu.max').split(/\s+/).map(Number);
+  const cores = quota > 0 && period > 0 ? quota / period : null;
+  const memoryLimit = Number(groupStat(root, 'memory.max')) || null;
+  const usage = () => Number(/^usage_usec\s+(\d+)$/m.exec(groupStat(root, 'cpu.stat'))?.[1]);
+  let previous = usage();
+  return {
+    cores, memoryLimit,
+    // CPU includes short-lived child workers that exited between polls.
+    // memory.current is a snapshot including charged file cache, not a peak.
+    sample(elapsedMs: number) {
+      const current = usage();
+      const delta = current - previous;
+      previous = current;
+      const bytes = Number(groupStat(root, 'memory.current')) || null;
+      return {
+        serviceCpuPercentOfQuota: cores && delta >= 0 && elapsedMs > 0 ? delta / (10 * elapsedMs * cores) : null,
+        serviceMemoryBytes: bytes,
+        serviceMemoryPercentOfLimit: memoryLimit && bytes ? 100 * bytes / memoryLimit : null,
+      };
+    },
+  };
 }
 
 function timestamp(value: unknown) {
@@ -37,6 +60,8 @@ function storage(database: string) {
 // Fixed counters since process start. No per-player time series, URLs, bodies
 // or exception strings. Read only through the existing administrator gate.
 export class ServiceMonitor {
+  // A worker can fail before it is able to write the durable backup status.
+  backupWorkerFailed = false;
   readonly counts = {
     readinessFailures: 0, databaseErrors: 0, httpErrors: 0, unavailable: 0,
     authenticationFailures: 0, rateLimited: 0, purchaseFailures: 0, rewardFailures: 0,
@@ -45,8 +70,8 @@ export class ServiceMonitor {
     wsHandlerErrors: 0, unexpectedDisconnects: 0,
   };
   private readonly launches = { measured: 0, overFiveSeconds: 0, maxMs: 0 };
-  private readonly cores = groupLimit('cpu.max');
-  private readonly memoryLimit = groupLimit('memory.max');
+  private readonly resources;
+  private readonly startedAt = new Date(performance.timeOrigin).toISOString();
   private readonly delay = monitorEventLoopDelay({ resolution: 10 });
   private readonly timer: NodeJS.Timeout;
   private last = performance.now();
@@ -57,8 +82,9 @@ export class ServiceMonitor {
   private readonly file;
   private reader?: DatabaseSync;
 
-  constructor(private readonly database: string) {
+  constructor(private readonly database: string, cgroup = '/sys/fs/cgroup') {
     this.file = statSync(database, { bigint: true });
+    this.resources = serviceResources(cgroup);
     this.delay.enable();
     this.timer = setInterval(() => { this.lastWindow = this.sample(); }, 60_000).unref();
   }
@@ -75,8 +101,9 @@ export class ServiceMonitor {
     this.delay.reset();
     return {
       endedAt: new Date().toISOString(), elapsedMs, percentOneCore, rssBytes, loopP95Ms, loopMaxMs,
-      cpuPercentOfQuota: this.cores ? percentOneCore / this.cores : null,
-      rssPercentOfLimit: this.memoryLimit ? 100 * rssBytes / this.memoryLimit : null,
+      cpuPercentOfQuota: this.resources.cores ? percentOneCore / this.resources.cores : null,
+      rssPercentOfLimit: this.resources.memoryLimit ? 100 * rssBytes / this.resources.memoryLimit : null,
+      ...this.resources.sample(elapsedMs),
     };
   }
 
@@ -143,8 +170,9 @@ export class ServiceMonitor {
 
   report() {
     return {
-      uptimeSeconds: process.uptime(), ready: this.ready(), lastWindow: this.lastWindow,
+      startedAt: this.startedAt, uptimeSeconds: process.uptime(), ready: this.ready(), lastWindow: this.lastWindow,
       counts: { ...this.counts }, reservationToJoin: { ...this.launches }, storage: storage(this.database),
+      backupWorkerFailed: this.backupWorkerFailed,
     };
   }
 

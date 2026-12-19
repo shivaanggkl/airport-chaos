@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { ECONOMY_VERSION } from '../../shared/aircraft-economy.mjs';
-import { createBackup, restoreBackup, verifyBackup } from './database-backup.js';
+import { backupHealth, createBackup, restoreBackup, verifyBackup } from './database-backup.js';
 import { initializeDatabase, migrateDatabase } from './database-migration.js';
 import { schemaVersion } from './database-schema.js';
 import { JourneyAttemptStore } from './journey-attempts.js';
@@ -155,4 +155,45 @@ test('missing, corrupted, relationally invalid and incompatible snapshots never 
     await reject(); // Correct checksum alone is insufficient.
   }
   assert.equal(writer.prepare('SELECT SUM(credits) balance FROM player_profiles').get()?.balance, 5000);
+});
+
+test('restart resumes the sealed daily copy, catches up and finishes only verified local cleanup', async t => {
+  const { active } = fixture(t);
+  const root = active + '.backups';
+  const state = join(root, 'status.json');
+  const now = Date.UTC(2026, 1, 1, 2, 55);
+  t.mock.timers.enable({ apis: ['Date'], now });
+  await assert.rejects(createBackup(active, 'daily', async () => { throw new Error('offline'); }, true), /offline/);
+  const interrupted = backupHealth(active, true).pendingDaily;
+  assert.ok(interrupted);
+  // Recreate a crash between sealing the retry marker and publishing the folder.
+  renameSync(join(root, interrupted), join(root, '.pending-' + interrupted));
+  const manual = await createBackup(active, 'manual');
+  assert.ok(manual);
+  assert.equal(backupHealth(active, true).result, 'failed');
+  assert.equal((await verifyBackup(join(root, interrupted))).id, interrupted);
+
+  t.mock.timers.setTime(now + 10 * 60_000);
+  const verified: string[] = [];
+  const current = await createBackup(active, 'daily', async (dir, entry) => {
+    assert.deepEqual(await verifyBackup(dir), entry);
+    verified.push(entry.id);
+  }, true);
+  assert.ok(current);
+  assert.deepEqual(verified, [interrupted, current.id]);
+  assert.equal(backupHealth(active, true).lastDaily, current.createdAt);
+  assert.equal(backupHealth(active, true).result, 'verified');
+  assert.equal(backupHealth(active, true).pendingDaily, undefined);
+  assert.ok(!existsSync(join(root, interrupted)) && !existsSync(join(root, current.id)));
+
+  // Recreate an interruption after recording a verified upload but before
+  // deleting the entire local folder. No new capture is due on restart.
+  const status = JSON.parse(readFileSync(state, 'utf8'));
+  writeFileSync(state, JSON.stringify({ ...status, archivedForCleanup: current.id }));
+  const remainder = join(root, current.id);
+  mkdirSync(remainder, { mode: 0o700 });
+  writeFileSync(join(remainder, 'manifest.json'), JSON.stringify(current));
+  assert.equal(await createBackup(active, 'daily', async () => assert.fail('duplicate'), true), undefined);
+  assert.equal(existsSync(remainder), false);
+  assert.deepEqual(await verifyBackup(join(root, manual.id)), manual);
 });

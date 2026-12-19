@@ -28,52 +28,45 @@ ops archive "$id"
 
 ## Private archive and schedule
 
-Off by default. Provision AWS CLI v2 with conditional put and delete support on the server PATH. Use a dedicated private S3 bucket with all four public access blocks, bucket-owner-enforced ownership, SSE-S3 AES256, a nonpublic policy denying insecure transport and no expiration of current objects. Use [S3 security controls](https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html) and [SHA-256 upload verification](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html).
+Off by default. The server clock triggers a low-priority Node worker with the pinned S3 SDK. No workstation, hosted CLI install, extra service, public route or change to the build command is needed. No provider setup is implied by a deployed build.
 
-- Set server secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` for temporary credentials. Set `AWS_REGION`, `AWS_EXPECTED_BUCKET_OWNER` (12 digits) and `AIRPORT_CHAOS_BACKUP_BUCKET` (plain lowercase bucket name with digits or hyphens). No endpoint overrides. Keep credentials out of Git and the client.
-- Allow `s3:GetBucketPublicAccessBlock`, `s3:GetBucketOwnershipControls`, `s3:GetBucketPolicyStatus` and `s3:ListBucket` with listing restricted to `airport-chaos/production/`. Limit `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` to that prefix. Use separate credentials and `airport-chaos/local/` for a synthetic drill.
-- Prove upload, independent download, verification and isolated restore with synthetic data first. After explicit approval set `AIRPORT_CHAOS_BACKUP_DAILY=true` and restart. A separate process runs at 03:00 UTC with a catch-up one minute after startup. `ops daily` retries a pending run. Monitor `ops status` and failure logs.
-- Remote retention keeps seven daily, four older weekly and three older monthly generations, the latest predeploy and manual copies pending review. Only verified generations count. Schedule and external storage require operator setup.
+### Storage approval and setup
 
-### Preparing the Render worker
+1. In [S3 → General purpose buckets](https://console.aws.amazon.com/s3/buckets) use an approved **separate bucket per environment** in Oregon (`us-west-2`), Standard, a unique plain lowercase name with digits or hyphens, no dots. Use Bucket owner enforced (ACLs disabled), all four Block Public Access options and SSE-S3 (AES256). No public website, expiration of current objects or independent rotation of either file. Keep an independent recovery copy outside the writer’s delete authority. Budget separately for version history if enabled.
+2. Under Permissions → Bucket policy, deny insecure transport. Replace BUCKET below. Confirm policy status is nonpublic. The worker checks owner, public access blocks, policy status, ownership, returned encryption, object lengths and SHA-256 checksums. See [AWS bucket policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html) and [upload verification](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html).
 
-The current production shell lacks `aws`. A workstation installation cannot run the hosted job. Keep the CLI out of the 1 GB data disk and public assets. Use this option only after approval of storage, charges and a staging rehearsal. An existing independent encrypted archive meeting the same recovery and alert checks is also acceptable.
-
-1. In [S3](https://console.aws.amazon.com/s3/buckets) select a dedicated approved bucket in the approved region. Apply the controls above. Deny requests with `aws:SecureTransport=false` on bucket and objects. In [IAM](https://console.aws.amazon.com/iam/) scope bucket inspection to that bucket, apply the exact `s3:prefix` condition only to ListBucket and restrict object permissions to `arn:aws:s3:::BUCKET/airport-chaos/production/*`. Never share that identity with staging or a local drill. Check version history retention separately if versioning is enabled. Keep an independent recovery copy outside the writer's delete authority.
-2. For Linux x86-64, select a maintained [versioned CLI v2 ZIP](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-version.html). On the trusted operator host verify the [AWS signature](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) against the published AWS CLI key before recording its SHA-256. Set nonsecret build inputs `AC_AWS_CLI_VERSION` and `AC_AWS_CLI_SHA256` to that exact release and digest. Never use an unpinned installer. Check architecture on the target.
-3. Rehearse this build command separately. It puts the executable on the npm script PATH. The game start command remains `npm start`. Require the same CLI checks in the built runtime and after a restart. Run this under Bash with a fresh build directory.
-
-```bash
-set -euo pipefail
-npm ci && npm run build || exit 1
-[[ $AC_AWS_CLI_VERSION =~ ^2\.[0-9]+\.[0-9]+$ && $AC_AWS_CLI_SHA256 =~ ^[a-f0-9]{64}$ ]]
-test "$(uname -m)" = x86_64
-mkdir .archive-cli
-curl -fsS "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$AC_AWS_CLI_VERSION.zip" -o .archive-cli/cli.zip
-printf '%s  .archive-cli/cli.zip\n' "$AC_AWS_CLI_SHA256" | sha256sum -c -
-unzip -q .archive-cli/cli.zip -d .archive-cli
-rm .archive-cli/cli.zip
-ln -s ../../.archive-cli/aws/dist/aws node_modules/.bin/aws
-export PATH="$PWD/node_modules/.bin:$PATH"
-aws --version
-aws s3api put-object --generate-cli-skeleton input | grep '"IfNoneMatch"'
-aws s3api delete-object --generate-cli-skeleton input | grep '"IfMatch"'
+```json
+{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":["arn:aws:s3:::BUCKET","arn:aws:s3:::BUCKET/*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}
 ```
 
-4. Keep this command under configuration control. A Blueprint sync can replace it. In a Render SSH shell use `export PATH="$PWD/node_modules/.bin:$PATH"` from the project root before `ops`. Check the worker's peak service memory during a synthetic backup. Abort on a failed checksum, credential error, OOM or excessive pressure. Verify download and isolated restore before relying on the archive.
-5. For a private drill, supply only the scoped local credentials and bucket settings on an isolated host. From the built checkout, set `NODE_ENV=test`, unset Render and web origin settings, point `AIRPORT_CHAOS_PROFILE_DB` at a new absolute file in a private empty directory and confirm the local scope. Use `ops init --authorize-empty` **only there**, then `ops backup manual --archive`. Restore that ID below using `airport-chaos/local/`. Confirm contents, checksum and `ops check` on the restored file. For operational testing on an approved staging host use its own prefix and existing store without initialization. Never run a drill on production.
+3. In [IAM → Policies](https://console.aws.amazon.com/iam/) create this least-privilege policy. Replace BUCKET and SCOPE. Use `local` for a disposable synthetic drill, `staging` for the approved staging service and `production` only under separate authorization. Use separate programmatic identities, no console access or other permissions. Never reuse a personal AWS profile. Keep recovery credentials read-only.
+
+```json
+{"Version":"2012-10-17","Statement":[
+  {"Effect":"Allow","Action":["s3:GetBucketPublicAccessBlock","s3:GetBucketOwnershipControls","s3:GetBucketPolicyStatus"],"Resource":"arn:aws:s3:::BUCKET"},
+  {"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::BUCKET","Condition":{"StringEquals":{"s3:prefix":"airport-chaos/SCOPE/"}}},
+  {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::BUCKET/airport-chaos/SCOPE/*"}
+]}
+```
+
+4. Set `AWS_REGION=us-west-2`, `AWS_EXPECTED_BUCKET_OWNER` (12-digit AWS account ID), `AIRPORT_CHAOS_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` only in the corresponding private server secret store. If using `AWS_SESSION_TOKEN`, arrange renewal before expiry. No custom endpoints. Keep the schedule off until the drill passes.
+5. In a clean isolated shell with **only synthetic** storage credentials, use an empty private directory and an absolute new `AIRPORT_CHAOS_PROFILE_DB`. Set `NODE_ENV=test`, no Render or web origin variables. Confirm local scope, run `ops init --authorize-empty` only on that disposable file, then `AIRPORT_CHAOS_BACKUP_DAILY=true ops daily`. Download with the local prefix below, verify, restore and compare data and balances. Repeat to prove no duplicate. Verify denied storage, retry and post-restart behavior before any live data. Never initialize an existing database.
+6. After storage and release approval, use the correct [Render service](https://dashboard.render.com/) → Environment with its own scoped settings, set `AIRPORT_CHAOS_BACKUP_DAILY=true` and use the protected deployment runbook. Check `ops status` for a new `lastDaily`, verify the independent restore, check total service memory and enable [failure monitoring](service-monitoring.md). Never run a production drill on staging or vice versa.
+
+The automatic worker catches up one minute after startup and runs at 03:00 UTC. A failure, including less than 128 MiB working-set headroom on cgroup v2, triggers an alert condition and a retry in 15 minutes. A stalled worker times out after 15 minutes. Check disk, service memory, credentials and policy before manually retrying `ops daily`. Never remove a pending copy. Missed periods do not count as successful backups. The last successful daily becomes stale after 26 hours. Keep seven daily, four older weekly and three older monthly generations, the latest predeploy and manual archives pending review. A period starts at 03:00 UTC, weeks start Monday. Confirm scheduled transfers and monitor recovery after every restart.
 
 ## Restore and recover
 
-On a separate private recovery host use a clean shell with `export NODE_ENV=test AIRPORT_CHAOS_PROFILE_DB="$PWD/unused.sqlite"` and a private working directory. Export the correct bucket settings. Use a trusted backup ID and the correct environment prefix. Compare the manifest with the recorded revision and checksum. For a local snapshot use the original `dir` and skip the download.
+On a separate private recovery host use a clean shell with `export NODE_ENV=test AIRPORT_CHAOS_PROFILE_DB="$PWD/unused.sqlite"` and a private working directory. Install AWS CLI v2 on this recovery host. Export the correct read-only bucket settings. Use a trusted backup ID and the correct environment prefix. Compare the manifest with the recorded revision and checksum. For a local snapshot use the original `dir` and skip the download.
 
 ```bash
+scope=production  # change to staging or local for the respective archive
 dir="$PWD/$id"
 mkdir -m 700 "$dir" || exit 1
 for file in snapshot.sqlite manifest.json
 do
   aws s3api get-object --bucket "$AIRPORT_CHAOS_BACKUP_BUCKET" \
-    --key "airport-chaos/production/$id/$file" --checksum-mode ENABLED \
+    --key "airport-chaos/$scope/$id/$file" --checksum-mode ENABLED \
     --expected-bucket-owner "$AWS_EXPECTED_BUCKET_OWNER" "$dir/$file" >/dev/null || exit 1
 done
 ```

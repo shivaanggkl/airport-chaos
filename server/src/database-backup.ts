@@ -6,7 +6,7 @@ import {
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { backupId, parseManifest, type BackupEntry } from './backup-retention.js';
+import { backupId, dailyPeriod, parseManifest, type BackupEntry } from './backup-retention.js';
 import { checkIntegrity, checkSchema } from './database-schema.js';
 
 type Archive = (directory: string, entry: BackupEntry) => Promise<void>;
@@ -16,13 +16,13 @@ type Status = {
   latest?: { id: string; verifiedAt: string; offsite: boolean };
   lastDaily?: string;
   pendingDaily?: string;
+  archivedForCleanup?: string;
 };
 const snapshot = 'snapshot.sqlite';
 const manifest = 'manifest.json';
 const client = resolve(fileURLToPath(new URL('../../client/', import.meta.url)));
 const stamp = () => new Date().toISOString();
-// Both the catch-up worker and regular worker use the 03:00 UTC boundary.
-export const dailyPeriod = (iso: string) => Math.floor((Date.parse(iso) - 3 * 3600_000) / 86_400_000);
+export { dailyPeriod };
 const bytes = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.size ?? 0;
 
 export function capacity(path: string) {
@@ -70,6 +70,17 @@ function writeStatus(root: string, status: Status) {
   durable(root);
 }
 
+// Only a successful, verified transfer records this marker. Finish an interrupted
+// removal even if this period is already covered and no new backup is due.
+function finishCleanup(root: string, status: Status) {
+  const id = status.archivedForCleanup;
+  if (!id) return;
+  if (!backupId.test(id) || id === status.pendingDaily) throw new Error('Invalid archive cleanup status.');
+  rmSync(join(root, id), { recursive: true, force: true });
+  delete status.archivedForCleanup;
+  writeStatus(root, status);
+}
+
 // This separate lock database holds no player data. Process exit releases the
 // SQLite lock even after a crash. No lock is held on the game database here.
 async function withJob<T>(database: string, job: (root: string, status: Status) => Promise<T>): Promise<T> {
@@ -84,11 +95,17 @@ async function withJob<T>(database: string, job: (root: string, status: Status) 
   try {
     try { lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE'); }
     catch { throw new Error('Backup job already running or lock unavailable.'); }
-    for (const name of readdirSync(root)) {
-      if (name.startsWith('.pending-') && backupId.test(name.slice(9)))
-        rmSync(join(root, name), { recursive: true, force: true });
-    }
     const status = readStatus(root);
+    finishCleanup(root, status);
+    for (const name of readdirSync(root)) {
+      if (!name.startsWith('.pending-') || !backupId.test(name.slice(9))) continue;
+      if (name.slice(9) === status.pendingDaily) {
+        // The copy was sealed before the durable retry marker, but publication
+        // was interrupted. Recheck it below before allowing any upload.
+        renameSync(join(root, name), join(root, status.pendingDaily));
+        durable(root);
+      } else rmSync(join(root, name), { recursive: true, force: true });
+    }
     return await job(root, status);
   } finally { lock.close(); }
 }
@@ -151,13 +168,15 @@ function success(root: string, status: Status, entry: BackupEntry, offsite: bool
   if (offsite && status.pendingDaily === entry.id) delete status.pendingDaily;
   if (entry.kind === 'daily' && offsite && (!status.lastDaily || status.lastDaily < entry.createdAt))
     status.lastDaily = entry.createdAt;
+  if (offsite) status.archivedForCleanup = entry.id;
   writeStatus(root, status);
+  finishCleanup(root, status);
 }
 
 export async function createBackup(database: string, kind: BackupEntry['kind'], archive?: Archive, ifDue = false) {
   return withJob(database, async (root, status) => {
     const createdAt = stamp();
-    if (ifDue && status.lastDaily && dailyPeriod(status.lastDaily) === dailyPeriod(createdAt)) return;
+    if (ifDue && !status.pendingDaily && status.lastDaily && dailyPeriod(status.lastDaily) === dailyPeriod(createdAt)) return;
     const id = createdAt.replace(/[:.]/g, '-') + '_' + randomUUID();
     const tmp = join(root, '.pending-' + id);
     const final = join(root, id);
@@ -174,8 +193,9 @@ export async function createBackup(database: string, kind: BackupEntry['kind'], 
         if (previous.kind !== 'daily') throw new Error('Unexpected pending backup.');
         await archive(pending, previous);
         success(root, status, previous, true);
-        rmSync(pending, { recursive: true });
-        if (dailyPeriod(previous.createdAt) === dailyPeriod(createdAt)) return previous;
+        if (status.lastDaily && dailyPeriod(status.lastDaily) === dailyPeriod(createdAt)) return previous;
+        status.result = 'running';
+        writeStatus(root, status);
       }
       mkdirSync(tmp, { mode: 0o700 });
       await capture(database, path);
@@ -186,21 +206,22 @@ export async function createBackup(database: string, kind: BackupEntry['kind'], 
       };
       writeFileSync(join(tmp, manifest), JSON.stringify(entry), { flag: 'wx', mode: 0o600, flush: true });
       durable(tmp);
-      renameSync(tmp, final);
-      durable(root);
       if (archive && kind === 'daily') {
         status.pendingDaily = entry.id;
         writeStatus(root, status);
       }
+      renameSync(tmp, final);
+      durable(root);
       if (archive) await archive(final, entry);
       success(root, status, entry, Boolean(archive));
-      if (archive) rmSync(final, { recursive: true });
       return entry;
     } catch (error) {
       status.result = 'failed';
       writeStatus(root, status);
       throw error;
-    } finally { rmSync(tmp, { recursive: true, force: true }); }
+    } finally {
+      if (status.pendingDaily !== id) rmSync(tmp, { recursive: true, force: true });
+    }
   });
 }
 
@@ -213,7 +234,6 @@ export async function retryArchive(database: string, id: string, archive: Archiv
       const entry = await verifyBackup(directory);
       await archive(directory, entry);
       success(root, status, entry, true);
-      rmSync(directory, { recursive: true });
     } catch (error) {
       status.result = 'failed';
       writeStatus(root, status);
@@ -258,6 +278,8 @@ export function backupHealth(database: string, scheduled: boolean, now = Date.no
     privateFolder(root);
     status = readStatus(root);
   }
+  // A separate manual snapshot must not mask a failed scheduled transfer.
+  if (status.pendingDaily && status.result === 'verified') status.result = 'failed';
   return {
     ...status, scheduled, stale: scheduled && (!status.lastDaily || now - Date.parse(status.lastDaily) > 26 * 3600_000),
     databaseBytes: bytes(database), walBytes: bytes(database + '-wal'), disk: capacity(dirname(database)),

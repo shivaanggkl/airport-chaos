@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { notifications, probe } from './check-service.mjs';
+import { notifications, probe, queueMail } from './check-service.mjs';
 
 const now = Date.parse('2026-10-18T12:00:00Z');
 const sample = () => ({
@@ -211,4 +211,87 @@ test('escalating disk, backup and admission problems cannot signal recovery', ()
   assert.deepEqual(notifications(state, next, now + 120_000), []);
   assert.deepEqual(notifications(state, [], now + 180_000), []);
   assert.deepEqual(notifications(state, [], now + 240_000), ['CHECKS CLEAR - VERIFY RECOVERY']);
+});
+
+test('staging has an isolated fixed origin, privileged route and expected environment', async () => {
+  const data = sample();
+  const request = async (url, options) => {
+    const { origin, pathname } = new URL(url);
+    assert.equal(origin, 'https://airport-chaos-staging.onrender.com');
+    assert.equal(options.redirect, 'error');
+    assert.equal(Boolean(options.headers?.authorization), pathname === '/admin/monitoring');
+    return pathname === '/admin/monitoring' ? Response.json(data) : publicResponse(pathname);
+  };
+  const tick = environment => probe({}, 'fixture', request, assert.fail, now, environment);
+  assert.deepEqual(await tick('staging'), ['INVALID REPORT']);
+  data.environment = 'staging';
+  assert.deepEqual(await tick('staging'), []);
+  await assert.rejects(tick('https://example.invalid'), /Unknown environment/);
+});
+
+test('service-wide pressure is visible when the main process is idle and short restarts reset windows', async () => {
+  const state = {}, data = sample();
+  data.startedAt = new Date(now - 90_000).toISOString();
+  const tick = async minutes => {
+    const time = now + minutes * 60_000;
+    data.uptimeSeconds = (time - Date.parse(data.startedAt)) / 1000;
+    data.lastWindow = {
+      endedAt: new Date(time).toISOString(), cpuPercentOfQuota: 2, rssPercentOfLimit: 20, loopP95Ms: 10,
+      serviceCpuPercentOfQuota: 80, serviceMemoryPercentOfLimit: 82,
+    };
+    return check(data, state, time);
+  };
+  assert.deepEqual(await tick(0), []);
+  data.startedAt = new Date(now - 80_000).toISOString();
+  assert.deepEqual(await tick(1), ['RESTART - CHECK RELEASE AND LOGS']);
+  assert.deepEqual(await tick(2), []);
+  assert.deepEqual(await tick(3), ['HIGH CPU', 'HIGH MEMORY']);
+});
+
+test('worker failure, missing daily and stalled upload trigger separately, and require verified recovery', async () => {
+  const state = {}, data = sample();
+  const tick = async seconds => {
+    const time = now + seconds * 1000;
+    data.uptimeSeconds = 90 + seconds;
+    data.lastWindow = { endedAt: new Date(time).toISOString(), serviceCpuPercentOfQuota: 20,
+      serviceMemoryPercentOfLimit: 55, loopP95Ms: 11 };
+    return notifications(state, await check(data, state, time), time);
+  };
+  data.backupWorkerFailed = true;
+  assert.deepEqual(await tick(0), ['BACKUP FAILED']);
+  assert.deepEqual(await tick(60), []);
+  data.backupWorkerFailed = false;
+  data.storage.backup = { result: 'running', scheduled: true, lastAttempt: new Date(now - 3600_000).toISOString() };
+  assert.deepEqual(await tick(120), ['DAILY BACKUP STALE', 'CHECK BACKUP JOB']);
+  assert.deepEqual(await tick(180), []);
+  data.storage.backup = sample().storage.backup;
+  assert.deepEqual(await tick(240), []);
+  assert.deepEqual(await tick(300), ['CHECKS CLEAR - VERIFY RECOVERY']);
+});
+
+test('a failed local mail handoff retries even one-shot alerts and recoveries from durable state', () => {
+  let saved, state = {};
+  const run = (minute, labels) => notifications(state, labels, now + minute * 60_000, () => { saved = JSON.stringify(state); });
+  const recipient = 'fixture@example.invalid';
+  const first = run(0, ['databaseErrors', 'never emit']);
+  assert.deepEqual(first, ['databaseErrors']);
+  assert.throws(() => queueMail('staging', recipient, first, () => ({ status: 1 })), /queue failed/);
+  state = JSON.parse(saved);
+  const retry = run(1, []);
+  assert.deepEqual(retry, first);
+  queueMail('staging', recipient, retry, (path, args, options) => {
+    assert.equal(path, '/usr/sbin/sendmail');
+    assert.deepEqual(args, ['-oi', '-t']);
+    assert.deepEqual(Object.keys(options.env), ['PATH']);
+    assert.equal(options.input, 'To: fixture@example.invalid\nSubject: Airport Chaos staging monitor\n\ndatabaseErrors\n');
+    return { status: 0 };
+  });
+  delete state.pending;
+  const recovered = run(2, []);
+  assert.deepEqual(recovered, ['CHECKS CLEAR - VERIFY RECOVERY']);
+  assert.throws(() => queueMail('staging', recipient + '\nBcc: other@example.invalid', recovered, assert.fail), /Invalid recipient/);
+  state = JSON.parse(saved);
+  assert.deepEqual(run(3, []), recovered);
+  delete state.pending;
+  assert.deepEqual(run(4, []), []);
 });

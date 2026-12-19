@@ -4,8 +4,9 @@
 
 - `GET /health` returns only `200 ok` or `503 unavailable`. Readiness checks the mounted file identity, schema version and a single profile-table read. It caches the answer for five seconds. It does not test writes, integrity or providers. Full gameplay capacity keeps the menu healthy.
 - `GET /admin/monitoring` returns aggregate JSON through the same rate-limited HTTP Basic gate as analytics. Set `AIRPORT_CHAOS_ADMIN_PASSWORD_HASH` in the server secret store. Use a random high-entropy password and its SHA-256 hex digest. Over trusted HTTPS only, run `curl --fail --user admin "$ORIGIN/admin/monitoring"` and enter the password at the prompt. Keep access and results private.
-- Poll once a minute. Compare counter **deltas**, including `admission.rejectedLaunches`. Reset comparisons on restart using `uptimeSeconds`. Occupancy counts active sessions, reservations and reconnect holds once each. `reservationToJoin` measures successful matching reservations through socket registration. It excludes earlier loading, failed attempts and time until controls respond.
-- `lastWindow` appears after one minute. CPU is a window average and RSS is a process snapshot. Percentages of host limits require finite cgroup v2 quotas. Use platform metrics when absent. Loop delay includes a 10 ms sampling interval. A null storage report means backup or disk status could not be read.
+- Poll once a minute. Compare counter **deltas**, including `admission.rejectedLaunches`. The checker resets comparisons when `startedAt` changes and uses `uptimeSeconds` for older releases. Occupancy counts active sessions, reservations and reconnect holds once each. `reservationToJoin` measures successful matching reservations through socket registration. It excludes earlier loading, failed attempts and time until controls respond.
+- `lastWindow` appears after one minute. `serviceCpuPercentOfQuota` averages cgroup v2 CPU across the service, including workers that exited during the window. `serviceMemoryBytes` and `serviceMemoryPercentOfLimit` sample current usage including charged file cache. Short memory spikes can escape these samples. Process CPU and RSS remain available separately. Missing quotas or readings require platform metrics. Loop delay includes a 10 ms sampling interval.
+- A null storage report means backup or disk status could not be read. `backupWorkerFailed` flags scheduler failures even if the worker could not update the private status file. Review logs alongside the durable daily status after a restart.
 
 ## Owner setup after release authorization
 
@@ -17,33 +18,56 @@ Nothing is activated by this repository. Name a primary responder and backup, co
 
 ### Private backup and critical error alerts
 
-Use one trusted, always-on Linux host independent of Render with Node 22+, working cron mail delivery and a dedicated unprivileged account. Install the reviewed `scripts/check-service.mjs` and `shared/native-transport.mjs` under the same root, owned by a trusted administrator. Never give the admin password to an uptime vendor. It also grants analytics access. In Bash with tracing disabled, store it outside Git under the cron account.
+Use a trusted, always-on Linux host independent of the monitored service. Use Node 22+, cron, `flock`, a working mail queue and a dedicated unprivileged account. Install the reviewed `scripts/check-service.mjs` and `shared/native-transport.mjs` under `/opt/airport-chaos`, owned by a trusted administrator. Never give the admin password to an uptime vendor. It also grants analytics access.
+
+After authorization, set up staging first. Use only a staging password and an approved test mailbox. In Bash with tracing disabled, run as the cron account.
 
 ```bash
 umask 077
-install -d -m 700 "$HOME/.config/airport-chaos-monitor"
+dir="$HOME/.config/airport-chaos-monitor-staging"
+install -d -m 700 "$dir"
 read -rsp 'Admin password: ' password
-printf '%s' "$password" > "$HOME/.config/airport-chaos-monitor/password"
-unset password
-chmod 600 "$HOME/.config/airport-chaos-monitor/password"
+printf '%s' "$password" > "$dir/password"
+read -rp 'Approved mailbox: ' recipient
+printf '%s\n' "$recipient" > "$dir/recipient"
+unset password recipient
+chmod 600 "$dir/password" "$dir/recipient"
 ```
 
-In `crontab -e` substitute the real mailbox and absolute paths. Verify a test message arrives, then **replace** `--test-mail` with `--production` only after authorizing live checks. The test uses no network.
+First run the offline tests below. Only after recipient approval, check the real local queue and inbox using synthetic messages. This sends one test incident and one recovery without calling the game.
+
+```bash
+cd /opt/airport-chaos
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import { notifications, queueMail } from './scripts/check-service.mjs';
+const to = readFileSync(process.env.HOME + '/.config/airport-chaos-monitor-staging/recipient', 'utf8').trim();
+const state = {};
+for (const [minute, alerts] of [['HEALTH FAILED'], ['HEALTH FAILED'], [], []].entries()) {
+  const due = notifications(state, alerts, minute * 60000);
+  if (due.length) queueMail('staging TEST', to, due);
+}
+JS
+```
+
+Verify both arrive. In `crontab -e` use an approved mailbox for local failures and confirm binary paths. `--sendmail` submits to `/usr/sbin/sendmail`, saves undelivered alerts and recoveries in private state and retries on subsequent polls. Queue acceptance alone cannot verify inbox delivery. Monitor queue failures and bounces. A crash after queue acceptance and before saving can cause a repeat.
 
 ```cron
 MAILTO=oncall@example.invalid
-* * * * * /usr/bin/node /opt/airport-chaos/scripts/check-service.mjs --test-mail
+* * * * * /usr/bin/flock -n "$HOME/.config/airport-chaos-monitor-staging/lock" /usr/bin/node /opt/airport-chaos/scripts/check-service.mjs --staging --sendmail
 ```
 
-The helper checks the production website (`/` with the game loader), public API (`/api/store/catalog` with aircraft) and SQLite readiness (`/health`) independently over HTTPS. It rejects redirects, allows five seconds per probe and retries failed public probes once after 30 seconds. These checks create no sessions or transactions. Only `/admin/monitoring` receives credentials. An admin rejection pauses private checks for at least 15 minutes.
+For production only after separate approval, repeat setup with `$HOME/.config/airport-chaos-monitor`, its own production password, recipient and lock, and `--production --sendmail`. Never share credentials or copy state. The older stdout mode without `--sendmail` relies on cron mail delivery without queue acknowledgement. `--test-mail` prints a test line for that mode. Resolve any queued incidents before changing modes.
 
-Cron sends each new alert label immediately and repeats it at most every 30 minutes while unresolved. Each incident clears independently after two clear polls at least 30 seconds apart. An unrelated open warning no longer hides recovery or a subsequent outage. Missing telemetry cannot clear the affected pressure, disk or backup alert. Verify service recovery on receipt. Process RSS excludes separate workers, so check total service memory in Render as well. Exit codes are 0 for healthy, 1 for alerts and 2 for local failures. Local configuration failures go directly to cron until corrected. Check that private `state.json` advances every minute. Monitor this job independently with the existing host watchdog or check the timestamp daily. A stopped checker cannot send mail.
+The helper pins each environment to its configured HTTPS origin. It checks the website (`/` with the game loader), public API (`/api/store/catalog` with aircraft) and SQLite readiness (`/health`) independently. It rejects redirects, allows five seconds per probe and retries failed public probes once after 30 seconds. These checks create no sessions or transactions. Only `/admin/monitoring` receives credentials. An admin rejection pauses private checks for at least 15 minutes.
+
+The checker issues each new alert immediately and reminds at most every 30 minutes while unresolved. Each incident clears independently after two clear polls at least 30 seconds apart. Missing telemetry cannot clear the affected pressure, disk or backup alert. Verify service recovery on receipt. Exit codes are 0 for healthy, 1 for alerts and 2 for local failures. Local configuration failures go directly to cron until corrected. Check that private `state.json` advances every minute. Monitor this job independently with the existing host watchdog or check the timestamp daily. A stopped checker cannot send mail.
 
 Keep dated evidence of test delivery, a fresh `lastDaily`, private restore rehearsal and crash dashboard access. If there is no trusted host or working mail delivery, private alerting remains pending. Until then check `/admin/monitoring` and [database status](database-recovery.md) manually. Only a verified off-host daily backup updates `lastDaily`. A recent manual backup alone cannot clear that requirement.
 
 ## Triage
 
-The helper compares private aggregate counters over five minutes, preserving up to six samples. Compare estimated process restarts with planned deployments. Counters reset on restart, so inspect platform events for incidents between polls. Keep host and server clocks synchronized. For an offline rehearsal use `node --test scripts/check-service.test.mjs` and `./node_modules/.bin/tsx --test server/src/service-monitor.test.ts`.
+The helper compares private aggregate counters over five minutes, preserving up to six samples. Compare restarts with planned deployments. Counters reset on restart, so inspect platform events for incidents between polls. Keep host and server clocks synchronized. For an offline rehearsal in the repository use `node --test scripts/check-service.test.mjs` and `./node_modules/.bin/tsx --test server/src/service-monitor.test.ts`. The tests simulate queue acceptance and rejection without sending mail.
 
 | Severity | Suggested trigger | First action |
 | --- | --- | --- |
@@ -53,7 +77,7 @@ The helper compares private aggregate counters over five minutes, preserving up 
 | Critical | Disk ≥85%, failed backup or scheduled backup stale beyond 26 h | Run `node server/dist/database-ops.js status` privately. Follow [backup recovery](database-recovery.md). Verify off-host copy and isolated restore. |
 | Warning | Any increase in analyticsFailures or missing report sections | Check SQLite errors, storage, schema and cleanup. Flag incomplete data. Never repeat player transactions to repair telemetry. |
 | Warning | Disk ≥70%, unreadable storage status, backup running >1 h or missing daily schedule | Check space, private status file, scheduler and archive credentials before the next backup. |
-| Warning | CPU >70% of quota, RSS >75% of limit or loop p95 >20 ms for three windows | Compare host throttling with joins and load. Investigate regressions before raising the limit. |
+| Warning | Service CPU >70% of quota, service memory >75% of limit or loop p95 >20 ms for three windows | Compare host throttling, file cache, backup activity, joins and load. Investigate regressions while keeping the capacity limit. |
 | Warning | ≥3 server, socket, unexpected disconnect, purchase or payment failure events per counter in 5 min | Check release and transport health, provider configuration and callback rejections. Escalate persistent failures or settlement risk. |
 | Warning | ≥10 auth failures, rejected handshakes, invalid messages, rate-limit hits, rejected reward claims or rejected callbacks per counter in 5 min | Check gameplay traffic, reward eligibility, identity and callbacks. Preserve validation and rate limits. Investigate before taking any player action. |
 | Warning | Full occupancy at three consecutive polls, ≥3 joins over five seconds or ≥3 full-server rejections in 5 min | Check occupancy, reconnect holds, latency and loading. Keep the verified admission limit. |
