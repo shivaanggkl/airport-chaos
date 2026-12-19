@@ -439,8 +439,12 @@ test('monster HUD keeps the common aim circle and receipt feedback stays isolate
     const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
     const rule=css.match(/\.monster-arrival-focus :is\([^}]+\}/)?.[0];assert(rule);assert(!rule.includes('#acquisition-circle'));
     const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
-    assert.match(main,/monsterImpact.attemptId === journeyAttempt\?\.attemptId/);
-    assert.match(main,/finishProjectileAtImpact\(projectile, monsterImpact.position\)/);
+    const removal=main.slice(main.indexOf("message.type === 'projectileRemove'"),main.indexOf("message.type === 'damage'"));
+    assert.match(removal,/monsterImpact\.attemptId === journeyAttempt\?\.attemptId && isMonsterJourneyMission\(journeyAttempt\?\.missionId\)/);
+    assert.match(removal,/const contact = view\.bulletImpactPosition\(monsterImpact\);/);
+    assert.match(removal,/finishMonsterProjectileAtImpact\(projectile, contact\);\s*projectile\.onImpact = onImpact;/);
+    assert.match(removal,/if \(monsterView !== view\) return;\s*const surface = view\.bulletImpactPosition\(monsterImpact\);/);
+    assert.match(removal,/view\.showBulletImpact\(\{ position: surface, sequence: monsterImpact\.sequence \}/);
 });
 
 test('confirmed M19 surface impacts use the server point, emit bounded sparks/smoke once, and dispose cleanly',async()=>{

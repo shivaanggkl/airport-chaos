@@ -107,7 +107,13 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
     sockets.add(socket);
     const closed = once(socket, 'close').then(([code]) => { sockets.delete(socket); return code; });
     let welcomed = false;
-    socket.on('message', raw => { if (!welcomed) welcomed = JSON.parse(String(raw)).type === 'welcome'; });
+    const beforeWelcome: unknown[] = [];
+    socket.on('message', raw => {
+      if (welcomed) return;
+      const packet = JSON.parse(String(raw));
+      if (packet.type === 'welcome') welcomed = true;
+      else beforeWelcome.push(packet);
+    });
     async function next(type: string) {
       for await (const [raw] of on(socket, 'message', { close: ['close'], signal: AbortSignal.timeout(5000) })) {
         const packet = JSON.parse(String(raw));
@@ -118,6 +124,7 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
     return { socket, next, closed, async rejected() {
       assert.equal(await closed, 4013);
       assert.equal(welcomed, false);
+      assert.deepEqual(beforeWelcome, [{ type: 'serverFull', code: 'SERVER_FULL', retryAfterMs: 5000 }]);
     } };
   }
 
