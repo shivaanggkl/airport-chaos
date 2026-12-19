@@ -2,10 +2,8 @@ import { lstatSync } from 'node:fs';
 import { pausePath } from './release-snapshot.js';
 import { DatabaseSync } from 'node:sqlite';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { processDeletion } from './account-deletion.js';
 import { archiveBackup, type BackupEntry } from './backup-retention.js';
 import { backupHealth, createBackup, restoreBackup, retryArchive, verifyBackup } from './database-backup.js';
-import { initializeDatabase, migrateDatabase } from './database-migration.js';
 import { checkIntegrity, checkSchema, schemaVersion } from './database-schema.js';
 import { cutoverEvidence } from './staging-cutover.js';
 import { serverConfiguration } from './release-config.js';
@@ -32,6 +30,7 @@ async function run([command, arg, extra, ...rest]: string[]) {
       body += chunk;
       if (body.length > 4096) throw new Error();
     }
+    const { processDeletion } = await import('./account-deletion.js');
     return processDeletion(database, environment, JSON.parse(body), apply);
   }
   const scheduled = process.env.AIRPORT_CHAOS_BACKUP_DAILY === 'true';
@@ -40,11 +39,14 @@ async function run([command, arg, extra, ...rest]: string[]) {
     if (!bucket || environment === 'unknown') throw new Error();
     return archiveBackup(dir, entry, bucket, 'airport-chaos/' + environment + '/');
   };
+  // Keep the store constructors and payment SDKs out of the daily worker.
   if (command === 'init' && arg === '--authorize-empty' && !extra) {
+    const { initializeDatabase } = await import('./database-migration.js');
     initializeDatabase(database);
     return { initialized: true, schemaVersion };
   }
   if (command === 'migrate' && !arg) {
+    const { migrateDatabase } = await import('./database-migration.js');
     migrateDatabase(database);
     return { migrated: true, schemaVersion };
   }
