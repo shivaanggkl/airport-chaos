@@ -21,7 +21,8 @@ test('mission targets reuse world, radar, and map guidance paths', () => {
   assert.match(main, /ACE TARGET/);
   assert.match(main, /paintMissionEventMarker\(missionEventMarker[\s\S]*'VIP'/);
   assert.match(main, /drawRadarMarker\(direction[\s\S]*'mission'/);
-  assert.match(main, /missionTarget: activeMission\?\.targetId === id/);
+  assert.match(main, /missionTarget:\s*journeyMode\s*\|\|\s*activeMission\?\.targetId\s*===\s*id\b/);
+  assert.match(main, /missionTarget:\s*activeMission\?\.targetId\s*===\s*human\.playerId\s*\|\|\s*skyDuelMode/);
   assert.doesNotMatch(challenges, /missionGuidance/);
   assert.match(main, /missionLocationTarget[\s\S]*drawRadarMarker\(direction, missionLocation\.x, missionLocation\.z, 'mission', 'NEXT'\)/);
   assert.match(main, /missionLocationMarker[\s\S]*NEXT: \$\{locationTarget\.label\}/);
@@ -36,7 +37,7 @@ test('Wanted and precision landing guidance reflect authoritative mechanics', ()
 });
 
 test('Grand Tour, Central Air Supremacy, and #1 Pilot expose compact live progress', () => {
-  assert.match(main, /DALLAS GRAND TOUR — STEP/);
+  assert.match(main, /\$\{cityDisplayNames\.dallas\.toUpperCase\(\)\} GRAND TOUR — STEP/);
   assert.match(main, /LOW FLIGHT:/);
   assert.match(main, /DOWNTOWN LOW PASS:/);
   assert.match(main, /CENTRAL CONTROLLED:/);

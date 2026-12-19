@@ -5,13 +5,14 @@ import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as THREE from 'three';
+import {inDallasCore} from '../../shared/dallas-skyline.mjs';
 import {dallasLandmarks,landmarkBounds} from '../../shared/dallas-landmarks.mjs';
 import {generateDallasSkyline} from '../../shared/dallas-skyline.mjs';
 import {DALLAS_WORLD_SCALE as S} from '../../shared/dallas-world-scale.mjs';
 import {authoredDallasBuildings,replacedDallasFootprint,loadDallasCombatBuildings} from './dallas-collision-source.js';
 import {dallasElevationAt} from './dallas-elevation.js';
 import {loadTransportBuildings} from './giant-incoming.js';
-import {transportPose,transportTuning,transportFootprintRadius} from '../../shared/giant-incoming.mjs';
+import {transportPose,transportTuning,transportFootprintRadius,transportTurnRadius} from '../../shared/giant-incoming.mjs';
 import {monsterArena} from '../../shared/m19-environment.mjs';
 import {journeyDallas19} from '../../shared/journey-mission.mjs';
 import {monsterGeometry} from '../../shared/monster-arrival-geometry.mjs';
@@ -26,10 +27,25 @@ function renderedLandmarks(source){
  const materials=Object.fromEntries(['glassDark','glassBlue','glassGreen','steel','concrete','reunion'].map(name=>{const m=new THREE.MeshBasicMaterial();m.name=name;return[name,m];}));
  const terrain=(x,z)=>100+x*.001+z*.002;
  const geometries={towerFacadeStrip:new THREE.PlaneGeometry(1,1),signaturePrism:new THREE.CylinderGeometry(1,1,1,6),signatureTaper:new THREE.CylinderGeometry(.58,1,1,5),signatureNeedle:new THREE.CylinderGeometry(.25,.45,1,6)};
- const context=vm.createContext({THREE,dallasLandmarks,landmarkBounds,landmarkMaterials:materials,getTerrainHeight:terrain,dallasLocations:{lasColinas:{x:-13500,z:-9350}},...geometries});
+ const context=vm.createContext({THREE,inDallasCore,dallasLandmarks,landmarkBounds,landmarkMaterials:materials,getTerrainHeight:terrain,dallasLocations:{lasColinas:{x:-13500,z:-9350}},...geometries});
  vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
- const scene=new THREE.Scene(),bounds=[];context.addDallasSkyline(scene,bounds);
+ const scene=new THREE.Scene(),bounds=[];context.addDallasSkyline(scene,scene,bounds);
  const meshes=scene.children.map(o=>({type:o.type,geometry:o.geometry.type,parameters:o.geometry.parameters,position:o.position.toArray(),rotation:o.quaternion.toArray(),scale:o.scale.toArray(),material:o.material.name,count:o.count,instances:o.instanceMatrix?Array.from(o.instanceMatrix.array):undefined}));
+ // Compare the district batch with the individual tower transforms covered by the golden hash.
+ const core = new THREE.Group(), outside = new THREE.Scene(), expected = new THREE.Group();
+ const groupedBounds = [];
+ context.addDallasSkyline(new THREE.Scene(),expected,[]);
+ const matrices = expected.children.filter(o=>o.geometry===geometries.towerFacadeStrip)
+  .flatMap(o=>Array.from(o.instanceMatrix.array));
+ const bays = new THREE.InstancedMesh(geometries.towerFacadeStrip,materials.steel,matrices.length/16);
+ bays.count = 0;
+ context.addDallasSkyline(outside,core,groupedBounds,bays);
+ assert.deepEqual(groupedBounds,bounds);
+ assert.equal(core.children.filter(o=>o.geometry===geometries.towerFacadeStrip).length,1);
+ assert.equal(bays.parent,core);
+ assert.equal(bays.count*16,matrices.length);
+ assert.deepEqual(Array.from(bays.instanceMatrix.array),matrices);
+ bays.dispose();
  const snapshot=JSON.stringify({meshes,bounds});
  for(const o of scene.children)o.geometry.dispose();for(const g of Object.values(geometries))g.dispose();for(const m of Object.values(materials))m.dispose();
  return createHash('sha256').update(snapshot).digest('hex');
@@ -53,7 +69,8 @@ test('authored server occlusion matches the renderer collision envelopes after e
 test('both authoritative building indexes replace invisible downtown footprints and include the visible skyline',()=>{
  const authored=authoredDallasBuildings(),key=b=>JSON.stringify(b),known=new Set(authored.map(key));
  const reach=monsterAttackRange+journeyDallas19.monster.height*Math.hypot(monsterGeometry.mouth.x,monsterGeometry.mouth.z)+300;
- const first=transportPose(0),last=transportPose(transportTuning.durationMs),transportReach=COMBAT_RANGE+transportFootprintRadius;
+ // The return leg is offset by the turn diameter. Include the same aircraft clearance as the route corridor.
+ const first=transportPose(0),last=transportPose(transportTuning.durationMs),transportReach=COMBAT_RANGE+1.5*transportFootprintRadius+2*transportTurnRadius;
  const coverages=[{minX:monsterArena.minX-reach,maxX:monsterArena.maxX+reach,minZ:monsterArena.minZ-reach,maxZ:monsterArena.maxZ+reach},
   {minX:first.x-transportReach,maxX:last.x+transportReach,minZ:Math.min(first.z,last.z)-transportReach,maxZ:Math.max(first.z,last.z)+transportReach}];
  for(const [index,view] of [loadMonsterDistrictBuildings(),loadTransportBuildings()].entries()){

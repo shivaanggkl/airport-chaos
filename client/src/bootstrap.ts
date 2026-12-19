@@ -2527,6 +2527,7 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   // Flight has taken over #garage-overlay with its own controls. Retire the
   // displaced menu view only after the game imports have succeeded.
   garage.dispose();
+  gameStore.releasePreviewsForFlight();
   notifySharedMenuPreferences();
   gameRoot.hidden = false;
   missionJourney.hide();

@@ -3,14 +3,16 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { journeyDallas07 } from '../../shared/journey-mission.mjs';
 import { addisonClimbGates } from '../../shared/city-challenges.mjs';
+import { airportForCity } from '../../shared/city-airports.mjs';
+import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
 import { climbGateInstruction, climbDepartureTurnSide, confirmedGateObjective, precisionGateBearing, projectMissionObjective } from '../../client/src/objective-guidance.ts';
 
-test('Mission 7 has no gates; shared climb challenge uses only the confirmed active gate and cleans up after completion', () => {
+test('Giant Plane has no gates; shared climb challenge uses only the confirmed active gate and cleans up after completion', () => {
   assert.equal(journeyDallas07.gates.length, 0);
   const attempt = { attemptId: 'test-attempt', gateIndex: 0, status: 'APPROACH' };
   const gate1 = confirmedGateObjective(attempt, addisonClimbGates, () => 25);
   assert.equal(gate1?.label, 'GATE 1');
-  assert.equal(gate1?.position.y, 335);
+  assert.equal(gate1?.position.y, 25 + 310 * DALLAS_WORLD_SCALE);
   assert.equal(gate1?.bottomCue, true);
   assert.equal(confirmedGateObjective({ ...attempt, gateIndex: 1 }, addisonClimbGates, () => 25)?.label, 'GATE 2');
   assert.equal(confirmedGateObjective({ ...attempt, gateIndex: 4, status: 'COMPLETED' }, addisonClimbGates, () => 25), null);
@@ -94,9 +96,10 @@ test('Confirmed gate cue follows a visible gate and docks below the aircraft whe
 
 test('Addison departure keeps Gate 1 turn guidance stable until the aircraft faces the gate', () => {
   const gate = addisonClimbGates[0];
-  const spawnX = -3_700;
-  const spawnZ = -21_100 + 670;
-  const departureBearing = precisionGateBearing(spawnX, spawnZ, 0, gate.x, gate.z);
+  const runway = airportForCity('dallas', 'addison');
+  const spawnX = runway.x;
+  const spawnZ = runway.z + 670 * DALLAS_WORLD_SCALE;
+  const departureBearing = precisionGateBearing(spawnX, spawnZ, runway.heading, gate.x, gate.z);
   assert.ok(Math.abs(departureBearing.angle) > Math.PI * 5 / 9);
   let turnSide = climbDepartureTurnSide(1, true, departureBearing.angle, null);
   assert.equal(turnSide, null);
