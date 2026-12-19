@@ -7,6 +7,7 @@ export type NativeAuthPlatform = 'ios' | 'android';
 export type OAuthProviderConfig = {
   provider: OAuthProvider;
   clientId: string;
+  dedicatedGoogleProject?: boolean;
   clientSecret?: string;
   redirectUri: string;
   teamId?: string;
@@ -59,6 +60,36 @@ function privateKeyEnv(value: string | undefined): string | undefined {
   return stringEnv(value)?.replace(/\\n/g, '\n');
 }
 
+// SHA-256 fingerprints of the approved public client IDs. A valid callback
+// alone cannot detect a credential copied from the wrong Render environment.
+const googleAudiences = {
+  staging: {
+    legacy: 'dd912afa9be4c2d7667ca34a198f9e310e4cb97d860b351fd75b11f94887e04e',
+    web: '8d9b1215a516471f0a2a523fad85f14dcabc41de0e90f3b6612dd137fd6a3de5',
+  },
+  production: {
+    legacy: 'd4fe72f51cb06a22bcc34a68cdd54fb70690f9fd2d88e8ebe35c0580990ee066',
+    web: '385ac3427e318bd7b2e8d9b5e3e5843865018925952289fcc290f2371d2df86d',
+  },
+};
+
+function fingerprint(id: string) {
+  return createHash('sha256').update(id).digest('hex');
+}
+
+export function checkGoogleDeployment(env: NodeJS.ProcessEnv = process.env): void {
+  const release = releaseEnvironment(env);
+  if (release !== 'staging' && release !== 'production') return;
+  const expected = googleAudiences[release];
+  const web = stringEnv(env.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
+  const native = stringEnv(env.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ?? web);
+  if ((web && ![expected.legacy, expected.web].includes(fingerprint(web))) ||
+      (native && fingerprint(native) !== expected.legacy) ||
+      (web && !providerConfig('google', env))) {
+    throw new Error('[config] Check Google web credentials, callback and native audience for this environment.');
+  }
+}
+
 export function providerConfig(provider: OAuthProvider, environment: NodeJS.ProcessEnv = process.env): OAuthProviderConfig | undefined {
   if (releaseEnvironment(environment) === 'unknown' || !environment.AIRPORT_CHAOS_WEB_ORIGIN) return undefined;
   const callback = environment.AIRPORT_CHAOS_WEB_ORIGIN + '/api/auth/oauth/' + provider + '/callback';
@@ -67,7 +98,10 @@ export function providerConfig(provider: OAuthProvider, environment: NodeJS.Proc
     const redirectUri = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_REDIRECT_URI);
     const clientSecret = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET);
     if (!clientId || !clientSecret || redirectUri !== callback) return undefined;
-    return { provider, clientId, redirectUri, clientSecret };
+    const release = releaseEnvironment(environment);
+    const dedicatedGoogleProject = (release === 'production' || release === 'staging') &&
+      fingerprint(clientId) === googleAudiences[release].web;
+    return { provider, clientId, redirectUri, clientSecret, dedicatedGoogleProject };
   }
   const clientId = stringEnv(environment.AIRPORT_CHAOS_APPLE_CLIENT_ID);
   const redirectUri = stringEnv(environment.AIRPORT_CHAOS_APPLE_REDIRECT_URI);
@@ -90,7 +124,11 @@ export function nativeProviderConfig(
     if (platform !== 'ios') return undefined;
     return { provider, platform, audience: 'com.vadensoftware.airportchaos' };
   }
-  const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
+  if (releaseEnvironment(environment) === 'unknown') return undefined;
+  // Existing native apps may still belong to the previous Google project.
+  // An explicit empty override disables native Google instead of falling back.
+  const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ??
+    environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
   if (!serverClientId) return undefined;
   if (platform === 'ios') {
     const iosClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
@@ -109,10 +147,11 @@ function parseJwtPart<T>(value: string): T {
   catch { throw new Error('Provider authentication failed.'); }
 }
 
-function exactAudience(claims: JwtClaims, expected: string): boolean {
+function exactAudience(provider: OAuthProvider, claims: JwtClaims, expected: string): boolean {
   if (claims.aud === expected) return true;
   if (!Array.isArray(claims.aud) || !claims.aud.every((entry) => typeof entry === 'string') || !claims.aud.includes(expected)) return false;
-  return claims.aud.length === 1 || claims.azp === expected;
+  // A Google flow trusts only its own audience, never a web/native or environment mix.
+  return claims.aud.length === 1 || (provider === 'apple' && claims.azp === expected);
 }
 
 function verifiedEmail(claims: JwtClaims): string | undefined {
@@ -153,7 +192,7 @@ export function verifyProviderIdToken(
 
   const nowSeconds = Math.floor((expected.now ?? Date.now()) / 1_000);
   const issuerValid = provider === 'google' ? typeof claims.iss === 'string' && googleIssuer.has(claims.iss) : claims.iss === 'https://appleid.apple.com';
-  if (!issuerValid || !exactAudience(claims, expected.clientId)) throw new Error('Provider authentication failed.');
+  if (!issuerValid || !exactAudience(provider, claims, expected.clientId)) throw new Error('Provider authentication failed.');
   if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
       typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 || claims.iat >= claims.exp) throw new Error('Provider authentication failed.');
   if (claims.nonce !== expected.nonce) throw new Error('Provider authentication failed.');
@@ -287,6 +326,9 @@ export async function verifyAndRevokeForDeletion(
 ): Promise<'mismatch' | 'pending' | 'revoked'> {
   const { identity, payload } = await verifiedGrant(config, values, fetcher);
   if (!accept(identity)) return 'mismatch';
+  // Google revokes access across the entire project. A legacy client shares
+  // its project with other applications, including during a rollback.
+  if (config.provider === 'google' && !config.dedicatedGoogleProject) return 'pending';
   const refresh = typeof payload.refresh_token === 'string' && !!payload.refresh_token;
   const token = refresh ? payload.refresh_token : payload.access_token;
   if (typeof token !== 'string' || !token) return 'pending';

@@ -163,6 +163,26 @@ test('provider deletion checks exact identity and single-use proof, protects a t
   } finally { after.close(); }
 });
 
+test('a Google web disconnect never clears a separate legacy or native grant', t => {
+  const { path, db, auth, guest } = fixture(t);
+  const callback = 'https://game.example/api/auth/oauth/google/callback';
+  const login = auth.beginOAuthFlow(guest, 'google', 'login', callback, '/')!;
+  const verified = { provider: 'google', subject: 'mock', tokenHash: randomUUID(), expiresAt: Date.now() + 60_000 } as const;
+  const identity = auth.completeProviderAuth(auth.consumeOAuthFlow(login.state, 'google')!, verified).identity!;
+  const start = auth.beginOAuthFlow(identity, 'google', 'delete', callback, '/')!;
+  const flow = auth.consumeOAuthFlow(start.state, 'google')!;
+  assert.ok(auth.requestProviderDeletion(flow, { ...verified, tokenHash: randomUUID() }));
+  auth.markProviderRevoked(flow);
+  const request = review(path, identity.pilotId, identity.accountId);
+  assert.ok(request.googleWebRevoked);
+  assert.deepEqual(request.revoked, []);
+  assert.deepEqual(request.providers, ['google']);
+  db.close();
+  assert.throws(() => apply(path, request), /provider evidence/);
+  const google = { status: 'no-grant-notice', evidenceRef: 'fixture-grant-review' };
+  assert.deepEqual(apply(path, { ...request, revocations: { google } }), { status: 'completed' });
+});
+
 test('pending referral needs explicit resolution and no-token notices never count as provider revocation', t => {
   const { path, db, auth, guest, profiles } = fixture(t);
   const other = auth.issue(undefined, false);

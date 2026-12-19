@@ -1410,7 +1410,7 @@ async function requestAccountDeletion(expectedPilotId: string): Promise<string> 
   await clearNativeProviderState();
   return challenge.provider === 'apple'
     ? 'Request received. To disconnect, open iPhone Settings → your name → Sign in with Apple → Airport Chaos → Delete.'
-    : 'Request received. To disconnect, open Google Account → Third-party connections → Airport Chaos → Stop using Sign in with Google.';
+    : 'Request received. Check Google Account → Third-party connections. Only remove an entry you recognize as Airport Chaos alone. If unsure, contact support.';
 }
 
 async function hubAccountRequest(path: 'logout' | 'pilot-name', payload: Record<string, string> = {}): Promise<PilotMenuAccountResult> {

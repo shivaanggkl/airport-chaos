@@ -3,7 +3,8 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, verifyNativeProviderToken, verifyProviderIdToken, type OAuthProvider } from './oauth-providers.js';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
+import { checkGoogleDeployment, createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, verifyProviderIdToken, type OAuthProvider } from './oauth-providers.js';
 
 const now = 1_700_000_000_000;
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -78,6 +79,7 @@ test('Apple OIDC rejects wrong issuer, audience, expiry, nonce, and signature', 
 
 test('native provider configuration uses one backend Google audience and the native Apple app ID', () => {
   const environment = {
+    NODE_ENV: 'development',
     AIRPORT_CHAOS_GOOGLE_CLIENT_ID: 'google-web-client',
     AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID: 'google-ios-client',
   } as NodeJS.ProcessEnv;
@@ -91,7 +93,43 @@ test('native provider configuration uses one backend Google audience and the nat
     provider: 'apple', platform: 'ios', audience: 'com.vadensoftware.airportchaos',
   });
   assert.equal(nativeProviderConfig('apple', 'android', environment), undefined);
-  assert.equal(nativeProviderConfig('google', 'ios', { AIRPORT_CHAOS_GOOGLE_CLIENT_ID: 'google-web-client' }), undefined);
+  assert.equal(nativeProviderConfig('google', 'ios', { ...environment, AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID: undefined }), undefined);
+});
+
+test('Google web and native flows accept only their own signed audience in each release environment', () => {
+  const audiences = ['production-web', 'production-native', 'staging-web', 'staging-native'];
+  for (const stage of ['production', 'staging']) {
+    const staging = stage === 'staging';
+    const origin = staging ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
+    const env = {
+      NODE_ENV: 'production', RENDER: 'true', RENDER_GIT_BRANCH: staging ? 'staging' : 'main',
+      RENDER_SERVICE_ID: staging ? 'srv-db246fflot8c73dp2p40' : 'srv-dahokh1594qs73ftqjdg',
+      AIRPORT_CHAOS_WEB_ORIGIN: origin, AIRPORT_CHAOS_GOOGLE_REDIRECT_URI: origin + '/api/auth/oauth/google/callback',
+      AIRPORT_CHAOS_GOOGLE_CLIENT_ID: stage + '-web', AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET: 'fixture',
+      AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: stage + '-native', AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID: 'ios-app',
+    };
+    const web = providerConfig('google', env);
+    assert.equal(web?.clientId, stage + '-web');
+    assert.equal(web?.dedicatedGoogleProject, false);
+    assert.throws(() => checkGoogleDeployment(env), /Google web credentials/, 'unapproved audiences cannot start the server');
+    for (const platform of ['ios', 'android'] as const) {
+      const native = nativeProviderConfig('google', platform, env);
+      assert.equal(native?.serverClientId, stage + '-native');
+      assert.equal(native?.audience, stage + '-native');
+      assert.equal(native?.iosClientId, platform === 'ios' ? 'ios-app' : undefined);
+      assert.equal(nativeProviderConfig('google', platform, { ...env, AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: ' ' }), undefined);
+      assert.equal(nativeProviderConfig('google', platform, { ...env, IS_PULL_REQUEST: 'true' }), undefined);
+    }
+    for (const clientId of [web!.clientId, nativeProviderConfig('google', 'ios', env)!.audience]) {
+      const verify = (aud: string | string[]) => verifyProviderIdToken('google', token('google', { aud, azp: clientId }),
+        { clientId, nonce: 'expected-nonce', now }, { keys: [jwk] });
+      assert.equal(verify(clientId).subject, 'google-subject');
+      for (const other of audiences.filter(id => id !== clientId)) {
+        assert.throws(() => verify(other), /Provider authentication failed/);
+        assert.throws(() => verify([clientId, other]), /Provider authentication failed/);
+      }
+    }
+  }
 });
 
 test('native Google and Apple credentials are JWKS-verified with exact audience and nonce', async () => {
@@ -181,7 +219,7 @@ test('provider tokens and server credentials are absent from client-authoritativ
 
 for (const provider of ['google', 'apple'] as const) {
   test(provider + ' deletion revokes only the matching verified grant and fails closed on provider errors', async () => {
-    const config = { provider, clientId: provider + '-client', redirectUri: 'https://example.invalid/return',
+    const config = { provider, clientId: provider + '-client', redirectUri: 'https://example.invalid/return', dedicatedGoogleProject: provider === 'google',
       keyId: 'test-key', teamId: 'test-team',
       privateKey: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString() };
     const code = { code: 'test-only', nonce: 'expected-nonce', codeVerifier: 'fixture' };
@@ -208,6 +246,12 @@ for (const provider of ['google', 'apple'] as const) {
     const accepted = (identity: { subject: string }) => identity.subject === provider + '-subject';
     await assert.rejects(verifyAndRevokeForDeletion(config, { ...code, nonce: 'wrong' }, accepted, fetcher));
     assert.equal(await verifyAndRevokeForDeletion(config, code, () => false, fetcher), 'mismatch');
+    if (provider === 'google') {
+      let verified = false;
+      assert.equal(await verifyAndRevokeForDeletion({ ...config, dedicatedGoogleProject: false }, code,
+        identity => verified = accepted(identity), fetcher), 'pending');
+      assert.ok(verified, 'legacy deletion still authenticates the owner without revoking the shared project');
+    }
     assert.equal(revocations, 0);
     assert.equal(await verifyAndRevokeForDeletion(config, code, accepted, fetcher), 'pending');
     status = 200;
