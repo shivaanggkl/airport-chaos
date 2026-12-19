@@ -176,7 +176,11 @@ test('the SDK streams signed, conditional, encrypted uploads to the pinned AWS r
     AWS_ACCESS_KEY_ID: 'synthetic', AWS_SECRET_ACCESS_KEY: 'synthetic' };
   const client = new S3({ region: 'us-west-2' });
   t.after(() => { process.env = env; client.destroy(); rmSync(dir, { recursive: true, force: true }); });
-  const entry = backup(1);
+  // Cross the cache window and end mid-block. Distinct blocks also catch
+  // premature buffer reuse by the stream or the transport.
+  const snapshot = Buffer.alloc(8 * 1024 * 1024 + 113);
+  for (let offset = 0; offset < snapshot.length; offset += 65536) snapshot.writeUInt32LE(offset, offset);
+  const entry = { ...backup(1), bytes: snapshot.length, sha256: sha(snapshot).toString('hex') };
   writeFileSync(join(dir, 'snapshot.sqlite'), snapshot);
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(entry));
   const uploads = new Map<string, Buffer>();

@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  chmodSync, closeSync, constants, copyFileSync, createReadStream, fsyncSync, lstatSync, mkdirSync,
+  chmodSync, closeSync, constants, copyFileSync, fsyncSync, lstatSync, mkdirSync,
   openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { backupId, dailyPeriod, parseManifest, type BackupEntry } from './backup-retention.js';
 import { checkIntegrity, checkSchema } from './database-schema.js';
+import { hasBackupHeadroom } from './database-schedule.js';
 
 type Archive = (directory: string, entry: BackupEntry) => Promise<void>;
 type Status = {
@@ -112,8 +114,17 @@ async function withJob<T>(database: string, job: (root: string, status: Status) 
 
 async function checksum(path: string) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
+  // Hash consumes the bytes synchronously. Reuse one native buffer instead
+  // of leaving a stream of external allocations for V8 to collect.
+  const buffer = Buffer.allocUnsafe(256 * 1024);
+  const file = await open(path, 'r');
+  try {
+    for (;;) {
+      const { bytesRead } = await file.read(buffer);
+      if (!bytesRead) return hash.digest('hex');
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally { await file.close(); }
 }
 
 function inspectSnapshot(path: string) {
@@ -142,14 +153,23 @@ export async function verifyBackup(directory: string): Promise<BackupEntry> {
   return entry;
 }
 
-async function capture(database: string, destination: string) {
+async function capture(database: string, destination: string, scheduled: boolean) {
   const source = new DatabaseSync(database, { readOnly: true });
   try {
     const pages = Number(source.prepare('PRAGMA page_count').get()!.page_count);
     const size = Number(source.prepare('PRAGMA page_size').get()!.page_size);
     requireSpace(dirname(destination), pages * size);
     // Use SQLite's online backup API. The copy includes committed WAL pages.
-    await backup(source, destination, { rate: 128 });
+    // A cold source can charge file pages much faster than the parent timer.
+    // Stop between bounded batches instead of waiting for the full copy.
+    let steps = 0;
+    const progress = () => {
+      if (steps++ % 4 === 0 && !hasBackupHeadroom(undefined, 0, true))
+        throw new Error('[database] Daily snapshot deferred for memory pressure.');
+    };
+    await backup(source, destination, scheduled
+      ? { rate: Math.min(128, Math.floor(512 * 1024 / size)), progress }
+      : { rate: 128 });
   } finally { source.close(); }
   chmodSync(destination, 0o600);
   // Make the snapshot self-contained without changing the source journal mode.
@@ -198,7 +218,7 @@ export async function createBackup(database: string, kind: BackupEntry['kind'], 
         writeStatus(root, status);
       }
       mkdirSync(tmp, { mode: 0o700 });
-      await capture(database, path);
+      await capture(database, path, ifDue);
       const revision = process.env.RENDER_GIT_COMMIT ?? process.env.AIRPORT_CHAOS_APP_REVISION ?? '';
       const entry: BackupEntry = {
         id, kind, createdAt, bytes: bytes(path), schemaVersion: inspectSnapshot(path),

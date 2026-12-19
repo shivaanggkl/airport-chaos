@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { closeSync, constants, createReadStream, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export type BackupEntry = {
   id: string;
@@ -75,6 +78,35 @@ type S3 = ((request: Request) => Promise<{
   manifest?: Buffer;
 }>) & { close?: () => void };
 
+const cacheWindow = 8 * 1024 * 1024;
+
+// GNU dd count=0 reads no bytes. On Linux it advises the kernel to discard
+// clean pages of this sealed snapshot only. Never pass the live database,
+// a path, credentials, or a writable descriptor to the helper.
+function releaseSnapshotCache(path: string) {
+  if (process.platform !== 'linux') return;
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    spawnSync('/usr/bin/dd', ['iflag=nocache', 'count=0'], {
+      env: {}, stdio: [fd, 'ignore', 'ignore'], timeout: 2000, killSignal: 'SIGKILL',
+    }); // Advisory only. The scheduler enforces memory limits independently.
+  } finally { closeSync(fd); }
+}
+
+async function* uploadSnapshot(path: string) {
+  let buffered = 0;
+  for await (const chunk of createReadStream(path, { highWaterMark: 256 * 1024 })) {
+    yield chunk;
+    buffered += chunk.length;
+    if (buffered >= cacheWindow) {
+      releaseSnapshotCache(path);
+      buffered = 0;
+    }
+    // Limit bursts of disk and network work on a shared half CPU.
+    await delay(20);
+  }
+}
+
 // Only the archive worker loads the SDK. Never inherit profiles, bucket owners
 // or custom endpoints. One bounded stream per upload, no whole-database buffer.
 async function awsStorage(bucket: string): Promise<S3> {
@@ -105,7 +137,9 @@ async function awsStorage(bucket: string): Promise<S3> {
         return { ...result, manifest: Buffer.from(await result.Body.transformToByteArray()) };
       }
       case 'put-object': {
-        const body = createReadStream(input.path);
+        const body = input.path.endsWith('/snapshot.sqlite')
+          ? Readable.from(uploadSnapshot(input.path), { objectMode: false })
+          : createReadStream(input.path);
         try {
           return await client.putObject({ ...base, Key: input.key, Body: body, ContentLength: lstatSync(input.path).size,
             IfNoneMatch: '*', ServerSideEncryption: 'AES256', ChecksumAlgorithm: 'SHA256', ChecksumSHA256: input.sha256 });
@@ -179,12 +213,13 @@ export async function archiveBackup(directory: string, entry: BackupEntry, bucke
   requireValid(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) && /^airport-chaos\/(production|staging|local)\/$/.test(prefix));
   let store: S3 | undefined;
   try {
-    const s3 = store = adapter ?? await awsStorage(bucket);
     const snapshot = join(directory, 'snapshot.sqlite'), manifest = join(directory, 'manifest.json');
     const stat = lstatSync(snapshot);
     const local = parseManifest(manifest);
     requireValid(stat.isFile() && stat.size === entry.bytes &&
       Object.keys(local.entry).every(key => local.entry[key as keyof BackupEntry] === entry[key as keyof BackupEntry]));
+    if (!adapter && entry.bytes >= cacheWindow) releaseSnapshotCache(snapshot);
+    const s3 = store = adapter ?? await awsStorage(bucket);
     await privateBucket(s3);
     const files = await inventory(s3, prefix);
     const put = async (name: string, path: string, hash: string) => {

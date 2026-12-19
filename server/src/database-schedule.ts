@@ -1,25 +1,36 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { setPriority } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { ReleaseEnvironment } from './release-config.js';
 
-// Reserve headroom for the worker and native SQLite/stream buffers on small
-// Linux instances. Inactive file cache is reclaimable. A deferral uses the
-// same alert and retry path as other failures, never a false success.
-export function hasBackupHeadroom(root = '/sys/fs/cgroup'): boolean {
+const MiB = 1024 * 1024;
+
+// Keep both limits. A snapshot is charged as file cache even when it can be
+// reclaimed. Budget for a full copy before the SDK, then for upload buffers.
+export function hasBackupHeadroom(root = '/sys/fs/cgroup', bytes = 0, running = false): boolean {
   try {
-    const read = (file: string) => readFileSync(root + '/' + file, 'utf8');
-    const limit = Number(read('memory.max'));
-    if (!Number.isFinite(limit)) return true;
+    const read = (file: string) => readFileSync(root + '/' + file, 'utf8').trim();
+    const max = read('memory.max');
+    if (max === 'max') return process.env.RENDER !== 'true';
+    const limit = Number(max);
     const used = Number(read('memory.current'));
     const cache = Number(/^inactive_file (\d+)$/m.exec(read('memory.stat'))?.[1] ?? 0);
-    return limit - used + Math.min(used, cache) >= 128 * 1024 * 1024;
-  } catch { return true; } // Hosts without cgroup v2 still have SQLite's disk guard.
+    if (![limit, used].every(n => Number.isSafeInteger(n) && n > 0)) return false;
+    const reserve = running ? 8 * MiB : Math.max(72 * MiB, bytes + 36 * MiB);
+    return used + reserve < limit * 459 / 512 &&
+      limit - used + Math.min(used, cache) >= (running ? 110 : 128) * MiB;
+  } catch (error) {
+    // No cgroup on local development hosts. Missing Render telemetry is unsafe.
+    return process.env.RENDER !== 'true' && (error as NodeJS.ErrnoException).code === 'ENOENT' &&
+      !existsSync(root + '/memory.max');
+  }
 }
 
 async function dailyWorker(): Promise<boolean> {
-  if (!hasBackupHeadroom()) return false;
+  const db = process.env.AIRPORT_CHAOS_PROFILE_DB;
+  const size = db ? statSync(db).size + (statSync(db + '-wal', { throwIfNoEntry: false })?.size ?? 0) : 0;
+  if (!hasBackupHeadroom(undefined, size)) return false;
   const source = import.meta.url.endsWith('.ts');
   const entry = fileURLToPath(new URL(source ? './database-ops.ts' : './database-ops.js', import.meta.url));
   const allowed = [
@@ -39,8 +50,17 @@ async function dailyWorker(): Promise<boolean> {
     if (child.pid) {
       try { setPriority(child.pid, 10); } catch { /* Best effort on restricted hosts. */ }
     }
-    child.once('error', () => resolve(false));
-    child.once('close', code => resolve(code === 0));
+    // Only while a worker runs. Capacity can change after admission (a cold
+    // source file, new flights). The next run resumes sealed daily copies.
+    const guard = setInterval(() => {
+      if (!hasBackupHeadroom(undefined, 0, true)) child.kill('SIGKILL');
+    }, 50).unref();
+    const finish = (code: number | null) => {
+      clearInterval(guard);
+      resolve(code === 0);
+    };
+    child.once('error', () => finish(null));
+    child.once('close', finish);
   });
 }
 

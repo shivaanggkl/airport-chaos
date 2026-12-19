@@ -3,20 +3,51 @@
 ## Available in the server
 
 - `GET /health` returns only `200 ok` or `503 unavailable`. Readiness checks the mounted file identity, schema version and a single profile-table read. It caches the answer for five seconds. It does not test writes, integrity or providers. Full gameplay capacity keeps the menu healthy.
-- `GET /admin/monitoring` returns aggregate JSON through the same rate-limited HTTP Basic gate as analytics. Set `AIRPORT_CHAOS_ADMIN_PASSWORD_HASH` in the server secret store. Use a random high-entropy password and its SHA-256 hex digest. Over trusted HTTPS only, run `curl --fail --user admin "$ORIGIN/admin/monitoring"` and enter the password at the prompt. Keep access and results private.
+- `GET /admin/monitoring` returns aggregate JSON. The rate-limited gate accepts a dedicated monitoring bearer token or the operator's existing HTTP Basic credentials. Only operators should use `AIRPORT_CHAOS_ADMIN_PASSWORD_HASH` to access analytics. Over trusted HTTPS only, run `curl --fail --user admin "$ORIGIN/admin/monitoring"` and enter the password at the prompt. Keep access and results private.
 - Poll once a minute. Compare counter **deltas**, including `admission.rejectedLaunches`. The checker resets comparisons when `startedAt` changes and uses `uptimeSeconds` for older releases. Occupancy counts active sessions, reservations and reconnect holds once each. `reservationToJoin` measures successful matching reservations through socket registration. It excludes earlier loading, failed attempts and time until controls respond.
 - `lastWindow` appears after one minute. `serviceCpuPercentOfQuota` averages cgroup v2 CPU across the service, including workers that exited during the window. `serviceMemoryBytes` and `serviceMemoryPercentOfLimit` sample current usage including charged file cache. Short memory spikes can escape these samples. Process CPU and RSS remain available separately. Missing quotas or readings require platform metrics. Loop delay includes a 10 ms sampling interval.
 - A null storage report means backup or disk status could not be read. `backupWorkerFailed` flags scheduler failures even if the worker could not update the private status file. Review logs alongside the durable daily status after a restart.
 
 ## Owner setup after release authorization
 
-Nothing is activated by this repository. Name a primary responder and backup, confirm both receive alerts and record an escalation path. First confirm the intended production release serves `https://fly.vadensoftware.com/health` directly with `200 ok`.
+Nothing is activated by this repository. Approve recipients first. The recommended minute checker runs outside Render on AWS, independent of any personal computer. It probes the site, catalog, health and private aggregates. A separate watchdog alerts if the checker stops. A public uptime check alone cannot verify backup freshness. [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) has a five-minute minimum that misses the existing minute sampling cadence.
+
+### Hosted checker
+
+Start with staging. Use the AWS Oregon region (`us-west-2`) and the name `airport-chaos-monitor-staging` for each resource. After separate authorization, repeat with `airport-chaos-monitor-production`, its own token, permissions, state, topic and watchdog. Use one checker per environment.
+
+1. Generate 32 random bytes as **64 lowercase hex characters** in a private password manager. Save as the Lambda secret `MONITOR_TOKEN`. In a trusted Bash session with tracing off, compute the digest using the commands below. Set only the hex digest in the target Render service as `AIRPORT_CHAOS_MONITOR_TOKEN_HASH` at its approved protected rollout. Never reuse an admin password. The token grants no analytics or backup access.
+
+   ```bash
+   read -rsp 'Monitor token: ' token
+   printf '%s' "$token" | openssl dgst -sha256
+   unset token
+   ```
+
+2. In [DynamoDB](https://us-west-2.console.aws.amazon.com/dynamodbv2/home?region=us-west-2), create one Standard, on-demand table with partition key `environment` (String), no sort key, indexes or streams. In [SNS](https://us-west-2.console.aws.amazon.com/sns/v3/home?region=us-west-2), create a Standard topic, add the approved email subscriptions and [confirm them in each inbox](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html).
+3. On [Healthchecks.io](https://healthchecks.io/docs/), create a simple one-minute check with three minutes of grace. Attach email for both down and up transitions. Keep the UUID from its HTTPS ping URL private. The checker sends an [empty POST](https://healthchecks.io/docs/http_api/) only after a completed poll, durable state write and any required mail submission. The watchdog receives no game credentials, reports or email content.
+4. From the reviewed repository root create a fresh zip in a private directory. Include only these files. The [Node.js Lambda runtime](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html) includes AWS SDK v3.
+
+   ```bash
+   dir=$(mktemp -d)
+   zip "$dir/monitor.zip" scripts/check-service-lambda.mjs scripts/check-service.mjs shared/native-transport.mjs
+   printf '%s\n' "$dir/monitor.zip"
+   ```
+
+5. In [Lambda](https://us-west-2.console.aws.amazon.com/lambda/home?region=us-west-2), upload this zip to a Node.js 22.x or 24.x x86_64 function. Set handler `scripts/check-service-lambda.handler`, 256 MB, 55-second timeout, zero asynchronous retries, no function URL and no VPC. Grant its Lambda execution role only `dynamodb:GetItem` and `dynamodb:PutItem` on that table and `sns:Publish` on that topic. Restrict access to encrypted function settings. Set `MONITOR_ENV=staging` (or `production`), `ALERT_TOPIC` to the topic ARN, `WATCHDOG_ID` to the UUID only, and `MONITOR_TOKEN` to the private token. Never supply AWS keys or admin secrets.
+6. After recipient and activation approval, use [EventBridge Scheduler](https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.html) → recurring → `rate(1 minute)`, flexible window off, retries off, empty input. Grant the scheduler only `lambda:InvokeFunction` on this function. Confirm the first heartbeat, advancing state, and successful private access. Use staging only to test with a temporary incorrect monitor token, then restore the correct token. Expect one access alert, a 15-minute authentication pause and recovery after two good checks. Pause scheduling for over four minutes and resume to verify independent missing-run and recovery emails. Check actual inboxes. An accepted SNS publish cannot prove delivery. Unconfirmed subscriptions or spam filters can still lose mail.
+
+The checker keeps pending notifications until SNS acknowledges submission. Conditional writes reject competing updates. A crash after submission but before recording acknowledgement can repeat mail. If the watchdog trips, check scheduler, function errors, table access, SNS delivery and heartbeat settings before declaring recovery. A daily backup disabled during preparation will alert by design. Do not enable backups just to silence it.
+
+**Monthly estimate in USD.** Per environment in 30 days, 43,200 strongly consistent reads and writes at 4 KiB per item cost about $0.1134 in [DynamoDB](https://aws.amazon.com/dynamodb/pricing/on-demand/) ($0.125 per million read units, $0.625 per million write units, four write units per poll). Allow extra writes for incidents. With unused [Lambda](https://aws.amazon.com/lambda/pricing/), [Scheduler](https://aws.amazon.com/eventbridge/pricing/) and [SNS](https://aws.amazon.com/sns/faqs/) allowances and [free Healthchecks](https://healthchecks.io/pricing/), budget about **$0.23 for both environments**. Without AWS allowances at one second per run and 100 email deliveries per environment, budget about **$0.70 total** before tax, logs, extra retries and bandwidth overages. A permanently failing website adds a 30-second retry wait. Check Render outbound usage as it includes the site and API responses.
+
+### Optional additional checks
 
 1. **Uptime.** In [Better Stack Uptime](https://betterstack.com/docs/uptime/monitoring-start/) choose Monitors → Create monitor → HTTP status code, use only the public health URL above, expect 2xx, choose email and set the [free three-minute interval](https://betterstack.com/docs/uptime/check-frequency/). Use no credentials or headers. Test delivery with a separate disposable failing monitor on an owner-controlled test endpoint. Confirm incident and recovery, then remove that monitor.
 2. **Server.** In Render, check [Integrations → Notifications](https://render.com/docs/notifications) for email delivery. Check the Airport Chaos service → Settings → Notifications for at least failure alerts. Keep existing wider coverage. This covers deployment failures, unhealthy services and disk usage above 80%. Under service Settings → [Health Checks](https://render.com/docs/health-checks) use `/health` only after confirming readiness, since failures can trigger restarts. Confirm delivery from a controlled nonproduction incident. Check Events, Logs and [Metrics](https://render.com/docs/service-metrics) for exits, out-of-memory kills, `[server] Fatal application error.`, CPU, memory and disk. Brief restarts can escape uptime alerts.
 3. **Crashes.** Keep each signed archive and symbols. Review [Xcode → Window → Organizer → Crashes](https://developer.apple.com/documentation/xcode/diagnosing-issues-using-crash-reports-and-device-logs) by release daily and after rollout. Check device logs for memory terminations. Where distributed, enable [Play Console → Manage account → Email notifications → ANRs and crashes](https://support.google.com/googleplay/android-developer/answer/3433208?hl=en) and review Android vitals → Crashes & ANRs. Coverage depends on distribution and report sharing. Google alerts on significant changes. Browser JavaScript failures and WebView freezes have no automatic crash collector. Keep support reports limited to release, platform, time and reproduction steps.
 
-### Private backup and critical error alerts
+### Alternative if a trusted Linux host and mail queue already exist
 
 Use a trusted, always-on Linux host independent of the monitored service. Use Node 22+, cron, `flock`, a working mail queue and a dedicated unprivileged account. Install the reviewed `scripts/check-service.mjs` and `shared/native-transport.mjs` under `/opt/airport-chaos`, owned by a trusted administrator. Never give the admin password to an uptime vendor. It also grants analytics access.
 
