@@ -1,6 +1,6 @@
 // Measured bind-world anchors from the existing GLB. Engine/source forward is +Z.
 // Legacy fitted collision geometry was authored after a pi Y rotation.
-export const m19Model = Object.freeze({
+export const m19Model = /* @__PURE__ */ Object.freeze({
     url: '/assets/models/monsters/monster-arrival.glb', forwardYaw: 0, neckAimWeight: .35, legacyYawOffset: Math.PI, clips: ['Idle', 'Walk', 'Turn', 'AttackWindup', 'AttackRelease', 'Recovery', 'Hit', 'Defeat', 'TimeoutAttack'], lods: ['MonsterNear', 'MonsterMid', 'MonsterFar'],
     anchors: { body: [0, .49014264, 0], neck: [0, .77007270, .02499375], head: [0, .87004772, .09997508], mouth: [0, .83005773, .48987768],
         'hand-left': [-.41989524, .30019012, .11996998], 'hand-right': [.41989524, .30019012, .11996998],

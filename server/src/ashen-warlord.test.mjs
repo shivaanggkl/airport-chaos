@@ -2,7 +2,8 @@
 // Historical journey-dallas-19 is displayed M24, not the beginner M19 encounter.
 import {DALLAS_WORLD_SCALE as S} from '../../shared/dallas-world-scale.mjs';
 import {cityRegistry} from '../../shared/city-registry.mjs';
-import {createFinalWarlordEncounter} from './final-warlord.js';
+import {createFinalWarlordEncounter, finalWarlordSpecies} from './final-warlord.js';
+import {pursuitWarlordSpecies} from './pursuit-warlord.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,8 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { readTitanAnimationAsset, TitanAnimationSampler,calibrateTitanGait,titanGaitTime } from '../../shared/titan-animation.mjs';
 import { ashenWarlordModel as model } from '../../shared/ashen-warlord-model.mjs';
 import { ashenWarlordGeometry as geometry } from '../../shared/ashen-warlord-geometry.mjs';
-import { journeyDallas19 } from '../../shared/journey-mission.mjs';
+import { isMonsterJourneyMission, journeyDallas19, journeyDallas23 } from '../../shared/journey-mission.mjs';
+import { journeyPlayableMainIds } from '../../shared/journey-categories.mjs';
 import { titanAnchor } from '../../shared/titan-pose.mjs';
 import { createAshenWarlordEncounter, ashenWarlordSpecies } from './ashen-warlord.js';
 import { createAshenPose } from './ashen-warlord-pose.js';
@@ -23,6 +25,12 @@ const bytes = readFileSync(new URL('../../client/public/assets/models/monsters/a
 const loader = new GLTFLoader();
 loader.register(() => ({ name: 'HEADLESS_TEXTURES', loadTexture: async () => new THREE.Texture() }));
 const source = loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+test('all playable monster encounters use the shipped Ashen Warlord rig', () => {
+    const encounters = new Map([[journeyDallas23.id, pursuitWarlordSpecies], [journeyDallas19.id, finalWarlordSpecies]]);
+    assert.deepEqual(new Set(journeyPlayableMainIds.filter(isMonsterJourneyMission)), new Set(encounters.keys()));
+    assert.equal(model.url, '/assets/models/monsters/ashen-warlord.glb');
+    for (const [id, species] of encounters) assert.equal(species.model, model.url, id);
+});
 test('authoritative source geometry, 65-bone finger rig, texture and all 13 supplied clips are preserved', async () => {
     const g = await source;
     let triangles = 0, bones = 0, mesh;

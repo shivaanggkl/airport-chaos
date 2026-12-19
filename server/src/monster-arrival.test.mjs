@@ -20,7 +20,7 @@ const monsterBuffer = readFileSync(new URL('../../client/public/assets/models/mo
 const monsterSource = new GLTFLoader().parseAsync(monsterBuffer.buffer.slice(
   monsterBuffer.byteOffset, monsterBuffer.byteOffset + monsterBuffer.byteLength), '');
 
-test('supplied runtime asset has bounded LODs, a rig, and all Mission 19 clips', async () => {
+test('archived Monster Arrival fixture has bounded LODs, a rig, and all legacy clips', async () => {
   const gltf = await monsterSource;
   assert.deepEqual(new Set(gltf.animations.map(clip => clip.name)), new Set([
     'Idle', 'Walk', 'Turn', 'AttackWindup', 'AttackRelease', 'Recovery', 'Hit', 'Defeat', 'TimeoutAttack',
@@ -40,7 +40,10 @@ test('supplied runtime asset has bounded LODs, a rig, and all Mission 19 clips',
   }
   assert.ok(model.root.getObjectByName('Head'));
   model.update(0.016, 20000, 0);
+  assert.equal(model.root.getObjectByName('MonsterMid').visible, true);
+  model.update(0.016, 20 * journeyDallas19.monster.height, 0);
   assert.equal(model.root.getObjectByName('MonsterFar').visible, true);
+  assert.equal(model.root.getObjectByName('MonsterMid').visible, false);
   model.dispose();
   assert.equal(model.root.children.length, 0);
 });
@@ -143,7 +146,8 @@ test('supplied skinned monster plants its feet and shows windup, damage, and def
   view.onFootfall = () => { footfalls++; };
   view.setState({ ...state, phase: 'walk', x: state.x + 5, velocity:{x:14,y:0,z:0},gaitPhase:0 });
   view.setState({ ...state, phase: 'walk', x: state.x + 10, velocity:{x:14,y:0,z:0},gaitPhase:.01 });
-  for (let frame = 0; frame < 100; frame++) view.update(0.05);
+  // At 14 m/s the 1,920 m rig takes 9.6 seconds to complete a half stride.
+  for (let frame = 0; frame < 200; frame++) view.update(0.05);
   assert.ok(footfalls > 0 && scene.children.length > 1, 'walking produces ground-level footfall dust');
   view.setState(state);
   view.update(0.05);
@@ -228,15 +232,15 @@ test('deadline is exclusive and historical Wanted Breakout clear preserves eligi
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('repaired asset has a ground origin, 960 m uniform scale and bounded world-space warning', async () => {
+test('archived Monster Arrival fixture keeps a ground origin, uniform scale and bounded world-space warning', async () => {
   const scene=new THREE.Scene(),view=new MonsterArrivalView(scene,135,135,undefined,monsterSource);
   await view.ready;view.setState({type:'monsterState',attemptId:'a',x:journeyDallas19.monster.x,y:135,z:journeyDallas19.monster.z,yaw:0,phase:'windup',hitSequence:0,shots:[],serverNow:1});
   view.update(.05);scene.updateMatrixWorld(true);
   const model=scene.getObjectByName('monster-arrival-supplied-model');
-  assert.deepEqual(model.scale.toArray(),[960,960,960]);
-  assert.equal(journeyDallas19.monster.height,960);
-  const height=(monsterGeometry.bounds.max[1]-monsterGeometry.bounds.min[1])*960;
-  assert.ok(Math.abs(height-960)<.5,`measured bind height ${height}`);
+  assert.equal(journeyDallas19.monster.height,1920);
+  assert.deepEqual(model.scale.toArray(),[1920,1920,1920]);
+  const height=(monsterGeometry.bounds.max[1]-monsterGeometry.bounds.min[1])*model.scale.y;
+  assert.ok(Math.abs(height-1920)<.5,`measured bind height ${height}`);
   const warning=scene.getObjectByName('monster-mouth-warning');
   const scale=warning.getWorldScale(new THREE.Vector3());assert.ok(scale.x<25 && scale.y<25 && scale.z<25,scale.toArray().join(','));
   scene.traverse(o=>{if(o.isMesh){for(const m of Array.isArray(o.material)?o.material:[o.material])if(m.name==='Monster skin')assert.equal(m.side,THREE.FrontSide)}});
