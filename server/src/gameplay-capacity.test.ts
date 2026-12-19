@@ -1,6 +1,51 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { Script } from 'node:vm';
+import ts from 'typescript';
+import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { activePlayerLimit, GameplayCapacity } from './gameplay-capacity.js';
+
+test('a server refusal stops reconnect even when the public close loses its code', () => {
+  const main = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
+  const source = ts.createSourceFile('main.ts', main, ts.ScriptTarget.ES2022);
+  const handler = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'bindSocketEvents');
+  assert.ok(handler);
+  const script = new Script(ts.transpileModule(handler.getText(source).replaceAll('import.meta.env.DEV', 'false'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText + '\nbindSocketEvents(socket)');
+  function receive(code: number, notice?: object) {
+    const calls: (string | number)[] = [];
+    const noop = () => {};
+    const ui = { reset: noop, clear: noop, update: noop };
+    const socket = Object.assign(new EventTarget(), { readyState: 1, close: noop });
+    script.runInNewContext({
+      socket, realtimeClose, WebSocket: { OPEN: 1 }, window: { setTimeout: noop, clearTimeout: noop },
+      REALTIME_WELCOME_TIMEOUT_MS: 10000, protocolBlocked: false, realtimeStopped: false, realtimePaused: false,
+      identityTransitionInProgress: false, protocolReady: false, stabilityQaMode: false,
+      flightExitPending: false, tutorialExitPending: false, skyDuelUi: null, journeyPauseSupported: false,
+      missionStartCountdownPending: false, missionStartCountdownStartedAt: null, missionFocus: false,
+      clearHeldActions: noop, mobileInput: ui, clearCombatTarget: noop, clearProjectileVisuals: noop,
+      worldPreparationAbort: null, clearCombatThreats: noop, cityHumanRoster: ui, applyMissionFocus: noop,
+      humanRadarTracks: ui, gameplayInfoCard: ui, playersPanel: ui, cityTerritoriesPanel: ui,
+      cityTerritoryEntries: noop, remotePlayers: new Map(), setConnectionWarning: noop,
+      waitForCapacity: (ms: number) => calls.push(ms), scheduleRealtimeReconnect: () => calls.push('reconnect'),
+    });
+    // Deliver both events before the gameplay message queue gets a microtask.
+    if (notice) socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(notice) }));
+    socket.dispatchEvent(Object.assign(new Event('close'), { code }));
+    return calls;
+  }
+  const full = { type: 'serverFull', code: 'SERVER_FULL', retryAfterMs: 5000 };
+  assert.deepEqual(receive(1005, full), [5000]);
+  assert.deepEqual(receive(4013, full), [5000]);
+  assert.deepEqual(receive(4013), [5000]);
+  assert.deepEqual(receive(1005, { ...full, retryAfterMs: 10 }), [5000]);
+  assert.deepEqual(receive(1006, { ...full, retryAfterMs: 12000 }), [12000]);
+  assert.deepEqual(receive(1005, { ...full, code: 'UNRELATED' }), ['reconnect']);
+  assert.deepEqual(receive(1005), ['reconnect']);
+  assert.deepEqual(receive(1006), ['reconnect']);
+});
 
 test('capacity uses only a positive, safe server configuration', () => {
   assert.equal(activePlayerLimit('6'), 6);

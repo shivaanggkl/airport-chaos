@@ -1180,6 +1180,12 @@ function serverFull(response: ServerResponse): void {
   jsonResponse(response, 503, { code: 'SERVER_FULL', error: 'SERVER_FULL' });
 }
 
+function rejectFullSocket(socket: WebSocket): void {
+  // The public connection can end without forwarding the application close code.
+  sendSocketMessage(socket, { type: 'serverFull', code: 'SERVER_FULL', retryAfterMs: 5000 });
+  socket.close(realtimeClose.serverFull, 'SERVER_FULL');
+}
+
 function flightTabId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(value) ? value : undefined;
 }
@@ -9646,7 +9652,7 @@ server.on('connection', (socket, request) => {
   // The entire handshake is synchronous. Check before any game state changes,
   // including portal cleanup, and take over the seat only after validation.
   const key = identity.session.tokenHash;
-  if (!admission.available(key)) { socket.close(realtimeClose.serverFull, 'SERVER_FULL'); return; }
+  if (!admission.available(key)) return rejectFullSocket(socket);
   const connectionParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
   const flightTab = flightTabId(connectionParams.get('flightTab'));
   try {
@@ -9780,7 +9786,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
   if (reconnectingDuelPlayerId) playerId = reconnectingDuelPlayerId;
   const reservedAt = admission.reservationStart(identity.session.tokenHash, flightTab);
   if (!admission.connect(identity.session.tokenHash, socket, flightTab)) {
-    socket.close(realtimeClose.serverFull, 'SERVER_FULL'); return;
+    return rejectFullSocket(socket);
   }
   // A persistent profile may be active on multiple authenticated devices.
   // Replace only another socket from this exact first-party session; a Web

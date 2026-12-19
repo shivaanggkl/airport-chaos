@@ -6431,6 +6431,7 @@ type ServerMessage =
   | { type: 'journeyPauseState'; attemptId: string; paused: boolean; pausedAt?: number; serverNow?: number }
   | { type: 'trainingPauseState'; paused: boolean }
   | { type: 'protocolMismatch'; expectedProtocolVersion: number }
+  | { type: 'serverFull'; code: 'SERVER_FULL'; retryAfterMs: number }
   | { type: 'equipRejected'; reason: string; equipRequestId: number }
   | { type: 'aircraftPurchaseResult'; purchaseRequestId: number; aircraftType?: unknown; ok: boolean; reason?: string }
   | { type: 'testerCodeResult'; ok: boolean; reason: string }
@@ -13639,9 +13640,28 @@ boundSocket.addEventListener('open', () => {
   /* Welcome packet completes protocol verification. */
 });
 
+let capacityRejected = false;
 let messageChain = Promise.resolve();
 boundSocket.addEventListener('message', event => {
-  messageChain = messageChain.then(() => handleServerMessage(event)).catch(error => {
+  if (boundSocket !== socket || capacityRejected || protocolBlocked || realtimeStopped || identityTransitionInProgress) return;
+  let message: ServerMessage;
+  try {
+    message = JSON.parse(event.data) as ServerMessage;
+  } catch {
+    blockProtocolConnection();
+    return;
+  }
+  // Capture the handshake refusal before a proxied close can race the async queue.
+  if (message?.type === 'serverFull') {
+    if (!protocolReady && message.code === 'SERVER_FULL') {
+      capacityRejected = true;
+      window.clearTimeout(welcomeTimeout);
+      if (boundSocket.readyState === WebSocket.OPEN) boundSocket.close(realtimeClose.serverFull, message.code);
+      void waitForCapacity(Number.isSafeInteger(message.retryAfterMs) ? Math.max(5000, message.retryAfterMs) : 5000);
+    }
+    return;
+  }
+  messageChain = messageChain.then(() => handleServerMessage(message)).catch(error => {
     if (import.meta.env.DEV) console.error('Flight message failed', error);
     if (currentSocket() && (!protocolReady || portalInTransit)) {
       closeRealtimeSocket('Flight preparation interrupted');
@@ -13650,15 +13670,8 @@ boundSocket.addEventListener('message', event => {
     }
   });
 });
-async function handleServerMessage(event:MessageEvent):Promise<void> {
+async function handleServerMessage(message: ServerMessage): Promise<void> {
   if (!currentSocket()) return;
-  let message: ServerMessage;
-  try {
-    message = JSON.parse(event.data) as ServerMessage;
-  } catch {
-    blockProtocolConnection();
-    return;
-  }
   if(message.type==='airAssault'){
     if(!airAssaultMode)return;
     if (airAssaultUi?.state?.id !== message.id) {
@@ -15095,7 +15108,7 @@ boundSocket.addEventListener('close', (event) => {
   protocolReady = false;
   profileHydrated = false;
   if (protocolBlocked || realtimeStopped || flightExitPending) return;
-  if (tutorialExitPending) return;
+  if (tutorialExitPending || capacityRejected) return;
   if (event.code === realtimeClose.serverFull) { void waitForCapacity(5000); return; }
   if (event.code === realtimeClose.sessionChanged && identityTransitionInProgress) return;
   if ((event.code >= 4000 && event.code < 5000) || [1002, 1003, 1007, 1008, 1009].includes(event.code)) {
