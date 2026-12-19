@@ -4,13 +4,15 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { on, once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION } from '../../shared/protocol.mjs';
+import { createBackup } from './database-backup.js';
+import { cutoverEvidence } from './staging-cutover.js';
 import { initializeDatabase } from './database-migration.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
@@ -55,12 +57,20 @@ test('production enforces session, request and QA boundaries even with tester fl
   const database = join(directory, 'profiles.sqlite');
   initializeDatabase(database);
   const legacy = new PlayerProfileStore(database).getOrCreate('legacy-pilot-000001', 'Legacy');
+  const candidate = 'd'.repeat(40);
+  const env = process.env;
+  try {
+    process.env = { ...env, RENDER_GIT_COMMIT: '045e74959206b8f35f6ca21fc66681c15752f6a7' };
+    const entry = await createBackup(database, 'predeploy');
+    const evidence = await cutoverEvidence(join(database + '.backups', entry!.id), 'production', candidate);
+    writeFileSync(database + '.cutover-' + candidate + '.json', JSON.stringify(evidence), { mode: 0o600 });
+  } finally { process.env = env; }
   const testerCode = 'synthetic-isolation-check';
   const adminPassword = randomUUID();
   const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
-      NODE_ENV: 'production', PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
+      NODE_ENV: 'production', AIRPORT_CHAOS_APP_REVISION: candidate, PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
       REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
       AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
       AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',

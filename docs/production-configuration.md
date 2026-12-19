@@ -6,7 +6,7 @@
 - Production alone had `AIRPORT_CHAOS_ADMIN_PASSWORD_HASH`, `AIRPORT_CHAOS_APPLE_CLIENT_ID`, `AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID`, `AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT`, `AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64`, `AIRPORT_CHAOS_APPLE_KEY_ID`, `AIRPORT_CHAOS_APPLE_PRIVATE_KEY`, `AIRPORT_CHAOS_APPLE_REDIRECT_URI`, `AIRPORT_CHAOS_APPLE_TEAM_ID`, `AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_AUDIENCE`, `AIRPORT_CHAOS_TRIAL_IP_SECRET`, `REDSPEAR_TESTER_CODE_HASH`, `STRIPE_FIREHAWK_PRICE_ID`.
 - Staging alone had `AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED`, `AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED`, `AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED`, `AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED`, `JOURNEY_STAGING_UNLOCK_ALL`.
 
-**Before rollout** verify origins, disk paths and live switches privately. Remove the production tester hash. Check the staging trial secret because the blueprint declares it but the direct list omits it. Keep all existing ownership. The number of historical tester grants is unknown. Any change to them needs a separate owner decision.
+**Release decision.** Use the later [read-only findings and feature matrix](deployment-runbook.md#launch-switches) for current differences. Recheck effective settings before rollout. Production redemption is blocked by the candidate even if the tester hash remains. Preserve historical grants.
 
 All settings below are optional unless marked **Required**. Off means omit the switch or set it to false. Keep active verification credentials for refunds and recovery when disabling checkout. Never put secrets in client variables.
 
@@ -29,6 +29,8 @@ All settings below are optional unless marked **Required**. Off means omit the s
 | `AIRPORT_CHAOS_BACKUP_DAILY`, `AIRPORT_CHAOS_BACKUP_BUCKET` | Private database archive | Off until approved | Off | Follow the [backup, migration and recovery guide](database-recovery.md) before rollout |
 | `AIRPORT_CHAOS_PROFILE_DB_COMPACT_ONCE` | Local QA compaction | Ignored | Ignored | Leave unset on hosts |
 | **Gameplay** | | | | |
+| `AIRPORT_CHAOS_MAX_ACTIVE_PLAYERS` | One Node process across all cities | Unset or `6` | Same | Default 6, positive integers only. Keep one instance |
+| `RENDER_GIT_COMMIT`, `AIRPORT_CHAOS_APP_REVISION` | Release identity for backups and startup | Render supplies full Git SHA | Same | Outside Render supply the latter for a production rehearsal. See the runbook |
 | `AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED` | Entry fees and settlement | Off until approved, exact `1` to enable | `1` only for isolated tests | Verify independently. Other game modes and progression need no commercial switches |
 | **Payments** | | | | |
 | `AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED`, `AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED` | New sales and live Stripe permission | Both off. Live Stripe needs both `true` | Master only for test checkout, live off | Confirm before release. Existing balances remain spendable |

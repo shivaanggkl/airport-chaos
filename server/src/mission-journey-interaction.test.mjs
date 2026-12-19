@@ -268,7 +268,8 @@ test('all five bonus entries share gameplay while retaining individual completio
     const context=vm.createContext({journeyLaunchPending:false,dallasUnlocked:()=>true,missionJourneyStages,
       missionJourney:f.journey,missionJourneyElement:f.root,pendingAircraftSelection:undefined,journeyAttemptMission:'mission-01',
       hubInfoDialog:{openBonusReplay(trigger,confirm){assert.equal(trigger,f.play);prompts.push(confirm);}},
-      apiUrl:path=>path,apiFetch:async (path,options)=>{requests.push([path,JSON.parse(options.body)]);return {ok:true,json:async()=>({attempt:{attemptId:'same-bonus'}})};},
+      apiUrl:path=>path,cancelAdmission:()=>assert.fail('unexpected admission cancellation'),
+      requestGameplay:async ({url,init})=>{assert.equal(init.method,'POST');requests.push([url,JSON.parse(init.body)]);return {ok:true,json:async()=>({attempt:{attemptId:'same-bonus'}})};},
       cities:[{id:'dallas',status:'available'}],citySelector:{hidden:false},enterCity:async()=>{},
       journeyMissionSlot:id=>{assert.equal(id,'journey-dallas-coin-hunt-01');return {};},missionTimePreset:()=> 'Day',
     });

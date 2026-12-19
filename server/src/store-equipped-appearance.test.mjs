@@ -46,12 +46,15 @@ test('Nightowl cards track their own purchases, swatches and equipped appearance
 });
 
 const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
-const equipSource = bootstrap.slice(bootstrap.indexOf('async function equipStoreItem('), bootstrap.indexOf('async function startStoreFirehawkTrial('));
+const equipSource = bootstrap.slice(bootstrap.indexOf('function pilotHeaders('), bootstrap.indexOf('function recordGarageBusinessEvent(')) +
+ bootstrap.slice(bootstrap.indexOf('async function equipStoreItem('), bootstrap.indexOf('async function startStoreFirehawkTrial('));
 function fixture(confirmAppearance = true) {
  const current = profile(), requests = [];
  const context = vm.createContext({ garageProfile: current, storeEquipAppearanceId, isStoreItemEquipped,
   apiUrl: () => new URL('https://example.invalid/api/profile'), garageIdentity: { pilotId: 'pilot', displayName: 'Pilot' },
   apiFetch: async (_url, options) => {
+   assert.equal(options.headers['X-Expected-Pilot'], 'pilot');
+   assert.equal(options.method, 'POST');
    const payload = JSON.parse(options.body); requests.push(payload);
    if (payload.equipCosmetic && confirmAppearance) current.cosmetics.equipped['livery:fighter'] = payload.equipCosmetic;
    if (payload.equipAircraft) current.selectedAircraft = payload.equipAircraft;

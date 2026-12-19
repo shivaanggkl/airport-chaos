@@ -5,9 +5,12 @@ import { archiveBackup, type BackupEntry } from './backup-retention.js';
 import { backupHealth, createBackup, restoreBackup, retryArchive, verifyBackup } from './database-backup.js';
 import { initializeDatabase, migrateDatabase } from './database-migration.js';
 import { checkIntegrity, checkSchema, schemaVersion } from './database-schema.js';
+import { cutoverEvidence } from './staging-cutover.js';
 import { serverConfiguration } from './release-config.js';
 
 async function run([command, arg, extra, ...rest]: string[]) {
+  if (command === 'cutover-evidence' && arg && extra && rest.length === 1)
+    return cutoverEvidence(arg, extra, rest[0]!);
   if (rest.length) throw new Error();
   if (command === 'verify' && arg && !extra) return verifyBackup(arg);
   // Recovery must work even when the active file has disappeared. This option

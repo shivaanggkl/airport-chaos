@@ -21,9 +21,9 @@ ops archive "$id"
 
 ## Before releasing
 
-1. Stop new traffic, payment callbacks and all writers. Prevent automatic restarts. Use the incoming CLI on the mounted host **before** starting the new server. Record the outgoing revision and aggregate profile, account, ownership, balance, receipt and transaction totals privately. The manifest records `RENDER_GIT_COMMIT` or `AIRPORT_CHAOS_APP_REVISION` when available.
-2. Run `ops check` then `ops backup predeploy --archive`. If storage is unavailable, `ops backup predeploy` makes a local copy only. Hold the release until there is an independently verified off-host recovery copy. Keep this release's predeploy copy until acceptance. Do not start another release before acceptance.
-3. Run `ops migrate` then `ops check`. Expect schema 2, current migration, verified integrity and matching business totals. Startup also migrates in one transaction. On failure keep writers stopped, preserve all files, correct the mount, space or migration error and retry. Never initialize over a missing or damaged store.
+1. Follow the [deployment runbook](deployment-runbook.md). Drain all writers and hold the outgoing database with the private snapshot guard. Public maintenance alone leaves background and private access possible.
+2. Verify the predeploy pair off-host, restore and migrate an isolated copy, then issue evidence for the exact candidate. Keep the private copy through acceptance. A successful backup job alone never authorizes release.
+3. Let the candidate migrate at startup. Verify `ops check`, schema 2, the exact receipt and business totals. A different revision needs fresh evidence even if the schema is current. Correct failures with traffic blocked. Never initialize over a missing or damaged store.
 4. Only for a separately authorized **brand new** installation on a confirmed empty volume run `ops init --authorize-empty` once. The command refuses existing files and SQLite sidecars.
 
 ## Private archive and schedule
@@ -66,7 +66,7 @@ rehearse migrate && rehearse check
 
 1. For corruption or accidental loss freeze all traffic, webhooks, jobs and writers. Verify no open handles with `lsof` or `fuser`. Take a fresh verified copy if readable. Preserve the original database and matching [WAL and sidecars](https://www.sqlite.org/wal.html) (`-wal`, `-shm`, `-journal`) together, even if corrupt. Never mix generations.
 2. Restore a fresh isolated copy on the target disk. Before resuming, reconcile everything since the snapshot against the preserved store, queued events and signed Stripe, Apple and Google history. Match transaction IDs, receipts, refunds, deficits, ownership, consumed rewards, referral payouts, duel reservations and settlements, account links and session revocations. Apply only verified missing events through idempotent handlers. Hold unresolved accounts and keep writes closed until totals and access are safe. Never re-credit by hand.
-3. With writers still stopped, move the old file set to a private quarantine, confirm the active path and sidecars are vacant, then rename the verified standalone file into place without overwriting anything. Set service ownership and mode 0600. For this release run `ops migrate` and `ops check` under the intended environment. Compare totals, confirm recovery and reopen only after approval.
+3. With writers still stopped, move the old file set to a private quarantine, confirm the active path and sidecars are vacant, then rename the verified standalone file into place without overwriting anything. Set service ownership and mode 0600. Use the matching release and its original receipt. For a new release repeat the protected handoff, then verify with `ops check`. Never fabricate a receipt. Compare totals, confirm recovery and reopen only after approval.
 4. Prefer a forward fix after failed deployment. Old main (`045e7495`) reopened the migrated test copy but exposed Mammoth and changed the equipped Bluejay appearance. **App-only rollback is unsafe.** Use the matching predeploy database and application together, reconcile newer history and verify security controls before reopening. Keep the original files until acceptance.
 
 ## Recovery boundaries

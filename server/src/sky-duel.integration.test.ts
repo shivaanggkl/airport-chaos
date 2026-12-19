@@ -103,7 +103,10 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
   const dir = mkdtempSync(join(tmpdir(), 'airport-chaos-duel-live-'));
   const path = join(dir, 'profiles.sqlite');
   const profiles = new PlayerProfileStore(path);
-  const sessions = new PilotSessionStore(path);
+  // This synthetic client seeds devices while the server writes match state.
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA busy_timeout=5000');
+  const sessions = new PilotSessionStore(path, db);
   const now = Date.now();
   const first = sessions.issue(undefined, false, now);
   const second = sessions.issue(undefined, false, now);
@@ -125,7 +128,6 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
   assert.equal(signedSecond.ok, true);
   profiles.grantAircraftEntitlements(second.pilotId, ['fighter']);
   assert.equal(profiles.equipAircraft(second.pilotId, 'fighter')?.selectedAircraft, 'fighter');
-  const db = new DatabaseSync(path);
   db.prepare('UPDATE player_profiles SET credits = 5000 WHERE pilot_id IN (?,?,?,?,?,?)')
     .run(first.pilotId, second.pilotId, third.pilotId, fourth.pilotId, fifth.pilotId, sixth.pilotId);
   const port = await availablePort();

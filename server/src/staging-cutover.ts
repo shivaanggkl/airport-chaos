@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { verifyBackup } from './database-backup.js';
+import { schemaVersion } from './database-schema.js';
 
-const outgoing = {
-  legacy: '744621ebc213d2e16ee650a3e78ba2d670760d4f',
-  current: 'de24b0d9c0a352cd8917edf051dbd7edac83c421',
+// First adoption pins the verified outgoing releases. Subsequent deployments
+// use the most recently committed revision on this disk, never a client value.
+const initial = {
+  staging: '4be482779cc64b79082308bbb49eb7ba702e9568',
+  production: '045e74959206b8f35f6ca21fc66681c15752f6a7',
 };
-const receipt = 'staging_cutover_07b2';
+type Scope = keyof typeof initial;
+const receipt = 'release_cutover';
+const revisionPattern = /^[a-f0-9]{40}$/;
+const validity = 30 * 60_000;
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 // Run on the verified snapshot and again inside the migration transaction. Hash
@@ -23,7 +31,7 @@ export function committedStateSha256(db: DatabaseSync): string {
     WHERE schema='main' AND type!='view' ORDER BY name COLLATE BINARY`).all();
   for (const { name, type, wr } of tables) {
     if (typeof name !== 'string' || type !== 'table' || wr !== 0)
-      throw new Error('Unsupported staging table layout.');
+      throw new Error('Unsupported snapshot table layout.');
     const table = quote(name);
     const columns = db.prepare('PRAGMA main.table_xinfo(' + table + ')').all().map(c => String(c.name));
     if (columns.some(c => c.toLowerCase() === '_rowid_')) throw new Error('Shadowed SQLite rowid.');
@@ -49,30 +57,70 @@ export function committedStateSha256(db: DatabaseSync): string {
   return hash.digest('hex');
 }
 
-export function verifyStagingCutover(db: DatabaseSync, path: string, source: keyof typeof outgoing): void {
-  const revision = process.env.RENDER_GIT_COMMIT;
-  if (!revision || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Missing staging revision.');
-  // This release also cuts over an already migrated database. Only a committed
-  // handoff allows subsequent starts without the short-lived evidence file.
-  const done = db.prepare('SELECT value FROM profile_store_metadata WHERE key=?').get(receipt);
-  if (done) {
-    if (source !== 'current' || typeof done.value !== 'string' || !/^[a-f0-9]{40}$/.test(done.value))
-      throw new Error('Invalid staging cutover receipt.');
+function previousRevision(db: DatabaseSync, scope: Scope): string {
+  const get = db.prepare('SELECT value FROM profile_store_metadata WHERE key=?');
+  const last = get.get(receipt);
+  if (last) {
+    if (typeof last.value !== 'string' || !last.value.startsWith(scope + ':') ||
+        !revisionPattern.test(last.value.slice(scope.length + 1))) throw new Error('Invalid release receipt.');
+    return last.value.slice(scope.length + 1);
+  }
+  const legacy = get.get('staging_cutover_07b2');
+  if (legacy && (scope !== 'staging' || legacy.value !== initial.staging)) throw new Error('Unexpected staging receipt.');
+  return initial[scope];
+}
+
+// Run privately against the off-host copy. Only a verified predeploy snapshot
+// can supply the revision, checksum and logical state for the incoming process.
+export async function cutoverEvidence(directory: string, scope: string, candidate: string) {
+  if ((scope !== 'staging' && scope !== 'production') || !revisionPattern.test(candidate))
+    throw new Error('Invalid release identity.');
+  const entry = await verifyBackup(directory);
+  const createdAt = Date.parse(entry.createdAt);
+  const db = new DatabaseSync(join(directory, 'snapshot.sqlite'), { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema=OFF; BEGIN');
+    const outgoing = previousRevision(db, scope);
+    if (entry.kind !== 'predeploy' || entry.revision !== outgoing || candidate === outgoing ||
+        createdAt > Date.now() || Date.now() - createdAt > validity) throw new Error('Invalid release snapshot.');
+    return { scope, outgoing, candidate, createdAt, verifiedAt: Date.now(),
+      backupSha256: entry.sha256, committedStateSha256: committedStateSha256(db) };
+  } finally { db.close(); }
+}
+
+export function releaseRevision(): string {
+  const revision = process.env.RENDER === 'true' ? process.env.RENDER_GIT_COMMIT : process.env.AIRPORT_CHAOS_APP_REVISION;
+  if (!revision || !revisionPattern.test(revision)) throw new Error('[database] Missing release revision.');
+  return revision;
+}
+
+export function recordInitialRelease(db: DatabaseSync, scope: Scope): void {
+  db.prepare('INSERT INTO profile_store_metadata (key,value) VALUES (?,?)').run(receipt, scope + ':' + releaseRevision());
+}
+
+export function verifyReleaseCutover(db: DatabaseSync, path: string, scope: Scope, version: number): void {
+  const revision = releaseRevision();
+  const outgoing = previousRevision(db, scope);
+  if (revision === outgoing) {
+    if (version !== schemaVersion || !db.prepare('SELECT 1 FROM profile_store_metadata WHERE key=?').get(receipt))
+      throw new Error('Unverified release or incomplete migration.');
     return;
   }
-  const fd = openSync(path + '.07b-' + revision + '.json', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openSync(path + '.cutover-' + revision + '.json', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const file = fstatSync(fd);
     if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.() ||
-        (file.mode & 0o777) !== 0o600 || file.size > 2048) throw new Error('Invalid staging evidence file.');
+        (file.mode & 0o777) !== 0o600 || file.size > 2048) throw new Error('Invalid release evidence file.');
     const evidence = JSON.parse(readFileSync(fd, 'utf8'));
-    const age = Date.now() - evidence.verifiedAt;
-    if (evidence.outgoing !== outgoing[source] || evidence.candidate !== revision ||
-        !Number.isSafeInteger(evidence.verifiedAt) || age < 0 || age > 30 * 60_000 ||
+    const now = Date.now();
+    if (evidence.scope !== scope || evidence.outgoing !== outgoing || evidence.candidate !== revision ||
+        !Number.isSafeInteger(evidence.createdAt) || !Number.isSafeInteger(evidence.verifiedAt) ||
+        evidence.createdAt > evidence.verifiedAt || evidence.verifiedAt > now || now - evidence.createdAt > validity ||
         typeof evidence.backupSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.backupSha256) ||
         evidence.committedStateSha256 !== committedStateSha256(db))
-      throw new Error('Missing, stale or mismatched staging snapshot.');
-    db.prepare('INSERT INTO profile_store_metadata (key,value) VALUES (?,?)').run(receipt, revision);
+      throw new Error('Missing, stale or mismatched release snapshot.');
+    db.prepare(`INSERT INTO profile_store_metadata (key,value) VALUES (?,?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(receipt, scope + ':' + revision);
   } finally {
     closeSync(fd);
   }
