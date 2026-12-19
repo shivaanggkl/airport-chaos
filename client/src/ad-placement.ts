@@ -902,8 +902,10 @@ export class AdPlacementManager {
       if (rendered.placement.type === 'SPONSOR_BLIMP') applyBlimpOrbit(rendered.group, rendered.placement, worldSeconds);
     }
     camera.updateMatrixWorld();
-    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(viewProjection);
+    if (this.debugElement || this.sponsorMeasurementEnabled) {
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(viewProjection);
+    }
 
     for (const rendered of this.rendered) {
       if (rendered.placement.cameraFacing) {
@@ -948,6 +950,8 @@ export class AdPlacementManager {
       // side creative is too edge-on to qualify for an impression.
       rendered.group.visible = mounted && distance <= rendered.maxDistance &&
         (rendered.placement.type === 'SPONSOR_BLIMP' || facing >= 0.05) && !combatOccluded;
+      // Visibility and combat suppression above control rendering. Exposure is optional.
+      if (!this.debugElement && !this.sponsorMeasurementEnabled) continue;
       const visible = rendered.group.visible &&
         frustum.containsPoint(placementPoint) &&
         facing >= 0.1 &&
@@ -963,6 +967,7 @@ export class AdPlacementManager {
         recordSponsorMeasurement({ type: 'WORLD_ESTIMATED_EXPOSURE', campaignId: worldSponsor.campaignId,
           creativeId: worldSponsor.creativeId, placementId: worldSponsor.placementId, cityId: worldSponsor.cityId });
       }
+      if (!this.debugElement) continue;
       rendered.metrics.totalVisibleSeconds += interval;
       rendered.metrics.continuousVisibleSeconds += interval;
       const now = performance.now() / 1000;
@@ -972,6 +977,7 @@ export class AdPlacementManager {
         rendered.metrics.continuousVisibleSeconds = 0;
       }
     }
+    if (!this.debugElement) return;
     for (const ring of ringSponsors) {
       ring.group.getWorldPosition(placementPoint);
       ring.group.getWorldScale(ringScale);

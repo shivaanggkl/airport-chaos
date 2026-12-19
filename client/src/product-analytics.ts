@@ -1,4 +1,5 @@
-import { apiFetch, apiUrl } from './transport';
+import { Capacitor } from '@capacitor/core';
+import { apiFetch, apiOrigin, apiUrl } from './transport';
 
 export type ProductIntent =
   | 'hub_viewed' | 'fly_clicked' | 'city_selected' | 'rewards_viewed' | 'daily_reward_claim_clicked'
@@ -7,10 +8,15 @@ export type ProductIntent =
   | 'firehawk_purchase_clicked' | 'sky_token_store_viewed'
   | 'store_opened' | 'store_category_viewed' | 'store_item_viewed' | 'store_unlock_started' | 'store_view_in_garage' | 'store_get_tokens_opened';
 
+// No collection consent has been approved. Only a loopback test harness may opt in.
+export const syntheticAnalytics = import.meta.env?.DEV === true && import.meta.env.MODE === 'test' &&
+  !Capacitor.isNativePlatform() && ['localhost', '127.0.0.1'].includes(new URL(apiOrigin).hostname);
+
 const sessionKey = 'airport-chaos-analytics-session-v1';
 let memorySessionId: string | undefined;
 
 export function productAnalyticsSessionId(): string {
+  if (!syntheticAnalytics) return '';
   if (memorySessionId) return memorySessionId;
   try {
     const stored = sessionStorage.getItem(sessionKey);

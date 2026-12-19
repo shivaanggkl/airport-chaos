@@ -40,7 +40,7 @@ export class ServiceMonitor {
   readonly counts = {
     readinessFailures: 0, databaseErrors: 0, httpErrors: 0, unavailable: 0,
     authenticationFailures: 0, rateLimited: 0, purchaseFailures: 0, rewardFailures: 0,
-    webhookRejected: 0, webhookProcessingErrors: 0, disputes: 0,
+    webhookRejected: 0, webhookProcessingErrors: 0, disputes: 0, paymentFailedEvents: 0, rejectedRewardClaims: 0,
     wsHandshakeRejected: 0, wsErrors: 0, wsInvalidMessages: 0, wsRateLimited: 0,
     wsHandlerErrors: 0, unexpectedDisconnects: 0,
   };
@@ -123,6 +123,15 @@ export class ServiceMonitor {
       this.counts.rewardFailures++;
     if ((status >= 500 || status === 400) && (pathname.startsWith('/api/firehawk/') || pathname.startsWith('/api/sky-tokens/')))
       this.counts.purchaseFailures++;
+    if ((status === 400 || status === 409 || status === 429) &&
+        (pathname === '/api/daily-reward' || pathname === '/api/rewarded-ads/attempt'))
+      this.counts.rejectedRewardClaims++;
+  }
+
+  // Delivery counts, including provider retries. No transaction IDs or amounts.
+  recordStripeEvent(type: string) {
+    if (type === 'payment_intent.payment_failed' || type === 'checkout.session.async_payment_failed')
+      this.counts.paymentFailedEvents++;
   }
 
   launch(elapsedMs: number) {

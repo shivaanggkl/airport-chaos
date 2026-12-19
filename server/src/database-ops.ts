@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
+import { processDeletion } from './account-deletion.js';
 import { archiveBackup, type BackupEntry } from './backup-retention.js';
 import { backupHealth, createBackup, restoreBackup, retryArchive, verifyBackup } from './database-backup.js';
 import { initializeDatabase, migrateDatabase } from './database-migration.js';
@@ -13,6 +14,18 @@ async function run([command, arg, extra, ...rest]: string[]) {
   // still enforces the pinned release, absolute path, and Render mount.
   const offline = command === 'init' || command === 'restore';
   const { database, environment } = serverConfiguration(process.env, offline ? 'initialize' : 'open');
+  if (command === 'deletion-review' || command === 'deletion-apply') {
+    const apply = command === 'deletion-apply';
+    if (extra !== undefined || (apply ? arg !== '--verified-offline' : arg !== undefined) ||
+      !process.env.AIRPORT_CHAOS_PROFILE_DB || process.stdin.isTTY) throw new Error();
+    // Read sensitive case data from a private file, never argv or logs.
+    let body = '';
+    for await (const chunk of process.stdin.setEncoding('utf8')) {
+      body += chunk;
+      if (body.length > 4096) throw new Error();
+    }
+    return processDeletion(database, environment, JSON.parse(body), apply);
+  }
   const scheduled = process.env.AIRPORT_CHAOS_BACKUP_DAILY === 'true';
   const bucket = process.env.AIRPORT_CHAOS_BACKUP_BUCKET;
   const archive = (dir: string, entry: BackupEntry) => {
@@ -57,7 +70,7 @@ async function run([command, arg, extra, ...rest]: string[]) {
 process.umask(0o077);
 run(process.argv.slice(2)).then(result => console.log(JSON.stringify(result)), error => {
   // Avoid forwarding database paths, row details, environment values or CLI stderr.
-  const reason = error instanceof Error && /^(?:\[config\]|\[database\]|Insufficient storage|Backup job already|Private backup transfer|Backup validation failed)/.test(error.message)
+  const reason = error instanceof Error && /^(?:\[config\]|\[deletion\]|\[database\]|Insufficient storage|Backup job already|Private backup transfer|Backup validation failed)/.test(error.message)
     ? error.message : 'Check arguments, storage, database integrity and archive settings.';
   console.error('[database] Operation failed.', reason);
   process.exitCode = 1;

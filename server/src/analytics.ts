@@ -110,7 +110,9 @@ export class AnalyticsStore {
     if (++this.failures === 1) console.error('[analytics] Operation failed. Check private monitoring.');
   }
 
-  constructor(filePath: string, migrationDb?: DatabaseSync) {
+  // Optional collection stays off by default, independent of HTTP and socket inputs.
+  // Legacy reads, pruning and financial reporting must remain available.
+  constructor(filePath: string, migrationDb?: DatabaseSync, readonly collectionEnabled = false) {
     this.database = migrationDb ?? new DatabaseSync(filePath);
     this.database.exec(`
       ${activationReceiptSchema}
@@ -148,7 +150,7 @@ export class AnalyticsStore {
   }
 
   startSession(context: AnalyticsContext, now = Date.now(), mode?: string): void {
-    if (!context.sessionId) return;
+    if (!this.collectionEnabled || !context.sessionId) return;
     const sessionId = context.sessionId;
     this.safe(() => {
       const inserted = this.database.prepare(`INSERT OR IGNORE INTO analytics_sessions
@@ -165,12 +167,13 @@ export class AnalyticsStore {
   }
 
   heartbeat(sessionId: string, aircraftType?: string, now = Date.now()): void {
+    if (!this.collectionEnabled) return;
     this.safe(() => this.database.prepare('UPDATE analytics_sessions SET last_seen_at = ?, aircraft_type = COALESCE(?, aircraft_type) WHERE session_id = ? AND ended_at IS NULL')
       .run(now, compactText(aircraftType, 40) ?? null, sessionId));
   }
 
   endSession(context: AnalyticsContext, now = Date.now()): void {
-    if (!context.sessionId) return;
+    if (!this.collectionEnabled || !context.sessionId) return;
     const sessionId = context.sessionId;
     this.safe(() => {
       const ended = this.database.prepare('UPDATE analytics_sessions SET last_seen_at = ?, ended_at = ? WHERE session_id = ? AND ended_at IS NULL').run(now, now, sessionId);
@@ -179,7 +182,7 @@ export class AnalyticsStore {
   }
 
   recordEvent(context: AnalyticsContext, eventName: AnalyticsEventName, details: { amount?: number; source?: string; metadata?: Record<string, string | number | boolean> } = {}, now = Date.now()): void {
-    if (!validEventNames.has(eventName)) return;
+    if (!this.collectionEnabled || !validEventNames.has(eventName)) return;
     const storedName = Object.hasOwn(legacyEventNames, eventName) ? legacyEventNames[eventName as keyof typeof legacyEventNames] : eventName;
     if (eventName === 'flight_activated') { this.recordActivation(context, now); return; }
     this.safe(() => {
@@ -206,6 +209,7 @@ export class AnalyticsStore {
 
   /** One durable activation per pilot; retries and concurrent flights cannot inflate it. */
   recordActivation(context: AnalyticsContext, now = Date.now()): boolean {
+    if (!this.collectionEnabled) return false;
     try {
       return this.database.prepare(`INSERT OR IGNORE INTO analytics_events
         (event_name,pilot_id,session_id,environment,host,city_id,aircraft_type,platform,journey_id,created_at)
@@ -253,13 +257,14 @@ export class AnalyticsStore {
   dashboardHtml(scope: AnalyticsEnvironment | boolean = true, now = Date.now(), purchases?: PurchaseMetricsByMode, stripeMode: StripeMode = 'test'): string {
     const environment = typeof scope === 'string' ? scope : scope ? 'production' : undefined;
     const windows = [['LAST 24 HOURS', 24 * 60 * 60_000], ['LAST 7 DAYS', 7 * 24 * 60 * 60_000], ['LAST 30 DAYS', 30 * 24 * 60 * 60_000]] as const;
-    const cards = windows.map(([label, duration]) => this.summary(label, now - duration, environment, now)).join('');
+    const cards = this.collectionEnabled ? windows.map(([label, duration]) => this.summary(label, now - duration, environment, now)).join('')
+      : '<p>Optional analytics paused. Flight sessions, player activity, retention and sponsor measurements are unavailable. Totals below come from saved game and transaction records.</p>';
     const filter = environment ? 'AND environment = ?' : '';
     const args = environment ? [now - 30 * 24 * 60 * 60_000, environment] : [now - 30 * 24 * 60 * 60_000];
-    const unlocks = this.database.prepare(`SELECT COALESCE(aircraft_type,'Unknown') aircraft, COUNT(*) count FROM analytics_events WHERE event_name='aircraft_unlocked' AND created_at >= ? ${filter} GROUP BY aircraft_type ORDER BY count DESC`).all(...args) as Array<{ aircraft: string; count: number }>;
+    const unlocks = !this.collectionEnabled ? [] : this.database.prepare(`SELECT COALESCE(aircraft_type,'Unknown') aircraft, COUNT(*) count FROM analytics_events WHERE event_name='aircraft_unlocked' AND created_at >= ? ${filter} GROUP BY aircraft_type ORDER BY count DESC`).all(...args) as Array<{ aircraft: string; count: number }>;
     const unlockRows = unlocks.length ? unlocks.map(row => `<tr><td>${escapeHtml(row.aircraft)}</td><td>${row.count}</td></tr>`).join('') : '<tr><td colspan="2">No unlocks yet</td></tr>';
     const purchaseCard = (mode: StripeMode, metrics: PurchaseMetrics | undefined) => {
-      return `<div class="card" style="margin-top:16px"><h2>${mode.toUpperCase()} · Firehawk purchases</h2><div class="metrics">${metricHtml('Active paid purchases', metrics?.purchases ?? 0)}${metricHtml(mode === 'live' ? 'Gross sales' : 'Sandbox gross', formatFirehawkAmount(metrics?.grossRevenue ?? 0))}${metricHtml('Refunded purchases', metrics?.refundedPurchases ?? 0)}${metricHtml('Refunds', formatFirehawkAmount(metrics?.refundedAmount ?? 0))}${metricHtml(mode === 'live' ? 'Net revenue' : 'Sandbox net', formatFirehawkAmount(metrics?.netRevenue ?? 0))}${metricHtml('Checkout starts', this.stripeEventCount('fighter_checkout_created', mode, environment))}${mode === stripeMode ? metricHtml('Configured Stripe mode', mode.toUpperCase()) : ''}</div></div>`;
+      return `<div class="card" style="margin-top:16px"><h2>${mode.toUpperCase()} · Firehawk purchases</h2><div class="metrics">${metricHtml('Active paid purchases', metrics?.purchases ?? 0)}${metricHtml(mode === 'live' ? 'Gross sales' : 'Sandbox gross', formatFirehawkAmount(metrics?.grossRevenue ?? 0))}${metricHtml('Refunded purchases', metrics?.refundedPurchases ?? 0)}${metricHtml('Refunds', formatFirehawkAmount(metrics?.refundedAmount ?? 0))}${metricHtml(mode === 'live' ? 'Net revenue' : 'Sandbox net', formatFirehawkAmount(metrics?.netRevenue ?? 0))}${this.collectionEnabled ? metricHtml('Checkout starts', this.stripeEventCount('fighter_checkout_created', mode, environment)) : ''}${mode === stripeMode ? metricHtml('Configured Stripe mode', mode.toUpperCase()) : ''}</div></div>`;
     };
     const purchaseCards = purchaseCard('live', purchases?.live) + purchaseCard('test', purchases?.test);
     const modeLabel = stripeMode === 'test' ? 'STRIPE TEST MODE / SANDBOX' : 'STRIPE LIVE MODE';
@@ -270,9 +275,15 @@ export class AnalyticsStore {
       const percent = (part: number, whole: number) => whole ? `${(part / whole * 100).toFixed(1)}%` : '—';
       const credits = (value: number) => value.toLocaleString();
       const reasonRows = (rows: Array<{ reason: string; credits: number }>) => rows.map(row => `<tr><td>${escapeHtml(row.reason)}</td><td>${credits(row.credits)}</td></tr>`).join('') || '<tr><td colspan="2">No transactions yet</td></tr>';
-      const outcomes = outcomeSections(this.database, now, environment)
+      const outcomes = outcomeSections(this.database, now, environment, this.collectionEnabled)
         .map(([title, values]) => card(title, values.length ? values : [['No observations', '—']])).join('');
-      businessCards = `<div class="grid" style="margin-top:16px">${outcomes}${card('Active players · 30 days', [
+      const telemetryCard = this.collectionEnabled ? card : () => '';
+      const core = !this.collectionEnabled ? card('Accounts and rewards · 30 days', [
+        ['New accounts', report.accounts], ['Referral signups / qualified', `${report.referralSignups} / ${report.referralQualifications}`],
+        ['Daily claims', report.dailyClaims], ['Repeat claimers', report.dailyRepeatClaimers],
+        ['Day 1–7 claims', report.dailyByDay.map(row => `${row.day}:${row.claims}`).join(' · ') || '—'],
+      ]) : '';
+      businessCards = `<div class="grid" style="margin-top:16px">${outcomes}${core}${telemetryCard('Active players · 30 days', [
         ['New accounts', report.accounts], ['DAU / WAU / MAU', `${report.dau} / ${report.wau} / ${report.mau}`],
         ['First seen / returning (180-day history)', `${report.firstSeen} / ${report.returning}`], ['Activated', report.activations],
         ['D30 return (mature cohort)', `${report.d30}/${report.d30Eligible} (${percent(report.d30, report.d30Eligible)})`],
@@ -282,10 +293,10 @@ export class AnalyticsStore {
         ['Sessions / flights per player', `${report.sessionsPerPlayer.toFixed(1)} / ${report.flightsPerPlayer.toFixed(1)}`],
         ['Active days per player', report.daysActivePerPlayer.toFixed(1)],
         ['Referral / other signups', `${report.referralAccounts} / ${report.organicOrUnknownAccounts}`],
-      ])}${card('Gameplay · 30 days', [
+      ])}${telemetryCard('Gameplay · 30 days', [
         ['Flights', report.flights], ['Flight minutes', report.activeMinutes], ['Airborne minutes', report.airborneMinutes],
         ['Landings', report.landings], ['City missions completed', report.missions],
-      ])}${card('Retention · 30 days', [
+      ])}${telemetryCard('Retention · 30 days', [
         ['Daily available / clicks / claims', `${report.dailyAvailable} / ${report.dailyClaimClicks} / ${report.dailyClaims}`],
         ['Repeat daily claimers', report.dailyRepeatClaimers],
         ['Day 1–7 claims', report.dailyByDay.map(row => `${row.day}:${row.claims}`).join(' · ') || '—'],
@@ -304,7 +315,7 @@ export class AnalyticsStore {
         ['Average / median balance', `${Math.round(report.averageBalance).toLocaleString()} / ${Math.round(report.medianBalance).toLocaleString()}`],
         ['Can afford Nightowl', `${report.nightowlAffordablePercent.toFixed(1)}%`],
         ['Avg days to Credit aircraft unlock', report.averageUnlockDays.toFixed(1)],
-      ])}${card('FIREHAWK funnel · 30 days', [
+      ])}${telemetryCard('FIREHAWK funnel · 30 days', [
         ['Views / trials', `${report.firehawkViews} / ${report.firehawkTrials}`],
         ['Trial completions', report.firehawkTrialCompletions],
         ['Purchase starts / first acquisitions', `${report.firehawkPurchaseStarts} / ${report.firehawkPurchases}`],
@@ -316,10 +327,10 @@ export class AnalyticsStore {
         ['Negative wallets', report.diagnostics.negativeBalances], ['Wallet balance mismatches', report.diagnostics.walletMismatches],
         ['Duplicate referral payouts', report.diagnostics.duplicateReferralPayouts],
         ['Firehawk entitlement without source', report.diagnostics.firehawkEntitlementWithoutSource],
-        ['Ad grants exceed verification', report.diagnostics.adGrantsWithoutVerification ? 'YES' : 'NO'],
-      ])}</div><div class="grid" style="margin-top:16px"><section class="card"><h2>Credit sources</h2><table>${reasonRows(report.creditSources)}</table></section><section class="card"><h2>Credit sinks</h2><table>${reasonRows(report.creditSinks)}</table></section><section class="card"><h2>Aircraft · views / selections / equips / flights / airborne min / unlocks</h2><table>${report.aircraft.map(row => `<tr><td>${escapeHtml(row.aircraft)}</td><td>${row.views} / ${row.selections} / ${row.equips} / ${row.flights} / ${row.airborneMinutes} / ${row.unlocks}</td></tr>`).join('')}</table></section><section class="card"><h2>Cities · flights / airborne min / landings</h2><table>${report.cities.map(row => `<tr><td>${escapeHtml(row.city)}</td><td>${row.flights} / ${row.airborneMinutes} / ${row.landings}</td></tr>`).join('')}</table></section><section class="card"><h2>Platforms · accounts / activations</h2><table>${report.platforms.map(row => `<tr><td>${escapeHtml(row.platform)}</td><td>${row.accounts} / ${row.activations}</td></tr>`).join('')}</table></section></div>`;
+        ['Ad grants exceed verification', this.collectionEnabled ? (report.diagnostics.adGrantsWithoutVerification ? 'YES' : 'NO') : '—'],
+      ])}</div><div class="grid" style="margin-top:16px"><section class="card"><h2>Credit sources</h2><table>${reasonRows(report.creditSources)}</table></section><section class="card"><h2>Credit sinks</h2><table>${reasonRows(report.creditSinks)}</table></section>${this.collectionEnabled ? `<section class="card"><h2>Aircraft · views / selections / equips / flights / airborne min / unlocks</h2><table>${report.aircraft.map(row => `<tr><td>${escapeHtml(row.aircraft)}</td><td>${row.views} / ${row.selections} / ${row.equips} / ${row.flights} / ${row.airborneMinutes} / ${row.unlocks}</td></tr>`).join('')}</table></section><section class="card"><h2>Cities · flights / airborne min / landings</h2><table>${report.cities.map(row => `<tr><td>${escapeHtml(row.city)}</td><td>${row.flights} / ${row.airborneMinutes} / ${row.landings}</td></tr>`).join('')}</table></section><section class="card"><h2>Platforms · accounts / activations</h2><table>${report.platforms.map(row => `<tr><td>${escapeHtml(row.platform)}</td><td>${row.accounts} / ${row.activations}</td></tr>`).join('')}</table></section>` : ''}</div>`;
     } catch { this.failed(); businessCards = '<p>Business metrics unavailable. Check database schema and reporting access.</p>'; }
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Airport Chaos Analytics</title><style>body{margin:0;background:#07111f;color:#e8f4ff;font:14px system-ui;padding:28px}h1{margin:0 0 6px;color:#65cfff}.sub{color:#8da6ba;margin-bottom:24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:#0d2032;border:1px solid #274b63;border-radius:12px;padding:18px}.metrics{display:grid;grid-template-columns:1fr auto;gap:8px 18px}.metrics b{color:#fff}.metrics span{color:#9eb5c7}table{width:100%;border-collapse:collapse}td{padding:8px;border-bottom:1px solid #20394b}a{color:#65cfff}</style></head><body><h1>Airport Chaos Analytics</h1><div class="sub">${modeLabel} · ${escapeHtml(environment ?? 'All environments')} · Events use the selected server scope. Account and ledger totals cover this deployment’s database.</div><div class="grid">${cards}</div>${businessCards}<div class="card" style="margin-top:16px"><h2>Aircraft unlocks · 30 days</h2><table>${unlockRows}</table></div>${purchaseCards}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Airport Chaos Analytics</title><style>body{margin:0;background:#07111f;color:#e8f4ff;font:14px system-ui;padding:28px}h1{margin:0 0 6px;color:#65cfff}.sub{color:#8da6ba;margin-bottom:24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:#0d2032;border:1px solid #274b63;border-radius:12px;padding:18px}.metrics{display:grid;grid-template-columns:1fr auto;gap:8px 18px}.metrics b{color:#fff}.metrics span{color:#9eb5c7}table{width:100%;border-collapse:collapse}td{padding:8px;border-bottom:1px solid #20394b}a{color:#65cfff}</style></head><body><h1>Airport Chaos Analytics</h1><div class="sub">${modeLabel} · ${escapeHtml(environment ?? 'All environments')} · Events use the selected server scope. Account and ledger totals cover this deployment’s database.</div><div class="grid">${cards}</div>${businessCards}${this.collectionEnabled ? `<div class="card" style="margin-top:16px"><h2>Aircraft unlocks · 30 days</h2><table>${unlockRows}</table></div>` : ''}${purchaseCards}</body></html>`;
   }
 
   private stripeEventCount(name: 'fighter_checkout_created' | 'fighter_purchase_completed', mode: StripeMode, environment?: string): number {

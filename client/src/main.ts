@@ -89,7 +89,7 @@ import { DiscoverySystem } from './discoveries';
 import { ContextualHintSystem, contextualHintDefinitions, type ContextualHintId } from './contextual-hints';
 import { PilotMenu, type PilotMenuAction, type PilotMenuData, type PilotMenuSection } from './pilot-menu';
 import { HubInfoDialog } from './hub-info-dialog';
-import { productAnalyticsSessionId } from './product-analytics';
+import { productAnalyticsSessionId, syntheticAnalytics } from './product-analytics';
 import { cityPublicSlugs, cityCapabilities, cityDefinition, routesFromCity, routeDefinition, nearestCityAirport } from '../../shared/city-registry.mjs';
 import { MobileInputControls, mobileIdleBrakeRequested, pinchZoomFactor, preferredGraphicsQuality, resolvedGraphicsQuality, type GraphicsQualityMode, type MobileControlId, type MobileControlPlacement } from './mobile-input';
 import {TUTORIAL_VERSION,tutorialSteps,nextTutorialStep,tutorialInstruction,tutorialLockPreviewInstruction,tutorialDetectedInstruction,tutorialLandingCoachStage,tutorialLandingCoachInstruction,tutorialTakeoffRecoveryInstruction,tutorialTurnProgress,type TutorialBindings,type TutorialLandingCoachStage,type TutorialLessonStep,type TutorialStepStatus}from'../../shared/tutorial-flight-rules.mjs';
@@ -738,6 +738,7 @@ function updateLocalWeather(now: number): void {
   activeWeatherZone = next;
   if(next?.type==='storm')audioManager.playEffect('thunder',{gain:.45,cooldown:8});
   document.body.dataset.weather = next?.type ?? 'clear';
+  if (!syntheticAnalytics) return;
   if (next && now - weatherAnalyticsAt > 2_000) {
     weatherAnalyticsAt = now;
 
@@ -1386,7 +1387,7 @@ function showFlightRecap(title: string, landing?: string, announce = true): void
   const lines = flightRecapLines(landing);
   flightRecapElement.querySelector<HTMLElement>('[data-recap-title]')!.textContent=title; flightRecapElement.querySelector<HTMLElement>('[data-recap-stats]')!.textContent=lines.join('\n'); flightRecapElement.hidden=false;
   visibleRecap = { title, landing };
-  if (announce && connectionReady()) socket.send(JSON.stringify({type:'analyticsEvent',event:'flight_recap_shown'}));
+  if (announce && syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({type:'analyticsEvent',event:'flight_recap_shown'}));
 }
 let successfulLandings = 0;
 let totalSuccessfulLandings = persistedPlayer.successfulLandings;
@@ -1498,7 +1499,7 @@ missionClearElement.innerHTML = '<div class="mission-clear-content"><div class="
 flightGameRoot.append(missionClearElement);
 journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-primary]')!.addEventListener('click', () => {
   if (trainingResultActive) { navigateToDallasUnlock(); return; }
-  if (flightEndResultActive) { if (connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fly_again_clicked' })); restartGame(); return; }
+  if (flightEndResultActive) { if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fly_again_clicked' })); restartGame(); return; }
   if (journeyAttempt?.status === 'COMPLETED') void exitFlightToHub(false, true);
   else void retryJourneyMission();
 });
@@ -4398,7 +4399,7 @@ dynamicEventJoinElement.addEventListener('click', () => {
 dynamicEventSkipElement.addEventListener('click', () => {
   if (!cityEvent || joinedEventId === cityEvent.id) return;
   skippedEventId = cityEvent.id;
-  if (connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'chaos_event_skipped', source: cityEvent.eventType }));
+  if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'chaos_event_skipped', source: cityEvent.eventType }));
   updateDynamicEventHud();
 });
 
@@ -4446,7 +4447,7 @@ if (cityWorld.discoveries?.length) {
         queueProfileProgress();
       }
       flightRecap.discoveries += 1;
-      if (definition.type === 'secret' && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'secret_discovered' }));
+      if (definition.type === 'secret' && syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'secret_discovered' }));
       updateProgressHud();
       if (!missionFocus) contextualHints.trigger('discovery');
     },
@@ -4872,7 +4873,7 @@ function endRun(message: EndReason, title: string = message, reportCrash = true)
     : 'You hit an obstacle. Stay clear and line up with the runway.';
   cinematicDirector.clearPresentation();
   if (reportCrash && journeyMode && connectionReady()) socket.send(JSON.stringify({ type: 'journeyCrash' }));
-  if (reportCrash && message === 'CRASHED' && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'crash' }));
+  if (reportCrash && message === 'CRASHED' && syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'crash' }));
   crashed = true;
   landingSpeedCueElement.classList.add('hidden');
   speedElement.classList.remove('landing-risk');
@@ -4989,7 +4990,7 @@ function restartGame(notifyServer = true): void {
   sendLocalState();
   sendPlayerUpdate();
 }
-flightRecapElement.querySelector('[data-recap-fly]')!.addEventListener('click', () => { if(connectionReady()) socket.send(JSON.stringify({type:'analyticsEvent',event:'fly_again_clicked'})); restartGame(); });
+flightRecapElement.querySelector('[data-recap-fly]')!.addEventListener('click', () => { if(syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({type:'analyticsEvent',event:'fly_again_clicked'})); restartGame(); });
 flightRecapElement.querySelector('[data-recap-close]')!.addEventListener('click', closeTopUiLayer);
 
 function applyServerSelectedAircraft(nextType: AircraftType, resetFlight = true, notifyServer = true): void {
@@ -5044,7 +5045,7 @@ const aircraftGarage = new AircraftGarage(garageOverlayElement, (nextType) => {
   catch { aircraftGarage.showActionResult('SERVER UNAVAILABLE — TEST FLIGHT NOT STARTED'); }
 }, async () => {
   if (clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
-  if (connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_purchase_clicked' }));
+  if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_purchase_clicked' }));
   if (nativePurchaseProvider) {
     try {
       const result = await purchaseNativeFirehawk();
@@ -5060,7 +5061,7 @@ const aircraftGarage = new AircraftGarage(garageOverlayElement, (nextType) => {
   void beginFirehawkCheckout({ pilotId: serverProfile.pilotId, pilotName: serverProfile.pilotName })
     .catch((error: unknown) => aircraftGarage.showActionResult(error instanceof Error ? error.message.toUpperCase() : 'CHECKOUT UNAVAILABLE'));
 }, () => {
-  if (connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_modal_viewed' }));
+  if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_modal_viewed' }));
 }, async (code) => {
   if (clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
   try {
@@ -5126,7 +5127,7 @@ document.addEventListener('focusin', (event) => {
   if (isEditableControl(event.target)) clearHeldActions();
 }, true);
 let touchInputReported=false;
-const reportTouchInput=()=>{if(!touchInputReported&&connectionReady()){touchInputReported=true;socket.send(JSON.stringify({type:'analyticsEvent',event:'input_mode_detected',mode:'touch'}));}};
+const reportTouchInput=()=>{if(!touchInputReported&&syntheticAnalytics && connectionReady()){touchInputReported=true;socket.send(JSON.stringify({type:'analyticsEvent',event:'input_mode_detected',mode:'touch'}));}};
 const mobileInput=new MobileInputControls(document.querySelector<HTMLElement>('#touch-controls')!, acquisitionCircleElement, (action,active)=>{
   if (launchCinematicBlocksInput()) {
     if (!active) heldActions.delete(action);
@@ -7975,7 +7976,7 @@ function renderTutorialPanel(): void {
   document.body.dataset.tutorialControl=activeControl;
 }
 
-function tutorialEvent(event:string,mode?:string):void{if(connectionReady())socket.send(JSON.stringify({type:'analyticsEvent',event,mode}));}
+function tutorialEvent(event:string,mode?:string):void{if(syntheticAnalytics && connectionReady())socket.send(JSON.stringify({type:'analyticsEvent',event,mode}));}
 function validTutorialStepStates(value:unknown):value is Record<TutorialLessonStep,TutorialStepStatus>{
   if(!value||typeof value!=='object')return false;
   return tutorialSteps.every(step=>['pending','completed','skipped'].includes((value as Record<string,unknown>)[step] as string));
@@ -8729,7 +8730,7 @@ function pilotMenuData(): PilotMenuData {
         renderPilotMenu(true);
       },
     },
-    preferences:{touchLayout:mobileInput.supportsTouchControls(),graphicsQuality:graphicsQualityMode,setGraphicsQuality:(mode:GraphicsQualityMode)=>{graphicsQualityMode=mode;try{localStorage.setItem('airport-chaos-graphics-quality-v1',mode);}catch{/* optional */}if(connectionReady())socket.send(JSON.stringify({type:'analyticsEvent',event:'graphics_quality_changed',mode}));renderPilotMenu(true);},mobileLayout:mobileInput.getLayout(),setMobileControl:(control:MobileControlId,placement:Partial<MobileControlPlacement>)=>mobileInput.setPlacement(control,placement),resetMobileLayout:()=>mobileInput.resetLayout()},
+    preferences:{touchLayout:mobileInput.supportsTouchControls(),graphicsQuality:graphicsQualityMode,setGraphicsQuality:(mode:GraphicsQualityMode)=>{graphicsQualityMode=mode;try{localStorage.setItem('airport-chaos-graphics-quality-v1',mode);}catch{/* optional */}if(syntheticAnalytics && connectionReady())socket.send(JSON.stringify({type:'analyticsEvent',event:'graphics_quality_changed',mode}));renderPilotMenu(true);},mobileLayout:mobileInput.getLayout(),setMobileControl:(control:MobileControlId,placement:Partial<MobileControlPlacement>)=>mobileInput.setPlacement(control,placement),resetMobileLayout:()=>mobileInput.resetLayout()},
     restart:()=>{if(window.confirm(portalEligible ? `Restart at the nearest runway in ${activeCity!.displayName}?` : 'Restart and respawn at the airport?')){pilotMenu.close();restartGame();}},
     exitFlight: requestFlightExit,
     exitFlightLabel: journeyMode ? 'EXIT TO JOURNEY' : 'EXIT TO HUB',
@@ -12704,7 +12705,7 @@ async function realtimeSocketUrl(): Promise<URL> {
   if (trainingFlight) url.searchParams.set('training', '1');
   url.searchParams.set('pilotName', displayName);
   url.searchParams.set('protocol', String(PROTOCOL_VERSION));
-  url.searchParams.set('analyticsSession', productAnalyticsSessionId());
+  if (syntheticAnalytics) url.searchParams.set('analyticsSession', productAnalyticsSessionId());
   if(new URLSearchParams(location.search).get('newFreeFly')==='1')url.searchParams.set('newFreeFly','1');
   url.searchParams.set('time', worldTimeOfDay);
   if (journeyMode) url.searchParams.set('journeyAttempt', journeyAttemptId);
@@ -14354,7 +14355,7 @@ async function handleServerMessage(event:MessageEvent):Promise<void> {
     if (!message.airborneSpawn) spawnPosition.y = groundPlaneY(spawnPosition.x, spawnPosition.z);
     airplane.position.copy(spawnPosition);
     altitudeElement.textContent = Math.round(altitudeAboveTerrain() * METERS_TO_FEET).toLocaleString();
-    if (matchMedia('(pointer: coarse)').matches || innerWidth <= 900) socket.send(JSON.stringify({ type:'analyticsEvent', event:'mobile_layout_used', mode:innerWidth <= 600 ? 'narrow' : 'wide' }));
+    if (syntheticAnalytics && (matchMedia('(pointer: coarse)').matches || innerWidth <= 900)) socket.send(JSON.stringify({ type:'analyticsEvent', event:'mobile_layout_used', mode:innerWidth <= 600 ? 'narrow' : 'wide' }));
     serverProfile = message.profile;
     applyTutorialStepStates(message.tutorialSteps);
 

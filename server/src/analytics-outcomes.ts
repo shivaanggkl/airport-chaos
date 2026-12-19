@@ -6,15 +6,17 @@ type Section = [string, Metric[]];
 
 // Run only on a private report request. Each deployment owns its account, wallet and receipt database.
 // Use final ledger states rather than counting clicks, callbacks, transitions or retries as outcomes.
-export function outcomeSections(db: DatabaseSync, now: number, environment?: string): Section[] {
+export function outcomeSections(db: DatabaseSync, now: number, environment?: string, includeOptional = false): Section[] {
   const since = now - 30 * day;
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
   const sections: Section[] = [];
-  const modes = db.prepare(`SELECT json_extract(metadata,'$.mode') mode,COUNT(*) starts FROM analytics_events
-    WHERE event_name='session_started' AND created_at BETWEEN ? AND ? AND json_valid(metadata)
-      AND json_extract(metadata,'$.mode') IS NOT NULL ${environment ? 'AND environment=?' : ''}
-    GROUP BY mode ORDER BY starts DESC`).all(since, now, ...(environment ? [environment] : []));
-  sections.push(['Gameplay sessions by mode · 30 days', modes.map(row => [String(row.mode), Number(row.starts)])]);
+  if (includeOptional) {
+    const modes = db.prepare(`SELECT json_extract(metadata,'$.mode') mode,COUNT(*) starts FROM analytics_events
+      WHERE event_name='session_started' AND created_at BETWEEN ? AND ? AND json_valid(metadata)
+        AND json_extract(metadata,'$.mode') IS NOT NULL ${environment ? 'AND environment=?' : ''}
+      GROUP BY mode ORDER BY starts DESC`).all(since, now, ...(environment ? [environment] : []));
+    sections.push(['Gameplay sessions by mode · 30 days', modes.map(row => [String(row.mode), Number(row.starts)])]);
+  }
   if (tables.has('pilot_tutorial_state')) {
     const training = db.prepare(`SELECT COUNT(*) FILTER (WHERE status='completed') completed,
       COUNT(*) FILTER (WHERE status='skipped') skipped,
@@ -93,7 +95,7 @@ export function outcomeSections(db: DatabaseSync, now: number, environment?: str
       ['Attempts', Number(ads.attempts)], ['Verified Credit grants', Number(ads.credits)], ['Verified continuations', Number(ads.continues)],
     ]]);
   }
-  if (tables.has('sponsor_daily_measurement')) {
+  if (includeOptional && tables.has('sponsor_daily_measurement')) {
     const totals = db.prepare(`SELECT type,SUM(count) total FROM sponsor_daily_measurement
       WHERE date BETWEEN ? AND ? GROUP BY type ORDER BY type`).all(new Date(now - 29 * day).toISOString().slice(0, 10), new Date(now).toISOString().slice(0, 10));
     sections.push(['Sponsorship · estimated activity · 30 UTC dates', totals.map(row => [String(row.type), Number(row.total)])]);

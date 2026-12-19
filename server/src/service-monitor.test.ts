@@ -55,6 +55,11 @@ test('minute sampling and request counters separate capacity, throttling and pro
   monitor.response('/api/stripe/webhook', 400, false);
   monitor.response('/api/auth/status', 429, false);
   monitor.response('/api/daily-reward', 409, false);
+  monitor.response('/api/rewarded-ads/attempt', 400, false);
+  monitor.response('/api/rewarded-ads/journey-continue', 409, false);
+  monitor.recordStripeEvent('payment_intent.payment_failed');
+  monitor.recordStripeEvent('checkout.session.async_payment_failed');
+  monitor.recordStripeEvent('checkout.session.completed');
   monitor.launch(5000);
   monitor.launch(5001);
   const { lastWindow, counts, reservationToJoin } = monitor.report();
@@ -64,6 +69,8 @@ test('minute sampling and request counters separate capacity, throttling and pro
   assert.equal(counts.rateLimited, 1);
   assert.equal(counts.purchaseFailures, 1);
   assert.equal(counts.rewardFailures, 1);
+  assert.equal(counts.rejectedRewardClaims, 2);
+  assert.equal(counts.paymentFailedEvents, 2);
   assert.equal(counts.webhookRejected, 1);
   assert.deepEqual(reservationToJoin, { measured: 2, overFiveSeconds: 1, maxMs: 5001 });
 });

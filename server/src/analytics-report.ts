@@ -128,13 +128,13 @@ export function businessReport(database: DatabaseSync, now = Date.now(), since =
   const views = aircraftEventCounts('aircraft_viewed'), selections = aircraftEventCounts('aircraft_selected'), equips = aircraftEventCounts('aircraft_equipped');
   const aircraftFlights = new Map(dimensions('aircraft_type').map(row => [row.label, row.flights]));
   const aircraftLabels = [...new Set([...aircraftFlights.keys(), ...views.keys(), ...selections.keys(), ...equips.keys(), ...unlocks.keys()])];
-  const dailyByDay = database.prepare(`SELECT CAST(json_extract(CASE WHEN json_valid(metadata) THEN metadata END,'$.day') AS INTEGER) day,COUNT(*) claims
-    FROM analytics_events WHERE event_name='daily_reward_claimed' AND created_at>=?${envClause}
-      AND json_extract(CASE WHEN json_valid(metadata) THEN metadata END,'$.day') BETWEEN 1 AND 7 GROUP BY day ORDER BY day`)
-    .all(...args(since)) as Array<{ day: number; claims: number }>;
+  // Successful claims have a unique, wallet-backed receipt. Clicks and telemetry can be missing or duplicated.
+  const dailyByDay = database.prepare(`SELECT reward_day day,COUNT(*) claims FROM pilot_daily_reward_claims
+    WHERE claimed_at BETWEEN ? AND ? GROUP BY reward_day ORDER BY reward_day`)
+    .all(since, now) as Array<{ day: number; claims: number }>;
   const dailyRepeatClaimers = (database.prepare(`SELECT COUNT(*) count FROM (
-    SELECT pilot_id FROM analytics_events WHERE event_name='daily_reward_claimed' AND created_at>=?${envClause}
-    GROUP BY pilot_id HAVING COUNT(*)>=2)`).get(...args(since)) as { count: number }).count;
+    SELECT pilot_id FROM pilot_daily_reward_claims WHERE claimed_at BETWEEN ? AND ?
+    GROUP BY pilot_id HAVING COUNT(*)>=2)`).get(since, now) as { count: number }).count;
   const landingsByCity = new Map((database.prepare(`SELECT COALESCE(city_id,'unknown') label,COUNT(*) count FROM analytics_events
     WHERE event_name='flight_landed' AND created_at>=?${envClause} GROUP BY city_id`).all(...args(since)) as
     Array<{ label: string; count: number }>).map(row => [row.label, row.count]));
@@ -150,9 +150,9 @@ export function businessReport(database: DatabaseSync, now = Date.now(), since =
   const referredCreditsSpent = database.prepare(`SELECT COALESCE(SUM(w.amount),0) credits FROM wallet_transactions w
     JOIN pilot_referrals r ON r.referred_pilot_id=w.pilot_id
     WHERE r.attribution_version=1 AND r.status='rewarded' AND w.currency='CREDITS' AND w.direction='DEBIT'
-      AND w.created_at>=r.qualified_at AND w.created_at>=?`).get(since) as { credits: number };
+      AND w.created_at>=r.qualified_at AND w.created_at BETWEEN ? AND ?`).get(since, now) as { credits: number };
   const referralQualification = database.prepare(`SELECT AVG((qualified_at-created_at)/?) days FROM pilot_referrals
-    WHERE attribution_version=1 AND qualified_at IS NOT NULL AND qualified_at>=?`).get(dayMs, since) as { days: number | null };
+    WHERE attribution_version=1 AND qualified_at IS NOT NULL AND qualified_at BETWEEN ? AND ?`).get(dayMs, since, now) as { days: number | null };
   const activity = database.prepare(`SELECT COUNT(DISTINCT pilot_id) players,
     COUNT(DISTINCT COALESCE(journey_id,session_id)) sessions,
     COUNT(DISTINCT pilot_id || ':' || date(created_at/1000,'unixepoch')) player_days
@@ -209,7 +209,7 @@ export function businessReport(database: DatabaseSync, now = Date.now(), since =
     sessionsPerPlayer: activity.players ? activity.sessions / activity.players : 0,
     flightsPerPlayer: activity.players ? eventCount('flight_started') / activity.players : 0,
     daysActivePerPlayer: activity.players ? activity.player_days / activity.players : 0,
-    dailyClaims: eventCount('daily_reward_claimed'), dailyAvailable: eventCount('daily_reward_available'),
+    dailyClaims: dailyByDay.reduce((sum, row) => sum + row.claims, 0), dailyAvailable: eventCount('daily_reward_available'),
     dailyClaimClicks: eventCount('daily_reward_claim_clicked'), dailyRepeatClaimers, dailyByDay,
     rewardedAdGrants, adDismissals: eventCount('rewarded_ad_dismissed'), adNoFill: eventCount('rewarded_ad_no_fill'),
     adFailures: eventCount('rewarded_ad_failed'), referralQualifications: referralAccounts.qualified,

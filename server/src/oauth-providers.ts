@@ -234,11 +234,11 @@ export async function verifyNativeProviderToken(
   }
 }
 
-export async function exchangeAndVerifyProviderCode(
+async function verifiedGrant(
   config: OAuthProviderConfig,
   values: { code: string; nonce: string; codeVerifier?: string },
   fetcher: typeof fetch = fetch,
-): Promise<VerifiedProviderIdentity> {
+) {
   const form = new URLSearchParams({
     grant_type: 'authorization_code', code: values.code, client_id: config.clientId,
     redirect_uri: config.redirectUri,
@@ -255,16 +255,52 @@ export async function exchangeAndVerifyProviderCode(
     body: form, signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error('Provider authentication failed.');
-  const payload = await response.json() as { id_token?: unknown };
+  const payload = await response.json() as { id_token?: unknown; access_token?: unknown; refresh_token?: unknown };
   if (typeof payload.id_token !== 'string') throw new Error('Provider authentication failed.');
   const jwksUri = providerMetadata[config.provider].jwksUri;
   const expected = { clientId: config.clientId, nonce: values.nonce };
+  let identity: VerifiedProviderIdentity;
   try {
-    return verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher));
+    identity = verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher));
   } catch {
     // Refresh once for normal provider key rotation; the caller still receives only a generic failure.
-    return verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher, true));
+    identity = verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher, true));
   }
+  return { identity, payload };
+}
+
+export async function exchangeAndVerifyProviderCode(
+  config: OAuthProviderConfig,
+  values: { code: string; nonce: string; codeVerifier?: string },
+  fetcher: typeof fetch = fetch,
+): Promise<VerifiedProviderIdentity> {
+  return (await verifiedGrant(config, values, fetcher)).identity;
+}
+
+// Only a fresh, signed provider response for the exact requesting account may
+// authorize revocation. Never store or expose the grant, even when delivery fails.
+export async function verifyAndRevokeForDeletion(
+  config: OAuthProviderConfig,
+  values: { code: string; nonce: string; codeVerifier?: string },
+  accept: (identity: VerifiedProviderIdentity) => boolean,
+  fetcher: typeof fetch = fetch,
+): Promise<'mismatch' | 'pending' | 'revoked'> {
+  const { identity, payload } = await verifiedGrant(config, values, fetcher);
+  if (!accept(identity)) return 'mismatch';
+  const refresh = typeof payload.refresh_token === 'string' && !!payload.refresh_token;
+  const token = refresh ? payload.refresh_token : payload.access_token;
+  if (typeof token !== 'string' || !token) return 'pending';
+  try {
+    const body = new URLSearchParams({ token });
+    if (config.provider === 'apple') {
+      body.set('client_id', config.clientId);
+      body.set('client_secret', appleClientSecret(config));
+      body.set('token_type_hint', refresh ? 'refresh_token' : 'access_token');
+    }
+    const endpoint = config.provider === 'apple' ? 'https://appleid.apple.com/auth/revoke' : 'https://oauth2.googleapis.com/revoke';
+    const response = await fetcher(endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    return response.status === 200 ? 'revoked' : 'pending';
+  } catch { return 'pending'; }
 }
 
 export function pkceChallenge(verifier: string): string {

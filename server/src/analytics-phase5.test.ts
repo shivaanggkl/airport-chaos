@@ -56,7 +56,7 @@ test('Firehawk counts the first token or legacy acquisition once and only matche
   try {
     const profiles = new PlayerProfileStore(path);
     new PilotSessionStore(path);
-    const analytics = new AnalyticsStore(path);
+    const analytics = new AnalyticsStore(path, undefined, true);
     const database = new DatabaseSync(path);
     const wallet = new PlayerWallet(database);
     const now = Date.now();
@@ -120,7 +120,7 @@ test('activation deduplicates, historical Firehawk aliases normalize, and wallet
       reason: 'DAILY_REWARD', createdAt: now - 900 }).ok, true);
     assert.equal(wallet.debit({ pilotId: 'pilot-analytics-0001', currency: 'CREDITS', amount: 50,
       reason: 'COSMETIC_PURCHASE', createdAt: now - 800 }).ok, true);
-    const analytics = new AnalyticsStore(path);
+    const analytics = new AnalyticsStore(path, undefined, true);
     const context = { pilotId: 'pilot-analytics-0001', sessionId: 'flight-001', journeyId: 'journey-001',
       environment: 'production' as const, host: 'fly.vadensoftware.com', cityId: 'dallas', aircraftType: 'trainer', platform: 'ios' as const };
     analytics.startSession(context, now - 60_000);

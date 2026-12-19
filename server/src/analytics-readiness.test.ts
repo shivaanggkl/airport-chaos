@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
+import { productAnalyticsSessionId, recordProductIntent } from '../../client/src/product-analytics.js';
 import { AnalyticsStore, analyticsDeployment } from './analytics.js';
 import { parseClientIntent } from './analytics-catalog.js';
 import { initializeDatabase, migrateDatabase } from './database-migration.js';
@@ -40,7 +41,7 @@ test('v1 fingerprint checked before additive upgrade, repeated startup preserves
   db.exec("INSERT INTO analytics_events(event_name,pilot_id,environment,host,source,created_at) VALUES('firehawk_restore_succeeded','old','qa','localhost','old-ref',1)");
   migrateDatabase(path);
   assert.equal(checkSchema(db), schemaVersion);
-  const analytics = new AnalyticsStore(path);
+  const analytics = new AnalyticsStore(path, undefined, true);
   const context = { pilotId: 'old', ...analyticsDeployment('local') };
   analytics.recordEvent(context, 'firehawk_restore_succeeded', { source: 'old-ref' });
   assert.equal(db.prepare("SELECT COUNT(*) n FROM analytics_events WHERE event_name='firehawk_restore_succeeded'").get()?.n, 1);
@@ -51,7 +52,7 @@ test('v1 fingerprint checked before additive upgrade, repeated startup preserves
   migrateDatabase(path);
   assert.equal(checkSchema(db), schemaVersion);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM account_deletion_requests').get()?.n, 1);
-  assert.equal(new AnalyticsStore(path).recordActivation(context), false);
+  assert.equal(new AnalyticsStore(path, undefined, true).recordActivation(context), false);
 });
 
 test('guest and registered deletion requests stay separate, verified, durable and non-destructive', async t => {
@@ -78,10 +79,52 @@ test('guest and registered deletion requests stay separate, verified, durable an
   assert.deepEqual(db.prepare('SELECT credits,sky_tokens,owned_aircraft FROM player_profiles').get(), before);
 });
 
-test('server scope, window boundaries, retries, verified ledger totals and retention', t => {
+test('paused analytics writes no telemetry while verified game records still power private reporting', t => {
+  assert.equal(productAnalyticsSessionId(), '');
+  recordProductIntent('hub_viewed');
   const { path } = fixture(t);
   initializeDatabase(path);
   const store = new AnalyticsStore(path);
+  const profiles = new PlayerProfileStore(path);
+  const db = profiles.purchaseDatabase;
+  const now = Date.now();
+  const pilotId = 'paused';
+  profiles.getOrCreate(pilotId, 'Private fixture');
+  for (const environment of ['production', 'staging', 'qa'] as const) {
+    const context = { pilotId, environment, host: 'localhost', sessionId: randomUUID(), platform: 'ios' as const };
+    store.startSession(context, now, 'journey');
+    store.heartbeat(context.sessionId, 'trainer', now);
+    store.recordEvent(context, 'daily_reward_claimed', { amount: 99999 }, now);
+    assert.equal(store.recordActivation(context, now), false);
+    store.endSession(context, now);
+  }
+  for (const table of ['analytics_sessions','analytics_events','pilot_activation_receipts'])
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()?.n, 0);
+  assert.equal(profiles.claimDailyReward(pilotId, now)?.claimed, true);
+  assert.equal(profiles.claimDailyReward(pilotId, now)?.claimed, false);
+  const fixtureStore = new AnalyticsStore(path, undefined, true);
+  for (const environment of ['staging', 'synthetic'] as const) {
+    fixtureStore.recordEvent({ pilotId, environment, host: 'localhost' }, 'flight_started', {}, now);
+  }
+  const production = store.businessReport(now, now - day, 'production');
+  assert.equal(production.flights, 0);
+  assert.equal(production.dailyClaims, 1);
+  assert.equal(production.creditsCreated, 25);
+  const html = store.dashboardHtml('production', now);
+  assert.match(html, /Optional analytics paused/);
+  assert.match(html, /Daily claims<\/span><b>1</);
+  assert.match(html, /Credits created<\/span><b>25</);
+  assert.doesNotMatch(html, /Business metrics unavailable|DAU|Checkout starts|Private fixture|99999/);
+  assert.equal(store.failedOperations, 0);
+  store.prune(now + 181 * day);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM analytics_events').get()?.n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM pilot_daily_reward_claims').get()?.n, 1);
+});
+
+test('server scope, window boundaries, retries, verified ledger totals and retention', t => {
+  const { path } = fixture(t);
+  initializeDatabase(path);
+  const store = new AnalyticsStore(path, undefined, true);
   const profiles = new PlayerProfileStore(path);
   const db = profiles.purchaseDatabase;
   const now = Date.now();
@@ -147,7 +190,7 @@ test('server scope, window boundaries, retries, verified ledger totals and reten
 test('failed telemetry rolls retention back and cannot prevent wallet operations', t => {
   const { path } = fixture(t);
   initializeDatabase(path);
-  const store = new AnalyticsStore(path);
+  const store = new AnalyticsStore(path, undefined, true);
   const profiles = new PlayerProfileStore(path);
   const db = profiles.purchaseDatabase;
   profiles.getOrCreate('first', 'Test');

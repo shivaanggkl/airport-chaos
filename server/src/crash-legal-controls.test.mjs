@@ -85,3 +85,16 @@ test('desktop controls bar is centered, single-line, gold, and still hidden for 
   assert.match(css, /\.touch-controls-active \.desktop-controls-help\{display:none!important\}/);
   assert.doesNotMatch(css, /desktop-controls-help:not\(\.is-collapsed\)\{right:/);
 });
+
+test('deletion results are separate from public information and never imply immediate erasure', () => {
+  assert.doesNotMatch(policyPage('/support'), /request received/i);
+  assert.match(policyPage('/support', 'pending'), /could not confirm disconnection/);
+  assert.match(policyPage('/support', 'revoked'), /stays active during review/);
+  assert.doesNotMatch(policyPage('/support', 'mismatch'), /request received/i);
+  for (const route of Object.values(legalConfig.policyRoutes)) {
+    assert.match(policyPage(route), /Airport Chaos is operated by Ecleva LLC, which also operates the Vaden Software brand/);
+  }
+  assert.match(policyPage('/privacy'), /Optional game analytics are paused/);
+  assert.match(policyPage('/privacy'), /Public sponsor measurement is off/);
+  assert.match(policyPage('/terms'), /does not reserve space or take payment/);
+});

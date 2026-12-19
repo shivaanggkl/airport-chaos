@@ -36,6 +36,12 @@ Selected sound effects (CC0)
 - UI Confirm by unfa
   https://freesound.org/people/unfa/sounds/584184/
 
+Monster hit by qubodup
+Meat Slime Hit Layer 1 and Layer 3, mixed, filtered and faded
+https://freesound.org/people/qubodup/sounds/877025/
+https://freesound.org/people/qubodup/sounds/877027/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
 Additional game sound effects
 Sonniss GDC 2026 Game Audio Bundle
 https://sonniss.com/gdc-bundle-license/

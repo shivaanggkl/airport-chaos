@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { on, once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -200,7 +201,15 @@ test('production enforces session, request and QA boundaries even with tester fl
       assert.equal(body.includes(privateValue), false);
     }
     if (page === 'analytics') {
-      assert.match(body, /DAU \/ WAU \/ MAU/);
+      assert.match(body, /Optional analytics paused/);
+      assert.doesNotMatch(body, /DAU \/ WAU \/ MAU/);
+      assert.match(body, /Accounts and rewards/);
+      const reporting = new DatabaseSync(database, { readOnly: true });
+      try {
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_sessions').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_events').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM pilot_daily_reward_claims').get()?.n, 1);
+      } finally { reporting.close(); }
       assert.match(body, /Deletion requests/);
       assert.doesNotMatch(body, /Business metrics unavailable/);
       assert.match(response.headers.get('content-type')!, /text\/html/);

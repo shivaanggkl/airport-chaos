@@ -135,12 +135,12 @@ export class HubInfoDialog {
     this.actionClose.textContent = 'CONTINUE AS GUEST';
   }
 
-  openDeletionRequest(trigger: HTMLElement, pilotName: string, submit?: () => Promise<boolean>): void {
+  openDeletionRequest(trigger: HTMLElement, pilotName: string, submit?: () => Promise<string>): void {
     const help = `You can also request removal by email at ${legalConfig.supportEmail}.`;
     this.heading.textContent = 'ACCOUNT DELETION';
     this.lead.textContent = submit ? `Request deletion for ${pilotName}?` : 'Pilot session unavailable';
     this.description.textContent = submit
-      ? 'This includes your profile and saved progress. Your account stays active during review.'
+      ? 'Deletion removes progress and access to unlocks. Payment records may remain. Confirm with the same sign-in if asked.'
       : 'Reconnect to your pilot or sign in to send a request.';
     this.balance.hidden = this.contact.hidden = this.copy.hidden = true;
     this.primary.hidden = !submit;
@@ -153,13 +153,11 @@ export class HubInfoDialog {
       this.actionClose.textContent = 'CLOSE';
       this.actionClose.focus();
       this.status.textContent = 'Sending request…';
-      const requested = await submit().catch(() => false);
+      const message = await submit().catch(() => '');
       if (!this.dialog.open || this.primary.onclick !== confirm) return;
       this.lead.textContent = pilotName;
-      this.description.textContent = requested
-        ? 'Your account remains active while we review the request.'
-        : 'Could not confirm your request. Check your connection and pilot, then try again.';
-      this.status.textContent = requested ? 'Request received for review.' : help;
+      this.description.textContent = message || 'Could not confirm your request. Check your connection and original sign-in, then try again.';
+      this.status.textContent = message ? '' : help;
     };
     this.primary.onclick = confirm;
     this.open(trigger);
