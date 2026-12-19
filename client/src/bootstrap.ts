@@ -37,6 +37,7 @@ import { setFlightLaunchAircraft } from './flight-launch-aircraft';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
 import { cityCapabilities, cityPublicSlugs } from '../../shared/city-registry.mjs';
 import { beginFirehawkCheckout, restoreFirehawkPurchase, verifyCheckoutReturn } from './firehawk-checkout';
+import { requestGameplay, cancelAdmission } from './gameplay-admission';
 import { apiFetch, apiUrl, testingBackend } from './transport';
 import { loadNativeSkyTokenOffers, nativePurchaseProvider, purchaseNativeFirehawk, purchaseNativeSkyTokenPack, recoverNativeSkyTokenPurchases, restoreNativeFirehawk } from './native-purchases';
 import { missionsForCity } from '../../shared/city-missions.mjs';
@@ -237,9 +238,12 @@ async function playJourneyMission(confirmedBonusId?: string): Promise<void> {
       const progress = readiness.ok ? await readiness.json() as { mission14?: { definitionVersion?: number } } : undefined;
       if (progress?.mission14?.definitionVersion !== 1) throw new Error('This mission needs a server update. Please try again later.');
     }
-    const response = await apiFetch(apiUrl(`/api/journey/dallas/${mission}/launch`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(stage.kind==='bonus'?{bonusSlotId:stage.id}:{}),
+    const response = await requestGameplay({
+      url: apiUrl(`/api/journey/dallas/${mission}/launch`),
+      init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(stage.kind === 'bonus' ? { bonusSlotId: stage.id } : {}) },
     });
+    if (!response) return;
     if (!response.ok) {
       const failure = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
       throw new Error(typeof failure?.error === 'string' ? failure.error : 'Unable to start this mission. Please try again.');
@@ -253,6 +257,7 @@ async function playJourneyMission(confirmedBonusId?: string): Promise<void> {
     citySelector.hidden = true;
     await enterCity(dallas, missionTimePreset(journeyMissionSlot(stage.missionId)!));
   } catch (error) {
+    cancelAdmission();
     console.error('[journey] Mission launch failed', import.meta.env.DEV ? error : undefined);
     if (entryState === 'FLIGHT' && gameRoot.hidden) showMissionJourney(false, false);
     await refreshJourneyProgress();
@@ -1791,7 +1796,9 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
 }, async () => {
   try {
     const url = apiUrl('/api/profile'); url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
-    const response = await apiFetch(url, { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ startFighterTrial: true }) });
+    const response = await requestGameplay({ url, trial: true,
+      init: { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ startFighterTrial: true }) } });
+    if (!response) return;
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) { garage.showActionResult(result.error ?? 'TEST FLIGHT UNAVAILABLE'); return; }
     if (result.pilotId !== garageIdentity.pilotId) return;
@@ -1939,6 +1946,7 @@ async function openStoreItemInGarage(item: StoreItem): Promise<void> {
 }
 
 window.addEventListener('popstate', () => {
+  if (gameRoot.hidden) cancelAdmission();
   if (advertiseOverlay) {
     const route = window.history.state?.airportChaosBusiness;
     if (route === 'advertise' || route === 'sponsors' || route === 'details') advertiseController?.setRoute(route, window.history.state?.sponsorId);
@@ -2086,7 +2094,9 @@ async function equipStoreItem(item: StoreItem): Promise<{ ok: boolean; message: 
 
 async function startStoreFirehawkTrial(): Promise<{ ok: boolean; message: string }> {
   try {
-    const response = await apiFetch(apiUrl('/api/profile'), { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ startFighterTrial: true }) });
+    const response = await requestGameplay({ url: apiUrl('/api/profile'), trial: true,
+      init: { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ startFighterTrial: true }) } });
+    if (!response) return { ok: false, message: '' };
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) return { ok: false, message: result.error ?? 'TEST FLIGHT UNAVAILABLE' };
     if (result.pilotId !== garageIdentity.pilotId) return { ok: false, message: 'PILOT CHANGED' };
@@ -2405,19 +2415,20 @@ async function startTrainingFromHub(replayConfirmed = false): Promise<void> {
   if (!city || !cityCapabilities(city.id)?.tutorialEnabled) return;
   recordProductIntent('city_selected', { cityId: city.id });
   cityJourneyLaunching = true;
-  entryState = 'TUTORIAL';
-  if (hubPilotMenu.isOpen()) hubPilotMenu.close(false);
-  if (garage.isOpen()) garage.close();
-  showAppHeader(undefined);
   const url = apiUrl('/api/profile');
   url.searchParams.set('pilotId', garageIdentity.pilotId);
   url.searchParams.set('pilotName', garageIdentity.displayName);
   try {
-    const response = await apiFetch(url, {
+    const response = await requestGameplay({ url, init: {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tutorialState: { version: 'tutorial_v1', status: 'started', freshRun: true } }),
-    });
+    } });
+    if (!response) { cityJourneyLaunching = false; return; }
     if (!response.ok) throw new Error('Training session unavailable');
+    entryState = 'TUTORIAL';
+    if (hubPilotMenu.isOpen()) hubPilotMenu.close(false);
+    if (garage.isOpen()) garage.close();
+    showAppHeader(undefined);
     const profile = await response.json() as RemoteGarageProfile;
     applyAuthoritativeHomeProfile(profile);
     // An intentional Tutorial launch is always a clean run. The server owns
@@ -2428,6 +2439,7 @@ async function startTrainingFromHub(replayConfirmed = false): Promise<void> {
     } catch { /* Optional legacy cache cleanup. */ }
     await enterCity(city, 'day', true);
   } catch (error) {
+    cancelAdmission();
     console.error('[tutorial-entry] Unable to create training session.', import.meta.env.DEV ? error : undefined);
     showSelector(`Unable to start ${cityDisplayNames.milwaukee} training. Please try again.`, { mode: 'missions' });
   }
@@ -2439,6 +2451,20 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   const resolvedLaunchMode = modeOverride ?? (cityJourneyMode === 'multiplayer' ? 'free-fly' : cityJourneyMode);
   const timePreset = resolveCityTimePreset(city, modeOverride === 'air-assault' ? 'day' : modeOverride === 'sky-duel' ? 'evening' : requestedTimePreset);
   if (cityJourneyMode === 'missions' && city.id === 'dallas' && !dallasUnlocked()) { showSelector(`Complete ${cityDisplayNames.milwaukee} training to unlock ${cityDisplayNames.dallas}.`); return; }
+  if (gameRoot.hidden && !trainingSession && !(resolvedLaunchMode === 'missions' && journeyAttemptId)) {
+    const response = await requestGameplay();
+    if (!response) {
+      cityJourneyLaunching = false;
+      if (resumeExistingFlight) {
+        const url = new URL(location.href);
+        for (const name of [CITY_QUERY_PARAM, 'time', LAUNCH_MODE_PARAM, 'newFreeFly']) url.searchParams.delete(name);
+        history.replaceState(null, '', url);
+        showSelector('', { mode: cityJourneyMode, preferDallas: city.id === 'dallas' });
+      }
+      return;
+    }
+    if (!response.ok) throw new Error('Flight admission failed');
+  }
   const launchProgress = authoritativeHomeProfile?.pilotProgress;
   setFlightLaunchAircraft(authoritativeHomeProfile ? {
     pilotId: garageIdentity.pilotId,
@@ -2487,12 +2513,17 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
   else url.searchParams.delete('training');
   if (cityJourneyMode === 'missions' && city.id === 'dallas' && journeyAttemptId) url.searchParams.set('journeyAttempt', journeyAttemptId);
   else url.searchParams.delete('journeyAttempt');
-  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(journeyAttemptId ? { flightMission: missionJourney.selectedMissionId } : null, '', `${url.pathname}${url.search}${url.hash}`);
 
   // Fetch the hidden instruments alongside the selected world, before the first flight frame.
   for (const icon of gameRoot.querySelectorAll<HTMLImageElement>('img.flight-hud-gauge-art')) icon.loading = 'eager';
-  await city.loadWorld();
-  await import('./main');
+  try {
+    await city.loadWorld();
+    await import('./main');
+  } catch (error) {
+    cancelAdmission();
+    throw error;
+  }
   notifySharedMenuPreferences();
   gameRoot.hidden = false;
   missionJourney.hide();
@@ -2598,7 +2629,9 @@ function showTimeSelection(city: CityDefinition, returnTo: 'CITY_SELECTION' | 'M
     audioManager.playUiClick();
     hapticsManager.emit('selection');
     try { localStorage.setItem(`airport-chaos-time-${city.id}`, preset); } catch { /* no persistence available */ }
-    void enterCity(city, preset, false, mode).catch((error: unknown) => {
+    void enterCity(city, preset, false, mode).then(() => {
+      if (gameRoot.hidden) launching = false;
+    }).catch((error: unknown) => {
       console.error('[city-entry] Unable to initialize gameplay.', import.meta.env.DEV ? error : undefined);
       launching = false;
       showSelector('Unable to load this city.');
@@ -2748,6 +2781,7 @@ async function start(): Promise<void> {
       hubAccountNotice = { ok: false, message: 'This invite is no longer valid.' };
     }
   }
+  const flightBack = url.searchParams.get('entry') === 'flight-back' ? new URLSearchParams(url.search) : undefined;
   const directCityEntry = url.searchParams.get('entry') === 'city';
   const directMultiplayerEntry = url.searchParams.get('entry') === 'multiplayer';
   const dallasUnlockReceipt = Number(url.searchParams.get('dallasUnlock'));
@@ -2757,7 +2791,8 @@ async function start(): Promise<void> {
   const directJourneyEntry = url.searchParams.get('entry') === 'journey';
   const journeyReceipt = url.searchParams.get('journeyReceipt');
   let pendingJourneyCelebration: { mission: number; credits: number } | undefined;
-  if (authResult || directCityEntry || directMultiplayerEntry || directJourneyEntry || url.searchParams.has('dallasUnlock')) {
+  if (flightBack) for (const key of ['mode', 'fromCity', 'mission']) url.searchParams.delete(key);
+  if (flightBack || authResult || directCityEntry || directMultiplayerEntry || directJourneyEntry || url.searchParams.has('dallasUnlock')) {
     url.searchParams.delete('auth');
     url.searchParams.delete('provider');
     url.searchParams.delete('linked');
@@ -2777,6 +2812,24 @@ async function start(): Promise<void> {
       hubAccountNotice = { ok: true, message: 'CHOOSE HOW TO PLAY' };
       await showHome();
       await openHubPilotMenu('PROFILE', false);
+    }
+  } else if (flightBack) {
+    // A late rejection can arrive after the world has loaded. Restore only
+    // the selection, never create or abandon an attempt from this route.
+    const mode = flightBack.get('mode');
+    const city = getCity(flightBack.get('fromCity'));
+    await showHome();
+    if (mode === 'sky-duel') homeHangar.selectSkyDuel();
+    else if (mode === 'missions') {
+      showMissionJourney(false, false);
+      missionJourney.restoreSelection(flightBack.get('mission'));
+      await refreshJourneyProgress();
+    } else if (city) {
+      if (mode === 'air-assault') selectedHomeMultiplayerMode = 'assault';
+      showSelector('', { mode: mode === 'air-assault' ? 'multiplayer' :
+        mode === 'free-fly' || mode === 'solo-free-fly' ? mode : 'missions' });
+      setCityJourneyIndex(cityJourneyEntries.findIndex(entry => entry.cityId === city.id));
+      if (mode === 'free-fly') showTimeSelection(city);
     }
   } else if (directJourneyEntry) {
     await showHome();

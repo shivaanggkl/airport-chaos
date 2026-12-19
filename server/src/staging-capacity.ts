@@ -9,6 +9,7 @@ type Mode = keyof ReturnType<typeof modesAtZero>;
 type Source = {
   clients: ReadonlySet<Peer>;
   matches(): number;
+  admission?(): { active: number; reservations: number; reconnectHolds: number; rejectedLaunches: number };
   observe(stats?: CapacityCounters): void;
 };
 
@@ -132,7 +133,7 @@ function measure(socket: Socket, source: Source, database: string, revision: str
       for (const key of Object.keys(delta) as (keyof typeof delta)[]) delta[key] = stats.counters[key] - prior[key];
       const rss = process.memoryUsage.rss();
       const event = { type, at, revision, rss, joins: stats.joins, totalResults: stats.totalResults,
-        ...stats.activity(source.clients, at), matches: source.matches(),
+        ...stats.activity(source.clients, at), matches: source.matches(), admission: source.admission?.(),
         db: statSync(database).size, wal: statSync(database + '-wal', { throwIfNoEntry: false })?.size ?? 0, free: bsize * bavail,
         ...(type === 'window' && { ...delta, elapsedMs, buffered: stats.buffered,
           p95: window.count ? window.percentile(95) / 1e6 : null,

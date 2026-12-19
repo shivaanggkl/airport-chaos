@@ -268,6 +268,13 @@ export class MissionJourney {
     const target = button.getBoundingClientRect(), view = this.viewport.getBoundingClientRect();
     this.viewport.scrollTo({ left: this.viewport.scrollLeft + target.left - view.left - view.width * .5 + target.width * .5, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
   }
+  restoreSelection(id: string | null): void {
+    const stage = missionJourneyStages.find(item => item.id === id);
+    if (!stage) return;
+    this.userSelected = true;
+    this.select(stage.number);
+    this.revealMission(stage.number, false);
+  }
   private select(number: number, userSelected = false): void {
     if (!missionJourneyStages[number - 1])
       return;

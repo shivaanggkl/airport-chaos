@@ -1937,6 +1937,10 @@ body:has(#world-map-overlay:not(.hidden)) .mission-objective-guidance { display:
   min-height: 44px; padding: 7px 10px; border-radius: 12px;
   font: 900 var(--menu-action-label-size)/1.1 var(--font-body);
 }
+dialog.server-full { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; }
+dialog.server-full::backdrop { background: transparent; }
+#server-full-title { margin: 12px 0 8px; }
+.server-full button:disabled { opacity: .48; cursor: default; }
 @media (max-height: 390px) {
   .journey-result.is-terminal:not(.is-training) .journey-result-card.game-card-frame { padding-bottom: 10px; }
   .journey-result.is-terminal:not(.is-training) .journey-result-status-banner { height: 30px; margin-bottom: 6px; }

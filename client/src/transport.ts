@@ -23,13 +23,30 @@ export function apiUrl(path: string): URL {
 
 export class RealtimeSessionExpired extends Error {}
 
-export async function realtimeUrl(): Promise<URL> {
+export class RealtimeServerFull extends Error {
+  constructor(readonly retryAfterMs: number) { super('SERVER_FULL'); }
+}
+
+export async function capacityDelay(response: Response): Promise<number | undefined> {
+  if (response.status !== 429) {
+    if (response.status !== 503) return;
+    const reason = await response.clone().json().catch(() => undefined);
+    if (reason?.code !== 'SERVER_FULL') return;
+  }
+  const value = response.headers.get('Retry-After') ?? '';
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(delay) ? Math.max(5000, delay) : 5000;
+}
+
+export async function realtimeUrl(flightTab: string): Promise<URL> {
   const url = new URL(transport.websocketOrigin);
   if (!useIosNativeHttp) return url;
-  const response = await apiFetch('/api/realtime-ticket', {
+  const response = await apiFetch('/api/realtime-ticket?flightTab=' + encodeURIComponent(flightTab), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
   });
   if (response.status === 401) throw new RealtimeSessionExpired();
+  const delay = await capacityDelay(response);
+  if (delay !== undefined) throw new RealtimeServerFull(delay);
   const result = await response.json() as { ticket?: string };
   if (!response.ok || !result.ticket || !/^[A-Za-z0-9_-]{40,128}$/.test(result.ticket)) {
     throw new Error('Unable to authorize realtime connection.');
