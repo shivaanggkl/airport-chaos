@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { AnalyticsStore } from './analytics.js';
-import { scheduleDatabaseBackup } from './database-schedule.js';
+import { hasBackupHeadroom, scheduleDatabaseBackup } from './database-schedule.js';
 import { startPush } from './push-runtime.js';
 
 test('maintenance waits for a running archive and cancels all future work', async t => {
@@ -24,7 +24,7 @@ test('maintenance waits for a running archive and cancels all future work', asyn
     syncBuiltinESMExports();
   });
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
-  const drain = scheduleDatabaseBackup('local');
+  const drain = scheduleDatabaseBackup('local', failed => assert.equal(failed, false));
   t.mock.timers.tick(60_000);
   assert.equal(spawn.mock.callCount(), 1);
   let drained = false;
@@ -58,4 +58,32 @@ test('maintenance drains deferred metrics exactly once before closing the push s
   await Promise.all([push.drain(), push.drain()]);
   assert.equal(recordEvent.mock.callCount(), expected);
   assert.equal(push.store.db.isOpen, false);
+});
+
+test('a failed daily job retries after 15 minutes and returns to 03:00 UTC without overlapping', async t => {
+  const env = process.env;
+  process.env = { AIRPORT_CHAOS_BACKUP_DAILY: 'true', AIRPORT_CHAOS_BACKUP_BUCKET: 'fixture' };
+  t.after(() => { process.env = env; });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 2, 2, 40) });
+  const failures: boolean[] = [];
+  const stop = scheduleDatabaseBackup('staging', failed => failures.push(failed), async () => failures.length > 0);
+  for (const [ms, expected] of [[60_000, 1], [899_999, 1], [1, 2], [240_000, 3], [86_400_000, 4]]) {
+    t.mock.timers.tick(ms);
+    await nextTurn();
+    assert.equal(failures.length, expected);
+  }
+  assert.deepEqual(failures, [true, false, false, false]);
+  await stop();
+});
+
+test('worker defers on a constrained service and can resume when file cache is reclaimable', t => {
+  const root = mkdtempSync(join(tmpdir(), 'backup-group-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'memory.max'), String(512 * 2 ** 20));
+  writeFileSync(join(root, 'memory.current'), String(450 * 2 ** 20));
+  const writeCache = (mb: number) => writeFileSync(join(root, 'memory.stat'), 'inactive_file ' + mb * 2 ** 20);
+  writeCache(5);
+  assert.equal(hasBackupHeadroom(root), false);
+  writeCache(90);
+  assert.equal(hasBackupHeadroom(root), true);
 });

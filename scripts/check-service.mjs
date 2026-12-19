@@ -1,10 +1,11 @@
 // Run from a trusted operator host. Only fixed alert labels leave this process.
+import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { PRODUCTION_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
 
 const minute = 60_000;
 const critical = ['databaseErrors', 'webhookProcessingErrors', 'rewardFailures', 'disputes'];
@@ -34,12 +35,14 @@ function pressure({ lastWindow: window, uptimeSeconds }, state, now) {
   const previous = state.pressure;
   if (!previous || previous.at !== at) {
     const consecutive = previous && at > previous.at && at - previous.at < 90_000;
-    const count = (name, value, limit) => !Number.isFinite(value) ? null :
+    const count = (name, value, limit) => !Number.isFinite(value) || value < 0 ? null :
       value > limit ? 1 + (consecutive ? previous[name] : 0) : 0;
+    // Old releases only have process metrics. A missing service reading on
+    // a newer release must not silently clear an incident involving workers.
     state.pressure = {
       at,
-      cpu: count('cpu', window.cpuPercentOfQuota, 70),
-      memory: count('memory', window.rssPercentOfLimit, 75),
+      cpu: count('cpu', 'serviceCpuPercentOfQuota' in window ? window.serviceCpuPercentOfQuota : window.cpuPercentOfQuota, 70),
+      memory: count('memory', 'serviceMemoryPercentOfLimit' in window ? window.serviceMemoryPercentOfLimit : window.rssPercentOfLimit, 75),
       loop: count('loop', window.loopP95Ms, 20),
     };
   }
@@ -52,13 +55,13 @@ function pressure({ lastWindow: window, uptimeSeconds }, state, now) {
   return alerts;
 }
 
-function evaluate(report, state, now) {
+function evaluate(report, state, now, expectedEnvironment) {
   const { environment, ready, uptimeSeconds, counts, analyticsFailures, storage, admission } = report;
   const values = Object.fromEntries([...critical, ...Object.keys(rates)].map(key => [key, counts?.[key]]));
   values.analyticsFailures = analyticsFailures;
   values.slowJoins = report.reservationToJoin?.overFiveSeconds;
   values.rejectedLaunches = admission?.rejectedLaunches;
-  if (environment !== 'production' || typeof ready !== 'boolean' || !Number.isFinite(uptimeSeconds) ||
+  if (environment !== expectedEnvironment || typeof ready !== 'boolean' || !Number.isFinite(uptimeSeconds) ||
       !Number.isSafeInteger(admission?.limit) || admission.limit < 1 ||
       !Number.isSafeInteger(admission.occupied) || admission.occupied < 0 ||
       uptimeSeconds < 0 || Object.values(values).some(n => !Number.isSafeInteger(n) || n < 0)) {
@@ -67,13 +70,16 @@ function evaluate(report, state, now) {
   const alerts = [];
   if (!ready) alerts.push('NOT READY');
   const boot = now - uptimeSeconds * 1000;
-  const restarted = state.boot != null && Math.abs(boot - state.boot) > 15_000;
+  const startedAt = Date.parse(report.startedAt);
+  const restarted = Number.isFinite(startedAt) && Number.isFinite(state.startedAt)
+    ? startedAt !== state.startedAt : state.boot != null && Math.abs(boot - state.boot) > 15_000;
   if (restarted) {
     alerts.push('RESTART - CHECK RELEASE AND LOGS');
     delete state.pressure;
     delete state.samples;
   }
   state.boot = boot;
+  state.startedAt = Number.isFinite(startedAt) ? startedAt : null;
   const samples = state.samples ?? [];
   for (const name of [...critical, 'analyticsFailures']) {
     if (values[name] > (samples.at(-1)?.values[name] ?? 0)) alerts.push(name);
@@ -95,22 +101,26 @@ function evaluate(report, state, now) {
   else if (level === 'warning') alerts.push('DISK WARNING');
   else if (level !== 'normal') alerts.push('DISK UNKNOWN');
   const backup = storage?.backup;
-  state.backupVerified = backup?.result === 'verified';
+  state.backupVerified = backup?.result === 'verified' && !report.backupWorkerFailed;
   if (!backup) alerts.push('BACKUP UNKNOWN');
   else {
     if (!backup.scheduled) alerts.push('DAILY BACKUP DISABLED');
     else if (backup.stale || !Number.isFinite(Date.parse(backup.lastDaily)) ||
+             Date.parse(backup.lastDaily) > now + 2 * minute ||
              now - Date.parse(backup.lastDaily) > 26 * 60 * minute) alerts.push('DAILY BACKUP STALE');
-    if (backup.result === 'failed') alerts.push('BACKUP FAILED');
-    else if (backup.result === 'running') {
-      if (!(now - Date.parse(backup.lastAttempt) <= 60 * minute)) alerts.push('CHECK BACKUP JOB');
-    } else if (backup.result !== 'verified') alerts.push('BACKUP UNKNOWN');
+    if (backup.result === 'running') {
+      const age = now - Date.parse(backup.lastAttempt);
+      if (!Number.isFinite(age) || age < -2 * minute || age > 60 * minute) alerts.push('CHECK BACKUP JOB');
+    } else if (!['failed', 'verified'].includes(backup.result)) alerts.push('BACKUP UNKNOWN');
   }
+  if (report.backupWorkerFailed || backup?.result === 'failed') alerts.push('BACKUP FAILED');
   return alerts;
 }
 
-export async function probe(state, password, request, pause, now = Date.now()) {
-  const get = (path, headers) => request(PRODUCTION_BACKEND_ORIGIN + path, {
+export async function probe(state, password, request, pause, now = Date.now(), environment = 'production') {
+  if (!['production', 'staging'].includes(environment)) throw new Error('Unknown environment');
+  const origin = environment === 'staging' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
+  const get = (path, headers) => request(origin + path, {
     redirect: 'error', signal: AbortSignal.timeout(5_000), headers,
   });
   const publicChecks = [
@@ -144,13 +154,13 @@ export async function probe(state, password, request, pause, now = Date.now()) {
       state.retryAfter = now + (Number.isFinite(seconds) ? Math.max(900, seconds) : 900) * 1000;
       return [...failures, 'CHECK ADMIN ACCESS'];
     }
-    if (response.status === 200) return [...failures, ...evaluate(await response.json(), state, now)];
+    if (response.status === 200) return [...failures, ...evaluate(await response.json(), state, now, environment)];
   } catch { /* Omit private response bodies and transport errors. */ }
   return [...failures, 'REPORT UNAVAILABLE'];
 }
 
-export function notifications(state, alerts, now) {
-  const current = new Set(alerts);
+export function notifications(state, alerts, now, savePending) {
+  const current = new Set(alerts.filter(name => knownLabels.has(name)));
   const noReport = current.has('HEALTH FAILED') || reportFailures.some(label => current.has(label));
   const open = state.open ??= {}, clearing = state.clearing ??= {};
   const due = [...current].filter(name => open[name] == null || now - open[name] >= 30 * minute);
@@ -179,9 +189,33 @@ export function notifications(state, alerts, now) {
       recovered.push(name);
     }
   }
+  // With acknowledged delivery, persist transitions before handing them to
+  // the mail queue. Retries also cover one-shot events and recovery messages.
+  if (savePending) {
+    for (const name of knownLabels) {
+      if (state.pending?.raised?.includes(name) && !due.includes(name)) due.push(name);
+      if (state.pending?.cleared?.includes(name) && open[name] == null && !recovered.includes(name)) recovered.push(name);
+    }
+    if (due.length || recovered.length) {
+      state.pending = { raised: [...due], cleared: recovered };
+      savePending();
+    }
+  }
   if (recovered.length) due.push(Object.keys(open).length
     ? 'VERIFY RECOVERY OF ' + recovered.join(', ') : 'CHECKS CLEAR - VERIFY RECOVERY');
   return due;
+}
+
+export function queueMail(environment, recipient, labels, run = spawnSync) {
+  if (!/^[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(recipient) || /[\r\n]/.test(recipient)) {
+    throw new Error('Invalid recipient');
+  }
+  const result = run('/usr/sbin/sendmail', ['-oi', '-t'], {
+    input: `To: ${recipient}\nSubject: Airport Chaos ${environment} monitor\n\n${labels.join('\n')}\n`,
+    stdio: ['pipe', 'ignore', 'ignore'], timeout: 5_000,
+    env: { PATH: '/usr/bin:/bin' },
+  });
+  if (result.error || result.status !== 0) throw new Error('Alert queue failed');
 }
 
 function privatePath(path, directory = false) {
@@ -194,22 +228,34 @@ function privatePath(path, directory = false) {
 
 async function main() {
   if (process.argv[2] === '--test-mail') return console.log('Airport Chaos monitor delivery test');
-  if (process.argv[2] !== '--production' || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-    throw new Error('Explicit production mode and TLS required');
+  const sendmail = process.argv[3] === '--sendmail';
+  if (!['--production', '--staging'].includes(process.argv[2]) || process.argv.length !== (sendmail ? 4 : 3) ||
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    throw new Error('Explicit environment and TLS required');
   }
-  const dir = privatePath(join(homedir(), '.config/airport-chaos-monitor'), true);
+  const environment = process.argv[2].slice(2);
+  const folder = environment === 'staging' ? 'airport-chaos-monitor-staging' : 'airport-chaos-monitor';
+  const dir = privatePath(join(homedir(), '.config', folder), true);
   const password = readFileSync(privatePath(join(dir, 'password')), 'utf8').replace(/\r?\n$/, '');
   if (!password || /[\r\n]/.test(password)) throw new Error('Invalid password file');
   const file = join(dir, 'state.json');
   const state = lstatSync(file, { throwIfNoEntry: false }) ? JSON.parse(readFileSync(privatePath(file), 'utf8')) : {};
+  function save() {
+    const temporary = file + '.' + process.pid;
+    writeFileSync(temporary, JSON.stringify(state), { mode: 0o600, flag: 'wx', flush: true });
+    renameSync(temporary, file);
+  }
+  if (state.pending && !sendmail) throw new Error('Mail delivery still pending');
   const now = Date.now();
-  const alerts = await probe(state, password, fetch, wait, now);
-  const due = notifications(state, alerts, now);
-  if (due.length) console.log('Airport Chaos - ' + due.join(', '));
+  const alerts = await probe(state, password, fetch, wait, now, environment);
+  const due = notifications(state, alerts, now, sendmail ? save : undefined);
+  if (due.length && sendmail) {
+    const recipient = readFileSync(privatePath(join(dir, 'recipient')), 'utf8').replace(/\r?\n$/, '');
+    queueMail(environment, recipient, due);
+    delete state.pending;
+  } else if (due.length) console.log('Airport Chaos ' + environment + ' - ' + due.join(', '));
   if (alerts.length) process.exitCode = 1;
-  const temporary = file + '.' + process.pid;
-  writeFileSync(temporary, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
-  renameSync(temporary, file);
+  save();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

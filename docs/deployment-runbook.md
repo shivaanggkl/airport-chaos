@@ -1,6 +1,6 @@
 # Airport Chaos web deployment runbook
 
-For the first release from `045e7495`, start with [production launch gates and ordered overrides](production-launch.md). Use only the shared steps referenced there. The staging release has already passed.
+For the first release from `045e7495`, start with [production launch gates and ordered overrides](production-launch.md). Use only the shared steps referenced there. Staging acceptance applies only to the exact reviewed QA and staging commits.
 
 Use only during an approved exclusive window for the specific target. Each hosted branch needs separate authorization. A [Render commit-triggered deploy](https://render.com/docs/deploys) begins on each push. Both Starter services have one instance, one 1 GB [persistent disk](https://render.com/docs/disks) at `/var/data` and a service interruption during replacement. No manual second deploy.
 
@@ -67,6 +67,8 @@ candidate=$(git rev-parse HEAD)
 git diff --exit-code "$source_sha" HEAD --
 npm ci && npm run build
 ```
+
+For production, record the full `candidate` SHA, both parents and build result. Require release sign-off on this exact merge before maintenance or handoff.
 
 Verify the branch, service ID, full outgoing SHA, database mount, healthy status, time synchronization and free space. Budget at least 110% of the database plus 32 MiB for the snapshot, plus journals, deployment headroom and isolated space off-host. Build and start commands stay `npm ci && npm run build` and `npm start`. Keep Node production mode and one instance. Confirm webhook retries and an independent recovery operator before interrupting traffic.
 
@@ -169,6 +171,12 @@ Confirm the guard still holds, at least 10 minutes remain on it and no competing
 
 ```bash
 test "$(git rev-parse HEAD)" = "$candidate"
+if [[ $branch == main ]]; then
+  verify_release_pair
+  test "$(git rev-parse "$candidate^1")" = "$holder"
+  test "$(git rev-parse "$candidate^2")" = "$approved_staging"
+  git diff --exit-code "$approved_staging" "$candidate" --
+fi
 test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$holder"
 git push origin "HEAD:refs/heads/$branch"
 test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$candidate"
@@ -193,6 +201,8 @@ Watch Render Events through build, outgoing stop and new start. Require the **sa
 - Assign a responder and test delivery after approval using [monitor setup](service-monitoring.md#owner-setup-after-release-authorization). Use Render failure notifications and the existing private checker for the website, API, database, capacity, failures and backups. Confirm authenticated access and denied anonymous access. No paid monitor required.
 
 ## 7. Production checkpoint
+
+Require separate production authorization for each release. For subsequent production releases, load the [release pair](production-launch.md#release-pair), fetch origin and run `verify_release_pair` before step 2. Set `source_sha=$approved_staging`. Step 4 rechecks the pair and candidate before pushing main.
 
 Old main lacks this drain. Follow the [first production transition](production-launch.md#first-production-transition) after separate approval. Stop unless the health-only service, custody, identity, two distinct snapshots and data checks all pass. For later releases repeat steps 2–3 with `branch=main` and `scope=production` in a separate window. Use the verified staging merge as source, production target and a **new production backup and proof**. Preserve the outgoing image reference, environment revision, independent recovery copy and reconciliation record. Abort on schema mismatch, abnormal storage, any unresolved drain, a missing receipt from an expected prior release or a failed rehearsal.
 
