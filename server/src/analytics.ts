@@ -114,6 +114,8 @@ export class AnalyticsStore {
   // Legacy reads, pruning and financial reporting must remain available.
   constructor(filePath: string, migrationDb?: DatabaseSync, readonly collectionEnabled = false) {
     this.database = migrationDb ?? new DatabaseSync(filePath);
+    // Allow a short online backup read to finish without changing the migration connection.
+    if (!migrationDb) this.database.exec('PRAGMA busy_timeout=10');
     this.database.exec(`
       ${activationReceiptSchema}
       CREATE TABLE IF NOT EXISTS analytics_sessions (

@@ -17,7 +17,9 @@ export function hasBackupHeadroom(root = '/sys/fs/cgroup', bytes = 0, running = 
     const used = Number(read('memory.current'));
     const cache = Number(/^inactive_file (\d+)$/m.exec(read('memory.stat'))?.[1] ?? 0);
     if (![limit, used].every(n => Number.isSafeInteger(n) && n > 0)) return false;
-    const reserve = running ? 8 * MiB : Math.max(72 * MiB, bytes + 36 * MiB);
+    // Do not assume the source is already cached. A cold read can charge both
+    // source and destination pages before the completed copy can be released.
+    const reserve = running ? 8 * MiB : Math.max(72 * MiB, bytes + 36 * MiB, 2 * bytes);
     return used + reserve < limit * 459 / 512 &&
       limit - used + Math.min(used, cache) >= (running ? 110 : 128) * MiB;
   } catch (error) {
@@ -68,7 +70,7 @@ async function dailyWorker(): Promise<boolean> {
 // retries and 03:00 UTC never start overlapping workers. SQLite also guards
 // against manual jobs. Shutdown drains the worker before the deployment seal.
 export function scheduleDatabaseBackup(environment: ReleaseEnvironment,
-    report: (failed: boolean) => void, worker = dailyWorker): () => Promise<void> {
+    report: (failed: boolean) => void, worker = dailyWorker, busy = () => false): () => Promise<void> {
   const idle = async () => {};
   if (process.env.AIRPORT_CHAOS_BACKUP_DAILY !== 'true') return idle;
   if (!process.env.AIRPORT_CHAOS_BACKUP_BUCKET || environment === 'unknown') {
@@ -79,13 +81,20 @@ export function scheduleDatabaseBackup(environment: ReleaseEnvironment,
   let draining = false;
   let active: Promise<void> | undefined;
   let timer: NodeJS.Timeout;
-  function schedule(maxDelay: number) {
+  function schedule(maxDelay: number, quietUntil = 0) {
     const now = Date.now();
     const next = new Date(now);
     next.setUTCHours(3, 0, 0, 0);
     if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
     const due = next.getTime();
     timer = setTimeout(() => {
+      // Prefer a quiet minute at the normal cutoff. Never delay startup
+      // catch-up, a failed backup retry, or wait indefinitely for an empty game.
+      const deadline = maxDelay === Infinity ? due + 15 * 60_000 : quietUntil;
+      if (Date.now() < deadline && busy()) {
+        schedule(60_000, deadline);
+        return;
+      }
       active = worker().catch(() => false).then(ok => {
         report(!ok);
         if (!ok) console.error('[database] Daily backup failed. Check private backup status.');
