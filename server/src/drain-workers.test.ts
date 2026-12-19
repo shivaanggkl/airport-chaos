@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,14 +76,79 @@ test('a failed daily job retries after 15 minutes and returns to 03:00 UTC witho
   await stop();
 });
 
-test('worker defers on a constrained service and can resume when file cache is reclaimable', t => {
+test('worker reserves startup, file cache and working-set headroom independently', t => {
   const root = mkdtempSync(join(tmpdir(), 'backup-group-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'memory.max'), String(512 * 2 ** 20));
-  writeFileSync(join(root, 'memory.current'), String(450 * 2 ** 20));
+  const used = (mb: number) => writeFileSync(join(root, 'memory.current'), String(mb * 2 ** 20));
   const writeCache = (mb: number) => writeFileSync(join(root, 'memory.stat'), 'inactive_file ' + mb * 2 ** 20);
+  used(450);
   writeCache(5);
   assert.equal(hasBackupHeadroom(root), false);
   writeCache(90);
-  assert.equal(hasBackupHeadroom(root), true);
+  assert.equal(hasBackupHeadroom(root), false, 'cache is still charged during startup');
+  used(386);
+  writeCache(0);
+  assert.equal(hasBackupHeadroom(root), false);
+  writeCache(70);
+  assert.equal(hasBackupHeadroom(root, 36 * 2 ** 20), true);
+  assert.equal(hasBackupHeadroom(root, 100 * 2 ** 20), false);
+  used(320);
+  assert.equal(hasBackupHeadroom(root, 100 * 2 ** 20), true);
+  used(440);
+  assert.equal(hasBackupHeadroom(root, 0, true), true);
+  used(451);
+  assert.equal(hasBackupHeadroom(root, 0, true), false);
+  used(405);
+  writeCache(0);
+  assert.equal(hasBackupHeadroom(root, 0, true), false);
+  writeFileSync(join(root, 'memory.max'), 'invalid');
+  assert.equal(hasBackupHeadroom(root), false);
+});
+
+test('persistent memory pressure reports failures, stops an unsafe worker and retries after recovery', async t => {
+  const env = process.env;
+  process.env = { RENDER: 'true', AIRPORT_CHAOS_BACKUP_DAILY: 'true', AIRPORT_CHAOS_BACKUP_BUCKET: 'fixture' };
+  let used = 389;
+  const read = fs.readFileSync;
+  const files = t.mock.method(fs, 'readFileSync', (path: string, ...args: []) => {
+    if (path === '/sys/fs/cgroup/memory.max') return String(512 * 2 ** 20);
+    if (path === '/sys/fs/cgroup/memory.current') return String(used * 2 ** 20);
+    if (path === '/sys/fs/cgroup/memory.stat') return 'inactive_file ' + 70 * 2 ** 20;
+    return read(path, ...args);
+  });
+  const kill = t.mock.fn();
+  const child = Object.assign(new EventEmitter(), { kill });
+  const spawn = t.mock.method(childProcess, 'spawn', () => child);
+  syncBuiltinESMExports();
+  t.after(() => {
+    process.env = env;
+    files.mock.restore();
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  const failures: boolean[] = [];
+  const stop = scheduleDatabaseBackup('staging', failed => failures.push(failed));
+  const advance = async (ms: number) => { t.mock.timers.tick(ms); await nextTurn(); };
+  await advance(60_000);
+  await advance(900_000);
+  assert.equal(spawn.mock.callCount(), 0);
+  assert.deepEqual(failures, [true, true]);
+  used = 340;
+  await advance(900_000);
+  assert.equal(spawn.mock.callCount(), 1);
+  used = 452;
+  await advance(50);
+  assert.deepEqual(kill.mock.calls[0].arguments, ['SIGKILL']);
+  child.emit('close', null);
+  await nextTurn();
+  used = 340;
+  await advance(900_000);
+  assert.equal(spawn.mock.callCount(), 2);
+  child.emit('close', 0);
+  await nextTurn();
+  await stop();
+  assert.deepEqual(failures, [true, true, true, false]);
+  assert.equal(kill.mock.callCount(), 1);
 });

@@ -1,9 +1,17 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { backupHealth } from './database-backup.js';
 import { databaseVersion, schemaVersion } from './database-schema.js';
+
+// This separate automation credential cannot open analytics or any other admin route.
+export function validMonitorToken(path: string, authorization?: string, expectedHash?: string) {
+  if (path !== '/admin/monitoring' || !expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) return false;
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(authorization ?? '')?.[1];
+  return !!token && timingSafeEqual(createHash('sha256').update(token).digest(), Buffer.from(expectedHash, 'hex'));
+}
 
 // cgroup v2 limits may be absent or unlimited. Keep the raw process numbers
 // and leave ratios unknown rather than assuming a particular hosting plan.

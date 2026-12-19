@@ -1,6 +1,6 @@
 import { staticAsset } from './static-assets.js';
 import { GameplayCapacity } from './gameplay-capacity.js';
-import { ServiceMonitor } from './service-monitor.js';
+import { ServiceMonitor, validMonitorToken } from './service-monitor.js';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { deliverFrame } from './socket-delivery.js';
 import { startStagingCapacity, type CapacityCounters } from './staging-capacity.js';
@@ -2472,7 +2472,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const clientIp = trustedClientIp(request);
     const adminLimit = limitedBy('admin-ip', clientIp, securityLimits.adminIp);
     if (adminLimit.limited) { rateLimited(response, adminLimit.retryAfterMs); return; }
-    if (!validAdminPassword(request.headers.authorization, process.env.AIRPORT_CHAOS_ADMIN_PASSWORD_HASH)) {
+    if (!validAdminPassword(request.headers.authorization, process.env.AIRPORT_CHAOS_ADMIN_PASSWORD_HASH) &&
+        !validMonitorToken(requestUrl.pathname, request.headers.authorization, process.env.AIRPORT_CHAOS_MONITOR_TOKEN_HASH)) {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Airport Chaos Analytics"', 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end('Authentication required'); return;
     }

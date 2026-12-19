@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { schemaVersion } from './database-schema.js';
-import { ServiceMonitor } from './service-monitor.js';
+import { ServiceMonitor, validMonitorToken } from './service-monitor.js';
+
+test('automation bearer token is opt-in, read-only and scoped to the monitoring route', () => {
+  const token = 'd'.repeat(64);
+  const authorization = 'Bearer ' + token;
+  const hash = createHash('sha256').update(token).digest('hex');
+  const path = '/admin/monitoring';
+  assert.equal(validMonitorToken(path, authorization, hash), true);
+  assert.equal(validMonitorToken('/admin/analytics', authorization, hash), false);
+  assert.equal(validMonitorToken(path, authorization), false);
+  assert.equal(validMonitorToken(path, authorization, 'wrong'), false);
+  assert.equal(validMonitorToken(path, authorization, '0'.repeat(64)), false);
+  assert.equal(validMonitorToken(path, 'Basic ' + token, hash), false);
+  assert.equal(validMonitorToken(path, undefined, hash), false);
+});
 
 function fixture(t: TestContext, cgroup?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'service-monitor-'));

@@ -16,7 +16,7 @@ const rates = {
   wsRateLimited: 10, rateLimited: 10, rejectedRewardClaims: 10, webhookRejected: 10,
 };
 const publicLabels = ['WEBSITE FAILED', 'API FAILED', 'HEALTH FAILED'];
-const reportFailures = ['CHECK ADMIN ACCESS', 'REPORT UNAVAILABLE', 'INVALID REPORT'];
+const reportFailures = ['CHECK ADMIN ACCESS', 'CHECK MONITOR ACCESS', 'REPORT UNAVAILABLE', 'INVALID REPORT'];
 const pressureFields = { 'HIGH CPU': 'cpu', 'HIGH MEMORY': 'memory', 'EVENT LOOP DELAY': 'loop' };
 // Only fixed labels can enter mail, including when recovering from a stored state.
 const knownLabels = new Set([
@@ -117,8 +117,9 @@ function evaluate(report, state, now, expectedEnvironment) {
   return alerts;
 }
 
-export async function probe(state, password, request, pause, now = Date.now(), environment = 'production') {
+export async function probe(state, password, request, pause, now = Date.now(), environment = 'production', monitorOnly = false) {
   if (!['production', 'staging'].includes(environment)) throw new Error('Unknown environment');
+  if (monitorOnly && !/^[a-f0-9]{64}$/.test(password)) throw new Error('Invalid monitor token');
   const origin = environment === 'staging' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
   const get = (path, headers) => request(origin + path, {
     redirect: 'error', signal: AbortSignal.timeout(5_000), headers,
@@ -145,14 +146,15 @@ export async function probe(state, password, request, pause, now = Date.now(), e
     failures = (await Promise.all(publicChecks.filter(([label]) => failures.includes(label)).map(check))).filter(Boolean);
     if (failures.includes('HEALTH FAILED')) return failures;
   }
-  if (state.retryAfter > now) return [...failures, 'CHECK ADMIN ACCESS'];
+  const accessFailure = monitorOnly ? 'CHECK MONITOR ACCESS' : 'CHECK ADMIN ACCESS';
+  if (state.retryAfter > now) return [...failures, accessFailure];
   try {
-    const authorization = 'Basic ' + Buffer.from('admin:' + password).toString('base64');
+    const authorization = monitorOnly ? 'Bearer ' + password : 'Basic ' + Buffer.from('admin:' + password).toString('base64');
     const response = await get('/admin/monitoring', { authorization });
     if ([401, 403, 429].includes(response.status)) {
       const seconds = Number(response.headers.get('Retry-After'));
       state.retryAfter = now + (Number.isFinite(seconds) ? Math.max(900, seconds) : 900) * 1000;
-      return [...failures, 'CHECK ADMIN ACCESS'];
+      return [...failures, accessFailure];
     }
     if (response.status === 200) return [...failures, ...evaluate(await response.json(), state, now, environment)];
   } catch { /* Omit private response bodies and transport errors. */ }

@@ -32,14 +32,18 @@ Off by default. The server clock triggers a low-priority Node worker with the pi
 
 ### Storage approval and setup
 
-1. In [S3 → General purpose buckets](https://console.aws.amazon.com/s3/buckets) use an approved **separate bucket per environment** in Oregon (`us-west-2`), Standard, a unique plain lowercase name with digits or hyphens, no dots. Use Bucket owner enforced (ACLs disabled), all four Block Public Access options and SSE-S3 (AES256). No public website, expiration of current objects or independent rotation of either file. Keep an independent recovery copy outside the writer’s delete authority. Budget separately for version history if enabled.
+Proposed settings only. Obtain separate approval before setup. Replace `SCOPE` with `staging` or `production` and `BUCKET` with its matching bucket name throughout. Keep scheduling off throughout preparation.
+
+1. In [S3 → General purpose buckets](https://console.aws.amazon.com/s3/buckets) create two separate buckets, e.g. `airport-chaos-staging-UNIQUE` and `airport-chaos-production-UNIQUE` with unique lowercase suffixes. Select Oregon (`us-west-2`), Bucket owner enforced (ACLs disabled), all four Block Public Access settings, SSE-S3 (AES256) and **Versioning enabled**. Use Standard storage. [Wait 15 minutes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html) before writes.
+   - Under Management → Lifecycle rules, filter on `airport-chaos/SCOPE/`. Permanently delete **noncurrent versions only** 30 days after they become noncurrent, leaving the newer-versions count blank. Remove expired delete markers only when no versions remain. Never expire current files. The application rotates verified pairs. Include this additional recovery window in the approved privacy and deletion schedule.
+   - With [versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html), a writer deletion creates a marker. The writer cannot purge prior versions or change retention. Check versioning and lifecycle before activation and during restore drills. This protects against writer mistakes for 30 days. Keep the encrypted predeploy copy separately under operator control in case of bucket or administrator loss.
 2. Under Permissions → Bucket policy, deny insecure transport. Replace BUCKET below. Confirm policy status is nonpublic. The worker checks owner, public access blocks, policy status, ownership, returned encryption, object lengths and SHA-256 checksums. See [AWS bucket policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html) and [upload verification](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html).
 
 ```json
 {"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":["arn:aws:s3:::BUCKET","arn:aws:s3:::BUCKET/*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}
 ```
 
-3. In [IAM → Policies](https://console.aws.amazon.com/iam/) create this least-privilege policy. Replace BUCKET and SCOPE. Use `local` for a disposable synthetic drill, `staging` for the approved staging service and `production` only under separate authorization. Use separate programmatic identities, no console access or other permissions. Never reuse a personal AWS profile. Keep recovery credentials read-only.
+3. In [IAM → Policies](https://console.aws.amazon.com/iam/) use Create policy → JSON for the writer policy below. In Users → Create user make one dedicated `airport-chaos-SCOPE-writer` per environment, no console access or other permissions. Attach only its matching policy. Use Security credentials → Create access key → Application running outside AWS. Store the key pair directly in the matching private secret store. Never share credentials between buckets or with the recovery operator.
 
 ```json
 {"Version":"2012-10-17","Statement":[
@@ -49,11 +53,43 @@ Off by default. The server clock triggers a low-priority Node worker with the pi
 ]}
 ```
 
-4. Set `AWS_REGION=us-west-2`, `AWS_EXPECTED_BUCKET_OWNER` (12-digit AWS account ID), `AIRPORT_CHAOS_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` only in the corresponding private server secret store. If using `AWS_SESSION_TOKEN`, arrange renewal before expiry. No custom endpoints. Keep the schedule off until the drill passes.
-5. In a clean isolated shell with **only synthetic** storage credentials, use an empty private directory and an absolute new `AIRPORT_CHAOS_PROFILE_DB`. Set `NODE_ENV=test`, no Render or web origin variables. Confirm local scope, run `ops init --authorize-empty` only on that disposable file, then `AIRPORT_CHAOS_BACKUP_DAILY=true ops daily`. Download with the local prefix below, verify, restore and compare data and balances. Repeat to prove no duplicate. Verify denied storage, retry and post-restart behavior before any live data. Never initialize an existing database.
-6. After storage and release approval, use the correct [Render service](https://dashboard.render.com/) → Environment with its own scoped settings, set `AIRPORT_CHAOS_BACKUP_DAILY=true` and use the protected deployment runbook. Check `ops status` for a new `lastDaily`, verify the independent restore, check total service memory and enable [failure monitoring](service-monitoring.md). Never run a production drill on staging or vice versa.
+4. In IAM → Roles, create a separate `airport-chaos-SCOPE-recovery` role per bucket. Trust only the designated operator with MFA and short-lived sessions. Never grant the writer permission to assume it or store recovery credentials on Render. Use only these [read permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html).
 
-The automatic worker catches up one minute after startup and runs at 03:00 UTC. A failure, including less than 128 MiB working-set headroom on cgroup v2, triggers an alert condition and a retry in 15 minutes. A stalled worker times out after 15 minutes. Check disk, service memory, credentials and policy before manually retrying `ops daily`. Never remove a pending copy. Missed periods do not count as successful backups. The last successful daily becomes stale after 26 hours. Keep seven daily, four older weekly and three older monthly generations, the latest predeploy and manual archives pending review. A period starts at 03:00 UTC, weeks start Monday. Confirm scheduled transfers and monitor recovery after every restart.
+```json
+{"Version":"2012-10-17","Statement":[
+  {"Effect":"Allow","Action":"s3:ListBucketVersions","Resource":"arn:aws:s3:::BUCKET","Condition":{"StringEquals":{"s3:prefix":"airport-chaos/SCOPE/"}}},
+  {"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":"arn:aws:s3:::BUCKET/airport-chaos/SCOPE/*"}
+]}
+```
+
+5. Set `AWS_REGION=us-west-2`, `AWS_EXPECTED_BUCKET_OWNER` (12-digit AWS account ID), `AIRPORT_CHAOS_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` only in the corresponding private server secret store. If using `AWS_SESSION_TOKEN`, arrange renewal before expiry. No custom endpoints. Keep the schedule off until the drill passes.
+6. For the disposable drill use a separate approved synthetic bucket and policies with `SCOPE=local`. In a clean isolated shell with **only synthetic** storage credentials, use an empty private directory and an absolute new `AIRPORT_CHAOS_PROFILE_DB`. Set `NODE_ENV=test`, no Render or web origin variables. Confirm local scope, run `ops init --authorize-empty` only on that disposable file, then `AIRPORT_CHAOS_BACKUP_DAILY=true ops daily`. Download with the local prefix below, verify, restore and compare data and balances. Repeat to prove no duplicate. Verify denied storage, retry and post-restart behavior before any live data. Never initialize an existing database.
+   - Use the [IAM policy simulator](https://policysim.aws.amazon.com/) to confirm that the writer is denied `s3:DeleteObjectVersion` and cross-environment reads and writes. Practice recovering a rotated pair with the recovery role. Set `scope=local` and run `aws s3api list-object-versions --bucket "$AIRPORT_CHAOS_BACKUP_BUCKET" --prefix "airport-chaos/$scope/" --expected-bucket-owner "$AWS_EXPECTED_BUCKET_OWNER"` privately. For each file in the [recovery download](#restore-and-recover), add `--version-id "$version"` using that file’s own version ID for the same trusted backup. Verify both against the independently saved ID and checksum, then restore offline. Leave the bucket unchanged.
+7. After storage and release approval, use the correct [Render service](https://dashboard.render.com/) → Environment with its own scoped settings, set `AIRPORT_CHAOS_BACKUP_DAILY=true` and use the protected deployment runbook. Check `ops status` for a new `lastDaily`, verify the independent restore, check total service memory and enable [failure monitoring](service-monitoring.md). Never run a production drill on staging or vice versa.
+
+### Oregon archive budget
+
+Monthly estimates per bucket in USD after retention fills. Assume 30 daily jobs plus one archived predeploy, 15 current snapshots (7 daily + 4 weekly + 3 monthly + 1 predeploy) and about 31 noncurrent snapshots. [Oregon Standard rates](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-west-2/index.json) are $0.023/GiB-month. Budget 100 PUT/LIST at $0.005 per thousand and 1,200 GET/HEAD at $0.0004 per thousand for checks, inventory and a restore, totaling $0.00098 per bucket.
+
+| Snapshot | Stored GiB | Uploaded GiB | Storage | Total with requests |
+|---|---:|---:|---:|---:|
+| 7 MiB | 0.314 | 0.212 | $0.0072 | $0.0082 |
+| 36 MiB | 1.617 | 1.090 | $0.0372 | $0.0382 |
+| 100 MiB | 4.492 | 3.027 | $0.1033 | $0.1043 |
+
+[Same-region Render uploads](https://render.com/docs/outbound-bandwidth) to [S3](https://aws.amazon.com/s3/pricing/) cost $0. Confirm both services are in Oregon. One monthly restore per bucket costs $0 in transfer within AWS’s [shared 100 GB monthly internet allowance](https://aws.amazon.com/blogs/aws/aws-free-tier-data-transfer-expansion-100-gb-from-regions-and-1-tb-from-amazon-cloudfront-per-month/). Add about $0.0103/month per additional 10 MiB of sustained snapshot size per bucket. Estimates exclude tax, extra manual archives, retries, tiny manifests and markers, lifecycle timing variance and transfers beyond the allowance.
+
+### Schedule and retry
+
+Leave automatic backup off until a private archive, alert delivery, and a monitored staging restore have passed. The existing 03:00 UTC daily boundary avoids double captures. Check real traffic before treating that hour as quiet. The scheduler catches up one minute after startup, retries failures every 15 minutes and stops stalled workers after 15 minutes. A deferral raises the same private failure signal as a failed transfer. Investigate before the 26-hour stale alert. A missed period never counts as a success.
+
+On a 512 MiB cgroup v2 host, read total usage from `memory.current`. Working usage subtracts only `inactive_file` from `memory.stat`. Use MiB throughout.
+
+- Before spawn require at least 128 MiB working headroom and total usage **below** `459 - max(72, 36 + database + WAL)`. A 36 MiB database with negligible WAL needs under 387 MiB total. A 100 MiB database needs under 323 MiB. Budget for colder source pages too.
+- During the scheduled job stop at 451 MiB total or above 402 MiB working. The parent samples every 50 ms and the worker also checks during SQLite copy. Sampling cannot guarantee a hard ceiling. Keep the separate 459/410 MiB drill aborts. GNU `dd` on Linux only advises eviction of clean snapshot pages. Monitor even if this hint succeeds.
+- If deferred, check disk, total memory, WAL, credentials and policy. Leave sealed pending copies for automated retry. Manual commands lack the parent watchdog, so never use them to force a backup under pressure. If even quiet periods repeatedly lack room, arrange more memory before the recovery window is missed. Never raise cutoffs or reduce gameplay to fit.
+
+Retain seven daily, four older weekly and three older monthly generations, the latest predeploy and manual archives pending review. Weeks start Monday. Confirm scheduled transfers and monitor recovery after each restart.
 
 ## Restore and recover
 

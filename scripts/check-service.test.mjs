@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { notifications, probe, queueMail } from './check-service.mjs';
+import { runCheck } from './check-service-lambda.mjs';
 
 const now = Date.parse('2026-10-18T12:00:00Z');
 const sample = () => ({
@@ -294,4 +295,88 @@ test('a failed local mail handoff retries even one-shot alerts and recoveries fr
   assert.deepEqual(run(3, []), recovered);
   delete state.pending;
   assert.deepEqual(run(4, []), []);
+});
+
+function hostedFixture() {
+  const config = {
+    MONITOR_ENV: 'staging', MONITOR_TOKEN: 'b'.repeat(64), WATCHDOG_ID: '00000000-0000-0000-0000-000000000000',
+    ALERT_TOPIC: 'arn:aws:sns:us-west-2:000000000000:airport-chaos-monitor-staging',
+  };
+  const data = { ...sample(), environment: 'staging', startedAt: new Date(now - 90_000).toISOString() };
+  let item;
+  const messages = [], pings = [];
+  const adapters = {
+    read: async input => {
+      assert.equal(input.TableName, 'airport-chaos-monitor-staging');
+      assert.equal(input.ConsistentRead, true);
+      assert.equal(input.Key.environment.S, 'staging');
+      return { Item: item };
+    },
+    write: async input => {
+      assert.equal(input.TableName, 'airport-chaos-monitor-staging');
+      assert.equal(input.Item.environment.S, 'staging');
+      assert.equal(input.Item.body.S.includes(config.MONITOR_TOKEN), false);
+      assert.equal(input.Item.body.S.includes(config.WATCHDOG_ID), false);
+      assert.equal(input.ConditionExpression, input.ExpressionAttributeValues ? '#rev = :previous' : 'attribute_not_exists(#rev)');
+      if (item?.revision.N !== input.ExpressionAttributeValues?.[':previous'].N) throw new Error('Condition failed');
+      item = input.Item;
+    },
+    publish: async message => {
+      assert.equal(message.TopicArn, config.ALERT_TOPIC);
+      assert.ok(JSON.parse(item.body.S).pending);
+      messages.push(message.Message);
+      return { MessageId: 'synthetic' };
+    },
+    request: async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      if (url === 'https://hc-ping.com/' + config.WATCHDOG_ID) {
+        assert.equal(options.method, 'POST');
+        assert.equal(options.body, undefined);
+        assert.equal(options.headers, undefined);
+        assert.equal(JSON.parse(item.body.S).pending, undefined);
+        pings.push(true);
+        return new Response('OK');
+      }
+      const { origin, pathname } = new URL(url);
+      assert.equal(origin, 'https://airport-chaos-staging.onrender.com');
+      if (pathname === '/admin/monitoring') {
+        assert.equal(options.headers.authorization, 'Bearer ' + config.MONITOR_TOKEN);
+        return Response.json(data);
+      }
+      assert.equal(options.headers, undefined);
+      return publicResponse(pathname);
+    },
+    pause: assert.fail,
+  };
+  const tick = (minute, overrides = {}) => runCheck(config, { ...adapters, ...overrides }, now + minute * 60_000);
+  return { config, data, messages, pings, tick };
+}
+
+test('hosted monitor detects missed dailies, keeps durable state across polls and sends recovery', async () => {
+  const { data, messages, pings, tick } = hostedFixture();
+  data.storage.backup.lastDaily = new Date(now - 27 * 3_600_000).toISOString();
+  const race = await Promise.allSettled([tick(0), tick(0)]);
+  assert.deepEqual(race.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+  await tick(0);
+  await tick(1);
+  assert.deepEqual(messages, ['DAILY BACKUP STALE']);
+  data.storage.backup.lastDaily = new Date(now).toISOString();
+  await tick(2);
+  await tick(3);
+  assert.deepEqual(messages, ['DAILY BACKUP STALE', 'CHECKS CLEAR - VERIFY RECOVERY']);
+  assert.equal(pings.length, 4);
+});
+
+test('monitor withholds heartbeat on mail or state failure and retries one-shot incidents', async () => {
+  const { data, config, messages, pings, tick } = hostedFixture();
+  data.counts.webhookProcessingErrors++;
+  await assert.rejects(tick(0, { publish: async () => ({}) }), /acknowledgment/);
+  await assert.rejects(tick(1, { write: async () => { throw new Error('unavailable'); } }), /unavailable/);
+  assert.equal(pings.length, 0);
+  await tick(2);
+  assert.deepEqual(messages, ['webhookProcessingErrors']);
+  assert.equal(pings.length, 1);
+  config.MONITOR_ENV = 'production';
+  await assert.rejects(tick(3, { read: assert.fail }), /Invalid monitor settings/);
+  assert.equal(pings.length, 1);
 });
