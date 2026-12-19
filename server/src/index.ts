@@ -3199,7 +3199,8 @@ httpServer.listen(port, '0.0.0.0', () => {
     observe: stats => { capacity = stats; },
   });
   if (closeCapacity) httpServer.once('close', closeCapacity);
-  const stopBackups = scheduleDatabaseBackup(release.environment, failed => { monitor.backupWorkerFailed = failed; });
+  const stopBackups = scheduleDatabaseBackup(release.environment, failed => { monitor.backupWorkerFailed = failed; },
+    undefined, () => server.clients.size > 0);
   if (runtime) {
     const idle = () => {
       const seats = admission.diagnostics();

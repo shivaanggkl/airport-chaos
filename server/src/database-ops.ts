@@ -63,7 +63,9 @@ async function run([command, arg, extra, ...rest]: string[]) {
 
   const db = new DatabaseSync(database, { readOnly: true });
   try {
-    db.exec('PRAGMA trusted_schema=OFF');
+    // An online check can race a short commit on a rollback-journal database.
+    // Wait only on this operator connection. Never retry an integrity failure.
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=1000');
     const version = checkSchema(db);
     if (command === 'tester-count') {
       return db.prepare(`SELECT COUNT(*) AS pilotsWithTesterEvidence FROM (

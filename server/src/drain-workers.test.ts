@@ -76,6 +76,31 @@ test('a failed daily job retries after 15 minutes and returns to 03:00 UTC witho
   await stop();
 });
 
+test('daily jobs prefer a quiet minute but ongoing flights cannot starve the schedule', async t => {
+  const env = process.env;
+  process.env = { AIRPORT_CHAOS_BACKUP_DAILY: 'true', AIRPORT_CHAOS_BACKUP_BUCKET: 'fixture' };
+  t.after(() => { process.env = env; });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 1, 2, 58) });
+  let busy = true;
+  const calls: string[] = [];
+  const stop = scheduleDatabaseBackup('staging', failed => assert.equal(failed, false), async () => {
+    calls.push(new Date().toISOString().slice(11, 16));
+    return true;
+  }, () => busy);
+  const tick = async (minutes: number) => { t.mock.timers.tick(minutes * 60_000); await nextTurn(); };
+  await tick(1);
+  await tick(1);
+  assert.deepEqual(calls, ['02:59']);
+  busy = false;
+  await tick(1);
+  assert.deepEqual(calls, ['02:59', '03:01']);
+  busy = true;
+  await tick(1439);
+  for (let n = 0; n < 15; n++) await tick(1);
+  assert.deepEqual(calls, ['02:59', '03:01', '03:15']);
+  await stop();
+});
+
 test('worker reserves startup, file cache and working-set headroom independently', t => {
   const root = mkdtempSync(join(tmpdir(), 'backup-group-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -94,6 +119,8 @@ test('worker reserves startup, file cache and working-set headroom independently
   assert.equal(hasBackupHeadroom(root, 36 * 2 ** 20), true);
   assert.equal(hasBackupHeadroom(root, 100 * 2 ** 20), false);
   used(320);
+  assert.equal(hasBackupHeadroom(root, 100 * 2 ** 20), false, 'a cold source and its copy may both be charged');
+  used(250);
   assert.equal(hasBackupHeadroom(root, 100 * 2 ** 20), true);
   used(440);
   assert.equal(hasBackupHeadroom(root, 0, true), true);

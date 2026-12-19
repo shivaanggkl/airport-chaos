@@ -101,6 +101,8 @@ export class PilotSessionStore {
 
   constructor(databasePath: string, migrationDb?: DatabaseSync) {
     this.database = migrationDb ?? new DatabaseSync(databasePath);
+    // Session writes share the rollback journal with the online backup reader.
+    if (!migrationDb) this.database.exec('PRAGMA busy_timeout=10');
     this.database.exec(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS accounts (

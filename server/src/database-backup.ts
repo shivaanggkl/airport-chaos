@@ -156,6 +156,7 @@ export async function verifyBackup(directory: string): Promise<BackupEntry> {
 async function capture(database: string, destination: string, scheduled: boolean) {
   const source = new DatabaseSync(database, { readOnly: true });
   try {
+    source.exec('PRAGMA busy_timeout=1000');
     const pages = Number(source.prepare('PRAGMA page_count').get()!.page_count);
     const size = Number(source.prepare('PRAGMA page_size').get()!.page_size);
     requireSpace(dirname(destination), pages * size);
