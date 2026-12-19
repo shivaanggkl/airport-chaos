@@ -51,6 +51,10 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     const partialFixture = local && !databaseVersion(db) &&
       !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='database_release'").get();
     if (!fresh && !partialFixture && checkSchema(db) === schemaVersion) {
+      if (releaseEnvironment() === 'staging') {
+        stage = 'verifying the staging cutover snapshot';
+        verifyStagingCutover(db, path, 'current');
+      }
       db.exec('COMMIT');
       return;
     }
@@ -58,7 +62,7 @@ function upgrade(path: string, fresh: boolean, local = false): void {
     if (!fresh) checkIntegrity(db);
     if (!fresh && releaseEnvironment() === 'staging') {
       stage = 'verifying the staging cutover snapshot';
-      verifyStagingCutover(db, path);
+      verifyStagingCutover(db, path, 'legacy');
     }
 
     // Reuse store DDL on one connection. Runtime stores keep their own connections.
