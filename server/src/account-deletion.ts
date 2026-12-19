@@ -9,7 +9,7 @@ import type { ReleaseEnvironment } from './release-config.js';
 // This is a private operator operation. Never accept these attestations over HTTP.
 type Subject = { pilotId: string; accountId: string };
 type Provider = 'apple' | 'google';
-type Review = { caseId: string; providers: Provider[]; revoked: Provider[]; holds: string[]; expiredPurchases: number; pendingReferrals: number };
+type Review = { caseId: string; providers: Provider[]; revoked: Provider[]; googleWebRevoked: boolean; holds: string[]; expiredPurchases: number; pendingReferrals: number };
 type Approval = Subject & {
   caseId: string; ownerVerified: boolean; financialReviewComplete: boolean; writersStopped: boolean;
   settlementRef?: string; referralRef?: string;
@@ -46,7 +46,9 @@ function review(db: DatabaseSync, environment: ReleaseEnvironment, subject: Subj
     if (provider === 'password') continue;
     requireSafe(provider === 'apple' || provider === 'google', 'Unrecognized identity provider.');
     requireSafe(!providers.includes(provider) && !revoked.includes(provider), 'Multiple grants from one provider require individual review.');
-    if (provider === method && revocation === 'revoked') revoked.push(provider);
+    // Historical proofs predate project separation. Neither they nor a new
+    // web grant prove that other Google connections have been resolved.
+    if (provider === 'apple' && provider === method && revocation === 'revoked') revoked.push(provider);
     else providers.push(provider);
   }
   const holds: string[] = [];
@@ -76,7 +78,8 @@ function review(db: DatabaseSync, environment: ReleaseEnvironment, subject: Subj
   }
   const caseId = digest(environment, pilotId, accountId, request.requested_at, link?.linked_at, identities,
     state.digest('hex'), proof.value, holds, expiredPurchases, referrals);
-  return { caseId, providers, revoked, holds, expiredPurchases, pendingReferrals };
+  const googleWebRevoked = method === 'google' && revocation === 'web-revoked';
+  return { caseId, providers, revoked, googleWebRevoked, holds, expiredPurchases, pendingReferrals };
 }
 
 function validReference(value: unknown) {

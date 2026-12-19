@@ -18,7 +18,7 @@ All settings below are optional unless marked **Required**. Off means omit the s
 | `AIRPORT_CHAOS_WEB_ORIGIN` | **Required** web and socket origin | `https://fly.vadensoftware.com` | `https://airport-chaos-staging.onrender.com` | Verify exact origin, no trailing slash |
 | `VITE_NATIVE_BACKEND_ORIGIN`, `VITE_WS_URL` | Native build check and developer socket | Omit both. Release iOS and Android use production HTTPS and WSS | Use explicit `--mode staging` and matching native QA configuration | Verify native host before packaging. Web uses page origin |
 | **Authentication** | | | | |
-| `AIRPORT_CHAOS_GOOGLE_CLIENT_ID`, `AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET`, `AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID` | Google sign-in | Web ID and secret. Native needs web ID and iOS needs its own ID | QA OAuth clients | Set only for supported platforms |
+| `AIRPORT_CHAOS_GOOGLE_CLIENT_ID`, `AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET`, `AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID`, `AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID` | Google sign-in | Dedicated web client and secret. Preserve the original backend audience for native and keep the iOS ID | Separate staging web and native audiences | [Switch together](provider-auth-setup.md#google) |
 | `AIRPORT_CHAOS_APPLE_CLIENT_ID`, `AIRPORT_CHAOS_APPLE_TEAM_ID`, `AIRPORT_CHAOS_APPLE_KEY_ID`, `AIRPORT_CHAOS_APPLE_PRIVATE_KEY` | Apple web sign-in | Service ID, team, key ID and P-256 signing key | QA credentials or off | Set together. Native iOS uses the app audience |
 | `AIRPORT_CHAOS_GOOGLE_REDIRECT_URI`, `AIRPORT_CHAOS_APPLE_REDIRECT_URI` | OAuth callbacks | Web origin plus `/api/auth/oauth/google/callback` or `/api/auth/oauth/apple/callback` | Same paths on staging origin | Match provider registrations |
 | **Security** | | | | |

@@ -103,7 +103,7 @@ import { localQaEnabled, serverConfiguration, testerCodeHash as configuredTester
 import { SkyTokenPayments } from './sky-token-payments.js';
 import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googleVoidedPurchaseNotification, type NativePurchaseProvider } from './native-purchases.js';
 import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnection, type SessionIdentity } from './session-auth.js';
-import { createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
+import { checkGoogleDeployment, createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
 import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 import { acceptedFlightMs, scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
@@ -960,6 +960,7 @@ const runtime = process.env.RENDER === 'true' ? releaseRevision() : undefined;
 if (runtime && lstatSync(pausePath(profileDatabasePath, runtime), { throwIfNoEntry: false })) {
   await standby(profileDatabasePath, release.environment, runtime, Number(process.env.PORT));
 }
+checkGoogleDeployment();
 migrateDatabase(profileDatabasePath, release.environment === 'local' || (release.environment === 'unknown' && !process.env.NODE_ENV));
 console.info('[database] Player storage ready. Migration verified.');
 const monitor = new ServiceMonitor(profileDatabasePath);

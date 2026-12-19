@@ -279,9 +279,10 @@ export class PilotSessionStore {
   markProviderRevoked(flow: OAuthFlow): void {
     const { pilotId, accountId } = flow.session;
     if (!accountId || flow.action !== 'delete') return;
-    this.database.prepare(`UPDATE profile_store_metadata SET value=json_set(value, '$.revocation', 'revoked')
+    this.database.prepare(`UPDATE profile_store_metadata SET value=json_set(value, '$.revocation', ?)
       WHERE key=? AND json_extract(value, '$.method')=? AND json_extract(value, '$.binding')=?`)
-      .run(deletionProofKey(pilotId, accountId), flow.provider, hashToken(flow.nonce));
+      .run(flow.provider === 'google' ? 'web-revoked' : 'revoked',
+        deletionProofKey(pilotId, accountId), flow.provider, hashToken(flow.nonce));
   }
 
   issueWebSocketTicket(identity: SessionIdentity, now = Date.now()): { ticket: string; expiresAt: number } | undefined {
