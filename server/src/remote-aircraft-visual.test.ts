@@ -89,8 +89,12 @@ test('remote aircraft match Rear Guard size at range and physical size nearby, i
   assert.match(main, /remoteAircraftVisualScale\(distance\)/);
   const traffic = readFileSync(new URL('../../client/src/ambient-traffic.ts', import.meta.url), 'utf8');
   assert.match(traffic, /remoteAircraftVisualScale\(distance\)/);
-  assert.match(main, /remoteAircraftCollisionRadius\(remote\.aircraftType, distance\)/);
-  assert.match(server, /remoteAircraftCollisionRadius\(second\.aircraftType, distance\)/);
+  // Competitive pilots share a collision profile. Bots and noncompetitive flights keep their aircraft type.
+  assert.match(main, /const collisionType = competitiveFlight && !remote\.isBot \? competitiveAircraftType : remote\.aircraftType;/);
+  assert.match(main, /remoteAircraftCollisionRadius\(collisionType, distance\)/);
+  assert.match(main, /remoteAircraftNearMissRadius\(collisionType, distance\)/);
+  assert.match(server, /function gameplayAircraftType\(player: PlayerState\): AircraftType \{\s*return player\.competitiveFlight && !player\.isBot \? competitiveAircraftType : player\.aircraftType;/);
+  assert.match(server, /remoteAircraftCollisionRadius\(gameplayAircraftType\(second\), distance\)/);
   assert.match(server, /remoteAircraftContactRadius\(event\.eventAircraftType, distance\)/);
   assert.match(server, /player\.bot\?\.journeyRearGuardEscort \? remoteAircraftScale : remoteAircraftVisualScale\(distance\)/);
   for (const type of ['trainer', 'privateJet', 'cargo', 'fighter'] as const) {
@@ -119,7 +123,10 @@ test('red/blue billboard markers track remote aircraft with authoritative name a
   assert.match(update, /remote\.playerProxy\.position\.copy\(remote\.plane\.position\)\.addScaledVector\(cameraWorldUp, contactHeight\)/);
   assert.match(update, /remote\.identityTag\.position\.copy\(remote\.plane\.position\)\.addScaledVector\(cameraWorldUp,[\s\S]*contactHeight \+ worldPerPixel/);
   assert.match(main, /remote\.playerProxy\.scale\.set\(width, width \* \(2 \/ 3\), 1\)/);
-  assert.match(update, /labelY >= 96 \+ halfLabelHeight/, 'name tag stays clear of the flight header');
+  assert.match(update, /const halfLabelHeight = widthPixels \* 0\.125;/);
+  assert.match(update, /labelX >= widthPixels \* 0\.5 \+ 4 && labelX <= window\.innerWidth - widthPixels \* 0\.5 - 4/);
+  assert.match(update, /labelY >= 50 \+ halfLabelHeight && labelY <= window\.innerHeight - halfLabelHeight - 4/,
+    'the entire name tag stays below the 50px top inset and inside the bottom edge');
   assert.match(main, /formatPilotAltitude\(altitudeMeters\)/);
   assert.match(update, /remote\.altitudeMeters \?\? humanRadarTracks\.get\(remote\.playerId\)\?\.altitudeMeters/);
   assert.match(main, /'ai'[\s\S]*formatRelativeAltitude\(remote\.altitudeMeters - altitudeAboveTerrain\(\)\)/,
@@ -177,7 +184,8 @@ test('aircraft contacts use blue AI and red human identity without fog hiding th
   const marker = main.slice(main.indexOf('function createRemotePlayerProxy('), main.indexOf('function disposeRemotePlayerProxy('));
   assert.match(marker, /color: visualLanguage\[isBot \? 'ai' : 'player'\]\.color/);
   assert.match(marker, /fog: false/);
-  assert.match(marker, /depthTest: false/);
+  assert.match(marker, /depthTest: true/, 'opaque aircraft can occlude contact markers');
+  assert.match(marker, /depthWrite: false/, 'contact markers never write depth');
   assert.doesNotMatch(marker, /airAssaultMode/);
   assert.match(main, /\.color\.set\(visualLanguage\[remote\.isBot \? 'ai' : 'player'\]\.color\)/);
 });

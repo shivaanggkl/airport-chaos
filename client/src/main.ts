@@ -3410,9 +3410,20 @@ function updateJourneyHud(): void {
   skyChallengeElement.classList.toggle('journey-championship', false);
   skyChallengeElement.classList.toggle('journey-rookie-rush', dfwMission || lakeMission || ascentMission || downtownMission || precisionMission || championshipMission);
   skyChallengeElement.classList.toggle('journey-slalom', slalomMission || gravityMission);
-  if (journeyHudProgress) journeyHudProgress.hidden = elevatorMission && journeyAttempt?.missionId!==journeyDallas08.id && journeyAttempt?.missionId!==journeyDallas09.id && journeyAttempt?.missionId!==journeyDallas10.id || breakoutMission;
-  for (const item of [journeyHudTarget, journeyHudTimer]) if (item) item.hidden = !dfwMission && !lakeMission && !ascentMission && !downtownMission && !precisionMission && !championshipMission && !elevatorMission && !formationMission && !slalomMission && !gravityMission && !firstContactMission && !surpriseMission && !crossfireMission && !ironMission && !showdownMission && !breakoutMission && !apexMission && !huntMission && !monsterShowdownMission && !pursuitMission && !legendaryMission || (downtownMission || dfwMission) && item === journeyHudTarget;
-  if (journeyHudHint) journeyHudHint.hidden = !dfwMission && !lakeMission && !ascentMission && !downtownMission && !precisionMission;
+  // Rings and Surprise Attack set their final row visibility below. Applying
+  // defaults first would reveal hidden rows and hide them again on every tick.
+  if (!ringMissionCard && !surpriseMission) {
+    if (journeyHudProgress) {
+      journeyHudProgress.hidden = breakoutMission || (elevatorMission && journeyAttempt?.missionId !== journeyDallas08.id &&
+        journeyAttempt?.missionId !== journeyDallas09.id && journeyAttempt?.missionId !== journeyDallas10.id);
+    }
+    const showDetails = elevatorMission || formationMission || slalomMission || gravityMission || firstContactMission ||
+      crossfireMission || ironMission || showdownMission || breakoutMission || apexMission || huntMission ||
+      monsterShowdownMission || pursuitMission || legendaryMission;
+    if (journeyHudTarget) journeyHudTarget.hidden = !showDetails;
+    if (journeyHudTimer) journeyHudTimer.hidden = !showDetails;
+    if (journeyHudHint) journeyHudHint.hidden = true;
+  }
   if (!journeyAttempt) {
     if (journeyHudHeading) journeyHudHeading.textContent = 'MISSION · CONNECTING';
     if (journeyHudHeaderTimer) journeyHudHeaderTimer.hidden = true;
@@ -3630,10 +3641,11 @@ function updateJourneyHud(): void {
   if (surpriseMission) {
     if (journeyHudObjective) setMissionInstructions(journeyHudObjective,
       missionJourneyDetails.find(mission => mission.id === journeyDallas14.id)!.description.split('\n').map(line => `• ${line}`).join('\n'));
-    if (journeyHudHint && runStarted && journeyAttempt.status === 'RACING' && journeyAttempt.ambushWarningAt !== undefined &&
-        Date.now() + journeyServerTimeOffset < journeyAttempt.ambushWarningAt + journeyDallas14.warningMs) {
-      journeyHudHint.hidden = false;
-      journeyHudHint.textContent = journeyAttempt.ambushRearWarning ? 'Enemy behind you!' : 'Enemy approaching!';
+    if (journeyHudHint) {
+      const warning = runStarted && journeyAttempt.status === 'RACING' && journeyAttempt.ambushWarningAt !== undefined &&
+        Date.now() + journeyServerTimeOffset < journeyAttempt.ambushWarningAt + journeyDallas14.warningMs;
+      journeyHudHint.hidden = !warning;
+      if (warning) journeyHudHint.textContent = journeyAttempt.ambushRearWarning ? 'Enemy behind you!' : 'Enemy approaching!';
     }
     for (const row of [journeyHudProgress, journeyHudTarget, journeyHudTimer]) {
       if (row) { row.hidden = true; row.textContent = ''; }
@@ -3711,11 +3723,10 @@ function updateJourneyHud(): void {
         }
       } else journeyHudProgress.textContent = lakeMission || ascentMission ? '' : `GATE ${Math.min(gateIndex + 1, gateCount)} / ${gateCount}`;
     }
-    if (journeyHudTarget && (lakeMission || ascentMission || championshipMission)) {
-      journeyHudTarget.hidden = true;
-      journeyHudTarget.textContent = '';
-    } else if (journeyHudTarget && !downtownMission) {
-      journeyHudTarget.textContent = `${dfwMission ? 'RING' : 'GATE'} ${gateIndex + 1} · ${formatObjectiveDistance(distanceMeters)}`;
+    if (journeyHudTarget) {
+      journeyHudTarget.hidden = !precisionMission;
+      if (lakeMission || ascentMission || championshipMission) journeyHudTarget.textContent = '';
+      else if (!downtownMission) journeyHudTarget.textContent = `${dfwMission ? 'RING' : 'GATE'} ${gateIndex + 1} · ${formatObjectiveDistance(distanceMeters)}`;
     }
     if (journeyHudTimer) journeyHudTimer.hidden = true;
     skyChallengeElement.classList.toggle('journey-timer-urgent', timeLeft !== null && timeLeft <= 10);
