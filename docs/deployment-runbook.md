@@ -1,6 +1,6 @@
 # Airport Chaos web deployment runbook
 
-Future authorized operations only. This assessment changed no live settings or data. **Hold both pushes to hosted branches.** A [Render commit-triggered deploy](https://render.com/docs/deploys) begins on each push. Both Starter services have one instance, one 1 GB [persistent disk](https://render.com/docs/disks) at `/var/data` and a service interruption during replacement. No manual second deploy.
+Use only during an approved exclusive window for the specific target. Each hosted branch needs separate authorization. A [Render commit-triggered deploy](https://render.com/docs/deploys) begins on each push. Both Starter services have one instance, one 1 GB [persistent disk](https://render.com/docs/disks) at `/var/data` and a service interruption during replacement. No manual second deploy.
 
 Reserve separate exclusive windows of 60 minutes for staging and 90 minutes for production. Allow 10–15 minutes for drain and checks, 10–15 for backup and isolated rehearsal, 5–10 for build and replacement, 15–25 for checks, plus contingency. Recent build/deploy records were about 118–127 seconds on staging and 93 seconds on main. Actual database transfer and recovery times are unknown. Stop if the guard or window will expire before handoff.
 
@@ -25,7 +25,7 @@ Read-only review of effective host settings, with recommendations for the **new 
 
 ## 1. Freeze QA and verify the release
 
-After approval, use Bash, Node 22.18+ and a clean checkout. Compare full SHAs using `git ls-remote --heads origin refs/heads/{qa,staging,main}`. Reviewed tips were `dc460489`, `4be48277` and `045e7495` respectively. Remote QA and staging had identical trees. The first handoff pins both full deployed SHAs in [the release guard](../server/src/staging-cutover.ts). Stop on drift. Verify `qa` still has no deploy hook and `approved` is the full signed-off local SHA.
+After approval, use Bash, Node 22.18+ and a clean checkout. Compare full SHAs using `git ls-remote --heads origin refs/heads/{qa,staging,main}`. Record the approved QA tip, outgoing service revision and branch head separately. The first handoff pins both full deployed SHAs in [the release guard](../server/src/staging-cutover.ts). Stop on drift. Verify `qa` still has no deploy hook and `approved` is the full signed-off local SHA.
 
 ```bash
 set -euo pipefail
@@ -47,13 +47,23 @@ Use a fresh private directory on an approved encrypted recovery host outside the
 
 ```bash
 outgoing=$(git rev-parse "origin/$branch")
-git worktree add --detach "$root/candidate" "$outgoing"
+holder=$outgoing
+# First staging adoption only. The verified health-only child has no game entry.
+if [[ $scope == staging && $outgoing == 4be482779cc64b79082308bbb49eb7ba702e9568 ]]; then
+  holder=2ef2d68b561240ae7dc3e0183473f34c06cbef61
+  test "$(git rev-parse "$holder^")" = "$outgoing"
+fi
+git worktree add --detach "$root/candidate" "$holder"
 cd "$root/candidate"
-git merge --no-ff --no-edit "$source_sha"
+git merge --no-ff --no-commit "$source_sha"
+if [[ $holder != "$outgoing" ]]; then
+  git restore --source="$source_sha" --staged --worktree server/package.json
+fi
+git diff --cached --exit-code "$source_sha" --
+git commit -m "Merge reviewed release into $branch"
 candidate=$(git rev-parse HEAD)
 git diff --exit-code "$source_sha" HEAD --
 npm ci && npm run build
-./node_modules/.bin/esbuild server/src/release-snapshot.ts --bundle --platform=node --format=esm --outfile="$root/hold.mjs"
 ```
 
 Verify the branch, service ID, full outgoing SHA, database mount, healthy status, time synchronization and free space. Budget at least 110% of the database plus 32 MiB for the snapshot, plus journals, deployment headroom and isolated space off-host. Build and start commands stay `npm ci && npm run build` and `npm start`. Keep Node production mode and one instance. Confirm webhook retries and an independent recovery operator before interrupting traffic.
@@ -70,19 +80,34 @@ remote() {
     -oClearAllForwardings=yes -oConnectTimeout=10 "$target" "$@"
 }
 test "$(remote 'printf %s "$RENDER_GIT_COMMIT"')" = "$outgoing"
-remote 'umask 077 && mkdir -m 700 /tmp/ac-release && cat > /tmp/ac-release/hold.mjs' <"$root/hold.mjs"
-test "$(shasum -a 256 "$root/hold.mjs" | cut -d' ' -f1)" = "$(remote 'sha256sum /tmp/ac-release/hold.mjs' | cut -d' ' -f1)"
+
 ```
 
 In Render → target service → Settings, enable [Maintenance Mode](https://render.com/docs/maintenance-mode). Check the custom and service hosts for 503 on public shell, health and API, and refused new WS upgrades. The old process, existing connections and private access can remain live. Drain pilots, confirm zero active sockets or matches, stop private writers, jobs and callbacks, and inspect outstanding operations. If drain cannot be confirmed, abort. Maintenance alone cannot guarantee write protection.
 
-In a dedicated foreground terminal with stdin open, run the following from the verified shell. A SQLite write reservation must succeed and a verified backup ID must print. Keep the terminal untouched until the old process stops. No proof means no push.
+**First staging handoff only.** The old scheduled cleanup writes even when idle. Never take the long lock against that application. After public isolation, wait out request deadlines, check private session/match counts, remaining continuations, payment callbacks, jobs and database activity. Confirm a previous recovery copy, the original image and health. Compare a private logical digest immediately before and after the swap. If clear, push only the pinned standby from the candidate checkout.
 
 ```bash
-remote "exec node /tmp/ac-release/hold.mjs --drained $scope $outgoing"
+if [[ $holder != "$outgoing" ]]; then
+  test "$branch" = staging
+  test "$(git ls-remote origin refs/heads/staging | cut -f1)" = "$outgoing"
+  git push origin "$holder:refs/heads/staging"
+fi
 ```
 
-In a second Bash terminal reuse the same variables, SSH function, strict options and candidate directory. Set `id` to the exact printed ID. Check the guard heartbeat every 10 seconds. It expires after 25 minutes. Transfer only the two files over verified SSH. Keep the evidence and results on encrypted private storage.
+[Render stops the previous disk owner before starting its replacement](https://render.com/docs/disks#disk-limitations-and-considerations). Require the standby SHA live, the original service ID and mount, no old process, internal health 200, all application requests rejected and an unchanged database with its original v1 receipt. The standby runs only the private release controller and health listener. It never imports the game. The launch script returns to normal in the candidate. Other legacy runtimes, including old main, need their own separately authorized, pinned first transition. Never use the staging standby on main.
+
+**Every protected handoff.** Use the candidate checkout and verified SSH. The control socket is local to the holder. The controller refuses occupied flights, blocks new HTTP and WebSocket work, waits for pending operations, cancels timers, drains workers and then acquires SQLite write exclusion. The marker prevents the outgoing revision from restarting into gameplay. No SSH session needs to remain open.
+
+```bash
+test "$(remote 'printf %s "$RENDER_GIT_COMMIT"')" = "$holder"
+control() { remote "exec python3 -IS - $scope $holder $*" <scripts/release-control.py; }
+control status  # require ready
+control pause "$candidate"
+control status  # wait for held with the exact holder, candidate, ID and expiry
+```
+
+Stop on failure, interruption, expiry or missing lock. Verify a separate zero-timeout BEGIN IMMEDIATE fails with SQLITE_BUSY. Record the ID privately as `id`. Recheck status before installing proof and pushing. The 25-minute guard lives inside the holder. Transfer only the two files over verified SSH. Keep the evidence and results on encrypted private storage.
 
 ```bash
 [[ "$id" =~ ^[0-9TZ-]{24}_[0-9a-f-]{36}$ ]] || exit 1
@@ -125,18 +150,18 @@ remote 'set -eu; umask 077; dst="$AIRPORT_CHAOS_PROFILE_DB.cutover-'"$candidate"
   rm "$tmp"' <"$root/proof"
 ```
 
-## 4. Deploy staging once
+## 4. Deploy the application once
 
 Confirm the guard still holds, at least 10 minutes remain on it and no competing deploy is queued. Stop if the old instance exits early. Run from the candidate directory only with explicit deployment authorization.
 
 ```bash
 test "$(git rev-parse HEAD)" = "$candidate"
-test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$outgoing"
+test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$holder"
 git push origin "HEAD:refs/heads/$branch"
 test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$candidate"
 ```
 
-Watch Render Events through build, outgoing stop and new start. Require the **same SHA**. The guard ends with the old instance. If it drops earlier, halt promotion, cancel a pending build where possible and keep maintenance on until the database and deployment are verified. A new release records `release_cutover` in the same transaction as the upgrade. A subsequent restart of that revision needs no file. Never run a manual migration against active storage.
+Watch Render Events through build, outgoing stop and new start. Require the **same SHA**. On graceful SIGTERM only, the holder seals the installed proof while still holding SQLite. Never create a seal manually. The incoming transaction requires both files, matching revision marker, fresh timestamps, backup hash and the exact logical database digest. If it drops earlier, halt promotion, cancel a pending build where possible and keep maintenance on until the database and deployment are verified. A new release records `release_cutover` in the same transaction as the upgrade. A subsequent restart of that revision needs no file. Never run a manual migration against active storage.
 
 ## 5. Verify staging
 
@@ -156,7 +181,7 @@ Watch Render Events through build, outgoing stop and new start. Require the **sa
 
 ## 7. Production checkpoint
 
-Repeat steps 2–3 with `branch=main` and `scope=production` in a separate window. Use the verified staging merge as source, production target and a **new production backup and proof**. Preserve the outgoing image reference, environment revision, independent recovery copy and reconciliation record. Abort on schema mismatch, abnormal storage, any unresolved drain, a missing receipt from an expected prior release or a failed rehearsal.
+Old main lacks this drain. Stop until a separate first-transition procedure is approved and verified. For later releases repeat steps 2–3 with `branch=main` and `scope=production` in a separate window. Use the verified staging merge as source, production target and a **new production backup and proof**. Preserve the outgoing image reference, environment revision, independent recovery copy and reconciliation record. Abort on schema mismatch, abnormal storage, any unresolved drain, a missing receipt from an expected prior release or a failed rehearsal.
 
 ## 8. Production deployment
 
@@ -172,6 +197,6 @@ Poll every minute for 24 hours. Check immediately and at 15 minutes, 1, 6 and 24
 
 **Abort and protect writes** for repeated failed health checks, unexpected restart, wrong environment, occupancy above six, incorrect balances, duplicate grants, broken authentication, data loss or migration failure. Keep the latest good snapshot. Suspend affected transactions, review provider retries and preserve sanitized incident evidence.
 
-- Before the new receipt commits, verify rollback of the transaction, old schema and matching data. Cancel the pending deployment. Only resume the matching old image and disk after rechecking security and flags. If the guard is still running after a cancelled deployment, stop it and verify release of the lock.
+- Before the new receipt commits, verify rollback of the transaction, old schema and matching data. Cancel the pending deployment. Only resume the matching old image and disk after rechecking security and flags. After canceling a pending build, keep traffic closed. Preserve proof, marker and seal as private incident evidence. On the outgoing holder, check the exact disk, revision, integrity, previous receipt and data. Move the failed candidate proof and any matching seal out of their live paths. For a normal outgoing revision, move only its matching `.paused-<holder>` aside and use a controlled service restart. For the first standby, use the original v1 image only after verifying the untouched v1 store. Do not force-reset the Git branch. Confirm release of the lock, internal checks and a single healthy instance before reopening. Every retry requires a fresh snapshot and candidate. Normal restart resumes persisted deadlines, one-time receipts and due backup jobs. Never backdate or replay a payment manually.
 - After commit, prefer a forward correction with a fresh checkpoint. Old staging expects v1. Old main can expose hidden aircraft and alter paint selections on migrated data. A Render application rollback does not restore SQLite. If startup failed after commit, leave traffic closed and inspect the receipt before retrying that SHA.
 - If replacement is unavoidable, require separate restoration approval. Follow [offline recovery](database-recovery.md#restore-and-recover). Preserve the entire current database with matching sidecars. Reconcile newer purchases, refunds, rewards, progress, sessions and completed deletions before restoring the matching application and storage together. Keep evidence, recheck integrity and repeat the relevant smoke checks. Never overwrite legitimate later transactions.

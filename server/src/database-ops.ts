@@ -1,3 +1,5 @@
+import { lstatSync } from 'node:fs';
+import { pausePath } from './release-snapshot.js';
 import { DatabaseSync } from 'node:sqlite';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { processDeletion } from './account-deletion.js';
@@ -17,6 +19,9 @@ async function run([command, arg, extra, ...rest]: string[]) {
   // still enforces the pinned release, absolute path, and Render mount.
   const offline = command === 'init' || command === 'restore';
   const { database, environment } = serverConfiguration(process.env, offline ? 'initialize' : 'open');
+  if (process.env.RENDER === 'true' && !['check', 'status', 'tester-count', 'deletion-review'].includes(command) &&
+      lstatSync(pausePath(database, process.env.RENDER_GIT_COMMIT!), { throwIfNoEntry: false }))
+    throw new Error('[database] Operation unavailable during protected maintenance.');
   if (command === 'deletion-review' || command === 'deletion-apply') {
     const apply = command === 'deletion-apply';
     if (extra !== undefined || (apply ? arg !== '--verified-offline' : arg !== undefined) ||

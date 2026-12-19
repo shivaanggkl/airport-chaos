@@ -55,9 +55,15 @@ async function checkHandoff(t: import('node:test').TestContext, version: number,
   const expected = digest(snapshot);
   snapshot.close();
   assert.equal(digest(db), expected);
+  const seal = path + '.cutover-' + candidate + '.sealed';
+  const marker = path + '.paused-' + outgoing;
   function authorize(overrides = {}) {
-    writeFileSync(file, JSON.stringify({ scope, outgoing, candidate, createdAt: Date.now(),
-      verifiedAt: Date.now(), backupSha256: 'b'.repeat(64), committedStateSha256: expected, ...overrides }), { mode: 0o600 });
+    const proof = JSON.stringify({ scope, outgoing, holder: outgoing, candidate, createdAt: Date.now(),
+      verifiedAt: Date.now(), backupSha256: 'b'.repeat(64), committedStateSha256: expected, ...overrides });
+    // The offline CLI emits a newline. The draining holder writes canonical JSON.
+    writeFileSync(file, proof + '\n', { mode: 0o600 });
+    writeFileSync(seal, proof, { mode: 0o600 });
+    writeFileSync(marker, candidate, { mode: 0o600 });
   }
   function blocked() {
     const before = digest(db);
@@ -66,7 +72,15 @@ async function checkHandoff(t: import('node:test').TestContext, version: number,
     assert.equal(checkSchema(db), version);
   }
   blocked();
-  for (const invalid of [{ candidate: 'c'.repeat(40) }, { outgoing: scope === 'production' ? staging : production },
+  authorize();
+  rmSync(seal);
+  blocked();
+  writeFileSync(seal, '{}', { mode: 0o600 });
+  blocked();
+  authorize();
+  writeFileSync(marker, 'f'.repeat(40));
+  blocked();
+  for (const invalid of [{ holder: 'd'.repeat(40) }, { candidate: 'c'.repeat(40) }, { outgoing: scope === 'production' ? staging : production },
     { scope: 'other' }, { createdAt: Date.now() - 31 * 60_000 },
     { verifiedAt: Date.now() - 31 * 60_000 }, { verifiedAt: Date.now() + 60_000 }, { backupSha256: '' }]) {
     authorize(invalid);
@@ -111,6 +125,9 @@ async function checkHandoff(t: import('node:test').TestContext, version: number,
   assert.throws(() => migrateDatabase(path), /cutover snapshot/);
   assert.equal(digest(db), after);
   writeFileSync(path + '.cutover-' + next + '.json', JSON.stringify(evidence), { mode: 0o600 });
+  assert.throws(() => migrateDatabase(path), /cutover snapshot/);
+  writeFileSync(path + '.paused-' + candidate, next, { mode: 0o600 });
+  writeFileSync(path + '.cutover-' + next + '.sealed', JSON.stringify(evidence), { mode: 0o600 });
   migrateDatabase(path);
   assert.equal(db.prepare('SELECT credits FROM player_profiles').get()?.credits, 102);
   db.exec("UPDATE profile_store_metadata SET value='' WHERE key='release_cutover'");

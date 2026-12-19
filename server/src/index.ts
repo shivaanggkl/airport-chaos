@@ -4,6 +4,9 @@ import { ServiceMonitor } from './service-monitor.js';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { deliverFrame } from './socket-delivery.js';
 import { startStagingCapacity, type CapacityCounters } from './staging-capacity.js';
+import { DeploymentDrain } from './deployment-drain.js';
+import { pausePath, releaseControl, standby } from './release-snapshot.js';
+import { releaseRevision } from './staging-cutover.js';
 import { scheduleDatabaseBackup } from './database-schedule.js';
 import { migrateDatabase } from './database-migration.js';
 import { territoryDeparture, territoryDeparturePose, territoryDepartureTakeoffMs, territoryDepartureDurationMs } from '../../shared/territory-departure.mjs';
@@ -43,7 +46,7 @@ import {transportPose,transportTuning,transportFootprintRadius,transportLockPart
 import { aircraftHitRadii, remoteAircraftCollisionRadius, remoteAircraftContactRadius, remoteAircraftScale, remoteAircraftVisualScale } from '../../shared/remote-aircraft-visual-rules.mjs';
 import {createTransportEncounter,transportBuildingCoverage,transportAltitude,transportImpact,transportAircraftImpact,transportHullImpact,transportFortressImpact,transportFortressTarget,transportFortressAimTarget,transportProjectileDisposition,stepTransportEncounter,type TransportEncounter} from './giant-incoming.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, readFileSync } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
@@ -952,6 +955,11 @@ const release = serverConfiguration();
 const analyticsScope = analyticsDeployment(release.environment, process.env.NODE_ENV);
 let capacity: CapacityCounters | undefined;
 const profileDatabasePath = release.database;
+const deployment = new DeploymentDrain();
+const runtime = process.env.RENDER === 'true' ? releaseRevision() : undefined;
+if (runtime && lstatSync(pausePath(profileDatabasePath, runtime), { throwIfNoEntry: false })) {
+  await standby(profileDatabasePath, release.environment, runtime, Number(process.env.PORT));
+}
 migrateDatabase(profileDatabasePath, release.environment === 'local' || (release.environment === 'unknown' && !process.env.NODE_ENV));
 console.info('[database] Player storage ready. Migration verified.');
 const monitor = new ServiceMonitor(profileDatabasePath);
@@ -1054,7 +1062,7 @@ function tickAirAssault(now: number): void {
     sendAirAssault(ownerId, now);
   }
 }
-setInterval(() => tickAirAssault(Date.now()), 50);
+deployment.every(() => tickAirAssault(Date.now()), 50);
 
 
 const recoveredSkyDuelMatches = skyDuelStore.refundInterrupted();
@@ -1550,7 +1558,13 @@ function validRequestTarget(request: IncomingMessage): boolean {
 let shuttingDown = false;
 const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000 }, (request, response) => {
   if (shuttingDown) { response.writeHead(503, { Connection: 'close' }); response.end(); return; }
-  handleHttpRequest(request, response).catch(error => {
+  if (deployment.paused) {
+    const health = request.method === 'GET' && request.url === '/health' && monitor.ready();
+    response.writeHead(health ? 200 : 503, { 'Cache-Control': 'no-store', Connection: 'close' });
+    response.end(health ? 'ok' : 'Maintenance');
+    return;
+  }
+  deployment.track(handleHttpRequest(request, response).catch(error => {
     monitor.checkDatabaseError(error);
     if (!(error instanceof InvalidBody)) capacity?.error(error);
     if (response.destroyed || response.writableEnded) return;
@@ -1558,7 +1572,7 @@ const httpServer = createServer({ headersTimeout: 15_000, requestTimeout: 30_000
     const status = error instanceof InvalidBody ? error.status : 500;
     if (status === 500) console.error('[server] Request failed');
     jsonResponse(response, status, { error: status === 500 ? 'Service unavailable.' : 'Invalid request body.' });
-  });
+  }));
 });
 
 async function handleHttpRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -3134,7 +3148,7 @@ const server = new WebSocketServer({
   maxPayload: maxRealtimePayload,
   perMessageDeflate: false,
   verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) => {
-    if (shuttingDown) return false;
+    if (shuttingDown || deployment.paused) return false;
     if (!validRequestTarget(req) || !isTrustedRequestOrigin(origin, req.headers.host, configuredWebOrigin)) {
       monitor.counts.wsHandshakeRejected++;
       return false;
@@ -3177,7 +3191,18 @@ httpServer.listen(port, '0.0.0.0', () => {
     observe: stats => { capacity = stats; },
   });
   if (closeCapacity) httpServer.once('close', closeCapacity);
-  scheduleDatabaseBackup(release.environment);
+  const stopBackups = scheduleDatabaseBackup(release.environment);
+  if (runtime) {
+    const idle = () => {
+      const seats = admission.diagnostics();
+      return !shuttingDown && !server.clients.size && !seats.active && !seats.reservations && !seats.reconnectHolds &&
+        !skyDuelSessions.size && !skyDuelQueue.size && !airAssaultEncounters.size && !playerJourneyAttempts.size &&
+        !pausedJourneyPlayers.size && !pausedTrainingPlayers.size && !journeyContinuations.size && !portalFlights.size;
+    };
+    releaseControl(profileDatabasePath, release.environment, runtime, idle, () => deployment.stop(async () => {
+      await Promise.all([stopBackups(), push?.drain()]);
+    }));
+  }
   console.log(`[server] healthy and listening on http://0.0.0.0:${port}`);
 });
 
@@ -6801,7 +6826,7 @@ function applyCombatHit(ownerId: string, victimId: string, cityId: CityId, now: 
       killerId: ownerId, killerDisplayName: owner.displayName, victimDisplayName: victim.displayName, killerScore: owner.score, killerReward: 0,
     });
     sendToPlayer(trainingOwnerId, { type: 'tutorialSignal', signal: 'targetHit' });
-    setTimeout(()=>{
+    deployment.later(()=>{
       const currentOwner=players.get(trainingOwnerId);
       if(currentOwner?.tutorialMode&&profileStore.tutorialStepsResolved(currentOwner.pilotId))createTrainingTarget(trainingOwnerId,currentOwner);
     },1_500);
@@ -9109,7 +9134,7 @@ function updateFighterTrialExpiries(now: number): void {
 }
 
 let lastProjectileUpdate = Date.now();
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   const deltaSeconds = Math.min(0.1, (now - lastProjectileUpdate) / 1000);
   // Count entire missed periods of the 50 ms authoritative combat step.
@@ -9120,17 +9145,17 @@ setInterval(() => {
   finally { skyDuelCombatStep = false; finishSkyDuelCombatStep(now); }
 }, 50);
 
-setInterval(() => updateDynamicEvents(Date.now()), eventTickMs);
-setInterval(() => skyDuelTick(Date.now()), 1_000);
-setInterval(() => {
+deployment.every(() => updateDynamicEvents(Date.now()), eventTickMs);
+deployment.every(() => skyDuelTick(Date.now()), 1_000);
+deployment.every(() => {
   updateCityHeat(Date.now());
   // Existing compact roster doubles as presence, independent of render FPS.
   // Periodic snapshots also recover a dropped join/remove under backpressure.
   for (const cityId of cityIds) broadcastLeaderboard(cityId);
 }, 1_000);
-setInterval(() => updateTerritories(Date.now()), territoryTickMs);
-setInterval(() => tickMissions(Date.now()), 1_000);
-setInterval(() => {
+deployment.every(() => updateTerritories(Date.now()), territoryTickMs);
+deployment.every(() => tickMissions(Date.now()), 1_000);
+deployment.every(() => {
   const now = Date.now();
   expirePausedJourneys(now); expirePausedTraining(now);
   for (const [pilotId, deadline] of pilotFireDeadlines) {
@@ -9169,7 +9194,7 @@ function startReadyJourneyEncounter(playerId: string, player: PlayerState, attem
     if (started) sendJourneyState(playerId, started);
   }
 }
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [playerId, attemptId] of playerJourneyAttempts) {
     if (pausedJourneyAttempts.has(attemptId)) continue;
@@ -9183,18 +9208,18 @@ setInterval(() => {
   }
   updateReinforcementWaves(now);
 }, 250);
-setInterval(() => expirePvpChallenges(Date.now()), 1_000);
-setInterval(() => updateFighterTrialExpiries(Date.now()), 500);
+deployment.every(() => expirePvpChallenges(Date.now()), 1_000);
+deployment.every(() => updateFighterTrialExpiries(Date.now()), 500);
 // Keep patrol/runway handling and snapshot traffic at 5 Hz; only active expert combat uses 20 Hz.
-setInterval(() => updateBots(Date.now()), botTickMs);
-setInterval(() => updateBots(Date.now(), true), botTickMs / 4);
-setInterval(() => { for (const cityId of cityIds) reconcileBots(cityId); }, botPopulationTickMs);
-setInterval(() => updateRepairStations(Date.now()), repairCheckMs);
-setInterval(() => {
+deployment.every(() => updateBots(Date.now()), botTickMs);
+deployment.every(() => updateBots(Date.now(), true), botTickMs / 4);
+deployment.every(() => { for (const cityId of cityIds) reconcileBots(cityId); }, botPopulationTickMs);
+deployment.every(() => updateRepairStations(Date.now()), repairCheckMs);
+deployment.every(() => {
   const now = Date.now();
   updateFormations(now);
 }, 500);
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [socket, id] of playerSockets) {
     if (socket.readyState !== WebSocket.OPEN) continue;
@@ -9208,14 +9233,14 @@ setInterval(() => {
   pruneEphemeralRuntimeState(now);
   logStabilityDiagnostics();
 }, 30_000);
-setInterval(() => {
+deployment.every(() => {
   const now = Date.now();
   for (const [playerId, context] of analyticsContexts) {
     const player = players.get(playerId);
     if (isHumanPilot(player)) analyticsStore.heartbeat(context.sessionId!, player.aircraftType, now);
   }
 }, 60_000);
-setInterval(() => {
+deployment.every(() => {
   pruneTelemetry();
   try { pilotSessions.prune(); profileStore.pruneRewardReceipts(); nativePurchaseLedger.prune(); }
   catch (error) {
@@ -10936,7 +10961,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         if (!challenge || challenge.opponentId !== playerId || challenge.status !== 'pending' || Date.now() > challenge.expiresAt) return;
         if (message.accept !== true) { pvpChallenges.delete(challenge.id); for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeCancelled', challengeId: challenge.id }); return; }
         challenge.status = 'countdown'; challenge.startsAt = Date.now() + 3_000; challenge.expiresAt = challenge.startsAt + (challenge.mode === 'dogfight' ? 300_000 : 480_000);
-        setTimeout(() => { if (pvpChallenges.get(challenge.id) === challenge) { challenge.status = 'active'; for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge }); } }, 3_000);
+        deployment.later(() => { if (pvpChallenges.get(challenge.id) === challenge) { challenge.status = 'active'; for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge }); } }, 3_000);
         for (const id of [challenge.challengerId, challenge.opponentId]) sendToPlayer(id, { type: 'pvpChallengeState', challenge });
         recordAnalytics(playerId, 'pvp_challenge_accepted', { metadata: { mode: challenge.mode } }); return;
       }
@@ -11474,7 +11499,7 @@ function finishPortalRecovery(id:string,p:PlayerState,f:PortalFlight,now:number)
   sendPortal(id,f);
 }
 function rollbackPortal(id: string, p: PlayerState, f: PortalFlight) { const gate = portalGate(f.from)!; f.pose = portalExit(gate, f.pose, f.entry, (x, z) => portalGround(f.from, x, z), true, f.entryGround); f.phase = 'CANCELLED'; f.finishedAt = Date.now(); f.updatedAt = Date.now(); p.cityId = f.from; playerSockets.refreshCity(id); p.portalTransit = true; applyPortalPose(p, f.pose); landingFlightState.set(id, { baselineY: p.position.y - 8, airborne: true }); portalStore.save(f); sendPortal(id, f); }
-setInterval(() => { const now = Date.now(); for (const [id, f] of portalFlights) {
+deployment.every(() => { const now = Date.now(); for (const [id, f] of portalFlights) {
     const p = players.get(id);
     if (!p || !p.portalTransit)
         continue;

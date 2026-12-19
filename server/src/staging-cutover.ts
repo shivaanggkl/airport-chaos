@@ -11,6 +11,9 @@ const initial = {
   staging: '4be482779cc64b79082308bbb49eb7ba702e9568',
   production: '045e74959206b8f35f6ca21fc66681c15752f6a7',
 };
+// The only intervening runtime permitted for the original v1 staging disk.
+// It is a direct child of initial.staging and starts no application writers.
+const stagingStandby = '2ef2d68b561240ae7dc3e0183473f34c06cbef61';
 type Scope = keyof typeof initial;
 const receipt = 'release_cutover';
 const revisionPattern = /^[a-f0-9]{40}$/;
@@ -70,6 +73,15 @@ function previousRevision(db: DatabaseSync, scope: Scope): string {
   return initial[scope];
 }
 
+function validHolder(db: DatabaseSync, scope: Scope, outgoing: string, holder: unknown) {
+  if (scope === 'staging' && outgoing === initial.staging &&
+      db.prepare('PRAGMA user_version').get()?.user_version === 1) {
+    return holder === stagingStandby &&
+      db.prepare("SELECT value FROM profile_store_metadata WHERE key='staging_cutover_07b2'").get()?.value === outgoing;
+  }
+  return holder === outgoing;
+}
+
 // Run privately against the off-host copy. Only a verified predeploy snapshot
 // can supply the revision, checksum and logical state for the incoming process.
 export async function cutoverEvidence(directory: string, scope: string, candidate: string) {
@@ -81,9 +93,10 @@ export async function cutoverEvidence(directory: string, scope: string, candidat
   try {
     db.exec('PRAGMA trusted_schema=OFF; BEGIN');
     const outgoing = previousRevision(db, scope);
-    if (entry.kind !== 'predeploy' || entry.revision !== outgoing || candidate === outgoing ||
+    if (entry.kind !== 'predeploy' || !validHolder(db, scope, outgoing, entry.revision) ||
+        candidate === outgoing || candidate === entry.revision ||
         createdAt > Date.now() || Date.now() - createdAt > validity) throw new Error('Invalid release snapshot.');
-    return { scope, outgoing, candidate, createdAt, verifiedAt: Date.now(),
+    return { scope, outgoing, holder: entry.revision, candidate, createdAt, verifiedAt: Date.now(),
       backupSha256: entry.sha256, committedStateSha256: committedStateSha256(db) };
   } finally { db.close(); }
 }
@@ -106,22 +119,33 @@ export function verifyReleaseCutover(db: DatabaseSync, path: string, scope: Scop
       throw new Error('Unverified release or incomplete migration.');
     return;
   }
-  const fd = openSync(path + '.cutover-' + revision + '.json', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const prefix = path + '.cutover-' + revision;
+  const proof = readPrivate(prefix + '.json');
+  const evidence = JSON.parse(proof);
+  if (evidence.scope !== scope || evidence.outgoing !== outgoing || evidence.candidate !== revision ||
+      !validHolder(db, scope, outgoing, evidence.holder) || evidence.holder === revision)
+    throw new Error('Invalid release identity.');
+  // Hosted upgrades require the independent signal from the departing holder.
+  // The incoming BEGIN IMMEDIATE and digest cover the final process swap.
+  if (process.env.RENDER === 'true' && (readPrivate(prefix + '.sealed') !== JSON.stringify(evidence) ||
+      readPrivate(path + '.paused-' + evidence.holder) !== revision))
+    throw new Error('Missing guarded shutdown.');
+  const now = Date.now();
+  if (!Number.isSafeInteger(evidence.createdAt) || !Number.isSafeInteger(evidence.verifiedAt) ||
+      evidence.createdAt > evidence.verifiedAt || evidence.verifiedAt > now || now - evidence.createdAt > validity ||
+      typeof evidence.backupSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.backupSha256) ||
+      evidence.committedStateSha256 !== committedStateSha256(db))
+    throw new Error('Missing, stale or mismatched release snapshot.');
+  db.prepare(`INSERT INTO profile_store_metadata (key,value) VALUES (?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(receipt, scope + ':' + revision);
+}
+
+function readPrivate(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const file = fstatSync(fd);
     if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.() ||
         (file.mode & 0o777) !== 0o600 || file.size > 2048) throw new Error('Invalid release evidence file.');
-    const evidence = JSON.parse(readFileSync(fd, 'utf8'));
-    const now = Date.now();
-    if (evidence.scope !== scope || evidence.outgoing !== outgoing || evidence.candidate !== revision ||
-        !Number.isSafeInteger(evidence.createdAt) || !Number.isSafeInteger(evidence.verifiedAt) ||
-        evidence.createdAt > evidence.verifiedAt || evidence.verifiedAt > now || now - evidence.createdAt > validity ||
-        typeof evidence.backupSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.backupSha256) ||
-        evidence.committedStateSha256 !== committedStateSha256(db))
-      throw new Error('Missing, stale or mismatched release snapshot.');
-    db.prepare(`INSERT INTO profile_store_metadata (key,value) VALUES (?,?)
-      ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(receipt, scope + ':' + revision);
-  } finally {
-    closeSync(fd);
-  }
+    return readFileSync(fd, 'utf8');
+  } finally { closeSync(fd); }
 }
