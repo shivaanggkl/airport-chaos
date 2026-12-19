@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { initializeDatabase } from './database-migration.js';
 import { DeploymentDrain } from './deployment-drain.js';
 import { releaseControl } from './release-snapshot.js';
+import { cutoverEvidence } from './staging-cutover.js';
 
 test('the private barrier refuses busy flights and drains requests, scheduled writes and workers before locking', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'drain-'));
@@ -17,7 +18,11 @@ test('the private barrier refuses busy flights and drains requests, scheduled wr
   const runtime = 'b'.repeat(40);
   const candidate = 'c'.repeat(40);
   initializeDatabase(database);
+  const env = process.env;
+  process.env = { ...env, RENDER_GIT_COMMIT: runtime };
+  t.after(() => { process.env = env; });
   const db = new DatabaseSync(database);
+  db.prepare("INSERT INTO profile_store_metadata VALUES ('release_cutover',?)").run('staging:' + runtime);
   db.exec('PRAGMA busy_timeout=0');
   const gate = new DeploymentDrain();
   let active = true;
@@ -60,6 +65,16 @@ test('the private barrier refuses busy flights and drains requests, scheduled wr
   pending.resolve();
   for (let i = 0; i < 200 && await phase() === 'draining'; i++) await wait(20);
   assert.equal(await phase(), 'held');
+  const handoff = 'handoff ' + runtime + ' ' + candidate;
+  const held = JSON.parse(await send('status ' + runtime));
+  const proof = database + '.cutover-' + candidate;
+  const evidence = await cutoverEvidence(join(database + '.backups', held.id), 'staging', candidate);
+  writeFileSync(proof + '.json', JSON.stringify(evidence) + '\n', { mode: 0o600 });
+  assert.equal(await send('handoff ' + runtime + ' ' + 'a'.repeat(40)), 'refused');
+  assert.equal(existsSync(proof + '.sealed'), false);
+  assert.equal(JSON.parse(await send(handoff)).phase, 'sealed');
+  assert.equal(readFileSync(proof + '.sealed', 'utf8'), JSON.stringify(evidence));
+  assert.equal(await send(handoff), 'refused');
   const count = cycles;
   await wait(65);
   assert.equal(cycles, count);
@@ -67,4 +82,23 @@ test('the private barrier refuses busy flights and drains requests, scheduled wr
   assert.equal(await send(request), 'refused');
   assert.throws(() => write.run('late'), /locked/);
   assert.equal(db.prepare("SELECT count(*) AS n FROM profile_store_metadata WHERE value='saved'").get()?.n, 2);
+});
+
+test('an interrupted holder withdraws its authorization before serving status', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'interrupted-'));
+  const db = join(dir, 'fixture.sqlite');
+  const runtime = 'd'.repeat(40), next = 'e'.repeat(40);
+  const seal = db + '.cutover-' + next + '.sealed';
+  writeFileSync(db + '.paused-' + runtime, next, { mode: 0o600 });
+  writeFileSync(seal, 'evidence', { mode: 0o600 });
+  const control = releaseControl(db, 'staging', runtime, () => true, async () => assert.fail());
+  t.after(() => { control.close(); rmSync(dir, { recursive: true, force: true }); });
+  const client = connect(control.path);
+  let status = '';
+  client.on('data', data => { status += data; });
+  client.write('status ' + runtime + '\n');
+  await once(client, 'end');
+  assert.equal(JSON.parse(status).phase, 'interrupted');
+  assert.equal(existsSync(seal), false);
+  assert.equal(readFileSync(seal + '.interrupted', 'utf8'), 'evidence');
 });

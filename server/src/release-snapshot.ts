@@ -1,17 +1,18 @@
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdtempSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { createBackup } from './database-backup.js';
 import type { BackupEntry } from './backup-retention.js';
+import { committedStateSha256, handoffLifetime, readPrivate } from './staging-cutover.js';
 import { serverConfiguration } from './release-config.js';
 
 const sha = /^[a-f0-9]{40}$/;
 export const pausePath = (database: string, runtime: string) => database + '.paused-' + runtime;
 
 // The drained service itself owns the transaction. Losing SSH never resumes
-// writers. Only a normal stop with a live lock can authorize the successor.
+// writers. Only the live holder can authorize its exact successor.
 export async function holdSnapshot(database: string,
   held: (id: string, entry: BackupEntry, guard: DatabaseSync) => Promise<void>): Promise<void> {
   const guard = new DatabaseSync(database);
@@ -34,38 +35,50 @@ export function releaseControl(database: string, scope: string, runtime: string,
   const marker = pausePath(database, runtime);
   let phase = lstatSync(marker, { throwIfNoEntry: false }) ? 'interrupted' : 'ready';
   let snapshot: { id: string; candidate: string; expires: number } | undefined;
-  let onStop: (() => void) | undefined;
+  let authorize: (() => void) | undefined;
+  // Never carry an authorization across a restart of the outgoing holder.
+  function withdraw(candidate: string) {
+    if (!sha.test(candidate)) throw new Error('Invalid release marker.');
+    const seal = database + '.cutover-' + candidate + '.sealed';
+    if (lstatSync(seal, { throwIfNoEntry: false })) renameSync(seal, seal + '.interrupted');
+  }
+  if (phase === 'interrupted') withdraw(readPrivate(marker));
   async function pause(candidate: string) {
     writeFileSync(marker, candidate, { flag: 'wx', mode: 0o600, flush: true });
     phase = 'draining';
     await drain();
     if (!idle()) throw new Error('New work during drain.');
     await holdSnapshot(database, (id, entry, guard) => new Promise<void>(resolve => {
-      const expires = Date.parse(entry.createdAt) + 25 * 60_000;
+      const expires = Date.parse(entry.createdAt) + handoffLifetime;
       snapshot = { id, candidate, expires };
       phase = 'held';
       const proof = database + '.cutover-' + candidate;
-      onStop = () => {
-        if (!guard.isTransaction || Date.now() >= expires || entry.revision !== runtime) return;
-        // The operator installs evidence only after off-server restore and rehearsal.
-        const evidence = JSON.parse(readFileSync(proof + '.json', 'utf8'));
+      // A platform shutdown signal might not reach a nested Node process.
+      // Seal explicitly under the live lock and retain it through replacement.
+      authorize = () => {
+        if (!guard.isTransaction || entry.revision !== runtime || readPrivate(marker) !== candidate)
+          throw new Error('Lost release guard.');
+        const evidence = JSON.parse(readPrivate(proof + '.json'));
         if (evidence.scope !== scope || evidence.candidate !== candidate ||
             evidence.holder !== runtime || evidence.createdAt !== Date.parse(entry.createdAt) ||
-            evidence.backupSha256 !== entry.sha256) throw new Error('Unexpected proof.');
-        writeFileSync(proof + '.sealed', JSON.stringify(evidence), { flag: 'wx', mode: 0o600, flush: true });
+            evidence.backupSha256 !== entry.sha256 || !Number.isSafeInteger(evidence.verifiedAt) ||
+            evidence.verifiedAt < evidence.createdAt || evidence.verifiedAt > Date.now() ||
+            evidence.committedStateSha256 !== committedStateSha256(guard) || Date.now() >= expires)
+          throw new Error('Unexpected proof.');
+        const seal = proof + '.sealed';
+        writeFileSync(seal + '.tmp', JSON.stringify(evidence), { flag: 'wx', mode: 0o600, flush: true });
+        linkSync(seal + '.tmp', seal);
+        unlinkSync(seal + '.tmp');
+        phase = 'sealed';
       };
       setTimeout(() => {
-        onStop = undefined;
+        authorize = undefined;
+        if (phase === 'sealed') withdraw(candidate);
         phase = 'expired';
         resolve();
       }, Math.max(0, expires - Date.now())).unref();
     }));
   }
-  const seal = () => {
-    try { onStop?.(); }
-    catch { console.error('[database] No valid guarded handoff. Keep maintenance enabled.'); }
-  };
-  process.prependOnceListener('SIGTERM', seal);
   // SSH-only IPC in a private, unique process directory. No public admin route.
   const control = createServer(socket => {
     socket.on('error', () => socket.destroy());
@@ -77,7 +90,16 @@ export function releaseControl(database: string, scope: string, runtime: string,
       if (!data.endsWith('\n')) return;
       socket.pause();
       const [command, expected, candidate, extra] = data.trim().split(' ');
-      if (expected !== runtime || extra || command !== 'status' && command !== 'pause') return socket.destroy();
+      if (expected !== runtime || extra !== undefined || !['status', 'pause', 'handoff'].includes(command)) return socket.destroy();
+      if (command === 'handoff') {
+        if (phase !== 'held' || !authorize || candidate !== snapshot?.candidate || !idle())
+          return socket.end('refused\n');
+        try { authorize(); }
+        catch {
+          console.error('[database] Handoff refused. Keep maintenance enabled.');
+          return socket.end('refused\n');
+        }
+      }
       if (command === 'pause') {
         if (phase !== 'ready' || !candidate || !sha.test(candidate) || candidate === runtime || !idle())
           return socket.end('refused\n');
@@ -91,7 +113,7 @@ export function releaseControl(database: string, scope: string, runtime: string,
   });
   control.listen(path, () => chmodSync(path, 0o600));
   control.unref();
-  return { path, close() { process.off('SIGTERM', seal); control.close(); } };
+  return { path, close() { control.close(); } };
 }
 
 // This entry never imports the game or opens a database before an operator

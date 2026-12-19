@@ -11,13 +11,13 @@ const initial = {
   staging: '4be482779cc64b79082308bbb49eb7ba702e9568',
   production: '045e74959206b8f35f6ca21fc66681c15752f6a7',
 };
-// The only intervening runtime permitted for the original v1 staging disk.
-// It is a direct child of initial.staging and starts no application writers.
-const stagingStandby = '2ef2d68b561240ae7dc3e0183473f34c06cbef61';
+// Only this verified health-only holder can authorize the original v1 disk.
+// The previous standby was superseded after its shutdown signal went unconfirmed.
+const stagingStandby = '67b2374e02cb43ae7cba784240e2677b5a2a02b3';
 type Scope = keyof typeof initial;
 const receipt = 'release_cutover';
 const revisionPattern = /^[a-f0-9]{40}$/;
-const validity = 30 * 60_000;
+export const handoffLifetime = 25 * 60_000;
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 // Run on the verified snapshot and again inside the migration transaction. Hash
@@ -95,7 +95,7 @@ export async function cutoverEvidence(directory: string, scope: string, candidat
     const outgoing = previousRevision(db, scope);
     if (entry.kind !== 'predeploy' || !validHolder(db, scope, outgoing, entry.revision) ||
         candidate === outgoing || candidate === entry.revision ||
-        createdAt > Date.now() || Date.now() - createdAt > validity) throw new Error('Invalid release snapshot.');
+        createdAt > Date.now() || Date.now() - createdAt >= handoffLifetime) throw new Error('Invalid release snapshot.');
     return { scope, outgoing, holder: entry.revision, candidate, createdAt, verifiedAt: Date.now(),
       backupSha256: entry.sha256, committedStateSha256: committedStateSha256(db) };
   } finally { db.close(); }
@@ -129,10 +129,10 @@ export function verifyReleaseCutover(db: DatabaseSync, path: string, scope: Scop
   // The incoming BEGIN IMMEDIATE and digest cover the final process swap.
   if (process.env.RENDER === 'true' && (readPrivate(prefix + '.sealed') !== JSON.stringify(evidence) ||
       readPrivate(path + '.paused-' + evidence.holder) !== revision))
-    throw new Error('Missing guarded shutdown.');
+    throw new Error('Missing guarded handoff.');
   const now = Date.now();
   if (!Number.isSafeInteger(evidence.createdAt) || !Number.isSafeInteger(evidence.verifiedAt) ||
-      evidence.createdAt > evidence.verifiedAt || evidence.verifiedAt > now || now - evidence.createdAt > validity ||
+      evidence.createdAt > evidence.verifiedAt || evidence.verifiedAt > now || now - evidence.createdAt >= handoffLifetime ||
       typeof evidence.backupSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.backupSha256) ||
       evidence.committedStateSha256 !== committedStateSha256(db))
     throw new Error('Missing, stale or mismatched release snapshot.');
@@ -140,7 +140,7 @@ export function verifyReleaseCutover(db: DatabaseSync, path: string, scope: Scop
     ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(receipt, scope + ':' + revision);
 }
 
-function readPrivate(path: string): string {
+export function readPrivate(path: string): string {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const file = fstatSync(fd);

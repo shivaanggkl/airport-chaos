@@ -81,7 +81,7 @@ async function checkHandoff(t: import('node:test').TestContext, version: number,
   writeFileSync(marker, 'f'.repeat(40));
   blocked();
   for (const invalid of [{ holder: 'd'.repeat(40) }, { candidate: 'c'.repeat(40) }, { outgoing: scope === 'production' ? staging : production },
-    { scope: 'other' }, { createdAt: Date.now() - 31 * 60_000 },
+    { scope: 'other' }, { createdAt: Date.now() - 25 * 60_000 }, { createdAt: Date.now() - 31 * 60_000 },
     { verifiedAt: Date.now() - 31 * 60_000 }, { verifiedAt: Date.now() + 60_000 }, { backupSha256: '' }]) {
     authorize(invalid);
     blocked();
