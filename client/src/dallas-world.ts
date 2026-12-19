@@ -21,6 +21,7 @@ import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFly
 import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
 import { CityVisualLayer, type CityVisualConfig, type CityVisualQuality, type CityTimeOfDay } from './city-visuals';
 import { DallasScenery } from './dallas-scenery';
+import { cityPreparationBudget, terrainGridIndices } from './city-preparation';
 
 export const WORLD_METERS_PER_UNIT = 1;
 export const WORLD_SIZE = 50_000;
@@ -852,24 +853,38 @@ export const adPlacements: ReadonlyArray<AdPlacement> = ([
   { id: 'dallas-fighter-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'vaden-software', targetAircraftType: 'fighter' },
 ] satisfies AdPlacementSpec[]).map(resolveAdPlacement);
 
-function makeTerrain(): THREE.Mesh {
-  const geometry = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, dallasElevation.width - 1, dallasElevation.height - 1);
-  geometry.rotateX(-Math.PI / 2);
-  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
-  const colors: number[] = [];
-  const terrainColor = new THREE.Color();
-  for (let index = 0; index < positions.count; index += 1) {
-    const x = positions.getX(index);
-    const z = positions.getZ(index);
-    positions.setY(index, getTerrainHeight(x, z));
+async function makeTerrain(checkpoint: () => Promise<void>): Promise<THREE.Mesh> {
+  const { width, height } = dallasElevation;
+  const count = width * height;
+  const dx = WORLD_SIZE / (width - 1), dz = WORLD_SIZE / (height - 1);
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  for (let index = 0; index < count; index += 1) {
+    if (index % 4096 === 0) await checkpoint();
+    const column = index % width, row = Math.floor(index / width);
+    // Sample the same float32 coordinates as the original rotated plane.
+    const x = Math.fround(column * dx - WORLD_SIZE / 2);
+    const z = Math.fround(row * dz - WORLD_SIZE / 2);
+    positions[index * 3] = x;
+    positions[index * 3 + 1] = getTerrainHeight(x, z);
+    positions[index * 3 + 2] = z;
+    uvs[index * 2] = column / (width - 1);
+    uvs[index * 2 + 1] = 1 - row / (height - 1);
     const variation = Math.sin(x * 0.0017 + z * 0.0009) * 0.024 + Math.cos(z * 0.0023) * 0.015;
     // Land-use polygons from the offline OSM dataset add the actual developed, airport,
     // park, industrial, and farm surfaces. This is only an unobtrusive base for gaps.
-    terrainColor.setRGB(0.34 + variation, 0.5 + variation, 0.27 + variation * 0.75);
-    colors.push(terrainColor.r, terrainColor.g, terrainColor.b);
+    colors[index * 3] = 0.34 + variation;
+    colors[index * 3 + 1] = 0.5 + variation;
+    colors[index * 3 + 2] = 0.27 + variation * 0.75;
   }
-  positions.needsUpdate = true;
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(terrainGridIndices(width, height, 'bottomLeft'), 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  await checkpoint();
   geometry.computeVertexNormals();
   terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   return new THREE.Mesh(geometry, terrainMaterial);
@@ -1260,7 +1275,8 @@ const cityVisualConfig: CityVisualConfig = {
   ],
 };
 
-export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { obstacleBounds: ObstacleBounds[]; mountainBounds: MountainBounds[]; waterBounds: WaterBounds[] } {
+export async function createWorld(scene: THREE.Scene, depthOffsetDirection = -1, signal?: AbortSignal) {
+  const checkpoint = cityPreparationBudget(signal);
   const obstacleBounds: ObstacleBounds[] = [];
   const mountainBounds: MountainBounds[] = [];
   const waterBounds: WaterBounds[] = [];
@@ -1278,14 +1294,17 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { ob
   horizon.rotation.x = -Math.PI / 2;
   horizon.position.y = dallasElevation.baseElevation - 8;
   horizon.renderOrder = -3;
-  scene.add(horizon, makeTerrain());
+  scene.add(horizon, await makeTerrain(checkpoint));
+  await checkpoint();
 
   for (const airport of airports) addAirport(scene, airport, obstacleBounds);
+  await checkpoint();
   const downtown = new THREE.Group();
   downtown.name = DALLAS_DOWNTOWN_GROUP;
   scene.add(downtown);
   addDallasSkyline(scene, downtown, obstacleBounds);
   addDowntownDistrict(scene, downtown, obstacleBounds, airports, getTerrainHeight);
+  await checkpoint();
   addTrinityRiver(scene, waterBounds);
   dallasScenery?.dispose();
   dallasScenery = new DallasScenery(scene, waterBounds, getTerrainHeight, visualQuality);
@@ -1360,6 +1379,8 @@ export function disposeWorldStreaming(): void {
   cityVisualLayer?.dispose(); cityVisualLayer = undefined;
   dallasStreamer?.dispose(); dallasStreamer = undefined;
   disposeStreamedMaterials();
+  terrainMaterial = undefined;
+  horizonMaterial = undefined;
   streamedRoofMaterial = undefined;
   streamedTreeCrownMaterial = undefined;
   streamedBuildingMaterials = [];

@@ -39,7 +39,9 @@ import { HunterMotionBuffer } from '../../shared/hunter-motion.mjs';
 import { journeyMissionSlot, isMonsterJourneyMission } from '../../shared/journey-mission.mjs';
 import { journeyCategorySlot } from '../../shared/journey-categories.mjs';
 import { DALLAS_WORLD_SCALE } from '../../shared/dallas-world-scale.mjs';
-import { IntercityVisuals, disposeCityScene, prepareCityGpu, cityPreparationStep } from './intercity-visuals';
+import { cityPreparationBudget } from './city-preparation';
+import { IntercityVisuals, disposeCityScene, prepareCityGpu, prepareLaunchGpu, cityPreparationStep } from './intercity-visuals';
+import { ownRenderer } from './renderer-lifetime';
 import { portalForCity, portalModeAllowed, sweptPortalCrossing, portalRules, type PortalGate, type PortalPose } from '../../shared/intercity-portals.mjs';
 import { AirAssaultUi } from './air-assault';
 import { airAssaultHearts, type AssaultSnapshot } from '../../shared/air-assault.mjs';
@@ -423,8 +425,9 @@ const camera = new THREE.PerspectiveCamera(
   CAMERA_BASE_FAR,
 );
 const renderer = new THREE.WebGLRenderer({ antialias: true, reversedDepthBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+ownRenderer(renderer);
+renderer.domElement.style.width = window.innerWidth + 'px';
+renderer.domElement.style.height = window.innerHeight + 'px';
 renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = isDallas ? 1.23 : 1.16;
@@ -436,8 +439,11 @@ preloadAircraftAssets();
 function resizeRenderer(): void {
   const width = document.documentElement.clientWidth;
   const height = document.documentElement.clientHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(width, height, false);
+  const ratio = Math.min(window.devicePixelRatio, 2);
+  if (renderer.getPixelRatio() !== ratio || renderer.domElement.width !== Math.floor(width * ratio) ||
+      renderer.domElement.height !== Math.floor(height * ratio)) {
+    renderer.setDrawingBufferSize(width, height, ratio);
+  }
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
@@ -591,7 +597,9 @@ window.addEventListener('airport-chaos-time-change', (event) => setLocalTimePres
 const depthOffsetDirection = renderer.capabilities.reversedDepthBuffer ? 1 : -1;
 let cityScene = new THREE.Scene();
 scene.add(cityScene);
-let { obstacleBounds, mountainBounds, waterBounds } = createWorld(cityScene, depthOffsetDirection);
+const yieldLaunch = cityPreparationBudget();
+let { obstacleBounds, mountainBounds, waterBounds } = await createWorld(cityScene, depthOffsetDirection);
+await yieldLaunch();
 if (skyDuelMode) scene.getObjectByName('dallas-scenic-balloons-and-boats')?.removeFromParent();
 // City gameplay configuration owns repair placement; these are intentionally
 // tiny shared meshes, not streamed world detail or collectables.
@@ -655,7 +663,8 @@ for (const beacon of airAssaultMode ? airAssaultRepairBeacons : repairsForCity(c
 rebuildRepairBeacons();
 scene.add(repairBeaconGroup);
 repairBeaconGroup.visible = !skyDuelMode;
-let adPlacementManager = new AdPlacementManager(scene, cityId, adPlacements, adDebugMode, getTerrainHeight, cityWorld.hasWorldBuildingDetailAt, worldVisualQuality, depthOffsetDirection);
+await yieldLaunch();
+let adPlacementManager = await AdPlacementManager.create(scene, cityId, adPlacements, adDebugMode, getTerrainHeight, cityWorld.hasWorldBuildingDetailAt, worldVisualQuality, depthOffsetDirection);
 adPlacementManager.setEnabled(!skyDuelMode);
 const requestedLaunchMode = new URLSearchParams(window.location.search).get(LAUNCH_MODE_PARAM);
 const worldSponsorshipAllowed = (launchMode === 'free-fly' || soloExploreMode) &&
@@ -695,10 +704,12 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) { worldSponsorActive = true; void refreshWorldSponsorship(); }
 });
 void refreshWorldSponsorship();
+await yieldLaunch();
 let ambientTraffic = !airAssaultMode && !soloExploreMode && cityWorld.ambientTrafficConfig
   ? new AmbientTrafficSystem(scene, cityWorld.ambientTrafficConfig, getTerrainHeight, worldVisualQuality === 'high' && !skyDuelMode)
   : undefined;
 ambientTraffic?.setTimeOfDay(worldTimeOfDay);
+await yieldLaunch();
 let configuredWeatherZones = weatherZonesForCity(cityId);
 let activeWeatherZone: WeatherZone | undefined;
 let weatherZoneCheckAt = 0;
@@ -1961,11 +1972,11 @@ function nearestGuidanceOpponent(primary?: RemotePlayer, secondary?: RemotePlaye
 
 let nextJourneyCombatHudUpdateAt = 0;
 function updateJourneyCombatHeader(): void {
-  const mission = journeyCombatMissions.find(definition => definition.id === journeyAttempt?.missionId);
+  const mission = journeyMode && journeyAttempt ? journeyCombatMissions.find(definition => definition.id === journeyAttempt?.missionId) : undefined;
   const countdownVisible = missionStartCountdownStartedAt !== null && !journeyPaused && !flightDialogOpen();
   const visible = Boolean(journeyMode && mission && mission !== journeyDallas13 && mission !== journeyDallas14 && !journeyCrossfireMission(mission.id) && mission !== journeyDallas17 && mission !== journeyDallas18 && (journeyAttempt?.status === 'APPROACH' || journeyAttempt?.status === 'RACING' || countdownVisible && journeyAttempt?.status === 'READY') &&
     !crashed && (!launchCinematicBlocksInput() || countdownVisible));
-  journeyCombatHeader.element.hidden = !visible;
+  if (journeyCombatHeader.element.hidden !== !visible) journeyCombatHeader.element.hidden = !visible;
   flightGameRoot.classList.toggle('journey-combat-header-active', visible);
   const guidanceActive = visible && journeyAttempt?.status === 'RACING' && !journeyPaused &&
     !countdownVisible && !missionStartCountdownPending && combatGuidanceAvailable();
@@ -2012,20 +2023,21 @@ let nextSkyDuelHudUpdateAt = 0;
 function updateFlightHud(): void {
   updateJourneyCombatHeader();
   const speedMph = Math.round(currentSpeed * METERS_PER_SECOND_TO_MPH).toLocaleString();
-  speedElement.textContent = speedMph;
-  const altitudeFeet = Math.round(altitudeAboveTerrain() * METERS_TO_FEET).toLocaleString();
-  altitudeElement.textContent = altitudeFeet;
+  if (speedElement.textContent !== speedMph) speedElement.textContent = speedMph;
+  const altitude = altitudeAboveTerrain();
+  const altitudeFeet = Math.round(altitude * METERS_TO_FEET).toLocaleString();
+  if (altitudeElement.textContent !== altitudeFeet) altitudeElement.textContent = altitudeFeet;
   if (skyDuelMode && skyDuelUi && performance.now() >= nextSkyDuelHudUpdateAt) {
     nextSkyDuelHudUpdateAt = performance.now() + 100;
     const opponent = remotePlayers.get(skyDuelUi.opponentEntityId());
-    skyDuelUi.updateTelemetry(health, altitudeAboveTerrain() * METERS_TO_FEET,
+    skyDuelUi.updateTelemetry(health, altitude * METERS_TO_FEET,
       opponent?.health, opponent?.altitudeMeters === undefined ? undefined : opponent.altitudeMeters * METERS_TO_FEET,
       skyDuelOpponentGuidance(opponent));
   }
   // Guidance must remain visible when the pilot is misaligned and assist is
   // unavailable. It observes the same touchdown predicate, not a new envelope.
   const approachAirport = !onGround && !crashed && flightState !== 'TAKEOFF' &&
-    altitudeAboveTerrain() <= 160 && verticalSpeed <= 2
+    altitude <= 160 && verticalSpeed <= 2
     ? getLandingAssistAirport(airplane.position, false) : null;
   let speedRisk = false;
   let descentRisk = false;
@@ -2270,6 +2282,7 @@ function drawRadarMarker(
 
 function drawRadarTerritories(direction: THREE.Vector3, onlyId?: string): void {
   if (!territoryDefinitions.length) return;
+  const focusedId = focusedTerritoryTargetId();
   const center = radarCanvas.width / 2;
   const radarRadius = center - 13;
   const rightX = -direction.z;
@@ -2298,7 +2311,7 @@ function drawRadarTerritories(direction: THREE.Vector3, onlyId?: string): void {
       else radarContext.lineTo(point.x, point.y);
     });
     radarContext.closePath();
-    const journeyTarget = definition.id === focusedTerritoryTargetId();
+    const journeyTarget = definition.id === focusedId;
     if (journeyTarget) {
       radarContext.fillStyle = state?.controllerId ? state.ownerColor ?? definition.fixedColor : neutralTerritoryColor;
       radarContext.globalAlpha = 0.16;
@@ -2355,7 +2368,8 @@ function transportEscortInactive(remote: RemotePlayer): boolean {
 
 function updateRadar(direction: THREE.Vector3): void {
   radarRange = 3000;
-  const captureTerritory = territoryDefinitions.find(definition => definition.id === focusedTerritoryTargetId());
+  const focusedId = focusedTerritoryTargetId();
+  const captureTerritory = focusedId ? territoryDefinitions.find(definition => definition.id === focusedId) : undefined;
   if (captureTerritory) {
     // Fit the real boundary and original approach at one stable scale. All markers
     // use this same range so the shaded area and aircraft cannot disagree.
@@ -2383,7 +2397,7 @@ function updateRadar(direction: THREE.Vector3): void {
   radarContext.lineTo(width - 8, center);
   radarContext.stroke();
   if (!missionFocus || missionFocus.showUnrelatedTerritoryLabels) drawRadarTerritories(direction);
-  else if (focusedTerritoryTargetId()) drawRadarTerritories(direction, focusedTerritoryTargetId()!);
+  else if (focusedId) drawRadarTerritories(direction, focusedId);
   const activeMission = serverProfile.missions[cityId]?.active;
   const activeMissionDefinition = activeMission && missionForCity(cityId, activeMission.missionId);
 
@@ -2492,7 +2506,7 @@ function updateNavigationHud(): void {
   updateMarkerQa();
   const direction = getNavigationForward();
   updateRadar(direction);
-  updateWorldMap(direction);
+  if (worldMap.isVisible()) updateWorldMap(direction);
   navigationBeacons.update(airplane.position, camera, waypoint, getTerrainHeight, {
     x: lockCircleCenterX,
     y: lockCircleCenterY,
@@ -7760,7 +7774,7 @@ function navigateToDallasUnlock():void{
   const url=new URL(window.location.href);url.searchParams.delete(CITY_QUERY_PARAM);url.searchParams.delete('time');url.searchParams.delete('training');
   url.searchParams.set('entry','city');
   if(screenplayDallasUnlockAt!==undefined)url.searchParams.set('dallasUnlock',String(screenplayDallasUnlockAt));
-  window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+  window.location.replace(url.href);
 }
 tutorialCompletionActions.querySelector('[data-training-play]')!.addEventListener('click',()=>{
   if(screenplayDallasUnlockAt!==undefined)navigateToDallasUnlock();
@@ -8041,7 +8055,7 @@ async function endTrainingAndNavigate(destination:'city'|'hub',completion:'fligh
   if(destination==='city')url.searchParams.set('entry','city');else url.searchParams.delete('entry');
   realtimeStopped = true;
   closeRealtimeSocket('Exit flight');
-  window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+  window.location.replace(url.href);
   return true;
 }
 function enterFreePractice():void{
@@ -8675,6 +8689,7 @@ function pilotMenuData(): PilotMenuData {
     stunts: stuntGuide,
     map: {
       mount: (host) => {
+        if (!worldMap.isVisible()) updateWorldMap(getNavigationForward());
         worldMap.mountEmbedded(host);
         contextualHints.trigger('firstDestination');
       },
@@ -8784,6 +8799,7 @@ const toggleWorldMapFromHud = () => {
   if (!worldMap.isOpen()) {
     mobileInput.reset();
     resetCameraPointers();
+    updateWorldMap(getNavigationForward());
   }
   worldMap.toggle();
   if(trainingSlides.isPlayerTurn('approach')&&worldMap.isOpen()){screenplayMapViewed=true;trainingSlides.beginAction('approach');}
@@ -11976,7 +11992,7 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
     cityScene = new THREE.Scene();
     cityScene.visible = !portalInTransit;
     scene.add(cityScene);
-    ({ obstacleBounds, mountainBounds, waterBounds } = createWorld(cityScene, depthOffsetDirection));
+    ({ obstacleBounds, mountainBounds, waterBounds } = await createWorld(cityScene, depthOffsetDirection, signal));
     setLocalTimePreset(worldTimeOfDay);
     portalSavedBackground=new THREE.Color(SKY_COLOR);
     configuredWeatherZones = weatherZonesForCity(cityId);
@@ -11985,7 +12001,7 @@ async function performCityWorldReplacement(destination: CityId,signal:AbortSigna
     repairMapMarkers = repairsForCity(cityId).map(beacon => ({ ...beacon, cooldownUntil: 0 }));
     repairMapMarkerById = new Map(repairMapMarkers.map(beacon => [beacon.id, beacon]));
     rebuildRepairBeacons();
-    adPlacementManager = new AdPlacementManager(scene, cityId, adPlacements, adDebugMode, getTerrainHeight, module.hasWorldBuildingDetailAt, worldVisualQuality, depthOffsetDirection);
+    adPlacementManager = await AdPlacementManager.create(scene, cityId, adPlacements, adDebugMode, getTerrainHeight, module.hasWorldBuildingDetailAt, worldVisualQuality, depthOffsetDirection, signal);
     if (!soloExploreMode && module.ambientTrafficConfig)
         ambientTraffic = new AmbientTrafficSystem(scene, module.ambientTrafficConfig, getTerrainHeight, worldVisualQuality === 'high');
     navigationBeacons = new NavigationBeaconSystem(scene, module.navigationDestinations ?? airports.map(a => ({ id: a.id, label: a.name, x: a.x, z: a.z, kind: 'airport' as const })), getTerrainHeight);
@@ -12322,7 +12338,7 @@ function animate(): void {
     || flightLaunchSkipStartedAt !== undefined || audioManager.cinematicStatus().suspended);
   if (!bossIntroCovered) monsterView?.update(delta);
   const monsterBlackout=monsterView?.timeoutBlackoutOpacity??0;
-  renderer.domElement.style.filter=monsterBlackout>0?`brightness(${1-monsterBlackout})`:'';
+  if (monsterBlackout > 0 || renderer.domElement.style.filter) renderer.domElement.style.filter=monsterBlackout>0?`brightness(${1-monsterBlackout})`:'';
   transportView?.update(delta,camera);
   flightGameRoot.classList.toggle('transport-defeat-cinematic',!!(transportView?.defeatActive || transportView?.arrivalActive || monsterView?.timeoutCinematicActive));
   if(transportView?.defeatActive || transportView?.arrivalActive && !transportView.arrivalShowsPlayer){
@@ -12332,13 +12348,15 @@ function animate(): void {
 
   updateTerritoryBorderVisibility(performance.now());
   if(!portalInTransit)ambientTraffic?.update(delta, airplane.position, camera);
-  if (!portalInTransit && !airAssaultMode && !guidedTutorialActive && !crashed && runStarted && !visualQaInspectionActive) skyChallenges?.update(delta, airplane.position, roll, altitudeAboveTerrain(), verticalSpeed);
+  const trackFlight = !portalInTransit && !airAssaultMode && !crashed && runStarted && !visualQaInspectionActive;
+  const flightAltitude = trackFlight ? altitudeAboveTerrain() : 0;
+  if (trackFlight && !guidedTutorialActive) skyChallenges?.update(delta, airplane.position, roll, flightAltitude, verticalSpeed);
   if (!flightAdvanced || document.hidden || portalInTransit || airAssaultMode || !connectionReady()) stuntCombo?.interruptTurn();
-  if (!portalInTransit && !airAssaultMode && !crashed && runStarted && !visualQaInspectionActive) {
+  if (trackFlight) {
     stuntFrame.delta = delta;
     stuntFrame.airborne = !onGround;
     stuntFrame.position = airplane.position;
-    stuntFrame.altitude = altitudeAboveTerrain();
+    stuntFrame.altitude = flightAltitude;
     stuntFrame.speed = currentSpeed;
     stuntFrame.maxSpeed = currentAircraft.maxSpeed;
     stuntFrame.stallSpeed = currentAircraft.stallSpeed;
@@ -12346,9 +12364,9 @@ function animate(): void {
     stuntFrame.roll = roll;
     stuntFrame.aircraftType = aircraftType;
     stuntCombo?.update(stuntFrame);
-    discoverySystem?.update(delta, airplane.position, altitudeAboveTerrain(), worldTimeOfDay);
+    discoverySystem?.update(delta, airplane.position, flightAltitude, worldTimeOfDay);
     flightRecap.topSpeed = Math.max(flightRecap.topSpeed, currentSpeed);
-    flightRecap.maxAltitude = Math.max(flightRecap.maxAltitude, altitudeAboveTerrain());
+    flightRecap.maxAltitude = Math.max(flightRecap.maxAltitude, flightAltitude);
   }
   if (!portalInTransit && !crashed && runStarted && !monsterView?.timeoutCinematicActive) updatePlayerInteractions();
   if (!portalInTransit && challengeModeEnabled) updateCheckpointFeedback(delta);
@@ -13399,7 +13417,9 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
   transportView?.dispose();transportView=undefined;transportViewAttemptId='';
   missionIntroSkip.hidden = true;
   // Capacitor's root has no pathname: a relative empty URL reloads the flight.
-  window.location.assign(url.href);
+  // A completed flight cannot resume. Replace its history entry so WebKit
+  // need not keep the entire game document in its back/forward cache.
+  window.location.replace(url.href);
 }
 
 async function retryJourneyMission(): Promise<void> {
@@ -13487,7 +13507,7 @@ window.addEventListener('airport-chaos-city-exit', (event) => {
   const url = new URL(window.location.href);
   url.searchParams.set(CITY_QUERY_PARAM, cityPublicSlugs[destination.cityId]);
   url.searchParams.set('time', resolveCityTimePreset(getCity(destination.cityId)!, destination.timePreset));
-  window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+  window.location.replace(url.href);
 });
 
 function sendLocalState(introHandshake = false): void {
@@ -15078,6 +15098,10 @@ boundSocket.addEventListener('close', (event) => {
 });
 }
 
+// Prime only the first view, before a server welcome can start the launch clock.
+updateCamera(1);
+await yieldLaunch();
+await prepareLaunchGpu(renderer, scene, camera, yieldLaunch);
 if (!networkOnline) setConnectionWarning(true);
 void initialAccountStatus.finally(() => scheduleRealtimeReconnect(true));
 
@@ -15140,7 +15164,6 @@ document.addEventListener('visibilitychange', () => {
   resumeRealtime();
 });
 
-updateCamera(1);
 showActiveCheckpoint();
 updateProgressHud();
 updateHealthDisplay();

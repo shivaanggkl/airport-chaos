@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ownRenderer } from './renderer-lifetime';
 import { aircraftDefinitions, aircraftPresentationDimensions } from './aircraft';
 import { attachAircraftAsset } from './assets';
 import { createDetailShadow, measureDetailOrbit } from './aircraft-detail-frame';
@@ -36,6 +37,7 @@ export class StoreAircraftPreviews {
   private height = 0;
 
   constructor(private readonly rail: HTMLElement, private readonly grid: HTMLElement) {
+    ownRenderer(this.renderer);
     this.camera.position.set(0, Math.sin(defaultPitch) * 30, Math.cos(defaultPitch) * 30);
     this.camera.rotation.x = -defaultPitch;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));

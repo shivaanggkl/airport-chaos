@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { addSceneryAsset, replaceTreesWithInstancedAsset } from './assets';
 import { addOsmCity, type ImportedRoadSegment } from './city1-osm';
 import { addCloudLayer, createTerrainHeightSampler, createTerrainMesh } from './terrain';
+import { cityPreparationBudget } from './city-preparation';
 import type { StuntZone } from './stunt-combo';
 import type { DiscoveryDefinition } from './discoveries';
 
@@ -289,11 +290,24 @@ function createReliefGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
-  obstacleBounds: ObstacleBounds[];
-  mountainBounds: MountainBounds[];
-  waterBounds: WaterBounds[];
-} {
+// Index the clearance envelopes once. A tree only needs exact checks against
+// the strips it touches, rather than every road and building in the city.
+const treeStrip = (z: number): number => Math.floor(z / 200);
+function indexTreeClearance<T>(items: readonly T[], minZ: (item: T) => number, maxZ: (item: T) => number) {
+  const strips = new Map<number, T[]>();
+  for (const item of items) {
+    const end = treeStrip(maxZ(item));
+    for (let strip = treeStrip(minZ(item)); strip <= end; strip++) {
+      const list = strips.get(strip);
+      if (list) list.push(item);
+      else strips.set(strip, [item]);
+    }
+  }
+  return strips;
+}
+
+export async function createWorld(scene: THREE.Scene, depthOffsetDirection = -1, signal?: AbortSignal) {
+  const checkpoint = cityPreparationBudget(signal);
   const obstacleBounds: ObstacleBounds[] = [];
   const mountainBounds: MountainBounds[] = [];
   const waterBounds: WaterBounds[] = [];
@@ -340,7 +354,8 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
   horizonGround.renderOrder = -3;
   scene.add(horizonGround);
 
-  scene.add(createTerrainMesh(getTerrainHeight, new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 })));
+  scene.add(await createTerrainMesh(getTerrainHeight, new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 }), checkpoint));
+  await checkpoint();
   addCloudLayer(scene);
 
   addBoxes(scene, unitBox, new THREE.MeshStandardMaterial({ color: 0xffffff, map: developedTexture, roughness: 1 }), [
@@ -513,14 +528,14 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
     });
   }
 
-  const importedCity = addOsmCity(scene, {
+  const importedCity = await addOsmCity(scene, {
     roadMaterial: osmRoadMaterial,
     buildingMaterials: osmBuildingMaterials,
     waterMaterial: osmWaterMaterial,
     landMaterials: osmLandMaterials,
     isExcluded: isNearAirport,
     heightAt: getTerrainHeight,
-  });
+  }, checkpoint);
   obstacleBounds.push(...importedCity.obstacleBounds);
   waterBounds.push(...importedCity.waterBounds);
   const roadSegments: ImportedRoadSegment[] = importedCity.roadSegments;
@@ -1039,18 +1054,28 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
   scene.add(silos);
 
   const treePlacements: Array<{ x: number; z: number; height: number; radius: number }> = [];
+  await checkpoint();
+  const roadStrips = indexTreeClearance(roadSegments,
+    road => Math.min(road.z1, road.z2) - road.width / 2 - 3,
+    road => Math.max(road.z1, road.z2) + road.width / 2 + 3);
+  const obstacleStrips = indexTreeClearance(obstacleBounds,
+    obstacle => obstacle.z - obstacle.halfZ - 2,
+    obstacle => obstacle.z + obstacle.halfZ + 2);
   const treePositionIsClear = (x: number, z: number, radius: number): boolean => {
     if (isNearAirport(x, z, radius + 24)) return false;
-    for (const road of roadSegments) {
-      const clearance = road.width / 2 + radius + 3;
-      if (distanceToSegmentSquared(x, z, road.x1, road.z1, road.x2, road.z2) <= clearance * clearance) return false;
-    }
-    for (const obstacle of obstacleBounds) {
-      if (Math.abs(x - obstacle.x) <= obstacle.halfX + radius + 2 && Math.abs(z - obstacle.z) <= obstacle.halfZ + radius + 2) return false;
+    for (let strip = treeStrip(z - radius); strip <= treeStrip(z + radius); strip++) {
+      for (const road of roadStrips.get(strip) ?? []) {
+        const clearance = road.width / 2 + radius + 3;
+        if (distanceToSegmentSquared(x, z, road.x1, road.z1, road.x2, road.z2) <= clearance * clearance) return false;
+      }
+      for (const obstacle of obstacleStrips.get(strip) ?? []) {
+        if (Math.abs(x - obstacle.x) <= obstacle.halfX + radius + 2 && Math.abs(z - obstacle.z) <= obstacle.halfZ + radius + 2) return false;
+      }
     }
     return true;
   };
   for (let index = 0; index < 880 && treePlacements.length < 560; index += 1) {
+    if (index % 128 === 0) await checkpoint();
     const x = -5850 + ((index * 977) % 8200);
     const z = 1550 + ((index * 613) % 4200);
     const height = 9 + (index % 7) * 1.25;

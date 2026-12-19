@@ -10,7 +10,7 @@ export type NavigationDestination = {
 };
 
 type Waypoint = { x: number; z: number; label?: string } | null;
-type BeaconEntry = { destination: NavigationDestination; mesh: THREE.Mesh; label: HTMLDivElement };
+type BeaconEntry = { destination: NavigationDestination; mesh: THREE.Mesh; label: HTMLDivElement; distance: number };
 type CombatExclusion = { x: number; y: number; radius: number; active: boolean };
 
 const NEAR_HIDE_DISTANCE = 650;
@@ -30,6 +30,7 @@ export class NavigationBeaconSystem {
   private readonly destinationMaterial = new THREE.MeshBasicMaterial({ color: visualLanguage.airport.color, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
   private readonly waypointMaterial = new THREE.MeshBasicMaterial({ color: visualLanguage.waypoint.color, transparent: true, opacity: 0.26, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
   private readonly entries: BeaconEntry[];
+  private readonly candidates: BeaconEntry[] = [];
   private readonly waypointMesh: THREE.Mesh;
   private readonly waypointLabel = document.createElement('div');
   private readonly projected = new THREE.Vector3();
@@ -51,7 +52,7 @@ export class NavigationBeaconSystem {
       mesh.renderOrder = 2;
       this.group.add(mesh);
       const label = this.createLabel();
-      return { destination, mesh, label };
+      return { destination, mesh, label, distance: 0 };
     });
     this.waypointMesh = new THREE.Mesh(this.beamGeometry, this.waypointMaterial);
     this.waypointMesh.name = 'sky-beacon-waypoint';
@@ -67,7 +68,8 @@ export class NavigationBeaconSystem {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (enabled) return;
+    if (enabled || !this.group.visible) return;
+    this.group.visible = false;
     for (const entry of this.entries) { entry.mesh.visible = false; entry.label.hidden = true; }
     this.waypointMesh.visible = false;
     this.waypointLabel.hidden = true;
@@ -87,37 +89,44 @@ export class NavigationBeaconSystem {
       this.setEnabled(false);
       return;
     }
+    this.group.visible = true;
     const now = performance.now();
     if (now >= this.nextHudBoundsAt) {
       this.nextHudBoundsAt = now + 500;
       this.rightHudBounds = this.rightHud?.getBoundingClientRect();
     }
-    const candidates = this.entries
-      .map((entry) => ({ entry, distance: Math.hypot(entry.destination.x - playerPosition.x, entry.destination.z - playerPosition.z) }))
-      .filter((candidate) => missionDestinationId
-        ? candidate.entry.destination.id === missionDestinationId
-        : candidate.distance >= NEAR_HIDE_DISTANCE && candidate.distance <= FAR_HIDE_DISTANCE)
-      .sort((left, right) => left.distance - right.distance)
-      .slice(0, MAX_VISIBLE_DESTINATIONS);
-    const visible = new Set(candidates.map((candidate) => candidate.entry));
+    const candidates = this.candidates;
+    candidates.length = 0;
     for (const entry of this.entries) {
-      const candidate = candidates.find((item) => item.entry === entry);
-      entry.mesh.visible = visible.has(entry);
-      if (!candidate) { entry.label.hidden = true; continue; }
-      this.positionLabel(entry.label, entry.destination.x, terrainHeight(entry.destination.x, entry.destination.z) + 870, entry.destination.z, `${entry.destination.label} · ${this.formatDistance(candidate.distance)}`, camera, combatExclusion);
+      if (missionDestinationId && entry.destination.id !== missionDestinationId) continue;
+      entry.distance = Math.hypot(entry.destination.x - playerPosition.x, entry.destination.z - playerPosition.z);
+      if (missionDestinationId || (entry.distance >= NEAR_HIDE_DISTANCE && entry.distance <= FAR_HIDE_DISTANCE)) candidates.push(entry);
+    }
+    candidates.sort((left, right) => left.distance - right.distance);
+    if (candidates.length > MAX_VISIBLE_DESTINATIONS) candidates.length = MAX_VISIBLE_DESTINATIONS;
+    for (const entry of this.entries) {
+      entry.mesh.visible = candidates.includes(entry);
+      if (!entry.mesh.visible) {
+        if (!entry.label.hidden) entry.label.hidden = true;
+        continue;
+      }
+      this.positionLabel(entry.label, entry.destination.x, terrainHeight(entry.destination.x, entry.destination.z) + 870, entry.destination.z, `${entry.destination.label} · ${this.formatDistance(entry.distance)}`, camera, combatExclusion);
     }
     if (!waypoint || missionDestinationId) {
       this.waypointMesh.visible = false;
-      this.waypointLabel.hidden = true;
+      if (!this.waypointLabel.hidden) this.waypointLabel.hidden = true;
       return;
     }
     const distance = Math.hypot(waypoint.x - playerPosition.x, waypoint.z - playerPosition.z);
     const visibleWaypoint = distance >= 150 && distance <= FAR_HIDE_DISTANCE * 1.15;
     this.waypointMesh.visible = visibleWaypoint;
-    this.waypointLabel.hidden = !visibleWaypoint;
-    if (!visibleWaypoint) return;
-    this.waypointMesh.position.set(waypoint.x, terrainHeight(waypoint.x, waypoint.z) + 450, waypoint.z);
-    this.positionLabel(this.waypointLabel, waypoint.x, terrainHeight(waypoint.x, waypoint.z) + 875, waypoint.z, `${waypoint.label ?? 'WAYPOINT'} · ${this.formatDistance(distance)}`, camera, combatExclusion);
+    if (!visibleWaypoint) {
+      if (!this.waypointLabel.hidden) this.waypointLabel.hidden = true;
+      return;
+    }
+    const ground = terrainHeight(waypoint.x, waypoint.z);
+    this.waypointMesh.position.set(waypoint.x, ground + 450, waypoint.z);
+    this.positionLabel(this.waypointLabel, waypoint.x, ground + 875, waypoint.z, `${waypoint.label ?? 'WAYPOINT'} · ${this.formatDistance(distance)}`, camera, combatExclusion);
   }
 
   dispose(scene: THREE.Scene): void {
@@ -147,9 +156,10 @@ export class NavigationBeaconSystem {
     // combat acquisition area or cover a target at the centre of the view.
     const inCombatArea = combatDistance < combatExclusion.radius + 72;
     const nearCenter = screenCenterDistance < Math.min(window.innerWidth, window.innerHeight) * 0.18;
-    label.hidden = !visible || inCombatArea || (combatExclusion.active && nearCenter) || this.isHudArea(screenX, screenY);
-    if (!visible) return;
-    label.textContent = text;
+    const hidden = !visible || inCombatArea || (combatExclusion.active && nearCenter) || this.isHudArea(screenX, screenY);
+    if (label.hidden !== hidden) label.hidden = hidden;
+    if (hidden) return;
+    if (label.textContent !== text) label.textContent = text;
     label.style.opacity = nearCenter ? '0.18' : screenCenterDistance < Math.min(window.innerWidth, window.innerHeight) * 0.3 ? '0.42' : '0.72';
     label.style.transform = `translate(-50%, -100%) translate(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px)`;
   }

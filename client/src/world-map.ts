@@ -111,17 +111,16 @@ export class WorldMap {
   private readonly geographyContext: CanvasRenderingContext2D;
   private centerX: number;
   private centerZ: number;
-  private scale: number;
+  private scale = MIN_SCALE;
   private moved = false;
   private readonly pointers = new Map<number,{x:number;y:number}>();
   private gesture?: {x:number;y:number;distance:number};
   private pressX = 0;
   private pressY = 0;
   private state: WorldMapState | undefined;
-  private staticData: StaticMapData = {};
   private openState = false;
   private openedBefore = false;
-  private staticLoading = false;
+  private staticLoading?: AbortController;
   private staticLoaded = false;
   private embeddedHost: HTMLElement | undefined;
   private readonly legendElement:HTMLElement;
@@ -157,22 +156,27 @@ export class WorldMap {
     this.geographyCanvas.height = 0;
     this.centerX = (layer.bounds.minX + layer.bounds.maxX) / 2;
     this.centerZ = (layer.bounds.minZ + layer.bounds.maxZ) / 2;
-    this.scale = this.defaultScale();
-    this.resizeCanvas();
     this.bindEvents();
-    this.drawStatic();
   }
 
   setCity(layer:WorldMapLayer,airports:readonly MapAirport[]):void {
     this.resetGesture();
-    this.layer=layer;this.airports=airports;this.staticData={};this.roadPaths.clear();
-    this.staticLoading=false;this.staticLoaded=false;this.openedBefore=false;
+    this.staticLoading?.abort();
+    this.staticLoading = undefined;
+    this.layer=layer;this.airports=airports;this.roadPaths.clear();
+    this.staticLoaded=false;this.openedBefore=false;
     this.geographyCanvas.width=this.geographyCanvas.height=0;
     this.centerX=(layer.bounds.minX+layer.bounds.maxX)/2;this.centerZ=(layer.bounds.minZ+layer.bounds.maxZ)/2;
-    this.scale=this.defaultScale();this.state=undefined;this.drawStatic();
+    this.state = undefined;
+    if (this.isVisible()) this.present();
+    else this.canvas.width = this.staticCanvas.width = 0;
   }
   isOpen(): boolean {
     return this.openState;
+  }
+
+  isVisible(): boolean {
+    return this.openState || Boolean(this.embeddedHost);
   }
 
   toggle(): void {
@@ -231,7 +235,7 @@ export class WorldMap {
 
   update(state: WorldMapState): void {
     this.state = state;
-    if (this.openState || this.embeddedHost) {
+    if (this.isVisible()) {
       this.draw();
       this.renderLegend();
     }
@@ -239,9 +243,9 @@ export class WorldMap {
 
   resize(): void {
     this.resetGesture();
-    this.resizeCanvas();
+    if (!this.isVisible()) return;
     this.drawStatic();
-    if (this.openState || this.embeddedHost) this.draw();
+    this.draw();
   }
 
   private defaultScale(): number {
@@ -257,21 +261,23 @@ export class WorldMap {
   }
 
   private async loadStaticLayer(url: string): Promise<void> {
-    this.staticLoading = true;
+    const loading = this.staticLoading = new AbortController();
+    let data: StaticMapData;
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: loading.signal });
       if (!response.ok) throw new Error(`Map layer failed: ${response.status}`);
-      const data=await response.json() as StaticMapData;
-      if(this.layer.staticUrl!==url)return;
-      this.staticData=data;
+      data = await response.json() as StaticMapData;
     } catch {
-      this.staticData = {};
+      data = {};
     }
-    this.staticLoading = false;
+    if (loading.signal.aborted) return;
+    this.staticLoading = undefined;
     this.staticLoaded = true;
-    this.buildGeographyCache();
+    // The canvas and road paths replace the raw city coordinates.
+    this.buildGeographyCache(data);
+    if (!this.isVisible()) return;
     this.drawStatic();
-    if (this.openState || this.embeddedHost) this.draw();
+    this.draw();
   }
 
   private renderLegend(): void {
@@ -460,7 +466,7 @@ export class WorldMap {
     };
   }
 
-  private buildGeographyCache(): void {
+  private buildGeographyCache(data: StaticMapData): void {
     const worldWidth = this.layer.bounds.maxX - this.layer.bounds.minX;
     const worldHeight = this.layer.bounds.maxZ - this.layer.bounds.minZ;
     const maxDimension = 2048;
@@ -473,7 +479,7 @@ export class WorldMap {
       x: (x * sourceScale - this.layer.bounds.minX) / worldWidth * this.geographyCanvas.width,
       y: (z * sourceScale - this.layer.bounds.minZ) / worldHeight * this.geographyCanvas.height,
     });
-    for (const polygon of this.staticData.land ?? []) {
+    for (const polygon of data.land ?? []) {
       context.fillStyle = polygon[0] === 1 ? '#e5f0e9' : '#edf4ee';
       context.beginPath();
       for (let i = 1; i < polygon.length; i += 2) {
@@ -483,7 +489,7 @@ export class WorldMap {
       context.closePath(); context.fill();
     }
     context.fillStyle = '#a9d9ef';
-    for (const polygon of this.staticData.water ?? []) {
+    for (const polygon of data.water ?? []) {
       if (polygon.length < 6) continue;
       context.beginPath();
       for (let index = 0; index < polygon.length; index += 2) {
@@ -493,7 +499,7 @@ export class WorldMap {
       context.closePath();
       context.fill();
     }
-    const roads = this.staticData.roads ?? [];
+    const roads = data.roads ?? [];
     this.roadPaths.clear();
     for (let index = 0; index < roads.length; index += 5) {
       const roadClass = roads[index];

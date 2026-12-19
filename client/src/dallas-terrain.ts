@@ -41,29 +41,32 @@ function rawHeight(x: number, z: number): number {
 }
 
 export function createDallasTerrain(airports: ReadonlyArray<TerrainAirport>): (x: number, z: number) => number {
-  const airportRunwayElevations = new Map(airports.map((airport) => [airport.id, rawHeight(airport.x, airport.z)]));
-
-  function airportFlattening(x: number, z: number, airport: TerrainAirport): number {
-    const dx = x - airport.x;
-    const dz = z - airport.z;
-    const c = Math.cos(airport.heading);
-    const s = Math.sin(airport.heading);
-    const localX = dx * c - dz * s;
-    const localZ = dx * s + dz * c;
-    const beyondX = Math.max(0, Math.abs(localX) - airportSafetyWidth[airport.id]);
-    const beyondZ = Math.max(0, Math.abs(localZ) - airport.runwayLength / 2 - 300);
-    return 1 - smoothstep(0, 500, Math.hypot(beyondX, beyondZ));
-  }
+  const runways = airports.map(airport => ({
+    x: airport.x, z: airport.z, c: Math.cos(airport.heading), s: Math.sin(airport.heading),
+    safety: airportSafetyWidth[airport.id], halfLength: airport.runwayLength / 2,
+    elevation: rawHeight(airport.x, airport.z),
+  }));
+  const influences = new Float64Array(runways.length);
 
   function getTerrainHeight(x: number, z: number): number {
     const raw = rawHeight(x, z);
     let flatten = 0;
-    for (const airport of airports) flatten = Math.max(flatten, airportFlattening(x, z, airport));
-    const nearestAirportElevation = airports.reduce((elevation, airport) => {
-      const influence = airportFlattening(x, z, airport);
-      return influence > flatten - 0.0001 ? airportRunwayElevations.get(airport.id)! : elevation;
-    }, raw);
-    return raw * (1 - flatten) + nearestAirportElevation * flatten;
+    for (let i = 0; i < runways.length; i++) {
+      const airport = runways[i];
+      const dx = x - airport.x, dz = z - airport.z;
+      const beyondX = Math.abs(dx * airport.c - dz * airport.s) - airport.safety;
+      const beyondZ = Math.abs(dx * airport.s + dz * airport.c) - airport.halfLength - 300;
+      const influence = beyondX >= 500 || beyondZ >= 500 ? 0
+        : 1 - smoothstep(0, 500, Math.hypot(Math.max(0, beyondX), Math.max(0, beyondZ)));
+      influences[i] = influence;
+      flatten = Math.max(flatten, influence);
+    }
+    if (flatten === 0) return raw;
+    // Preserve the original last matching runway on ties.
+    for (let i = runways.length - 1; i >= 0; i--) {
+      if (influences[i] > flatten - 0.0001) return raw * (1 - flatten) + runways[i].elevation * flatten;
+    }
+    return raw;
   }
 
   return getTerrainHeight;

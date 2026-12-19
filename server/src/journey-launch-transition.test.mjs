@@ -44,7 +44,8 @@ function setup(missionNumber, failLoading = false) {
     apiUrl: path => path, apiFetch: async () => ({ ok: true, json: async () => ({
       attempt: { attemptId: 'authorized-attempt' }, mission13: { definitionVersion: 1 }, mission14: { definitionVersion: 1 },
     }) }),
-    journeyAttemptId: undefined, journeyAttemptMission: '', cities: [city], citySelector,
+    requestGameplay: async () => ({ ok: true, json: async () => ({ attempt: { attemptId: 'authorized-attempt' } }) }),
+    cancelAdmission() {}, journeyAttemptId: undefined, journeyAttemptMission: '', cities: [city], citySelector,
     missionTimePreset: () => 'evening', refreshJourneyProgress: async () => {},
     missionJourneyElement: { querySelector: () => objective }, console: { error() {} },
     entryState: 'MISSION_JOURNEY', gameRoot: root, appHeader: header,
@@ -52,11 +53,12 @@ function setup(missionNumber, failLoading = false) {
     setFlightLaunchAircraft() {}, missionJourneyReturnPending: true,
     isFreeFlyLaunchMode, flightMusicToggle: { hidden: false },
     audioManager: { setFlightMusicEnabled(enabled) { this.enabled = enabled; } },
-    garage: { close() {}, hideShowcase() {} },
+    garage: { close() {}, hideShowcase() {}, disposed: false, dispose() { this.disposed = true; } },
     homeHangar: { hide() {} }, citySelectionError: { hidden: true },
     window: { location: { href: 'http://localhost/' }, history: { replaceState() {} } }, URL,
     cityPublicSlugs, CITY_QUERY_PARAM: 'city', LAUNCH_MODE_PARAM: 'mode',
     loadMain: async () => {
+      assert.equal(context.garage.disposed, false, 'menu remains usable until flight takes over');
       assert.equal(journey.hidden, false, 'Journey must cover game initialization');
       assert.equal(citySelector.hidden, true);
       loads++;
@@ -82,6 +84,7 @@ test('every playable Journey launch stays on Journey until the game is ready, wi
     state.release();
     await launch;
     assert.equal(state.loads, 1);
+    assert.equal(state.context.garage.disposed, true);
     assert.equal(state.context.audioManager.enabled, false);
     assert.equal(state.context.flightMusicToggle.hidden, true);
     assert.equal(state.root.hidden, false);
@@ -111,6 +114,7 @@ test('failed world loading keeps Journey visible and restores its navigation for
   state.release();
   await state.context.playJourneyMission();
   assert.equal(state.restores, 1);
+  assert.equal(state.context.garage.disposed, false);
   assert.equal(state.context.entryState, 'MISSION_JOURNEY');
   assert.equal(state.journey.hidden, false);
   assert.equal(state.header.hidden, false);

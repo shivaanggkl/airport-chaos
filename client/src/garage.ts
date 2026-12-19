@@ -4,6 +4,7 @@ import { testingBackend } from './transport';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
+import { ownRenderer } from './renderer-lifetime';
 import { closeTopUiLayer, registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 import { createContextBackButton, createContextPageTitle } from './context-page-shell';
 import { aircraftDefinitions, aircraftDisplayName, aircraftPresentationDimensions, garageStats, type AircraftType } from './aircraft';
@@ -36,7 +37,21 @@ export type GarageProfile = {
 };
 
 export class AircraftGarage {
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly lifetime = new AbortController();
+  private previewRenderer?: THREE.WebGLRenderer;
+
+  // The flight garage is usually never opened. Its hidden canvas should not
+  // allocate a WebGL context and backing buffers during flight startup.
+  private get renderer(): THREE.WebGLRenderer {
+    if (!this.previewRenderer) {
+      const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.lifetime.signal.addEventListener('abort', ownRenderer(renderer), { once: true });
+      this.previewRenderer = renderer;
+    }
+    return this.previewRenderer;
+  }
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
   private readonly aircraftPresentation = new THREE.Group();
@@ -149,12 +164,14 @@ export class AircraftGarage {
     private readonly onGetTokens?: (missing: number) => void,
     private readonly onOpenStore?: () => void,
   ) {
-    registerUiBackLayer({
+    const { signal } = this.lifetime;
+    const unregister = registerUiBackLayer({
       id: `aircraft-garage-${++AircraftGarage.instanceCount}`,
       priority: uiBackPriority.menu,
       isActive: () => this.isOpen(),
       close: () => this.close(),
     });
+    signal.addEventListener('abort', unregister, { once: true });
     element.innerHTML = `<section class="garage-card app-shell-panel"><header class="garage-heading context-page-heading"><div class="garage-balance"></div></header><div class="garage-layout"><div class="garage-preview"><canvas></canvas><div class="garage-preview-hint">DRAG TO ROTATE • PINCH TO ZOOM</div></div><div class="garage-details" data-garage-details><div class="garage-status-row"><span data-garage-price></span><div class="garage-status-actions"><div class="garage-statuses" data-garage-status aria-label="Aircraft status"></div><button type="button" data-garage-cosmetic-get hidden>GET</button><button type="button" data-garage-equip hidden>USE APPEARANCE</button><button type="button" data-garage-trial hidden>START FREE TRIAL</button></div></div><h2 data-garage-name></h2><p data-garage-pitch></p><div data-garage-stats class="garage-stats"></div><section class="garage-cosmetics" data-garage-cosmetics></section><div class="garage-actions"><div class="garage-premium" data-garage-premium hidden><div class="garage-trial-row"><p class="garage-trial-summary" data-garage-trial-summary>Trial: 5 minutes</p><button type="button" data-garage-restore>RESTORE PURCHASE</button><button type="button" data-garage-premium-buy>UNLOCK — 2,400 SKY TOKENS</button><p class="garage-purchase-disclosure">Sold by ${legalConfig.legalEntityName} · By purchasing, you agree to <a href="${legalConfig.policyRoutes.terms}" target="_blank" rel="noopener noreferrer">Terms</a> · <a href="${legalConfig.policyRoutes.refund}" target="_blank" rel="noopener noreferrer">Refund Policy</a> · <a href="${legalConfig.policyRoutes.privacy}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p></div><div class="garage-token-choice" data-garage-token-choice hidden><span>OR</span><button type="button" data-garage-token-buy></button></div><p class="garage-action-note" data-garage-action-note></p><button type="button" data-garage-redeem-open hidden>Redeem Access Code</button><div class="garage-tester" data-garage-tester hidden><input type="password" autocomplete="off" maxlength="96" placeholder="Access Code" aria-label="Access Code"><button type="button">Redeem</button></div><small data-garage-message></small></div></div></div><section class="garage-selector-section" aria-label="Choose aircraft"><div class="garage-list"></div></section></section>`;
     const equippedPage = document.createElement('div');
     equippedPage.className = 'garage-equipped-page';
@@ -179,9 +196,8 @@ export class AircraftGarage {
     summary.append(walletRow, priceRow, statusRow);
     element.querySelector('[data-garage-premium]')!.after(element.querySelector('[data-garage-token-choice]')!);
     const canvas = element.querySelector<HTMLCanvasElement>('canvas')!;
+    this.canvas = canvas;
     this.garagePreviewHost = canvas.parentElement!;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.preview.add(this.previewContent);
     this.aircraftPresentation.add(this.preview, this.showcaseShadowOuter, this.showcaseShadowMid, this.showcaseShadow);
     this.showcaseShadow.rotation.x = -Math.PI / 2;
@@ -286,10 +302,12 @@ export class AircraftGarage {
       event.preventDefault();
       cancelAnimationFrame(this.raf); this.raf = 0;
       if (this.showcaseHost && this.headerFallback.src) { canvas.hidden = true; this.headerFallback.hidden = false; }
-    });
-    canvas.addEventListener('webglcontextrestored', () => { canvas.hidden = false; this.headerFallback.hidden = true; this.startAnimation(); });
-    window.addEventListener('resize', () => this.resize());
-    new ResizeObserver(() => this.resize()).observe(canvas);
+    }, { signal });
+    canvas.addEventListener('webglcontextrestored', () => { canvas.hidden = false; this.headerFallback.hidden = true; this.startAnimation(); }, { signal });
+    window.addEventListener('resize', () => this.resize(), { signal });
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(canvas);
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
     const pause = (): void => { cancelAnimationFrame(this.raf); this.raf = 0; };
     const resume = (): void => {
       if (document.hidden || this.windowBlurred || !this.isPreviewActive()) return;
@@ -300,14 +318,28 @@ export class AircraftGarage {
       }
       this.startAnimation();
     };
-    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else resume(); });
-    window.addEventListener('blur', () => { this.windowBlurred = true; pause(); });
-    window.addEventListener('focus', () => { this.windowBlurred = false; resume(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else resume(); }, { signal });
+    window.addEventListener('blur', () => { this.windowBlurred = true; pause(); }, { signal });
+    window.addEventListener('focus', () => { this.windowBlurred = false; resume(); }, { signal });
   }
 
   private static instanceCount = 0;
 
+  dispose(): void {
+    if (this.lifetime.signal.aborted) return;
+    window.clearTimeout(this.pendingTimer);
+    cancelAnimationFrame(this.raf);
+    this.showcaseHost = undefined;
+    this.headerFallback.removeAttribute('src');
+    this.activePointers.clear();
+    this.closeDetailView();
+    this.clearPreview();
+    this.lifetime.abort();
+    this.previewRenderer = undefined;
+  }
+
   open(profile: GarageProfile, loadingProfile = false): void {
+    if (this.lifetime.signal.aborted) return;
     // Profile hydration may reopen the already-visible Garage. Keep exactly
     // one preview loop so a late profile response cannot create competing
     // render callbacks or make the first open appear unreliable.
@@ -327,7 +359,7 @@ export class AircraftGarage {
     this.renderEquippedPage();
   }
   close(): void {
-    if (this.element.hidden) return;
+    if (!this.isOpen()) return;
     this.pendingAircraftAfterCosmetic = undefined;
     this.element.hidden = true;
     this.element.classList.remove('is-equipped-page');
@@ -340,7 +372,7 @@ export class AircraftGarage {
     this.raf = 0;
     this.onClose?.();
   }
-  isOpen(): boolean { return !this.element.hidden; }
+  isOpen(): boolean { return !this.lifetime.signal.aborted && !this.element.hidden; }
 
   focusAircraft(type: AircraftType): void {
     if (this.element.classList.contains('is-equipped-page')) return;
@@ -366,6 +398,7 @@ export class AircraftGarage {
   }
 
   showcase(host: HTMLElement, profile: GarageProfile): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
     if (this.showcaseHost === host && this.selected === profile.selectedAircraft) {
       this.profile = this.normalizeProfile(profile);
       this.resize(); this.startAnimation();
@@ -427,6 +460,7 @@ export class AircraftGarage {
   }
 
   updateProfile(profile: GarageProfile): void {
+    if (this.lifetime.signal.aborted) return;
     this.profile = this.normalizeProfile(profile);
     if (this.element.classList.contains('is-equipped-page')) {
       this.renderEquippedPage();
@@ -545,7 +579,7 @@ export class AircraftGarage {
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
 
-  private loadPreview(): Promise<void> {
+  private clearPreview(): void {
     this.previewContent.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       if (object.userData.cosmeticMaterialsCloned || !object.userData.sharedAsset) {
@@ -554,6 +588,10 @@ export class AircraftGarage {
       if (!object.userData.sharedAsset) object.geometry.dispose();
     });
     this.previewContent.clear();
+  }
+
+  private loadPreview(): Promise<void> {
+    this.clearPreview();
     this.previewContent.position.set(0, 0, 0);
     this.userAdjustedZoom = false;
     const definition = aircraftDefinitions[this.selected];
@@ -1603,7 +1641,8 @@ export class AircraftGarage {
   }
 
   private resize(): void {
-    const canvas = this.renderer.domElement;
+    if (!this.isPreviewActive()) return;
+    const canvas = this.canvas;
     const width = canvas.clientWidth || 520;
     const height = canvas.clientHeight || 340;
     if (width === this.previewWidth && height === this.previewHeight) return;
@@ -1612,7 +1651,7 @@ export class AircraftGarage {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    if (this.isPreviewActive()) this.framePreview(false);
+    this.framePreview(false);
   }
 
   private animate = (): void => {
@@ -1658,7 +1697,9 @@ export class AircraftGarage {
     this.raf = requestAnimationFrame(this.animate);
   };
 
-  private isPreviewActive(): boolean { return !this.element.hidden || (this.showcaseHost !== undefined && this.showcaseHost.getClientRects().length > 0); }
+  private isPreviewActive(): boolean {
+    return !this.lifetime.signal.aborted && (!this.element.hidden || (this.showcaseHost !== undefined && this.showcaseHost.getClientRects().length > 0));
+  }
 
   private startAnimation(): void {
     cancelAnimationFrame(this.raf);

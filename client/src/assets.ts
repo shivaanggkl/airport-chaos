@@ -172,6 +172,7 @@ export function attachAircraftAsset(
 export function addSceneryAsset(scene: THREE.Scene, key: AssetKey, options: SceneryAssetOptions): void {
   void loadAsset(key)
     .then((source) => {
+      if (scene.userData.sceneryRetired) return;
       const model = normalizedClone(source, options.size, false, false);
       const lod = new THREE.LOD();
       lod.name = `detail-${key}`;
@@ -191,6 +192,7 @@ export function replaceTreesWithInstancedAsset(
 ): void {
   void loadAsset('tree')
     .then((source) => {
+      if (scene.userData.sceneryRetired) return;
       source.updateMatrixWorld(true);
       bounds.setFromObject(source);
       bounds.getCenter(center);
@@ -206,7 +208,9 @@ export function replaceTreesWithInstancedAsset(
         const instances = new THREE.InstancedMesh(geometry, object.material, placements.length);
         instances.castShadow = false;
         instances.receiveShadow = false;
-        instances.userData.sharedAsset = true;
+        // The scene owns the transformed geometry and instance buffer. Only
+        // the source material is shared with the cached tree model.
+        instances.userData.sharedMaterial = true;
         placements.forEach((placement, index) => {
           const scale = placement.height / sourceHeight;
           instanceTransform.position.set(placement.x, placement.y, placement.z);

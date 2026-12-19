@@ -2381,7 +2381,7 @@ function returnFromCitySelection(): void {
   const url = new URL(window.location.href);
   url.searchParams.delete(CITY_QUERY_PARAM);
   url.searchParams.delete('time');
-  window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+  window.location.replace(url.href);
 }
 
 cityHelp.addEventListener('click', () => {
@@ -2524,6 +2524,9 @@ async function enterCity(city: CityDefinition, requestedTimePreset: CityTimeOfDa
     cancelAdmission();
     throw error;
   }
+  // Flight has taken over #garage-overlay with its own controls. Retire the
+  // displaced menu view only after the game imports have succeeded.
+  garage.dispose();
   notifySharedMenuPreferences();
   gameRoot.hidden = false;
   missionJourney.hide();

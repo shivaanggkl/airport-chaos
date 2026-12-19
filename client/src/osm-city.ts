@@ -694,9 +694,13 @@ export function addOsmCityData(scene: THREE.Scene, cityData: CompactCityData, op
   const groups: THREE.Group[] = [];
   const assemble = (data: PreparedGroup<THREE.Material>) => {
     const group = new THREE.Group(); group.name = data.name;
+    // Coordinates are already baked into these buffers. Visibility and parent
+    // transforms still propagate, including the Dallas world scale.
+    group.matrixAutoUpdate = false;
     for (const mesh of data.meshes) {
       const object = mesh.points ? new THREE.Points(mesh.geometry, mesh.material) : new THREE.Mesh(mesh.geometry, mesh.material);
       object.name = mesh.name;
+      object.matrixAutoUpdate = false;
       if (object instanceof THREE.Mesh && object.name === 'osm-monster-damage-target') registerMappedMonsterMesh(object);
       group.add(object);
     }
@@ -719,7 +723,7 @@ export function addOsmCityData(scene: THREE.Scene, cityData: CompactCityData, op
   return { ...prepared, groups };
 }
 
-export function disposeOsmGroups(groups: ReadonlyArray<THREE.Group>): void {
+export function disposeOsmGroups(groups: ReadonlyArray<THREE.Group>, disposeGeometry = true): void {
   const disposed = new Set(groups);
   // `streamedChunkGroups` is module-scoped for the legacy static streamer.
   // Remove evicted groups from it too, otherwise city switches can retain
@@ -734,7 +738,7 @@ export function disposeOsmGroups(groups: ReadonlyArray<THREE.Group>): void {
     group.removeFromParent();
     group.traverse((object) => {
       if (object instanceof THREE.Mesh) monsterTargetMeshes.delete(object);
-      if (object instanceof THREE.Mesh || object instanceof THREE.Points) object.geometry.dispose();
+      if (disposeGeometry && (object instanceof THREE.Mesh || object instanceof THREE.Points)) object.geometry.dispose();
     });
     group.clear();
   }

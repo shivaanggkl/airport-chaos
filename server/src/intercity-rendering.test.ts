@@ -5,6 +5,8 @@ import { runInNewContext } from 'node:vm';
 import * as THREE from 'three';
 import ts from 'typescript';
 
+import { prepareLaunchGpu } from '../../client/src/intercity-visuals.js';
+
 const source=readFileSync('client/src/intercity-visuals.ts','utf8');
 const ast=ts.createSourceFile('intercity-visuals.ts',source,ts.ScriptTarget.Latest,true);
 const helper=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='prepareCityGpu')!;
@@ -49,4 +51,40 @@ test('transit aircraft fill is applied once and restores the original paint and 
  runInNewContext('transit.setTransit(false);',context);
  assert.deepEqual(material.emissive,emissive);assert.equal(material.emissiveIntensity,.4);assert.deepEqual(material.color,paint);
  plane.geometry.dispose();material.dispose();
+});
+
+test('launch submits one visible instance per material without rendering or reparenting the scene', async () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, .1, 100);
+  const geometry = new THREE.BoxGeometry();
+  const map = new THREE.CanvasTexture(null!);
+  const material = new THREE.MeshBasicMaterial({ map });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.z = -5;
+  const offscreen = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  offscreen.position.z = 10;
+  const hidden = offscreen.clone();
+  hidden.position.z = -4;
+  hidden.visible = false;
+  scene.add(mesh, mesh.clone(), offscreen, hidden, new THREE.HemisphereLight());
+  const submitted: THREE.Object3D[] = [], textures: THREE.Texture[] = [];
+  const renderer = {
+    getContext: () => ({ isContextLost: () => false }),
+    compile(object: THREE.Object3D, view: THREE.Camera, lighting: THREE.Scene) {
+      assert.equal(view, camera);
+      assert.equal(lighting.children.length, 1);
+      assert.ok(lighting.children[0] instanceof THREE.HemisphereLight);
+      submitted.push(object);
+    },
+    initTexture(texture: THREE.Texture) { textures.push(texture); },
+  } as unknown as THREE.WebGLRenderer;
+  let checks = 0;
+  await prepareLaunchGpu(renderer, scene, camera, async () => { checks++; });
+  assert.deepEqual(submitted, [mesh]);
+  assert.deepEqual(textures, [map]);
+  assert.equal(mesh.parent, scene);
+  assert.equal(checks, 2);
+  geometry.dispose();
+  material.dispose();
+  offscreen.material.dispose();
+  map.dispose();
 });

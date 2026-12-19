@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cityPreparationBudget } from './city-preparation';
 import { sponsorshipApi, type PublicWorldSponsor } from './sponsorship-catalog';
 import { recordSponsorMeasurement, SponsorExposureEpisode } from './sponsorship-measurement';
 import {
@@ -724,19 +725,44 @@ export class AdPlacementManager {
   private sponsorToken = 0;
   private disposed = false;
 
-  constructor(
+  static async create(
     scene: THREE.Scene,
     cityId: string,
     placements: ReadonlyArray<AdPlacement>,
     showDebug: boolean,
     groundHeightAt?: (x: number, z: number) => number,
-    private readonly hasBuildingDetailAt?: (x: number, z: number) => boolean,
+    hasBuildingDetailAt?: (x: number, z: number) => boolean,
     quality: 'high' | 'low' = 'high',
-    private readonly depthOffsetDirection = -1,
+    depthOffsetDirection = -1,
+    signal?: AbortSignal,
+  ): Promise<AdPlacementManager> {
+    const checkpoint = cityPreparationBudget(signal);
+    const rendered: RenderedPlacement[] = [];
+    // Build canvas artwork and its geometry off-scene. Only publish a complete set.
+    try {
+      for (const placement of placements) {
+        if (placement.cityId !== cityId || placement.type === 'AIRCRAFT_LIVERY' || placement.type === 'RING_SPONSOR' ||
+            placement.type === 'EVENT_SPONSOR' || !isActive(placement) || !visibleAtQuality(placement, quality)) continue;
+        rendered.push(buildPlacement(placement, groundHeightAt, depthOffsetDirection));
+        await checkpoint();
+      }
+      return new AdPlacementManager(scene, cityId, placements, showDebug, rendered, hasBuildingDetailAt, depthOffsetDirection);
+    } catch (error) {
+      for (const entry of rendered) entry.ownedGeometry?.dispose();
+      throw error;
+    }
+  }
+
+  private constructor(
+    scene: THREE.Scene,
+    cityId: string,
+    placements: ReadonlyArray<AdPlacement>,
+    showDebug: boolean,
+    rendered: RenderedPlacement[],
+    private readonly hasBuildingDetailAt: ((x: number, z: number) => boolean) | undefined,
+    private readonly depthOffsetDirection: number,
   ) {
-    this.rendered = placements
-      .filter((placement) => placement.cityId === cityId && placement.type !== 'AIRCRAFT_LIVERY' && placement.type !== 'RING_SPONSOR' && placement.type !== 'EVENT_SPONSOR' && isActive(placement) && visibleAtQuality(placement, quality))
-      .map((placement) => buildPlacement(placement, groundHeightAt, depthOffsetDirection));
+    this.rendered = rendered;
     for (const placement of placements) {
       if (placement.cityId === cityId && placement.type === 'AIRCRAFT_LIVERY' && isActive(placement)) {
         this.liveryMetrics.set(placement.id, {
@@ -981,6 +1007,8 @@ export class AdPlacementManager {
   }
 
   dispose(scene: THREE.Scene): void {
+    if (this.disposed) return;
+    this.setEnabled(false);
     this.setWorldSponsors([]);
     this.disposed = true;
     for (const rendered of this.rendered) {
