@@ -165,7 +165,7 @@ export class ServiceMonitor {
 
   // Delivery counts, including provider retries. No transaction IDs or amounts.
   recordStripeEvent(type: string) {
-    if (type === 'payment_intent.payment_failed' || type === 'checkout.session.async_payment_failed')
+    if (type === 'payment_intent.payment_failed' || type === 'checkout.session.async_payment_failed' || type === 'refund.failed')
       this.counts.paymentFailedEvents++;
   }
 

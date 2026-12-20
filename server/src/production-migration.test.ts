@@ -74,6 +74,7 @@ test('migrate main economy v3, reopen and replay consumed receipts without finan
   const sessions = new PilotSessionStore(path);
   const guest = profiles.getOrCreate('guest-without-session', 'Guest');
   assert.equal(guest.credits, 201234);
+  assert.ok(!guest.unlockedAircraft.includes('fighter'));
   assert.equal(guest.pilotProgress.xp, 7500);
   assert.equal(guest.fighterTrial.status, 'consumed');
   assert.equal(profiles.requestFighterTrial(guest.pilotId).ok, false);

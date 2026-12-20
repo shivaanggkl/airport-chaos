@@ -18,14 +18,14 @@ export async function beginFirehawkCheckout(identity: CheckoutIdentity): Promise
   return new Promise<never>(() => undefined);
 }
 
-export async function verifyCheckoutReturn(identity: CheckoutIdentity): Promise<{ state: 'none' | 'cancelled' | 'completed' | 'pending'; reference?: string; recoveryCode?: string }> {
+export async function verifyCheckoutReturn(): Promise<{ state: 'none' | 'cancelled' | 'completed' | 'pending'; reference?: string; recoveryCode?: string }> {
   const page = new URL(window.location.href); const checkout = page.searchParams.get('checkout');
   if (checkout === 'cancel') return { state: 'cancelled' };
   const sessionId = page.searchParams.get('session_id');
   if (checkout !== 'success' || !sessionId || !/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) return { state: 'none' };
+  const url = endpoint('/api/firehawk/purchase-status');
+  url.searchParams.set('sessionId', sessionId);
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const url = endpoint('/api/firehawk/purchase-status');
-    url.searchParams.set('pilotId', identity.pilotId); url.searchParams.set('pilotName', identity.pilotName); url.searchParams.set('sessionId', sessionId);
     const response = await apiFetch(url, { cache: 'no-store' });
     if (response.ok) {
       const result = await response.json() as { status?: string; reference?: string; recoveryCode?: string };

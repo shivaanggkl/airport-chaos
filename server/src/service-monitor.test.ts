@@ -103,6 +103,8 @@ test('minute sampling and request counters separate capacity, throttling and pro
   monitor.recordStripeEvent('payment_intent.payment_failed');
   monitor.recordStripeEvent('checkout.session.async_payment_failed');
   monitor.recordStripeEvent('checkout.session.completed');
+  assert.equal(monitor.report().counts.paymentFailedEvents, 2);
+  monitor.recordStripeEvent('refund.failed');
   monitor.launch(5000);
   monitor.launch(5001);
   const { lastWindow, counts, reservationToJoin } = monitor.report();
@@ -113,7 +115,7 @@ test('minute sampling and request counters separate capacity, throttling and pro
   assert.equal(counts.purchaseFailures, 1);
   assert.equal(counts.rewardFailures, 1);
   assert.equal(counts.rejectedRewardClaims, 2);
-  assert.equal(counts.paymentFailedEvents, 2);
+  assert.equal(counts.paymentFailedEvents, 3);
   assert.equal(counts.webhookRejected, 1);
   assert.deepEqual(reservationToJoin, { measured: 2, overFiveSeconds: 1, maxMs: 5001 });
 });
