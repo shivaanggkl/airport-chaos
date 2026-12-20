@@ -136,7 +136,19 @@ test('internal plist generation drops ad and push declarations while preserving 
   const entitlements = read('App.entitlements');
   assert.ok(!('aps-environment' in entitlements));
   assert.deepEqual(entitlements['com.apple.developer.applesignin'],['Default']);
-  assert.deepEqual(read('PrivacyInfo.xcprivacy').NSPrivacyAccessedAPITypes,[]);
+  const manifest = read('PrivacyInfo.xcprivacy');
+  assert.deepEqual(manifest.NSPrivacyAccessedAPITypes,[]);
+  const types = manifest.NSPrivacyCollectedDataTypes;
+  assert.deepEqual(types.map(entry => entry.NSPrivacyCollectedDataType).sort(),
+    ['EmailAddress','GameplayContent','Name','PhotosorVideos','ProductInteraction','UserID']
+      .map(category => 'NSPrivacyCollectedDataType' + category));
+  for (const entry of types) {
+    assert.equal(entry.NSPrivacyCollectedDataTypeLinked,true);
+    assert.equal(entry.NSPrivacyCollectedDataTypeTracking,false);
+    assert.deepEqual(entry.NSPrivacyCollectedDataTypePurposes,['NSPrivacyCollectedDataTypePurposeAppFunctionality']);
+  }
+  prepareDeclarations(root);
+  assert.deepEqual(read('PrivacyInfo.xcprivacy'),manifest);
   writeFileSync(join(root,'Info.plist'),JSON.stringify({...info,CFBundleURLTypes:[]}));
   assert.throws(()=>prepareDeclarations(root),/Google Sign-In callback missing/);
 });

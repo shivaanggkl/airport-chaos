@@ -30,6 +30,20 @@ export function prepareDeclarations(app) {
     }
   });
   edit('PrivacyInfo.xcprivacy', manifest => {
+    // The staging server persists provider names, emails and a Google avatar
+    // URL, account and guest IDs, save games, checkpoints and reward activity.
+    // SDK collection and purposes are declared by each bundled SDK separately.
+    const collected = manifest.NSPrivacyCollectedDataTypes ??= [];
+    for (const category of ['Name', 'EmailAddress', 'PhotosorVideos', 'UserID', 'GameplayContent', 'ProductInteraction']) {
+      const type = 'NSPrivacyCollectedDataType' + category;
+      if (collected.some(entry => entry.NSPrivacyCollectedDataType === type)) continue;
+      collected.push({
+        NSPrivacyCollectedDataType: type,
+        NSPrivacyCollectedDataTypeLinked: true,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+      });
+    }
     // Only the excluded push plugin directly uses UserDefaults in app code.
     // Keep other reasons and any new categories. SDKs supply their own reasons.
     const types = manifest.NSPrivacyAccessedAPITypes;
