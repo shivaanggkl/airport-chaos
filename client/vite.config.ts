@@ -3,6 +3,7 @@ import { policyPage } from '../server/src/legal-pages.ts';
 import { readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
+import { publicSponsorshipEnabled } from '../shared/advertising-packages.mjs';
 import sonnissSelection from '../scripts/audio/sonniss-selection.json';
 import { audioClips } from './src/audio-clips';
 
@@ -34,8 +35,10 @@ const releaseChecks = (): Plugin => ({
   apply: 'build',
   configResolved({ isProduction, mode, envDir }) {
     if (!isProduction) throw new Error('Release builds require production settings.');
+    if (mode === 'testflight' && publicSponsorshipEnabled) throw new Error('Internal testing requires sponsorships off.');
     const env = loadEnv(mode, envDir, 'VITE_');
-    const expected = mode === 'staging' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
+    if (!['production', 'staging', 'testflight'].includes(mode)) throw new Error('Unknown release build mode.');
+    const expected = mode === 'staging' || mode === 'testflight' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
     if (env.VITE_NATIVE_BACKEND_ORIGIN && env.VITE_NATIVE_BACKEND_ORIGIN !== expected) {
       throw new Error('VITE_NATIVE_BACKEND_ORIGIN does not match the build mode.');
     }
@@ -82,6 +85,12 @@ const releaseChecks = (): Plugin => ({
 export default defineConfig(({ command, mode }) => ({
   // A release must never embed arbitrary local VITE_* values.
   envPrefix: command === 'serve' ? ['VITE_WS_URL'] : mode === 'staging' ? ['VITE_STAGING_TOKEN_STORE_PREVIEW'] : [],
-  plugins: [publicPages(), releaseChecks()],
-  build: { rollupOptions: { input: { main: resolve(import.meta.dirname, 'index.html'), advertise: resolve(import.meta.dirname, 'advertise.html') } } },
+  plugins: [publicPages(), releaseChecks(), mode === 'testflight' && {
+    name: 'ios-internal-channel',
+    transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'airport-chaos-channel', content: 'testflight-staging' } }],
+  }],
+  build: { rollupOptions: { input: {
+    main: resolve(import.meta.dirname, 'index.html'),
+    ...(mode === 'testflight' ? {} : { advertise: resolve(import.meta.dirname, 'advertise.html') }),
+  } } },
 }));

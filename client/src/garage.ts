@@ -1,7 +1,7 @@
 import { legalPolicyHref } from './brand';
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
 import { isMetallicNightowlPaint } from './aircraft-paint-material';
-import { testingBackend } from './transport';
+import { internalTestFlight, testingBackend } from './transport';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
@@ -834,7 +834,7 @@ export class AircraftGarage {
       list.append(card);
     }
     const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
-    const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
+    const lockedAppearance = !internalTestFlight && profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
     const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
     const tokenCost = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
     const tokenPrice = this.canPayTokens(tokenCost) ? tokenCost : undefined;

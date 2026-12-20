@@ -1,3 +1,4 @@
+import { internalTestFlight } from './transport';
 import { audioManager } from './audio-manager';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -25,7 +26,7 @@ const NativeRewardedAd = registerPlugin<{
 
 const platform = Capacitor.getPlatform();
 export const rewardedAdPlatform: RewardedAdPlatform | undefined =
-  Capacitor.isNativePlatform() && (platform === 'ios' || platform === 'android') ? platform : undefined;
+  !internalTestFlight && Capacitor.isNativePlatform() && (platform === 'ios' || platform === 'android') ? platform : undefined;
 
 export const rewardedAdProvider = rewardedAdPlatform ? {
   platform: rewardedAdPlatform,

@@ -16,3 +16,38 @@ xcrun devicectl device process launch --device 00008150-001269A21132401C com.vad
 ```
 
 The device ID above is the paired `ShivaanggKl` iPhone; check `xcrun devicectl list devices` if it changes. This uses the existing bundle ID, so it replaces the installed Airport Chaos app on that phone. The production iOS path remains `npm run cap:sync:ios` followed by a **Release** build. Never reuse staging-synced web assets for a Release install.
+
+## Internal TestFlight preparation
+
+Use a separate checkout for each variant. Keep separate, prepopulated local Swift package
+directories for internal and ordinary builds. Set `INTERNAL_PACKAGES` to the absolute path
+of the internal cache. The web build writes `client/dist` in its own checkout. Preparation
+creates a new project under `.cache/internal/` without replacing ordinary iOS resources.
+
+```bash
+: "${INTERNAL_PACKAGES:?Use an isolated populated Swift package directory}"
+prepared="$(npm run --silent ios:testflight:prepare)" || exit 1
+internal="$(printf '%s\n' "$prepared" | tail -n 1)"
+case "$internal" in "$PWD"/.cache/internal/TestFlight-*) ;; *) exit 1 ;; esac
+xcodebuild -project "$internal/ios/App/App.xcodeproj" -scheme App -configuration Release \
+  -xcconfig "$internal/ios/testflight-staging.xcconfig" -destination 'generic/platform=iOS' \
+  -derivedDataPath "$internal/DerivedData" -clonedSourcePackagesDirPath "$INTERNAL_PACKAGES" \
+  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
+  -disablePackageRepositoryCache -scmProvider system CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+```
+
+Use the generated project with its matching override. Never sync it with the ordinary Capacitor command.
+It stages the same sign-in source, callback schemes and locked Google Sign-In dependencies in a
+separate Swift module. It omits Google Mobile Ads, User Messaging Platform, Firebase Messaging
+and the ad, push and purchase bridges. The shared plist and entitlements template still contain
+ad and push declarations. Ordinary Release uses the original project and full package without
+the override. Mixed channels fail the build.
+
+Internal API, realtime, invites and the pilot cache use `airport-chaos-staging.onrender.com`.
+Optional analytics and sponsorships stay off. Deploy the matching notification protocol before
+any future opt-in rollout. The paused client makes no registration requests.
+
+Before distribution, verify the signed archive again. Check the root `PrivacyInfo.xcprivacy`
+(app-private UserDefaults, CA92.1), backend host and app-bound domains, bundled web channel,
+bridge allowlist, entitlements and device traffic. The app keeps its existing bundle identifier.
+Review App Privacy separately. The manifest covers required-reason APIs, not the full server data inventory.

@@ -1,11 +1,16 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { PRODUCTION_BACKEND_ORIGIN, resolveTransport, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
+export const internalTestFlight = import.meta.env?.MODE === 'testflight';
+if (internalTestFlight && (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'ios')) {
+  throw new Error('The internal build requires the iOS bridge.');
+}
 const transport = resolveTransport({
   native: Capacitor.isNativePlatform(),
   development: import.meta.env?.DEV === true,
-  staging: import.meta.env?.MODE === 'staging',
-  pageOrigin: globalThis.location?.origin ?? PRODUCTION_BACKEND_ORIGIN,
+  staging: internalTestFlight || import.meta.env?.MODE === 'staging',
+  nativeBackendOrigin: internalTestFlight ? STAGING_BACKEND_ORIGIN : undefined,
+  pageOrigin: internalTestFlight ? STAGING_BACKEND_ORIGIN : globalThis.location?.origin ?? PRODUCTION_BACKEND_ORIGIN,
   webSocketOverride: import.meta.env?.DEV ? import.meta.env.VITE_WS_URL : undefined,
 });
 
@@ -19,6 +24,10 @@ const SecureSessionHttp = registerPlugin<{ request(options: {
 
 export function apiUrl(path: string): URL {
   return new URL(path, apiOrigin);
+}
+
+export function referralUrl(code: string): string {
+  return apiUrl(`/invite/${encodeURIComponent(code)}`).href;
 }
 
 export class RealtimeSessionExpired extends Error {}
@@ -61,6 +70,9 @@ export async function apiFetch(pathOrUrl: string | URL, init: RequestInit = {}, 
   const url = pathOrUrl instanceof URL ? pathOrUrl : apiUrl(pathOrUrl);
   if (url.origin !== apiOrigin) throw new Error('Backend request origin rejected.');
 
+  if (internalTestFlight && /^\/api\/(?:native-push|rewarded-ads|analytics|sponsorship|sky-tokens|firehawk)(?:\/|$)/.test(url.pathname)) {
+    throw new Error('Service disabled in internal testing.');
+  }
   if (useIosNativeHttp) {
     if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     if (init.body !== undefined && init.body !== null && typeof init.body !== 'string') {

@@ -1,5 +1,9 @@
 import UIKit
+#if AIRPORT_CHAOS_INTERNAL
+import AirportChaosInternalAuth
+#else
 import AirportChaosNativeAuth
+#endif
 import Capacitor
 
 @UIApplicationMain
@@ -8,12 +12,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+#if !AIRPORT_CHAOS_INTERNAL
         AirportPush.shared.install()
+#endif
         return true
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+#if !AIRPORT_CHAOS_INTERNAL
         AirportPush.shared.registered(deviceToken)
+#endif
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

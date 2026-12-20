@@ -52,7 +52,8 @@ import { CrashSequence, type CrashSurface } from './crash-sequence';
 import { applyAircraftCosmetics as applyEquippedLivery, applyReinforcementEscortPaint } from './aircraft-cosmetics';
 import { fallbackLiveryIds } from '../../shared/cosmetics.mjs';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
-import { PLAYER_STORAGE_KEY } from './player-storage';
+import { PLAYER_STORAGE_KEY, pendingImport, setPendingImport } from './player-storage';
+import { pilotGuard } from './profile-sync';
 import { queueVerifiedRankHelmetUnlock } from './rank-helmet-unlock';
 import { storeJourneyRewardReceipt } from './journey-reward-receipt';
 import { flightLaunchAircraft } from './flight-launch-aircraft';
@@ -89,6 +90,7 @@ import { DiscoverySystem } from './discoveries';
 import { ContextualHintSystem, contextualHintDefinitions, type ContextualHintId } from './contextual-hints';
 import { PilotMenu, type PilotMenuAction, type PilotMenuData, type PilotMenuSection } from './pilot-menu';
 import { HubInfoDialog } from './hub-info-dialog';
+import { publicPushDeliveryEnabled } from '../../shared/push.mjs';
 import { productAnalyticsSessionId, syntheticAnalytics } from './product-analytics';
 import { cityPublicSlugs, cityCapabilities, cityDefinition, routesFromCity, routeDefinition, nearestCityAirport } from '../../shared/city-registry.mjs';
 import { MobileInputControls, mobileIdleBrakeRequested, pinchZoomFactor, preferredGraphicsQuality, resolvedGraphicsQuality, type GraphicsQualityMode, type MobileControlId, type MobileControlPlacement } from './mobile-input';
@@ -124,7 +126,7 @@ import { combatThreatDirection } from '../../shared/combat-warning.mjs';
 import { killNotice } from '../../shared/kill-notice.mjs';
 import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DESTRUCTION_EFFECTS, groundContactVisualOffset, runwayVisualSurfaceOffset, smoothAirborneGroundContactOffset } from '../../shared/aircraft-visual-rules.mjs';
 import { admissionClaimed, cancelAdmission, exitDisconnectedFlight, flightTab, requestGameplay } from './gameplay-admission';
-import { apiFetch, apiUrl, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
+import { apiFetch, apiUrl, internalTestFlight, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
@@ -917,6 +919,7 @@ function isAircraftType(value: unknown): value is AircraftType {
 
 type PersistedPlayer = {
   version: 1;
+  serverBacked?: boolean;
   pilotId: string;
   credits: number;
   selectedAircraft: AircraftType;
@@ -978,6 +981,7 @@ function loadPlayerProgress(): PersistedPlayer {
     }
     return {
       version: 1,
+      serverBacked: value.serverBacked === true,
       pilotId: typeof value.pilotId === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(value.pilotId) ? value.pilotId : createPilotId(),
       credits: storedCredits,
       selectedAircraft: storedAircraft,
@@ -1656,9 +1660,10 @@ let progressSaveTimer: number | undefined;
 let identityTransitionInProgress = false;
 
 function writePlayerProgress(): void {
-  if (flightTestMode || identityTransitionInProgress) return;
+  if (flightTestMode || identityTransitionInProgress || pendingImport) return;
   const value: PersistedPlayer = {
     version: 1,
+    serverBacked: persistedPlayer.serverBacked,
     pilotId: persistedPlayer.pilotId,
     credits,
     // Retain a cached selection only until the authoritative profile arrives;
@@ -5044,14 +5049,17 @@ const aircraftGarage = new AircraftGarage(garageOverlayElement, (nextType) => {
   try { socket.send(JSON.stringify({ type: 'startFighterTrial' })); }
   catch { aircraftGarage.showActionResult('SERVER UNAVAILABLE — TEST FLIGHT NOT STARTED'); }
 }, async () => {
+  if (internalTestFlight) return;
   if (clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
   if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_purchase_clicked' }));
   if (nativePurchaseProvider) {
     try {
-      const result = await purchaseNativeFirehawk();
+      const pilot = flightPilotGuard();
+      const result = await purchaseNativeFirehawk(serverProfile.pilotId);
+      if (!pilot.current()) return;
       if (result.state === 'cancelled') { aircraftGarage.showActionResult('PURCHASE CANCELLED'); return; }
       if (result.state === 'pending') { aircraftGarage.showActionResult('PURCHASE PENDING'); return; }
-      if (result.profile) applyServerProfile(result.profile);
+      if (!pilot.accepts(result.profile) || !applyServerProfile(result.profile)) return;
       aircraftGarage.showActionResult('FIREHAWK UNLOCKED · PURCHASE CONFIRMED');
       audioManager.playCue('27A', { scope: 'ui' }, 'purchase');
       hapticsManager.emit('rewardSuccess', 'aircraft:fighter');
@@ -5063,17 +5071,21 @@ const aircraftGarage = new AircraftGarage(garageOverlayElement, (nextType) => {
 }, () => {
   if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fighter_modal_viewed' }));
 }, async (code) => {
+  if (internalTestFlight) return;
   if (clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
   try {
     if (nativePurchaseProvider) {
-      const result = await restoreNativeFirehawk();
+      const pilot = flightPilotGuard();
+      const result = await restoreNativeFirehawk(serverProfile.pilotId);
+      if (!pilot.current()) return;
       if (result.state === 'notFound') { aircraftGarage.showActionResult('NO FIREHAWK PURCHASE FOUND'); return; }
-      if (result.profile) applyServerProfile(result.profile);
+      if (!pilot.accepts(result.profile) || !applyServerProfile(result.profile)) return;
       aircraftGarage.showActionResult('FIREHAWK RESTORED'); audioManager.playReward(); return;
     }
     if (!code) { aircraftGarage.showActionResult('PURCHASE RESTORE FAILED'); return; }
-    const result = await restoreFirehawkPurchase(code);
-    if (result.profile) applyServerProfile(result.profile);
+    const pilot = flightPilotGuard();
+    const result = await restoreFirehawkPurchase(code, serverProfile.pilotId);
+    if (!pilot.accepts(result.profile) || !applyServerProfile(result.profile)) return;
     aircraftGarage.showActionResult(`FIREHAWK RESTORED · NEW RECOVERY CODE: ${result.recoveryCode ?? 'CONTACT SUPPORT'}`);
   } catch (error) { aircraftGarage.showActionResult(error instanceof Error ? error.message.toUpperCase() : 'PURCHASE RESTORE FAILED'); }
 }, (id, currency) => sendCosmeticAction('purchaseCosmetic', id, currency),
@@ -5082,6 +5094,7 @@ if (nativePurchaseProvider) {
   aircraftGarage.setNativeStorePrice();
 }
 function sendCosmeticAction(type: 'purchaseCosmetic' | 'equipCosmetic', cosmeticId: string, currency: 'CREDITS' | 'SKY_TOKENS' = 'CREDITS'): void {
+  if (internalTestFlight && type === 'purchaseCosmetic') return;
   if (type === 'purchaseCosmetic' && currency === 'SKY_TOKENS' && clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
   if (!connectionReady() || !profileHydrated) { aircraftGarage.showActionResult('SERVER UNAVAILABLE — COSMETIC NOT CHANGED'); return; }
   try { socket.send(JSON.stringify({ type, cosmeticId, ...(type === 'purchaseCosmetic' ? { currency } : {}) })); } catch { aircraftGarage.showActionResult('SERVER UNAVAILABLE — COSMETIC NOT CHANGED'); }
@@ -6378,7 +6391,7 @@ type NetworkProfile = {
   cosmetics: { ownedIds: string[]; equipped: Record<string, string> };
   profileCosmetics?: { ownedPremiumBadges: string[]; ownedAvatarFrames: string[]; equippedPremiumBadge: string | null; equippedAvatarFrame: string };
   intercityRoute?: {routeId:string;fromCityId:CityId;toCityId:CityId;startedAt:number};
-  tutorial:{version:'tutorial_v1';status:'new'|'started'|'completed'|'skipped';completedAt?:number};
+  tutorial:{version:'tutorial_v1';status:'new'|'started'|'completed'|'skipped';completedAt?:number;dallasUnlocked?:boolean};
   season?: { seasonId:string;name:string;theme:string;startsAt:number;endsAt:number;points:number;
     rewards:Array<{id:string;points:number;label:string;state:'locked'|'claimable'|'claimed'}>;
     missions:Array<{id:string;label:string;progress:number;target:number;completed:boolean}>;
@@ -6662,7 +6675,7 @@ function cacheIdentityTransitionProfile(profile: NetworkProfile): void {
   progressSaveTimer = undefined;
   try {
     localStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify({
-      version: 1,
+      version: 1, serverBacked: true,
       pilotId: profile.pilotId,
       credits: profile.credits,
       selectedAircraft: profile.selectedAircraft,
@@ -6681,17 +6694,21 @@ function cacheIdentityTransitionProfile(profile: NetworkProfile): void {
 }
 
 async function accountRequest(path: 'logout' | 'pilot-name', payload: Record<string, string> = {}): Promise<{ ok: boolean; message: string }> {
+  if (identityTransitionInProgress) return { ok: false, message: 'PILOT CHANGED' };
   const rotatesIdentity = path !== 'pilot-name';
-  if (rotatesIdentity) identityTransitionInProgress = true;
   try {
+    const pilot = flightPilotGuard();
+    if (rotatesIdentity) identityTransitionInProgress = true;
     const response = await apiFetch(apiUrl(`/api/auth/${path}`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      method: 'POST', headers: pilot.headers, body: JSON.stringify(payload),
     });
     const result = await response.json() as { error?: string; message?: string; account?: ClientAccountState; profile?: unknown; guestPreserved?: boolean };
     if (!response.ok) {
       if (rotatesIdentity) { identityTransitionInProgress = false; resumeRealtime(); }
       return { ok: false, message: result.error ?? 'ACCOUNT REQUEST FAILED' };
     }
+    if (path === 'pilot-name' && (!isNetworkProfile(result.profile) || !pilot.accepts(result.profile)))
+      return { ok: false, message: 'PILOT CHANGED' };
     if (result.account) clientAccount = result.account;
     if (path === 'logout') await clearNativeProviderState();
     if (path === 'pilot-name' && result.profile) applyServerProfile(result.profile);
@@ -6787,7 +6804,7 @@ async function refreshAccountStatus(): Promise<void> {
       return;
     }
     clientProviders = result.authProviders;
-    aircraftGarage.setPurchaseRecoveryEnabled(result.firehawkRecoveryEnabled === true &&
+    aircraftGarage.setPurchaseRecoveryEnabled(!internalTestFlight && result.firehawkRecoveryEnabled === true &&
       (result.account?.state === 'account' || configuredProviders(clientProviders).length > 0));
     clientAccount = result.account;
     updateAuthHudControl();
@@ -7410,7 +7427,12 @@ function updateWorldMap(direction: THREE.Vector3): void {
 const flightMenuMode = journeyMode ? 'single' : trainingRequested ? 'training' : soloExploreMode ? 'explore' : 'multiplayer';
 const defaultFlightMenuSection: PilotMenuSection = flightMenuMode === 'single' ? 'MISSION' : 'CONTROLS';
 const pilotMenu = new PilotMenu(pilotMenuOverlayElement, (section) => {
-  if (section === 'PROGRESS' && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'daily_flight_plan_viewed' }));
+  if (section !== 'PROGRESS' || !connectionReady()) return;
+  if (!syntheticAnalytics) {
+    if (!publicPushDeliveryEnabled || internalTestFlight) return;
+    try { if (!localStorage.getItem('push.registered')) return; } catch { return; }
+  }
+  socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'daily_flight_plan_viewed' }));
 }, flightMenuMode ? {
   flightMode: flightMenuMode,
   sections: flightMenuMode === 'single' ? ['MISSION', 'CONTROLS', 'AUDIO', 'HELP'] : ['CONTROLS', 'AUDIO', 'HELP'],
@@ -7458,7 +7480,7 @@ let firehawkPromotionSessionShown = false;
 let firehawkPromotionRequestSent = false;
 let firehawkPromotionRetryTimer: number | undefined;
 function requestFirehawkPromotionWhenSafe(): void {
-  if (!pendingFirehawkPromotionMission || firehawkPromotionSessionShown || firehawkPromotionRequestSent) return;
+  if (internalTestFlight || !pendingFirehawkPromotionMission || firehawkPromotionSessionShown || firehawkPromotionRequestSent) return;
   window.clearTimeout(firehawkPromotionRetryTimer);
   if (document.hidden || crashed || guidedTutorialActive || flightDialogOpen() || pilotMenu.isOpen() ||
       lockingThreatIds.size > 0 || performance.now() < incomingFireUntil || !connectionReady()) {
@@ -7469,7 +7491,7 @@ function requestFirehawkPromotionWhenSafe(): void {
   socket.send(JSON.stringify({ type: 'firehawkPromotionRequest', missionId: pendingFirehawkPromotionMission }));
 }
 async function showFirehawkPromotion(offer: Extract<ServerMessage, { type: 'firehawkPromotionOffer' }>): Promise<void> {
-  if (firehawkPromotionSessionShown || serverProfile.aircraftEntitlements.includes(firehawkProduct.entitlement)) return;
+  if (internalTestFlight || firehawkPromotionSessionShown || serverProfile.aircraftEntitlements.includes(firehawkProduct.entitlement)) return;
   firehawkPromotionSessionShown = true;
   pendingFirehawkPromotionMission = undefined;
   window.clearTimeout(firehawkPromotionRetryTimer);
@@ -7596,11 +7618,27 @@ trainingModeLabel.innerHTML='<strong>TRAINING MODE · NO REWARDS</strong><div><b
 document.body.append(trainingModeLabel);
 tutorialActions.querySelector('[data-guided-skip]')!.addEventListener('click', () => {void endTrainingAndNavigate('city');});
 tutorialActions.querySelector('[data-guided-exit]')!.addEventListener('click', () => {void endTrainingAndNavigate('hub');});
+function flightPilotGuard() {
+  const pilotId = serverProfile.pilotId;
+  return pilotGuard(pilotId, () => !identityTransitionInProgress && pilotId === connectedPilot &&
+    pilotId === sessionPilot && pilotId === serverProfile.pilotId);
+}
+
+async function updateFlightProfile(body: object, pilot = flightPilotGuard()): Promise<NetworkProfile | undefined> {
+  const response = await apiFetch(apiUrl('/api/profile'), {
+    method: 'POST', headers: pilot.headers, body: JSON.stringify(body),
+  });
+  // Mission exit can recheck a changed attempt, never a rejected session.
+  if (response.status === 401 || response.status === 403 || response.status === 409) throw new Error('PILOT CHANGED');
+  if (!response.ok) return undefined;
+  const profile: unknown = await response.json();
+  if (!isNetworkProfile(profile) || !pilot.accepts(profile)) throw new Error('PILOT CHANGED');
+  return profile;
+}
+
 async function postTrainingSlides(action:'start'|'advance',slideIndex?:number,slideId?:string):Promise<boolean>{
-  const profileUrl=apiUrl('/api/profile');
   try{
-    const response=await apiFetch(profileUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tutorialSlides:{action,slideIndex,slideId}})});
-    return response.ok;
+    return !!(await updateFlightProfile({ tutorialSlides: { action, slideIndex, slideId } }));
   }catch{return false;}
 }
 let screenplayFlightPaused=false;
@@ -7691,11 +7729,9 @@ const trainingSlides=new TrainingSlides({
   },
   onAdvance:(index,step)=>postTrainingSlides('advance',index,step),
   onComplete:async()=>{
-    const profileUrl=apiUrl('/api/profile');
     try{
-      const response=await apiFetch(profileUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tutorialSlides:{action:'complete'}})});
-      if(!response.ok)return false;
-      const profile=await response.json() as {tutorial?:{completedAt?:number;dallasUnlocked?:boolean}};
+      const profile = await updateFlightProfile({ tutorialSlides: { action: 'complete' } });
+      if (!profile) return false;
       if(!serverProfile.tutorial.completedAt&&profile.tutorial?.dallasUnlocked&&typeof profile.tutorial.completedAt==='number')
         screenplayDallasUnlockAt=profile.tutorial.completedAt;
       return true;
@@ -8051,13 +8087,11 @@ async function endTrainingAndNavigate(destination:'city'|'hub',completion:'fligh
   tutorialExitPending=true;
   clearHeldActions();
   const status=completion==='slides'||guidedTutorialStep==='freePractice'||tutorialCompletionPending?'completed':'skipped';
-  const profileUrl=apiUrl('/api/profile');
   let firstDallasUnlockAt: number | undefined;
   try{
     const body=completion==='slides'?{tutorialSlides:{action:'complete'}}:{tutorialState:{version:TUTORIAL_VERSION,status}};
-    const response=await apiFetch(profileUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    if(!response.ok)throw new Error('Training session did not close');
-    const profile=await response.json() as {tutorial?:{completedAt?:number;dallasUnlocked?:boolean}};
+    const profile = await updateFlightProfile(body);
+    if (!profile) throw new Error('Training session did not close');
     const completedAt=profile.tutorial?.completedAt;
     if(status==='completed'&&!serverProfile.tutorial.completedAt&&profile.tutorial?.dallasUnlocked===true&&typeof completedAt==='number'&&Number.isFinite(completedAt))firstDallasUnlockAt=completedAt;
   }catch{tutorialExitPending=false;resumeRealtime();if(completion!=='slides')showProgressMessage('SERVER REQUIRED TO EXIT TRAINING');return false;}
@@ -13175,7 +13209,7 @@ function queueProfileProgress(): void {
 }
 
 function applyServerProfile(profile: unknown, rewardId?: string, revision = selectionRevision, equipRequestId?: number, _creditReason?: string, preserveActiveAircraft = false, serverReset = false, receipt?: CreditReceipt): boolean {
-  if (!isNetworkProfile(profile)) return false;
+  if (!isNetworkProfile(profile) || profile.pilotId !== connectedPilot) return false;
   if (!Number.isSafeInteger(revision) || revision < 0) return false;
   const previousRevision = selectionRevision;
   // A delayed pre-equip profile may acknowledge a reward, but must never
@@ -13218,6 +13252,8 @@ function applyServerProfile(profile: unknown, rewardId?: string, revision = sele
   refreshTerritoryBorders();
   updateMissionHud();
   profileHydrated = true;
+  if (clientAccount.state === 'account' || !profile.legacyImportPending || pendingImport?.pilotId !== profile.pilotId) setPendingImport(undefined);
+  persistedPlayer.serverBacked = true;
   persistedPlayer.pilotId = profile.pilotId;
   persistedPlayer.selectedAircraft = profile.selectedAircraft;
   credits = profile.credits;
@@ -13352,16 +13388,17 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
   if (activeMission && !flightTestMode) {
     const missionCityId = profileActiveMissionCity(serverProfile);
     try {
-      const url = apiUrl('/api/profile');
-      const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ abandonMission: { cityId: missionCityId, expectedAttemptId: activeMission.attemptId } }) });
-      if (!response.ok) {
+      const pilot = flightPilotGuard();
+      const updated = await updateFlightProfile({ abandonMission: { cityId: missionCityId, expectedAttemptId: activeMission.attemptId } }, pilot);
+      if (!pilot.current()) throw new Error('PILOT CHANGED');
+      if (!updated) {
         // The server may have finished/abandoned this attempt between the menu
         // check and the POST. Only leave if the same authenticated profile now
         // confirms that no mission remains active; never assume a failed POST
         // succeeded or accept a replacement guest profile after a session loss.
-        const latestResponse = await apiFetch(url, { cache: 'no-store' });
+        const latestResponse = await apiFetch(apiUrl('/api/profile'), { cache: 'no-store' });
         const latest = latestResponse.ok ? await latestResponse.json() : undefined;
-        if (!isNetworkProfile(latest) || latest.pilotId !== serverProfile.pilotId || profileActiveMissionAttempt(latest)) {
+        if (!isNetworkProfile(latest) || !pilot.accepts(latest) || profileActiveMissionAttempt(latest)) {
           throw new Error('Mission could not be left');
         }
       }
@@ -14380,20 +14417,10 @@ async function handleServerMessage(message: ServerMessage): Promise<void> {
     if (journeyMode && message.airborneSpawn || message.activeAircraftType === 'fighter' && message.profile.legacyImportPending)
       applyServerSelectedAircraft(message.activeAircraftType, false, false);
     profileHydrated = true;
-    if (message.profile.legacyImportPending && !legacyImportSent) {
+    if (clientAccount.state === 'guest' && message.profile.legacyImportPending && !legacyImportSent && !identityTransitionInProgress &&
+        pendingImport && pendingImport.pilotId === message.pilotId && message.pilotId === sessionPilot) {
       legacyImportSent = true;
-      socket.send(JSON.stringify({
-        type: 'profileImport',
-        legacy: {
-          credits: persistedPlayer.credits,
-          score: persistedPlayer.bestScore,
-          selectedAircraft: persistedPlayer.selectedAircraft,
-          pilotName: persistedPlayer.displayName,
-          totalDistance: persistedPlayer.totalDistance,
-          successfulLandings: persistedPlayer.successfulLandings,
-          discoveries: persistedPlayer.discoveries,
-        },
-      }));
+      socket.send(JSON.stringify({ type: 'profileImport', legacy: pendingImport.legacy }));
     } else {
       // The welcome already supplies the authoritative spawn and aircraft.
       // Replacing the temporary model here must not request a respawn: that
@@ -14686,6 +14713,7 @@ async function handleServerMessage(message: ServerMessage): Promise<void> {
       airplane.visible = true;
     }
   } else if (message.type === 'profile') {
+    if (identityTransitionInProgress) return;
     if (message.profile.pilotId !== connectedPilot) return stopRejectedConnection(realtimeClose.sessionChanged);
     legendaryPilotUnlocked = message.legendaryPilot === true;
     if (!applyServerProfile(message.profile, message.rewardId, message.selectionRevision, message.equipRequestId, message.creditReason, message.preserveActiveAircraft === true, message.serverReset === true, message.creditReceipt)) {

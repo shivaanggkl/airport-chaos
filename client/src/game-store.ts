@@ -1,3 +1,4 @@
+import { internalTestFlight } from './transport';
 import { audioManager } from './audio-manager';
 import { createContextBackButton, createContextPageTitle } from './context-page-shell';
 import './game-store.css';
@@ -197,7 +198,7 @@ export class GameStore {
   }
   private render(): void {
     if (!this.isOpen()) return;
-    if (!this.purchaseAvailable) this.notice.textContent = 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
+    if (!this.purchaseAvailable) this.notice.textContent = internalTestFlight ? 'PURCHASES DISABLED IN TESTFLIGHT' : 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
     for (const tab of this.tabs.querySelectorAll<HTMLButtonElement>('button')) {
       const active = tab.dataset.category === this.category;
       tab.classList.toggle('is-active', active);

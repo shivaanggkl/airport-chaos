@@ -47,7 +47,7 @@ final class SecureSessionHttpPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         request.httpShouldHandleCookies = true
         request.setValue(nativeOrigin, forHTTPHeaderField: "Origin")
         if let headers = call.getObject("headers") {
-            for name in ["Accept", "Content-Type"] {
+            for name in ["Accept", "Content-Type", "X-Expected-Pilot"] {
                 if let value = headers[name] as? String {
                     request.setValue(value, forHTTPHeaderField: name)
                 } else if let value = headers[name.lowercased()] as? String {
