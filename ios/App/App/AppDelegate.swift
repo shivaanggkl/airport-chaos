@@ -1,5 +1,5 @@
 import UIKit
-#if AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_APP_STORE
+#if AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_APP_STORE || AIRPORT_CHAOS_SANDBOX
 import AirportChaosInternalAuth
 #else
 import AirportChaosNativeAuth
@@ -12,14 +12,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE
+#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE && !AIRPORT_CHAOS_SANDBOX
         AirportPush.shared.install()
 #endif
         return true
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE
+#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE && !AIRPORT_CHAOS_SANDBOX
         AirportPush.shared.registered(deviceToken)
 #endif
     }

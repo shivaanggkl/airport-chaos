@@ -474,7 +474,7 @@ export class PilotMenu {
       privacy.hidden = true;
       void privacyManager.current().then(value => { privacy.hidden = !value.required; }).catch(() => undefined);
       supportContent.append(privacy, status, externalLink('Report a video ad', `mailto:${legalConfig.supportEmail}?subject=Rewarded%20video%20ad%20concern`),
-        textElement('p', 'Describe the ad and concern. Do not include account secrets or personal information. This does not automatically identify the video.', 'pilot-menu-muted'));
+        textElement('p', `Email ${legalConfig.supportEmail} to report an inappropriate ad. Describe what you saw and when. Leave out personal and account details.`, 'pilot-menu-muted'));
     }
 
     supportContent.append(this.dataLicenses());

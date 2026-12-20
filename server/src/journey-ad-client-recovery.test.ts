@@ -22,7 +22,8 @@ function fixture(lostResponses: number, onGround = false) {
     journeyDallasAirportHop01:{id:'journey-dallas-airport-hop-01'},
     throttle:1, takeoffRollMeters:200, mobileInput:{setThrottleState(value:number){assert.equal(value,0);}},
     heading: 0, pitch: 0, roll: 0, currentSpeed: 0, verticalSpeed: 0,
-    rewardedAdProvider: { discard: async () => {}, load: () => { throw Error('must not replay ad'); } },
+    flightPilotGuard: () => ({ current: () => true, headers: { 'X-Expected-Pilot': 'synthetic' } }),
+    rewardedAdProvider: { eligible: async () => true, discard: async () => {}, load: () => { throw Error('must not replay ad'); } },
     journeyResultElement: { querySelector: (selector: string) => selector.includes('notice') ? notice : button,
       querySelectorAll: () => [button], classList: { add: (value: string) => hidden.add(value) } },
     airplane: { visible: false, position: { set() {} }, rotation: { set() {} } },
@@ -30,10 +31,11 @@ function fixture(lostResponses: number, onGround = false) {
     applyLocalHull(health: number, maxHealth: number) { assert.equal(health, maxHealth); applied++; },
     updateHealthDisplay() {}, setFlightState() {}, setJourneyPaused() {}, updateCamera() {}, sendLocalState() {},
     apiUrl: (path: string) => path,
-    apiFetch: async (path: string) => {
+    apiFetch: async (path: string, options?: { headers: Record<string, string> }) => {
       requests.push(path);
       if (path.includes('attempt-status')) return { ok: true, json: async () => ({ attemptStatus: 'REWARDED' }) };
       assert.match(path, /journey-continue$/);
+      assert.equal(options?.headers['X-Expected-Pilot'], 'synthetic');
       // The websocket reports RACING before the HTTP response reaches the app.
       context.journeyAttempt = { attemptId: 'mission', finishedAt: null, status: 'RACING', canContinueAfterAd: false };
       if (lostResponses-- > 0) throw Error('Lost response');
@@ -85,4 +87,28 @@ test('a receipt from another mission cannot enable recovery for an active missio
   await f.context.continueJourneyWithAd();
   assert.equal(f.requests.length, 0);
   assert.equal(f.applied(), 0);
+});
+
+test('ineligible players do not request new ads, but an already verified continuation remains recoverable', async () => {
+  const f = fixture(0);
+  f.context.rewardedAdProvider.eligible = async () => false;
+  const receipt = f.context.pendingJourneyAd;
+  f.context.pendingJourneyAd = undefined;
+  await f.context.continueJourneyWithAd();
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.context.journeyAdBusy, false);
+  f.context.pendingJourneyAd = receipt;
+  await f.context.continueJourneyWithAd();
+  assert.equal(f.applied(), 1);
+  assert.equal(f.requests.some(path => path.endsWith('journey-attempt')), false);
+});
+
+test('account switch during continuation verification never restores the prior flight', async () => {
+  const f = fixture(0);
+  f.context.flightPilotGuard = () => ({ current: () => f.requests.length === 0, headers: { 'X-Expected-Pilot': 'synthetic' } });
+  await f.context.continueJourneyWithAd();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.applied(), 0);
+  assert.equal(f.context.journeyAdBusy, false);
+  assert.equal(f.context.pendingJourneyAd.adAttemptId, 'receipt');
 });

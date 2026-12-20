@@ -1,5 +1,5 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
-import { appStoreRelease } from './transport';
+import { appStoreRelease, iosSponsorVisible } from './transport';
 import { publicSponsorshipEnabled } from '../../shared/advertising-packages.mjs';
 import {SkyDuelPresenceBadge} from './sky-duel-presence';
 import { audioManager } from './audio-manager';
@@ -230,14 +230,10 @@ export class HomeHangar {
     carousel.addEventListener('wheel',event=>{if(Math.abs(event.deltaX)<15&&Math.abs(event.deltaY)<15)return;event.preventDefault();if(performance.now()<this.modeClickBlockedUntil)return;this.modeClickBlockedUntil=performance.now()+250;move((Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)>0?1:-1);},{passive:false});
     this.refreshModes();
     const store = element.querySelector<HTMLButtonElement>('[data-home-store]')!;
-    if (appStoreRelease) {
-      store.querySelector('span')!.textContent = 'COLLECTION';
-      store.setAttribute('aria-label', 'Open aircraft collection');
-    }
     store.addEventListener('click', handlers.store);
     const promotion = element.querySelector<HTMLTemplateElement>('[data-home-promotion]')!;
     this.sponsor = promotion.content.querySelector<HTMLButtonElement>('[data-home-sponsor]')!;
-    if (!appStoreRelease && publicSponsorshipEnabled) carousel.append(this.sponsor);
+    if (publicSponsorshipEnabled || iosSponsorVisible()) carousel.append(this.sponsor);
     const links = document.querySelector('.brand-loading .web-policy-links');
     if (links) carousel.append(links.cloneNode(true));
     this.houseSponsor = Array.from(this.sponsor.children);
@@ -258,7 +254,7 @@ export class HomeHangar {
       this.measureSponsor();
       this.syncSponsorRotation();
     }, { threshold: [0, 0.5, 1] });
-    if (!appStoreRelease && publicSponsorshipEnabled) this.sponsorObserver.observe(this.sponsor);
+    if (publicSponsorshipEnabled || iosSponsorVisible()) this.sponsorObserver.observe(this.sponsor);
     const syncVisibility = (): void => {
       if (document.hidden) this.closeInfo();
       element.classList.toggle('is-backgrounded', document.hidden);
@@ -317,7 +313,7 @@ export class HomeHangar {
   }
 
   setSponsor(value: PublicSponsor | null, measurementAllowed = false): void {
-    if (!publicSponsorshipEnabled) return;
+    if (!publicSponsorshipEnabled && !iosSponsorVisible()) return;
     this.measuredSponsor = value;
     this.measurementAllowed = measurementAllowed;
     this.sponsorImageLoaded = false;

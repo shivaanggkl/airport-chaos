@@ -37,7 +37,7 @@ export type AppShellHandlers = {
 
 const advertiseIcon = '<img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />';
 const friendsIcon = '<img src="/media/hub/friends.avif" alt="" aria-hidden="true" />';
-const storeLabel = appStoreRelease ? 'Collection' : 'Store';
+const storeLabel = 'Store';
 const storeIcon = '<img src="/media/hub/store.png" alt="" aria-hidden="true" />';
 const rewardsIcon = '<img src="/media/hub/rewards.png" alt="" aria-hidden="true" />';
 const creditIcon = '<img src="/media/hub/credits.avif" alt="" aria-hidden="true" />';
@@ -201,11 +201,11 @@ export class AppShellHeader {
 
   show(data: AppShellHeaderData): void {
     this.updateIdentity(data.pilotName, data.credits, data.skyTokens, data.pilotLevel);
-    this.tokenCard.disabled = appStoreRelease || data.readOnlyWallet === true || data.tokenStoreAvailable !== true;
+    this.tokenCard.disabled = data.readOnlyWallet === true || data.tokenStoreAvailable !== true;
     this.tokenAdd.hidden = this.tokenCard.disabled;
     this.tokenCard.dataset.storeAvailable = String(Boolean(data.tokenStoreAvailable));
     this.updateRewards(data.rewardsAvailable, data.rewardsAvailableInMs, data.rewardsCount);
-    this.setBadge(this.store, this.storeIndicator, appStoreRelease ? false : data.storeAttention, storeLabel);
+    this.setBadge(this.store, this.storeIndicator, data.storeAttention, storeLabel);
     const isPage = Boolean(data.pageTitle);
     this.element.classList.toggle('is-hub', data.hubActions || isPage);
     this.element.classList.toggle('is-page', isPage);
@@ -223,7 +223,7 @@ export class AppShellHeader {
     this.utilities.hidden = isPage;
     this.store.classList.toggle('has-offers', data.storeHasOffers);
     this.store.hidden = !data.hubActions && data.active !== 'STORE';
-    this.advertise.hidden = appStoreRelease || isPage || !data.advertiseVisible;
+    this.advertise.hidden = isPage || !data.advertiseVisible;
     if (!this.advertise.hidden && !this.advertise.firstChild) this.advertise.innerHTML = `${advertiseIcon}<span>ADVERTISE</span>`;
     this.friends.hidden = appStoreRelease || isPage;
     this.rewards.hidden = !data.hubActions;

@@ -126,7 +126,7 @@ import { combatThreatDirection } from '../../shared/combat-warning.mjs';
 import { killNotice } from '../../shared/kill-notice.mjs';
 import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DESTRUCTION_EFFECTS, groundContactVisualOffset, runwayVisualSurfaceOffset, smoothAirborneGroundContactOffset } from '../../shared/aircraft-visual-rules.mjs';
 import { admissionClaimed, cancelAdmission, exitDisconnectedFlight, flightTab, requestGameplay } from './gameplay-admission';
-import { apiFetch, apiUrl, appStoreRelease, freeIosBuild, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
+import { apiFetch, apiUrl, appStoreRelease, freeIosBuild, internalTestFlight, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
@@ -3976,9 +3976,11 @@ function updateJourneyAdButton(attempt: JourneyAttemptState): void {
   const notice = journeyResultElement.querySelector<HTMLElement>('[data-journey-ad-notice]')!;
   journeyResultElement.classList.remove('has-continuation');
   button.disabled = journeyAdBusy || !rewardedAdProvider || !attempt.canContinueAfterAd;
-  if (attempt.canContinueAfterAd && rewardedAdProvider && !journeyAdBusy) {
+  if (attempt.canContinueAfterAd && rewardedAdProvider && !journeyAdBusy && (!appStoreRelease || clientAccount.state === 'account')) {
     button.disabled = true;
-    void apiFetch(apiUrl('/api/rewarded-ads/status')).then(async response => {
+    void rewardedAdProvider.eligible().then(async eligible => {
+      if (!eligible || journeyAttempt?.attemptId !== attempt.attemptId || journeyAdBusy) return;
+      const response = await apiFetch(apiUrl('/api/rewarded-ads/status'));
       const result = await response.json() as { rewardedAds?: { supported: boolean; continuationEnabled?: boolean } };
       if (journeyAttempt?.attemptId !== attempt.attemptId || journeyAttempt.finishedAt !== attempt.finishedAt || journeyAdBusy) return;
       button.disabled = !response.ok || result.rewardedAds?.supported !== true || result.rewardedAds.continuationEnabled !== true;
@@ -3996,24 +3998,34 @@ async function continueJourneyWithAd(): Promise<void> {
   const notice = journeyResultElement.querySelector<HTMLElement>('[data-journey-ad-notice]')!;
   const buttons = [...journeyResultElement.querySelectorAll<HTMLButtonElement>('button')];
   buttons.forEach(button => { button.disabled = true; });
-  const post = async (path: string, payload: object): Promise<Response> => apiFetch(apiUrl(`/api/rewarded-ads/${path}`), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-  });
   try {
+    const pilot = flightPilotGuard();
+    const post = async (path: string, payload: object): Promise<Response> => {
+      if (!pilot.current()) throw new Error('Pilot changed. Reconnect to your mission.');
+      return apiFetch(apiUrl(`/api/rewarded-ads/${path}`), {
+        method: 'POST', headers: pilot.headers, body: JSON.stringify(payload),
+      });
+    };
     if (pendingJourneyAd?.failureKey !== failureKey) {
+      if (!await rewardedAdProvider.eligible()) throw new Error('Video unavailable.');
       notice.textContent = 'Loading video…';
       const response = await post('journey-attempt', { attemptId: failed.attemptId });
       const result = await response.json() as { attempt?: RewardedAdAttempt; error?: string };
-      if (!response.ok || !result.attempt) throw new Error(result.error ?? 'Video unavailable. Please try again later.');
+      if (!response.ok || !result.attempt || result.attempt.rewardCredits !== 0 || !pilot.current()) throw new Error(result.error ?? 'Video unavailable. Please try again later.');
       const ad = result.attempt;
       const statusResponse = await apiFetch(apiUrl(`/api/rewarded-ads/attempt-status?attemptId=${encodeURIComponent(ad.attemptId)}`));
       if (!statusResponse.ok) throw new Error('Unable to check video. Try again.');
       const status = await statusResponse.json() as {attemptStatus:string};
       if (['REWARDED','PENDING_VERIFICATION','AD_STARTED'].includes(status.attemptStatus)) {
         pendingJourneyAd={attemptId:failed.attemptId,failureKey,adAttemptId:ad.attemptId};
+      } else if (status.attemptStatus !== 'CREATED') {
+        throw new Error('Video unavailable. Please try again later.');
       } else try {
         await rewardedAdProvider.load(ad);
-        await post('event', { attemptId: ad.attemptId, event: 'started' });
+        const started = await post('event', { attemptId: ad.attemptId, event: 'started' });
+        if (!started.ok || !pilot.current() || journeyAttempt?.attemptId !== failed.attemptId ||
+            journeyAttempt.finishedAt !== failed.finishedAt || !journeyAttempt.canContinueAfterAd ||
+            ad.expiresAt <= Date.now()) throw new Error('Video unavailable. Please try again later.');
         const shown = await rewardedAdProvider.show();
         await post('event', { attemptId: ad.attemptId, event: shown.state }).catch(() => undefined);
         if (shown.state !== 'qualified') throw new Error('Video was not completed. Your checkpoint is saved.');
@@ -4025,7 +4037,7 @@ async function continueJourneyWithAd(): Promise<void> {
     }
     notice.textContent = 'Verifying video…';
     for (let count = 0; count < 20; count++) {
-      if (journeyAttempt?.attemptId !== failed.attemptId) return;
+      if (!pilot.current() || journeyAttempt?.attemptId !== failed.attemptId) return;
       const verification = await apiFetch(apiUrl(`/api/rewarded-ads/attempt-status?attemptId=${encodeURIComponent(pendingJourneyAd!.adAttemptId)}`));
       if (!verification.ok) throw new Error('Unable to check video verification. Please try again.');
       const verified = await verification.json() as { attemptStatus: string };
@@ -4048,7 +4060,7 @@ async function continueJourneyWithAd(): Promise<void> {
       }
       if (response.ok) {
         const result = await response.json() as { health: number; maxHealth: number; resumeFlight: { position: NetworkVector; rotation: NetworkVector; velocity: NetworkVector; onGround?: boolean; boostCharge?: number } };
-        if (journeyAttempt?.attemptId !== failed.attemptId) return;
+        if (!pilot.current() || journeyAttempt?.attemptId !== failed.attemptId) return;
         const flight = result.resumeFlight;
         if (typeof flight.boostCharge === 'number') boostMeter = THREE.MathUtils.clamp(flight.boostCharge, 0, 100);
         resetCrashPresentation(); cinematicDirector.resetFlight();
@@ -5094,7 +5106,7 @@ if (nativePurchaseProvider) {
   aircraftGarage.setNativeStorePrice();
 }
 function sendCosmeticAction(type: 'purchaseCosmetic' | 'equipCosmetic', cosmeticId: string, currency: 'CREDITS' | 'SKY_TOKENS' = 'CREDITS'): void {
-  if (freeIosBuild && type === 'purchaseCosmetic') return;
+  if (internalTestFlight && type === 'purchaseCosmetic') return;
   if (type === 'purchaseCosmetic' && currency === 'SKY_TOKENS' && clientAccount.state !== 'account') { promptGameplayPurchaseSignIn(); return; }
   if (!connectionReady() || !profileHydrated) { aircraftGarage.showActionResult('SERVER UNAVAILABLE — COSMETIC NOT CHANGED'); return; }
   try { socket.send(JSON.stringify({ type, cosmeticId, ...(type === 'purchaseCosmetic' ? { currency } : {}) })); } catch { aircraftGarage.showActionResult('SERVER UNAVAILABLE — COSMETIC NOT CHANGED'); }

@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { DAILY_REWARD_COOLDOWN_MS } from '../../shared/daily-rewards.mjs';
+import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
+import { journeyDallas01 } from '../../shared/journey-mission.mjs';
 import { REWARDED_AD_MAX_REWARDS, REWARDED_AD_WINDOW_MS, rewardedAdCredits } from '../../shared/rewarded-ads.mjs';
+import { JourneyAttemptStore } from './journey-attempts.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { CREDIT_CAP } from './player-wallet.js';
 import { AdMobSsvVerifier, RewardedAdStore, rewardedAdConfiguration, type RewardedAdConfiguration, type VerifiedAdMobReward } from './rewarded-ads.js';
@@ -28,6 +31,77 @@ test('production rewarded videos default off on every platform', () => {
   assert.equal(settings.ios.enabled, false);
   assert.equal(settings.android.enabled, false);
   assert.equal(settings.webEnabled, false);
+});
+
+const productionFixture = {
+  RENDER: 'true', NODE_ENV: 'production', RENDER_SERVICE_ID: 'srv-dahokh1594qs73ftqjdg', RENDER_GIT_BRANCH: 'main',
+  AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN,
+  AIRPORT_CHAOS_REWARDED_ADS_ENABLED: '1', AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED: '1',
+  AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED: '1', AIRPORT_CHAOS_ADMOB_IOS_LIVE_APPROVED: '1',
+  AIRPORT_CHAOS_ADMOB_REWARD_ITEM: 'reward', AIRPORT_CHAOS_ADMOB_IOS_APP_ID: 'ca-app-pub-1234567890123456~0123456789',
+  AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID: 'ca-app-pub-1234567890123456/1234567890',
+  AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID: 'ca-app-pub-1234567890123456/9876543210',
+};
+
+test('separate iOS units fail closed for mixed hosts, publishers, demo units and unapproved production', () => {
+  const iosDemo = 'ca-app-pub-3940256099942544/1712485313';
+  const staging = {
+    ...productionFixture, RENDER_SERVICE_ID: 'srv-db246fflot8c73dp2p40', RENDER_GIT_BRANCH: 'staging',
+    AIRPORT_CHAOS_WEB_ORIGIN: STAGING_BACKEND_ORIGIN, AIRPORT_CHAOS_REWARDED_ADS_TEST_ENABLED: '1',
+  };
+  for (const override of [
+    { AIRPORT_CHAOS_REWARDED_ADS_ENABLED: '0' }, { AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED: undefined },
+    { AIRPORT_CHAOS_ADMOB_IOS_LIVE_APPROVED: 'true' }, { AIRPORT_CHAOS_ADMOB_IOS_APP_ID: undefined },
+    { AIRPORT_CHAOS_REWARDED_ADS_TEST_ENABLED: '1' }, { AIRPORT_CHAOS_ADMOB_REWARD_ITEM: '' },
+    { AIRPORT_CHAOS_ADMOB_REWARD_AMOUNT: '100' }, { AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID: iosDemo },
+    { AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID: productionFixture.AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID },
+    { AIRPORT_CHAOS_ADMOB_IOS_APP_ID: 'ca-app-pub-3940256099942544~1458002511', AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID: iosDemo },
+    { RENDER_GIT_BRANCH: 'staging' }, { IS_PULL_REQUEST: 'true' }, staging,
+  ]) assert.equal(rewardedAdConfiguration({ ...productionFixture, ...override }).enabled, false);
+  const demo = rewardedAdConfiguration({ ...staging, AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID: iosDemo });
+  assert.equal(demo.ios.adUnitId, iosDemo);
+  assert.equal(demo.ios.continuationAdUnitId, undefined);
+  assert.equal(demo.android.enabled, false);
+  assert.equal(demo.webEnabled, false);
+});
+
+test('production-shaped iOS continuation can recover once and never funds a Credit or Sky Duel balance', () => {
+  const f = databaseFixture('airport-ios-continuation-');
+  const db = new DatabaseSync(f.path);
+  try {
+    const ads = new RewardedAdStore(f.path, rewardedAdConfiguration(productionFixture));
+    const journeys = new JourneyAttemptStore(f.path, true);
+    const pilot = 'rewarded-pilot', now = Date.UTC(2026, 1, 1);
+    assert.equal(f.profiles.claimDailyReward(pilot, now)?.credits, 25);
+    assert.equal(ads.status(pilot, 'ios', now).creditRewardsEnabled, false);
+    assert.equal(ads.createAttempt(pilot, 'ios', now).ok, false);
+    assert.equal(ads.status(pilot, 'ios', now).continuationEnabled, true);
+    const { attemptId } = journeys.launch(pilot, 'trainer', now, journeyDallas01.id);
+    db.prepare("UPDATE journey_attempts SET status='RACING',started_at=?,deadline_at=? WHERE attempt_id=?").run(now, now + 120000, attemptId);
+    journeys.fail(pilot, attemptId, 'CRASHED', now + 3000);
+    assert.equal(journeys.saveContinuation(pilot, attemptId, now + 3000, {}), true);
+    const key = `${attemptId}:${now + 3000}`;
+    const created = ads.createAttempt(pilot, 'ios', now + 3100, key);
+    if (!created.ok) assert.fail(created.code);
+    assert.equal(created.status.activeAttempt?.continuation, true);
+    assert.equal(created.attempt.adUnitId, productionFixture.AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID);
+    const ref = created.attempt.attemptId;
+    ads.recordClientEvent(pilot, ref, 'qualified', now + 5000);
+    assert.equal(journeys.continueAfterAd(pilot, attemptId, ref, now + 5100), undefined);
+    const callback = verified(ref, 'test-only-transaction', now + 5000);
+    assert.equal(ads.grantVerifiedReward({ ...callback, adUnit: '1234567890' }, now + 5200).rewarded, false);
+    const restarted = new RewardedAdStore(f.path, rewardedAdConfiguration(productionFixture));
+    const reward = { ...callback, adUnit: '9876543210' };
+    assert.equal(restarted.grantVerifiedReward(reward, now + 31000).rewardCredits, 0);
+    const retry = restarted.createAttempt(pilot, 'ios', now + 32000, key);
+    assert.ok(retry.ok && retry.attempt.attemptId === ref);
+    assert.ok(journeys.continueAfterAd(pilot, attemptId, ref, now + 33000));
+    assert.equal(restarted.grantVerifiedReward(reward, now + 34000).duplicate, true);
+    assert.equal(journeys.continueAfterAd(pilot, attemptId, ref, now + 35000), undefined);
+    assert.equal(f.profiles.getOrCreate(pilot, 'Pilot').credits, 25);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM wallet_transactions WHERE reason='REWARDED_AD'").get()?.n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM rewarded_ad_provider_transactions').get()?.n, 1);
+  } finally { db.close(); rmSync(f.directory, {recursive:true, force:true}); }
 });
 
 function databaseFixture(prefix: string) {

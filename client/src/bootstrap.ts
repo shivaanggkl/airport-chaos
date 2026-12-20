@@ -40,9 +40,9 @@ import { dallasDisplayNames as place } from '../../shared/dallas-display-names.m
 import { cityCapabilities, cityPublicSlugs } from '../../shared/city-registry.mjs';
 import { beginFirehawkCheckout, restoreFirehawkPurchase, verifyCheckoutReturn } from './firehawk-checkout';
 import { requestGameplay, cancelAdmission } from './gameplay-admission';
-import { apiFetch, apiUrl, appStoreRelease, freeIosBuild, referralUrl, testingBackend } from './transport';
+import { apiFetch, apiUrl, iosSponsorVisible, appStoreRelease, freeIosBuild, internalTestFlight, nativeStoreKitBuild, referralUrl, testingBackend } from './transport';
 import { publicPushDeliveryEnabled } from '../../shared/push.mjs';
-import { loadNativeSkyTokenOffers, nativePurchaseProvider, purchaseNativeFirehawk, purchaseNativeSkyTokenPack, recoverNativeSkyTokenPurchases, restoreNativeFirehawk } from './native-purchases';
+import { loadNativeSkyTokenOffers, nativePurchaseProvider, purchaseNativeFirehawk, purchaseNativeSkyTokenPack, recoverNativeSkyTokenPurchases, restoreNativeFirehawk, watchNativeSkyTokenUpdates } from './native-purchases';
 import { missionsForCity } from '../../shared/city-missions.mjs';
 import { territoriesForCity } from '../../shared/city-territories.mjs';
 import { acquireNativeCredential, configuredProviders, type AuthProviders, clearNativeProviderState, nativeAuthPlatform, type NativeAuthChallenge } from './native-auth';
@@ -391,6 +391,7 @@ let skyTokenCatalogKey: string | undefined;
 let nativeSkyTokenRecoveryPilotId: string | undefined;
 let nativeSkyTokenPurchasePending = false;
 let nativeSkyTokenRecoveryInFlight = false;
+let nativeSkyTokenRecoveryQueued = false;
 let authoritativeHomeProfile: RemoteGarageProfile | undefined;
 let hubProviders: AuthProviders | undefined;
 let hubAccount: HubAccountStatus = { state: 'guest', providers: { password: false, google: false, apple: false } };
@@ -404,9 +405,10 @@ function syncRewardClock(serverNow?: number): void {
 }
 type RewardedAdAttemptStatus = 'CREATED' | 'AD_STARTED' | 'PENDING_VERIFICATION' | 'REWARDED' | 'CLOSED_WITHOUT_REWARD' | 'FAILED' | 'EXPIRED';
 type RewardedAdStatus = {
+  creditRewardsEnabled: boolean;
   supported: boolean; provider?: 'ADMOB'; platform?: 'ios' | 'android'; rewardCredits: number; rewardCreditsByStep: readonly number[]; maxRewards: number; remaining: number;
   windowStartedAt?: number; windowEndsAt?: number;
-  activeAttempt?: { attemptId: string; status: RewardedAdAttemptStatus; expiresAt: number };
+  activeAttempt?: { attemptId: string; status: RewardedAdAttemptStatus; expiresAt: number; continuation: boolean };
   serverNow: number;
 };
 let hubRewardedAdStatus: RewardedAdStatus | undefined;
@@ -424,7 +426,7 @@ let advertiseOverlay: HTMLElement | undefined;
 let advertiseController: { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } | undefined;
 let advertiseReturnFocus: HTMLElement | undefined;
 async function openAdvertisePage(trigger: HTMLElement, restoredRoute?: BusinessRoute, sponsorId?: string, detailIntentSource?: 'HUB'): Promise<void> {
-  if (appStoreRelease || !publicSponsorshipEnabled || advertiseOverlay) return;
+  if (!(publicSponsorshipEnabled || iosSponsorVisible()) || advertiseOverlay) return;
   const { mountAdvertiseExperience } = await import('./advertise-page');
   advertiseReturnFocus = trigger;
   advertiseOverlay = document.createElement('div');
@@ -462,7 +464,7 @@ const appHeader = new AppShellHeader(document.querySelector<HTMLElement>('#app-s
   },
 });
 const skyTokenStore = new SkyTokenStore(async packId => {
-  if (freeIosBuild) return;
+  if (internalTestFlight) return;
   if (!skyTokenCheckoutEnabled || stagingTokenStorePreview) return;
   if (hubAccount.state !== 'account') {
     skyTokenStore.setMessage('');
@@ -470,22 +472,26 @@ const skyTokenStore = new SkyTokenStore(async packId => {
     return;
   }
   const pilotId = garageIdentity.pilotId;
+  const pilot = homePilotGuard();
   try {
     if (nativePurchaseProvider) {
       const result = await purchaseNativeSkyTokenPack(packId, pilotId);
-      if (pilotId !== garageIdentity.pilotId) return;
+      if (!pilot.current() || (result.state === 'completed' && !pilot.accepts(result.profile))) return;
       if (result.state === 'cancelled') { skyTokenStore.setMessage('Purchase cancelled.'); return; }
       if (result.state === 'pending') { nativeSkyTokenPurchasePending = true; skyTokenStore.setMessage('Purchase pending. Sky Tokens will arrive after verification.'); return; }
       applyAuthoritativeHomeProfile(result.profile as RemoteGarageProfile);
       garage.updateProfile(garageProfile);
       if (gameStore.isOpen()) gameStore.update(garageProfile, true);
       skyTokenStore.updateBalance(garageProfile.skyTokens ?? 0);
-      skyTokenStore.setMessage(result.applied
+      skyTokenStore.setMessage(nativeStoreKitBuild
+        ? `Purchase verified · REF ${result.reference}`
+        : result.applied
         ? `+${skyTokenPacks[packId].tokens.toLocaleString()} SKY TOKENS · REF ${result.reference ?? 'AVAILABLE'}`
         : `Purchase already verified · REF ${result.reference ?? 'AVAILABLE'}`);
       if (result.applied) { audioManager.playPurchaseSuccess(); hapticsManager.emit('rewardSuccess', result.reference ? `tokens:${result.reference}` : undefined); }
       return;
     }
+    if (nativeStoreKitBuild) return;
     const response = await apiFetch(apiUrl('/api/sky-tokens/checkout'), { method: 'POST', headers: pilotHeaders(pilotId), body: JSON.stringify({ packId }) });
     const result = await response.json() as { url?: string; error?: string };
     if (pilotId !== garageIdentity.pilotId) return;
@@ -496,11 +502,16 @@ const skyTokenStore = new SkyTokenStore(async packId => {
       try { sessionStorage.setItem(PENDING_STORE_STORAGE_KEY, JSON.stringify(gameStore.getContext())); } catch { /* Checkout still works without return context. */ }
     }
     window.location.assign(checkout.href);
-  } catch (error) { skyTokenStore.setMessage(error instanceof Error ? error.message : 'Unable to start purchase. Please try again.'); }
+  } catch (error) {
+    if (!pilot.current()) return;
+    if (nativeStoreKitBuild) nativeSkyTokenPurchasePending = true;
+    skyTokenStore.setMessage(error instanceof Error ? error.message : 'Unable to start purchase. Please try again.');
+  }
 }, () => showAppHeader(entryState === 'AIRCRAFT' ? 'GARAGE' : entryState === 'STORE' ? 'STORE' : undefined));
 
 async function refreshSkyTokenCatalog(): Promise<void> {
-  if (freeIosBuild) return;
+  if (internalTestFlight || (nativeStoreKitBuild && nativePurchaseProvider !== 'apple')) return;
+  const pilot = homePilotGuard();
   const catalogKey = [garageIdentity.pilotId, hubAccount.state].join(':');
   if (skyTokenCatalogKey === catalogKey) return;
   const response = await apiFetch(apiUrl('/api/sky-tokens/catalog'), { cache: 'no-store' });
@@ -514,7 +525,7 @@ async function refreshSkyTokenCatalog(): Promise<void> {
     (signedIn || configuredProviders(hubProviders).length > 0);
   const useNativePrices = Boolean(nativePurchaseProvider && checkout);
   const nativeOffers = useNativePrices ? await loadNativeSkyTokenOffers() : {};
-  if (catalogKey !== [garageIdentity.pilotId, hubAccount.state].join(':')) return;
+  if (!pilot.current()) return;
   const showOffers = checkout || stagingTokenStorePreview;
   skyTokenOffers = showOffers ? (result.packs ?? []).flatMap(pack => {
     const id = pack.id as SkyTokenPackId;
@@ -522,7 +533,8 @@ async function refreshSkyTokenCatalog(): Promise<void> {
     const price = useNativePrices ? nativeOffers[id]?.localizedPrice : `$${(pack.usdCents / 100).toFixed(2)}`;
     return price ? [{ id, tokens: pack.tokens, price }] : [];
   }) : [];
-  const completeCatalog = skyTokenOffers.length === Object.keys(skyTokenPacks).length;
+  const completeCatalog = skyTokenOffers.length === Object.keys(skyTokenPacks).length &&
+    new Set(skyTokenOffers.map(offer => offer.id)).size === skyTokenOffers.length;
   skyTokenCatalogKey = !showOffers || completeCatalog ? catalogKey : undefined;
   skyTokenCheckoutEnabled = checkout && completeCatalog;
   skyTokenSpendingEnabled = signedIn && result.spendingEnabled === true;
@@ -537,23 +549,34 @@ async function refreshSkyTokenCatalog(): Promise<void> {
 }
 
 async function recoverPendingNativeSkyTokens(): Promise<void> {
-  if (!nativePurchaseProvider || !skyTokenRecoveryEnabled || hubAccount.state !== 'account' || nativeSkyTokenRecoveryInFlight) return;
+  if (!nativePurchaseProvider || !skyTokenRecoveryEnabled || hubAccount.state !== 'account') return;
+  if (nativeSkyTokenRecoveryInFlight) { nativeSkyTokenRecoveryQueued = true; return; }
+  const pilot = homePilotGuard();
   const pilotId = garageIdentity.pilotId;
   nativeSkyTokenRecoveryInFlight = true;
   try {
-    const profile = await recoverNativeSkyTokenPurchases();
-    if (profile && hubAccount.state === 'account' && garageIdentity.pilotId === pilotId) {
+    const profile = await recoverNativeSkyTokenPurchases(pilotId);
+    if (pilot.accepts(profile)) {
       applyAuthoritativeHomeProfile(profile as RemoteGarageProfile);
       garage.updateProfile(garageProfile);
+      if (gameStore.isOpen()) gameStore.update(garageProfile, true);
       skyTokenStore.updateBalance(garageProfile.skyTokens ?? 0);
+      if (skyTokenStore.isOpen() && nativeSkyTokenPurchasePending) skyTokenStore.setMessage('Purchase verified.');
       nativeSkyTokenPurchasePending = false;
     }
   } catch { /* An unfinished store purchase remains recoverable on the next resume. */ }
-  finally { nativeSkyTokenRecoveryInFlight = false; }
+  finally {
+    nativeSkyTokenRecoveryInFlight = false;
+    if (nativeSkyTokenRecoveryQueued) {
+      nativeSkyTokenRecoveryQueued = false;
+      void recoverPendingNativeSkyTokens();
+    }
+  }
 }
 
+watchNativeSkyTokenUpdates(() => { void recoverPendingNativeSkyTokens(); });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && nativeSkyTokenPurchasePending) void recoverPendingNativeSkyTokens();
+  if (!document.hidden && (nativeSkyTokenPurchasePending || nativeStoreKitBuild)) void recoverPendingNativeSkyTokens();
 });
 
 async function openSkyTokenStore(missing = 0): Promise<void> {
@@ -606,7 +629,7 @@ function showAppHeader(active: AppShellActive): void {
     : !citySelector.hidden && citySelector.dataset.view === 'time' ? 'CHOOSE TIME'
     : entryState === 'CITY_SELECTION' ? citySelectionPageTitle()
     : entryState === 'MISSION_JOURNEY' ? `${missionJourneyCity.displayName.toUpperCase()} JOURNEY`
-    : entryState === 'STORE' ? (appStoreRelease ? 'COLLECTION' : 'STORE')
+    : entryState === 'STORE' ? 'STORE'
     : entryState === 'AIRCRAFT' ? 'AIRCRAFT HANGAR'
     : entryState === 'PILOT_MENU' && hubPilotMenu.isSectionOpen('REWARDS') ? 'REWARDS'
     : entryState === 'PILOT_MENU' && hubPilotMenu.isSectionOpen('PROFILE') ? 'PILOT PROFILE'
@@ -617,11 +640,11 @@ function showAppHeader(active: AppShellActive): void {
     hubActions: !pageTitle && (entryState === 'HANGAR' || entryState === 'PILOT_MENU'),
     pageTitle,
     pageTitleContent: entryState === 'MISSION_JOURNEY' && pageTitle === `${missionJourneyCity.displayName.toUpperCase()} JOURNEY` ? missionJourney.headerContent : undefined,
-    advertiseVisible: !appStoreRelease && publicSponsorshipEnabled,
+    advertiseVisible: publicSponsorshipEnabled || iosSponsorVisible(),
     pilotName: authoritativeHomeProfile?.pilotName ?? garageIdentity.displayName,
     credits: garageProfile.credits,
     skyTokens: Math.max(0, authoritativeHomeProfile?.skyTokens ?? 0),
-    storeHasOffers: !appStoreRelease && storeFeatured.some(item => storeItemState(item, garageProfile) === 'LOCKED'),
+    storeHasOffers: storeFeatured.some(item => storeItemState(item, garageProfile) === 'LOCKED'),
     tokenStoreAvailable: tokenStoreAvailable(),
     rewardsAvailable: homeData.rewardsAvailable,
     rewardsAvailableInMs: homeData.rewardsAvailableInMs,
@@ -674,7 +697,7 @@ function applyAuthoritativeHomeProfile(profile: RemoteGarageProfile, fromAuth = 
     if (!fromAuth) return;
     pilotRevision++;
     if (gameStore.isOpen() || garage.isOpen()) closeFlightDialog();
-    skyTokenStore.close();
+    skyTokenStore.close(true);
     skyTokenCheckoutEnabled = skyTokenSpendingEnabled = skyTokenRecoveryEnabled = false;
     skyTokenCatalogKey = undefined;
     skyTokenOffers = [];
@@ -1130,7 +1153,7 @@ const homeHangar = new HomeHangar(homeHangarElement, {
 }, homeHangarData(), deferHubCards ? 'lazy' : 'eager');
 
 async function refreshHubSponsor(): Promise<void> {
-  if (appStoreRelease || !publicSponsorshipEnabled) return;
+  if (!(publicSponsorshipEnabled || iosSponsorVisible())) return;
   const request = ++hubSponsorRequest;
   if (hubSponsorTimer) clearTimeout(hubSponsorTimer);
   homeHangar.setSponsor(null);
@@ -1342,7 +1365,7 @@ function hubPilotMenuData(): PilotMenuData {
         ? { ...profile.dailyReward, serverNow: hubServerTime() }
         : { schedule: [], nextDay: 1, nextAmount: 0, claimable: false, claimedDays: [], claimCount: 0, nextEligibleAt: Number.MAX_SAFE_INTEGER, serverNow: hubServerTime() },
       claim: claimDailyReward,
-      watchAndEarn: hubRewardedAdStatus?.supported === true && rewardedAdProvider ? {
+      watchAndEarn: hubRewardedAdStatus?.supported === true && rewardedAdProvider && hubRewardedAdStatus.creditRewardsEnabled ? {
         state: hubRewardedAdStatus,
         phase: hubRewardedAdPhase,
         notice: hubRewardedAdNotice,
@@ -1548,15 +1571,19 @@ async function refreshHubPilotData(): Promise<void> {
 }
 
 async function refreshRewardedAdStatus(): Promise<void> {
-  if (!rewardedAdProvider) {
+  if (!rewardedAdProvider || (appStoreRelease && hubAccount.state !== 'account')) {
     hubRewardedAdStatus = undefined;
     return;
   }
-  const pilotId = garageIdentity.pilotId;
+  const pilot = homePilotGuard();
   try {
+    if (!await rewardedAdProvider.eligible()) {
+      if (pilot.current()) hubRewardedAdStatus = undefined;
+      return;
+    }
     const response = await apiFetch(apiUrl('/api/rewarded-ads/status'), { cache: 'no-store' });
     const result = await response.json() as { rewardedAds?: RewardedAdStatus };
-    if (pilotId !== garageIdentity.pilotId) return;
+    if (!pilot.current()) return;
     hubRewardedAdStatus = response.ok ? result.rewardedAds : undefined;
     if (response.ok && result.rewardedAds && !result.rewardedAds.activeAttempt && hubRewardedAdPhase === 'verifying') {
       // A callback may settle while Rewards is closed. Do not leave the next action locked.
@@ -1564,9 +1591,9 @@ async function refreshRewardedAdStatus(): Promise<void> {
       hubRewardedAdPhase = 'idle'; hubRewardedAdNotice = undefined;
       const profileResponse = await apiFetch(apiUrl('/api/auth/status'), { cache: 'no-store' });
       const profileResult = await profileResponse.json() as { profile?: RemoteGarageProfile };
-      if (profileResponse.ok && profileResult.profile) applyAuthoritativeHomeProfile(profileResult.profile);
+      if (profileResponse.ok && profileResult.profile && pilot.accepts(profileResult.profile)) applyAuthoritativeHomeProfile(profileResult.profile);
     }
-  } catch { hubRewardedAdStatus = undefined; }
+  } catch { if (pilot.current()) hubRewardedAdStatus = undefined; }
 }
 
 async function recordRewardedAdEvent(pilotId: string, attemptId: string, event: 'started' | 'qualified' | 'closed' | 'failed'): Promise<void> {
@@ -1574,10 +1601,12 @@ async function recordRewardedAdEvent(pilotId: string, attemptId: string, event: 
     method: 'POST', headers: pilotHeaders(pilotId), body: JSON.stringify({ attemptId, event }),
   });
   const result = await response.json() as { rewardedAds?: RewardedAdStatus };
+  if (!response.ok) throw new Error('Unable to update video status.');
   if (pilotId === garageIdentity.pilotId && result.rewardedAds) hubRewardedAdStatus = result.rewardedAds;
 }
 
 async function waitForRewardedAdVerification(attemptId: string, expectedCredits: number, source: DOMRect): Promise<void> {
+  const pilot = homePilotGuard();
   const generation = ++rewardedAdPollGeneration;
   for (let check = 0; check < 15; check += 1) {
     if (generation !== rewardedAdPollGeneration || !hubPilotMenu.isSectionOpen('REWARDS')) return;
@@ -1586,8 +1615,9 @@ async function waitForRewardedAdVerification(attemptId: string, expectedCredits:
     try {
       const response = await apiFetch(url, { cache: 'no-store' });
       const result = await response.json() as { attemptStatus?: RewardedAdAttemptStatus; rewardCredits?: number; status?: RewardedAdStatus; profile?: RemoteGarageProfile };
-      if (generation !== rewardedAdPollGeneration) return;
+      if (generation !== rewardedAdPollGeneration || !pilot.current()) return;
       if (!response.ok || !result.attemptStatus || !result.status) continue;
+      if (result.profile && !pilot.accepts(result.profile)) return;
       hubRewardedAdStatus = result.status;
       if (result.attemptStatus === 'REWARDED') {
         const previousCredits = garageProfile.credits;
@@ -1618,23 +1648,25 @@ async function waitForRewardedAdVerification(attemptId: string, expectedCredits:
 }
 
 async function watchRewardedAd(source: DOMRect): Promise<void> {
-  if (!rewardedAdProvider || hubRewardedAdStatus?.supported !== true || hubRewardedAdPhase !== 'idle') return;
+  if (!rewardedAdProvider || !hubRewardedAdStatus?.creditRewardsEnabled || !hubRewardedAdStatus.supported || hubRewardedAdPhase !== 'idle') return;
   const pilotId = garageIdentity.pilotId;
+  const pilot = homePilotGuard();
   let attempt: RewardedAdAttempt | undefined;
   hubRewardedAdPhase = 'loading'; hubRewardedAdNotice = 'Loading video...';
   hubPilotMenu.refresh(hubPilotMenuData(), true);
   try {
+    if (!await rewardedAdProvider.eligible() || !pilot.current()) throw new Error('Video unavailable.');
     const response = await apiFetch(apiUrl('/api/rewarded-ads/attempt'), {
       method: 'POST', headers: pilotHeaders(pilotId), body: '{}',
     });
     const result = await response.json() as { error?: string; attempt?: RewardedAdAttempt; rewardedAds?: RewardedAdStatus };
-    if (pilotId !== garageIdentity.pilotId) return;
+    if (!pilot.current()) return;
     if (result.rewardedAds) hubRewardedAdStatus = result.rewardedAds;
-    if (!response.ok || !result.attempt) throw new Error(result.error ?? 'Unable to start video. Please try again.');
+    if (!response.ok || !result.attempt || result.attempt.rewardCredits <= 0) throw new Error(result.error ?? 'Unable to start video. Please try again.');
     attempt = result.attempt;
     await rewardedAdProvider.load(attempt);
     await recordRewardedAdEvent(pilotId, attempt.attemptId, 'started');
-    if (pilotId !== garageIdentity.pilotId) return;
+    if (!pilot.current() || !hubPilotMenu.isSectionOpen('REWARDS') || attempt.expiresAt <= Date.now()) throw new Error('Video request cancelled.');
     hubRewardedAdPhase = 'playing';
     if (entryState !== 'FLIGHT') audioManager.setMenuMusicDesired(false);
     const shown = await rewardedAdProvider.show();
@@ -1669,9 +1701,9 @@ async function watchRewardedAd(source: DOMRect): Promise<void> {
 async function openHubRewards(): Promise<void> {
   recordProductIntent('rewards_viewed');
   await openHubPilotMenu('REWARDS', true, true);
-  if (hubRewardedAdStatus?.supported) recordProductIntent('rewarded_ad_offer_viewed');
+  if (hubRewardedAdStatus?.creditRewardsEnabled) recordProductIntent('rewarded_ad_offer_viewed');
   const pending = hubRewardedAdStatus?.activeAttempt;
-  if (pending && ['AD_STARTED', 'PENDING_VERIFICATION'].includes(pending.status) && !['loading', 'playing'].includes(hubRewardedAdPhase)) {
+  if (pending && !pending.continuation && ['AD_STARTED', 'PENDING_VERIFICATION'].includes(pending.status) && !['loading', 'playing'].includes(hubRewardedAdPhase)) {
     hubRewardedAdPhase = 'verifying';
     hubRewardedAdNotice = 'Verifying your reward...';
     void waitForRewardedAdVerification(pending.attemptId, hubRewardedAdStatus!.rewardCredits,
@@ -1908,7 +1940,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
     garage.showActionResult(`FIREHAWK RESTORED · NEW RECOVERY CODE: ${result.recoveryCode ?? 'CONTACT SUPPORT'}`);
   } catch (error) { garage.showActionResult(error instanceof Error ? error.message.toUpperCase() : 'PURCHASE RESTORE FAILED'); }
 }, (id, currency) => { void changeGarageCosmetic('purchaseCosmetic', id, currency); }, id => { void changeGarageCosmetic('equipCosmetic', id); }, async type => {
-  if (freeIosBuild) return;
+  if (internalTestFlight) return;
   if (hubAccount.state !== 'account') { promptPurchaseSignIn(); return; }
   try {
     const pilot = homePilotGuard();
@@ -1986,12 +2018,12 @@ async function openGameStore(recordOpen = true): Promise<void> {
   playMenuEntrance(gameStoreElement);
   try {
     const [catalog, profile] = await Promise.all([
-      appStoreRelease ? publicStoreCatalog() : matchingPricingCatalog(),
+      matchingPricingCatalog(),
       loadGarageProfile(),
     ]);
     if (entryState === 'STORE') {
       gameStore.setCatalog(catalog);
-      gameStore.setPurchaseAvailable(!freeIosBuild);
+      gameStore.setPurchaseAvailable(!internalTestFlight);
       gameStore.update(profile, hubAccount.state === 'account');
     }
   } catch (error) {
@@ -2099,7 +2131,7 @@ function pendingStoreContext(): { category: StoreCategory; itemId?: string } | u
 function clearPendingStoreContext(): void { try { sessionStorage.removeItem(PENDING_STORE_STORAGE_KEY); } catch { /* Optional. */ } }
 
 async function unlockStoreItem(item: StoreItem, currency: 'CREDITS' | 'SKY_TOKENS'): Promise<{ ok: boolean; message: string }> {
-  if (freeIosBuild) return { ok: false, message: appStoreRelease ? 'PURCHASES UNAVAILABLE' : 'PURCHASES DISABLED IN TESTFLIGHT' };
+  if (internalTestFlight) return { ok: false, message: 'PURCHASES DISABLED IN TESTFLIGHT' };
   const pilot = homePilotGuard();
   if (currency === 'SKY_TOKENS' && hubAccount.state !== 'account') return { ok: false, message: 'SIGN IN TO UNLOCK WITH SKY TOKENS' };
   if (item.kind === 'aircraft' && (item.aircraftType === 'cargo' || item.aircraftType === 'privateJet'))
@@ -2162,7 +2194,6 @@ async function equipStoreItem(item: StoreItem): Promise<{ ok: boolean; message: 
 }
 
 async function startStoreFirehawkTrial(): Promise<{ ok: boolean; message: string }> {
-  if (appStoreRelease) return { ok: false, message: 'TRIAL UNAVAILABLE' };
   try {
     const pilot = homePilotGuard();
     const response = await requestGameplay({ url: apiUrl('/api/profile'), trial: true,
@@ -2178,7 +2209,7 @@ async function startStoreFirehawkTrial(): Promise<{ ok: boolean; message: string
 
 async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic', id: string, currency: 'CREDITS' | 'SKY_TOKENS' = 'CREDITS'): Promise<void> {
   const pilot = homePilotGuard();
-  if (freeIosBuild && action === 'purchaseCosmetic') return;
+  if (internalTestFlight && action === 'purchaseCosmetic') return;
   if (action === 'purchaseCosmetic' && currency === 'SKY_TOKENS' && hubAccount.state !== 'account') { promptPurchaseSignIn(); return; }
   try {
     if (action === 'purchaseCosmetic' && !await pricingBackendReady()) return;

@@ -10,12 +10,12 @@ import {
   type RewardedAdAttemptStatus,
 } from '../../shared/rewarded-ads.mjs';
 import { PlayerWallet } from './player-wallet.js';
-import { localQaEnabled } from './release-config.js';
+import { localQaEnabled, releaseEnvironment } from './release-config.js';
 
 export type RewardedAdPlatform = 'ios' | 'android';
 export type RewardedAdClientEvent = 'started' | 'qualified' | 'closed' | 'failed';
 
-type PlatformConfiguration = Readonly<{ enabled: boolean; adUnitId?: string }>;
+type PlatformConfiguration = Readonly<{ enabled: boolean; adUnitId?: string; continuationAdUnitId?: string }>;
 export type RewardedAdConfiguration = Readonly<{
   enabled: boolean;
   continuationEnabled?: boolean;
@@ -28,6 +28,7 @@ export type RewardedAdConfiguration = Readonly<{
 
 export type RewardedAdStatus = Readonly<{
   supported: boolean;
+  creditRewardsEnabled: boolean;
   continuationEnabled: boolean;
   provider?: 'ADMOB';
   platform?: RewardedAdPlatform;
@@ -37,7 +38,7 @@ export type RewardedAdStatus = Readonly<{
   remaining: number;
   windowStartedAt?: number;
   windowEndsAt?: number;
-  activeAttempt?: { attemptId: string; status: RewardedAdAttemptStatus; expiresAt: number };
+  activeAttempt?: { attemptId: string; status: RewardedAdAttemptStatus; expiresAt: number; continuation: boolean };
   serverNow: number;
 }>;
 
@@ -95,21 +96,36 @@ function configuredAdUnit(value: string | undefined, fallback?: string): string 
 }
 
 export function rewardedAdConfiguration(environment: NodeJS.ProcessEnv = process.env): RewardedAdConfiguration {
-  // Both native providers currently accept only their platform's debug test unit.
-  const qa = localQaEnabled(environment) && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ENABLED, false);
-  const iosAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID, qa ? iosTestAdUnit : undefined);
+  const release = releaseEnvironment(environment);
+  const requested = enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ENABLED, false);
+  const qa = localQaEnabled(environment) && requested;
+  const demo = requested && release === 'staging' && environment.AIRPORT_CHAOS_REWARDED_ADS_TEST_ENABLED === '1';
+  const iosRequested = requested && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED, qa);
+  const wantsContinuation = enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED, false);
+  const iosAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID, iosTestAdUnit);
   const androidAdUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_ANDROID_REWARDED_AD_UNIT_ID, qa ? androidTestAdUnit : undefined);
-  const iosEnabled = qa && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_IOS_ENABLED, true) && iosAdUnit === iosTestAdUnit;
+  const iosTest = (qa || demo) && iosRequested && iosAdUnit === iosTestAdUnit;
+  const liveApp = /^(ca-app-pub-\d{16})~\d{10}$/.exec(environment.AIRPORT_CHAOS_ADMOB_IOS_APP_ID?.trim() ?? '');
+  const liveUnit = configuredAdUnit(environment.AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID);
+  const item = environment.AIRPORT_CHAOS_ADMOB_REWARD_ITEM?.trim() || undefined;
+  const amount = environment.AIRPORT_CHAOS_ADMOB_REWARD_AMOUNT?.trim() || '1';
+  const liveContinuation = release === 'production' && environment.RENDER === 'true' && iosRequested && wantsContinuation &&
+    environment.AIRPORT_CHAOS_REWARDED_ADS_TEST_ENABLED !== '1' && environment.AIRPORT_CHAOS_ADMOB_IOS_LIVE_APPROVED === '1' &&
+    item && amount === '1' && liveApp && liveApp[1] !== 'ca-app-pub-3940256099942544' &&
+    liveUnit?.startsWith(liveApp[1] + '/') && liveUnit !== iosAdUnit ? liveUnit : undefined;
+  // Ad Credits can currently enter the transferable Sky Duel prize pool. Never
+  // offer them on a live unit unless the provider clears this shared balance.
+  const iosEnabled = iosTest || !!liveContinuation;
   const androidEnabled = qa && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_ANDROID_ENABLED, true) && androidAdUnit === androidTestAdUnit;
   const enabled = iosEnabled || androidEnabled;
   return {
     enabled,
-    continuationEnabled: enabled && enabledFlag(environment.AIRPORT_CHAOS_REWARDED_ADS_CONTINUATION_ENABLED, false),
-    ios: { enabled: iosEnabled, adUnitId: iosEnabled ? iosAdUnit : undefined },
+    continuationEnabled: enabled && wantsContinuation,
+    ios: { enabled: iosEnabled, adUnitId: iosTest ? iosAdUnit : undefined, continuationAdUnitId: liveContinuation },
     android: { enabled: androidEnabled, adUnitId: androidEnabled ? androidAdUnit : undefined },
     webEnabled: false,
-    providerRewardAmount: environment.AIRPORT_CHAOS_ADMOB_REWARD_AMOUNT?.trim() || '1',
-    providerRewardItem: environment.AIRPORT_CHAOS_ADMOB_REWARD_ITEM?.trim() || undefined,
+    providerRewardAmount: amount,
+    providerRewardItem: item,
   };
 }
 
@@ -178,7 +194,14 @@ export class RewardedAdStore {
   }
 
   continuationEnabled(platform: RewardedAdPlatform): boolean {
-    return this.configuration.continuationEnabled === true && this.platformConfiguration(platform)?.enabled === true;
+    return !!this.unitFor(platform, true);
+  }
+
+  private unitFor(platform: RewardedAdPlatform, continuation: boolean): string | undefined {
+    const config = this.platformConfiguration(platform);
+    if (!config?.enabled) return;
+    if (!continuation) return config.adUnitId;
+    if (this.configuration.continuationEnabled) return config.continuationAdUnitId ?? config.adUnitId;
   }
 
   status(pilotId: string, platform: RewardedAdPlatform, now = Date.now()): RewardedAdStatus {
@@ -196,12 +219,10 @@ export class RewardedAdStore {
   }
 
   createAttempt(pilotId: string, platform: RewardedAdPlatform, now = Date.now(), continuationKey?: string): { ok: true; attempt: RewardedAdAttempt; status: RewardedAdStatus } | { ok: false; code: 'UNSUPPORTED' | 'CLAIM_REQUIRED' | 'LIMIT_REACHED' | 'BALANCE_LIMIT' | 'ACTIVE_ATTEMPT' | 'CHECKPOINT_UNAVAILABLE'; status: RewardedAdStatus } {
-    const platformConfig = this.platformConfiguration(platform);
-    if (!platformConfig?.enabled || !platformConfig.adUnitId || !this.profileExists(pilotId) ||
-        (continuationKey !== undefined && !this.continuationEnabled(platform))) {
+    const adUnitId = this.unitFor(platform, continuationKey !== undefined);
+    if (!adUnitId || !this.profileExists(pilotId)) {
       return { ok: false, code: 'UNSUPPORTED', status: this.unsupported(platform, now) };
     }
-    const adUnitId = platformConfig.adUnitId;
     return this.wallet.transaction(wallet => {
       const current = this.statusWithinTransaction(pilotId, platform, now);
       let expiresAt = now + REWARDED_AD_ATTEMPT_LIFETIME_MS;
@@ -288,10 +309,8 @@ export class RewardedAdStore {
 
       const attempt = this.attempt(reward.customData);
       if (!attempt || attempt.provider !== 'ADMOB') return { ok: false, duplicate: false, rewarded: false, code: 'UNKNOWN_ATTEMPT' };
-      const platformConfig = this.platformConfiguration(attempt.platform);
-      if (!platformConfig?.enabled || !platformConfig.adUnitId ||
-          (attempt.continuation_key && !this.continuationEnabled(attempt.platform)) ||
-          !providerAdUnitMatches(attempt.ad_unit_id, reward.adUnit) || attempt.ad_unit_id !== platformConfig.adUnitId ||
+      if (attempt.ad_unit_id !== this.unitFor(attempt.platform, !!attempt.continuation_key) ||
+          !providerAdUnitMatches(attempt.ad_unit_id, reward.adUnit) ||
           reward.rewardAmount !== this.configuration.providerRewardAmount ||
           (this.configuration.providerRewardItem && reward.rewardItem !== this.configuration.providerRewardItem)) {
         return { ok: false, duplicate: false, rewarded: false, pilotId: attempt.pilot_id, attemptId: attempt.attempt_id, code: 'PROVIDER_MISMATCH' };
@@ -359,7 +378,7 @@ export class RewardedAdStore {
   }
 
   private unsupported(platform: RewardedAdPlatform, now: number): RewardedAdStatus {
-    return { supported: false, continuationEnabled: false, platform, rewardCredits: rewardedAdCredits[0]!, rewardCreditsByStep: rewardedAdCredits, maxRewards: REWARDED_AD_MAX_REWARDS, remaining: 0, serverNow: now };
+    return { supported: false, creditRewardsEnabled: false, continuationEnabled: false, platform, rewardCredits: rewardedAdCredits[0]!, rewardCreditsByStep: rewardedAdCredits, maxRewards: REWARDED_AD_MAX_REWARDS, remaining: 0, serverNow: now };
   }
 
   private profileExists(pilotId: string): boolean {
@@ -392,21 +411,23 @@ export class RewardedAdStore {
   private statusWithinTransaction(pilotId: string, platform: RewardedAdPlatform, now: number): RewardedAdStatus {
     if (!this.platformConfiguration(platform)?.enabled) return this.unsupported(platform, now);
     this.expireAttempts(pilotId, now);
-    const window = this.windowState(pilotId, now);
-    const active = this.database.prepare(`SELECT attempt_id,status,expires_at FROM rewarded_ad_attempts
-      WHERE pilot_id=? AND status IN (${activeAttemptStatuses}) ORDER BY created_at DESC LIMIT 1`).get(pilotId) as { attempt_id: string; status: RewardedAdAttemptStatus; expires_at: number } | undefined;
+    const creditRewardsEnabled = !!this.unitFor(platform, false);
+    const window = creditRewardsEnabled ? this.windowState(pilotId, now) : { count: 0 };
+    const active = this.database.prepare(`SELECT attempt_id,status,expires_at,continuation_key FROM rewarded_ad_attempts
+      WHERE pilot_id=? AND status IN (${activeAttemptStatuses}) ORDER BY created_at DESC LIMIT 1`).get(pilotId) as AttemptRow | undefined;
     return {
       supported: true,
+      creditRewardsEnabled,
       continuationEnabled: this.continuationEnabled(platform),
       provider: 'ADMOB',
       platform,
-      rewardCredits: rewardedAdCredits[window.count] ?? 0,
+      rewardCredits: creditRewardsEnabled ? rewardedAdCredits[window.count] ?? 0 : 0,
       rewardCreditsByStep: rewardedAdCredits,
       maxRewards: REWARDED_AD_MAX_REWARDS,
       remaining: window.startedAt === undefined ? 0 : Math.max(0, REWARDED_AD_MAX_REWARDS - window.count),
       windowStartedAt: window.startedAt,
       windowEndsAt: window.startedAt === undefined ? undefined : window.startedAt + REWARDED_AD_WINDOW_MS,
-      activeAttempt: active ? { attemptId: active.attempt_id, status: active.status, expiresAt: active.expires_at } : undefined,
+      activeAttempt: active ? { attemptId: active.attempt_id, status: active.status, expiresAt: active.expires_at, continuation: !!active.continuation_key } : undefined,
       serverNow: now,
     };
   }

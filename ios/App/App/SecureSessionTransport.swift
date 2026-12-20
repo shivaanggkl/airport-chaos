@@ -1,6 +1,7 @@
 import Capacitor
 import Foundation
 import WebKit
+import UIKit
 
 private final class BackendSessionDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -19,13 +20,30 @@ final class SecureSessionHttpPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise)
     ]
 
+#if AIRPORT_CHAOS_APP_STORE || AIRPORT_CHAOS_SANDBOX
+    // Only local, top-level Capacitor documents may reach the native bridge.
+    // The Google SDK uses its own WebView, without this bridge.
+    override func shouldOverrideLoad(_ action: WKNavigationAction) -> NSNumber? {
+        guard let url = action.request.url else { return true }
+        if action.targetFrame?.isMainFrame == true && url.scheme == "capacitor" &&
+            url.host == "localhost" && url.port == nil && url.user == nil && url.password == nil {
+            return nil
+        }
+        if action.sourceFrame.isMainFrame && action.navigationType == .linkActivated &&
+            (url.scheme == "https" || url.scheme == "mailto") {
+            DispatchQueue.main.async { UIApplication.shared.open(url) }
+        }
+        return true
+    }
+#endif
+
     private var backendOrigin: URL? {
         guard let host = Bundle.main.object(forInfoDictionaryKey: "AirportChaosBackendHost") as? String,
               let url = URL(string: "https://\(host)"), url.host == host,
               url.port == nil, url.path.isEmpty || url.path == "/" else { return nil }
 #if AIRPORT_CHAOS_APP_STORE
         guard host == "fly.vadensoftware.com" else { return nil }
-#elseif AIRPORT_CHAOS_INTERNAL
+#elseif AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_SANDBOX
         guard host == "airport-chaos-staging.onrender.com" else { return nil }
 #endif
         return url

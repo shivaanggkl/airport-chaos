@@ -1,4 +1,4 @@
-import { appStoreRelease, freeIosBuild } from './transport';
+import { appStoreRelease, internalTestFlight } from './transport';
 import { audioManager } from './audio-manager';
 import { createContextBackButton, createContextPageTitle } from './context-page-shell';
 import './game-store.css';
@@ -31,7 +31,7 @@ type StoreHandlers = {
   retry: () => void;
 };
 
-const categories: readonly StoreCategory[] = appStoreRelease ? ['AIRCRAFT'] : ['FEATURED', 'AIRCRAFT', 'EFFECTS', 'CITIES'];
+const categories: readonly StoreCategory[] = ['FEATURED', 'AIRCRAFT', 'EFFECTS', 'CITIES'];
 const categoryIcons: Record<StoreCategory, string> = { FEATURED: '★', AIRCRAFT: '✈', EFFECTS: '✦', CITIES: '⌖' };
 
 function isOwned(item: StoreItem, profile: GarageProfile | undefined): boolean {
@@ -109,7 +109,7 @@ export class GameStore {
     const storeBack = createContextBackButton('BACK TO HUB', () => handlers.close());
     storeBack.classList.add('store-back');
     storeBack.dataset.storeBack = '';
-    element.querySelector('.store-heading')!.append(storeBack, createContextPageTitle(appStoreRelease ? 'COLLECTION' : 'STORE'));
+    element.querySelector('.store-heading')!.append(storeBack, createContextPageTitle('STORE'));
     for (const category of categories) {
       const tab = document.createElement('button'); tab.type = 'button'; tab.className = 'store-tab';
       tab.dataset.category = category;
@@ -198,7 +198,7 @@ export class GameStore {
   }
   private render(): void {
     if (!this.isOpen()) return;
-    if (!appStoreRelease && !this.purchaseAvailable) this.notice.textContent = freeIosBuild ? 'PURCHASES DISABLED IN TESTFLIGHT' : 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
+    if (!this.purchaseAvailable) this.notice.textContent = internalTestFlight ? 'PURCHASES DISABLED IN TESTFLIGHT' : 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
     for (const tab of this.tabs.querySelectorAll<HTMLButtonElement>('button')) {
       const active = tab.dataset.category === this.category;
       tab.classList.toggle('is-active', active);
@@ -207,15 +207,14 @@ export class GameStore {
     this.grid.replaceChildren();
     if (this.loading) {
       this.grid.setAttribute('aria-busy', 'true');
-      const status = document.createElement('p'); status.className = 'store-loading-status'; status.textContent = appStoreRelease ? 'LOADING COLLECTION…' : 'LOADING STORE…';
+      const status = document.createElement('p'); status.className = 'store-loading-status'; status.textContent = 'LOADING STORE…';
       this.grid.append(status);
       for (let index = 0; index < 3; index += 1) { const skeleton = document.createElement('div'); skeleton.className = 'store-skeleton'; skeleton.setAttribute('aria-hidden', 'true'); this.grid.append(skeleton); }
     } else if (this.error) {
       this.grid.removeAttribute('aria-busy');
       const retry = document.createElement('div'); retry.className = 'store-empty store-empty-error';
       retry.innerHTML = '<span>CONNECTION INTERRUPTED</span><h2>Unable to load the Store</h2><p>Check your connection and try again.</p>';
-      if (appStoreRelease) retry.querySelector('h2')!.textContent = 'Unable to load your collection';
-      else if (this.error === 'STORE UPDATE REQUIRED') {
+      if (this.error === 'STORE UPDATE REQUIRED') {
         retry.querySelector('span')!.textContent = 'STORE UPDATE REQUIRED';
         retry.querySelector('h2')!.textContent = 'Store purchases are unavailable';
         retry.querySelector('p')!.textContent = 'Prices have changed. Please update the app to continue.';
@@ -229,7 +228,7 @@ export class GameStore {
     } else {
       this.grid.removeAttribute('aria-busy');
       const items = (this.category === 'FEATURED' ? storeFeatured : storeAircraftTab)
-        .filter(item => this.catalog?.has(item.id) && (!appStoreRelease || isOwned(item, this.profile)));
+        .filter(item => this.catalog?.has(item.id));
       const qaPreview = !appStoreRelease && selectedFirehawkQaPaint();
       if (this.category === 'AIRCRAFT' && qaPreview) items.push(qaPreview);
       if (items.length) for (const item of items) this.grid.append(this.card(item));
@@ -272,7 +271,7 @@ export class GameStore {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault(); this.openDetail(item, art);
     });
-    if (firehawkBundle && !appStoreRelease) {
+    if (firehawkBundle) {
       const subtitle = document.createElement('small'); subtitle.className = 'store-art-subtitle'; subtitle.textContent = 'FEATURED';
       art.append(subtitle);
     }
@@ -453,7 +452,7 @@ export class GameStore {
   }
 
   private async performTrial(): Promise<void> {
-    if (appStoreRelease || this.busy || !this.profile?.firehawkTrialEnabled) return;
+    if (internalTestFlight || this.busy || !this.profile?.firehawkTrialEnabled) return;
     if (!this.authenticated) { this.handlers.login(); return; }
     this.busy = true; this.render();
     try { const result = await this.handlers.trial(); this.setNotice(result.message); }

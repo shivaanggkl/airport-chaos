@@ -9,9 +9,14 @@ case "${1:-}" in
 esac
 case "${2:-}" in
   '') mode=testflight; prefix=TestFlight; settings=testflight-staging; name=Internal ;;
+  ios-sandbox) [ "$action" = build ] || { echo 'Sandbox is never distributable.' >&2; exit 1; }
+    mode=sandbox; prefix=IosSandbox; settings=ios-sandbox; name=Sandbox ;;
   appstore) mode=appstore; prefix=AppStore; settings=appstore-production; name=AppStore ;;
   *) echo 'Invalid iOS channel' >&2; exit 1 ;;
 esac
+if [ "$mode" = appstore ]; then
+  node --input-type=module -e "import { commercialIds } from './ios/internal-declarations.mjs'; commercialIds(false)"
+fi
 packages=${INTERNAL_PACKAGES:-"$PWD/.cache/internal/TestFlightPackages"}
 [ -f "$packages/workspace-state.json" ] || { echo 'Missing isolated offline Swift packages.' >&2; exit 1; }
 [ "$(df -k . | awk 'END {print $4}')" -ge 7340032 ] || { echo 'Need 7 GiB free before starting.' >&2; exit 1; }

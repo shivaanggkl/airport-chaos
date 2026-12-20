@@ -1,4 +1,4 @@
-import { prepareDeclarations } from '../../ios/internal-declarations.mjs';
+import { commercialIds, prepareDeclarations } from '../../ios/internal-declarations.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { build } from 'vite';
 import { STAGING_BACKEND_ORIGIN, PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
 // Compile the actual client modules in memory. No environment files, device or sockets.
-async function iosClient(platform, mode = 'testflight') {
+async function iosClient(platform, mode = 'testflight', scenario = '') {
   const root = fileURLToPath(new URL('../../client/src/', import.meta.url));
   const modules = {
     fixture: `
@@ -20,17 +20,23 @@ async function iosClient(platform, mode = 'testflight') {
       export * from './native-purchases';
       export * from './rewarded-ads';
       export * from './firehawk-checkout';
-      export { requests } from '@capacitor/core';
+      export * from './ios-launch';
+      export { requests, signal } from '@capacitor/core';
     `,
     '@capacitor/core': `
       export const requests = [];
+      export const signal = {scenario:${JSON.stringify(scenario)},age:'unavailable',calls:0,digest:'a'.repeat(64)};
       export const Capacitor = {
         getPlatform: () => ${JSON.stringify(platform)},
         isNativePlatform: () => ${platform !== 'web'}
       };
       export const registerPlugin = name => ({
+        check: async () => { signal.calls++; return {access:signal.age}; },
+        consentStatusKey: async () => ({transactionDigest:signal.digest}),
         request: async options => {
           requests.push({name, ...options});
+          if (options.url.endsWith('/api/store/apple/consent'))
+            return {status:200, headers:{}, body:JSON.stringify({permitted:signal.permitted})};
           return {status:200, headers:{}, body:JSON.stringify({ticket:'x'.repeat(48)})};
         }
       });
@@ -84,7 +90,7 @@ test('internal iOS uses staging for invites, account cache, pilot preconditions 
   assert.equal(app.requests.length,2);
 });
 
-test('App Store iOS locks account, invite and gameplay traffic to production without commercial access',async()=>{
+test('App Store iOS locks account, invite and gameplay traffic to production with gated commercial access',async()=>{
   const app = await iosClient('ios','appstore');
   assert.equal(app.internalTestFlight,false);
   assert.equal(app.freeIosBuild,true);
@@ -102,16 +108,104 @@ test('App Store iOS locks account, invite and gameplay traffic to production wit
     await assert.rejects(app.apiFetch(origin+'/api/profile'),/origin rejected/);
   }
   for (const path of ['native-push','rewarded-ads/status','analytics/intent','sponsorship/events',
-      'sky-tokens/native/verify','sky-tokens/checkout','firehawk/checkout']) {
+      'sky-tokens/native/context','sky-tokens/checkout','firehawk/checkout']) {
     await assert.rejects(app.apiFetch('/api/'+path),/disabled/);
   }
   assert.equal(app.productAnalyticsSessionId(),'');
-  assert.equal(app.nativePurchaseProvider,undefined);
-  assert.equal(app.rewardedAdProvider,undefined);
+  assert.equal(app.nativePurchaseProvider,'apple');
+  assert.equal(app.rewardedAdProvider.platform,'ios');
   assert.deepEqual(app.requests.map(r=>r.url),[
     PRODUCTION_BACKEND_ORIGIN+'/api/profile',PRODUCTION_BACKEND_ORIGIN+'/api/realtime-ticket?flightTab=store-test',
   ]);
   await assert.rejects(iosClient('web','appstore'),/requires the iOS bridge/);
+});
+
+test('only age-cleared commercial clients can start offers, recovery stays available',async()=>{
+  for (const mode of ['appstore','ios-sandbox']) {
+    const app = await iosClient('ios',mode);
+    const stage = mode === 'ios-sandbox';
+    assert.equal(app.apiOrigin, stage ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN);
+    assert.equal(app.testingBackend,stage);
+    await assert.rejects(app.apiFetch((stage ? PRODUCTION_BACKEND_ORIGIN : STAGING_BACKEND_ORIGIN)+'/api/profile'),/origin rejected/);
+    for (const allowed of [undefined, true, false]) {
+      if (allowed !== undefined) app.setCommercialAccess(allowed);
+      assert.equal(await app.iosCommercialAccess(),Boolean(allowed));
+      assert.equal(app.iosSponsorVisible(),Boolean(allowed));
+      for (const path of ['sky-tokens/native/context','rewarded-ads/attempt','rewarded-ads/journey-attempt','sponsorship/waitlist']) {
+        const request = app.apiFetch('/api/'+path);
+        if (allowed) assert.equal((await request).status,200);
+        else await assert.rejects(request,/disabled/);
+      }
+      for (const path of ['sky-tokens/native/verify','rewarded-ads/journey-continue','rewarded-ads/attempt-status'])
+        assert.equal((await app.apiFetch('/api/'+path)).status,200);
+      for (const path of ['native-push','analytics/intent','sponsorship/events','sky-tokens/checkout','firehawk/checkout'])
+        await assert.rejects(app.apiFetch('/api/'+path),/disabled/);
+    }
+    assert.ok(app.requests.every(r=>new URL(r.url).origin===app.apiOrigin));
+  }
+});
+
+test('commercial startup checks age before networking and rechecks withdrawal without prompting on resume',async t=>{
+  const elements = {};
+  let visibility, reloads = 0;
+  globalThis.document = {
+    body:{append(){}},
+    createElement(tag) {
+      return elements[tag] = {style:{},append(){},addEventListener(){},showModal(){this.open=true;},close(){this.open=false;}};
+    },
+    addEventListener(name, fn) { if (name === 'visibilitychange') visibility=fn; },
+  };
+  globalThis.location = {reload(){reloads++;}};
+  t.after(()=>{delete globalThis.document;delete globalThis.location;});
+  for (const age of ['teen','adult']) {
+    const app = await iosClient('ios','ios-sandbox',age);
+    let starts = 0;
+    await app.launchIos(async()=>{starts++;});
+    for (const unavailable of ['child','denied','pending','restricted','unavailable','unexpected']) {
+      app.signal.age = unavailable;
+      elements.button.onclick();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(elements.dialog.open,true);
+      assert.equal(starts,0);
+      assert.equal(app.requests.length,0);
+    }
+    app.signal.age=age;
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(starts,0);
+    app.signal.permitted=true;
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(starts,1);
+    assert.equal(elements.dialog.open,false);
+    assert.equal(await app.iosCommercialAccess(),age==='adult');
+    const calls = app.signal.calls;
+    const before = reloads;
+    for (const lost of [false,true]) {
+      document.hidden=true; visibility();
+      assert.equal(await app.iosCommercialAccess(),false);
+      if (lost && age==='adult') app.signal.permitted=false;
+      if (lost && age==='teen') app.signal.digest='b'.repeat(64);
+      document.hidden=false; visibility();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(starts,1);
+      assert.equal(app.signal.calls,calls);
+      assert.equal(reloads,before+Number(lost));
+      assert.equal(await app.iosCommercialAccess(),!lost && age==='adult');
+    }
+  }
+});
+
+test('AdMob channels reject absent, demo, repeated or mixed public identifiers',()=>{
+  const demo = commercialIds(true,{});
+  const names = (app,continuation,credit) => ({ AIRPORT_CHAOS_ADMOB_IOS_APP_ID:app,
+    AIRPORT_CHAOS_ADMOB_IOS_CONTINUATION_AD_UNIT_ID:continuation,AIRPORT_CHAOS_ADMOB_IOS_REWARDED_AD_UNIT_ID:credit });
+  const id = 'ca-app-pub-'+'1'.repeat(16);
+  const app = id+'~1234567891';
+  const unit = id+'/1234567891';
+  for (const settings of [{},names(demo.app,demo.continuation),names(app,unit,unit),names(app,demo.continuation)])
+    assert.throws(()=>commercialIds(false,settings),/non-demo/);
+  assert.equal(commercialIds(false,names(app,unit)).continuation,unit);
 });
 
 test('internal assets fail closed without iOS, even on another native platform',async()=>{
@@ -143,7 +237,7 @@ test('internal sign-in uses only the ordinary Capacitor and Google Sign-In versi
   }
   for (const delegate of ['AppDelegate','SceneDelegate']) {
     assert.match(read('ios/App/App/'+delegate+'.swift'),
-      /#if AIRPORT_CHAOS_INTERNAL \|\| AIRPORT_CHAOS_APP_STORE\s+import AirportChaosInternalAuth\s+#else\s+import AirportChaosNativeAuth\s+#endif/);
+      /#if AIRPORT_CHAOS_INTERNAL \|\| AIRPORT_CHAOS_APP_STORE \|\| AIRPORT_CHAOS_SANDBOX\s+import AirportChaosInternalAuth\s+#else\s+import AirportChaosNativeAuth\s+#endif/);
   }
 });
 
@@ -215,8 +309,23 @@ test('Xcode rejects mixed channels, debug, remote content and unexpected bridges
     AIRPORT_CHAOS_BACKEND_HOST:storeHost, SWIFT_ACTIVE_COMPILATION_CONDITIONS:'AIRPORT_CHAOS_APP_STORE',
   };
   const {airportChaosInternalOrigin, ...common} = config;
-  const appConfig = {...common,airportChaosAppStoreOrigin:PRODUCTION_BACKEND_ORIGIN};
-  const storePage = page('appstore-production',storeHost);
+  const commercial = {...common,ios:{...common.ios,limitsNavigationsToAppBoundDomains:false},
+    packageClassList:[...common.packageClassList,'AirportChaosNativePurchasePlugin','AirportChaosNativeRewardedAdPlugin','AirportChaosAgePlugin']};
+  const appConfig = {...commercial,airportChaosAppStoreOrigin:PRODUCTION_BACKEND_ORIGIN};
+  const writeId = id => writeFileSync(join(app,'Info.plist'),JSON.stringify({GADApplicationIdentifier:id,GADDelayAppMeasurementInit:true}));
+  const commercialPage = (name,domain) => page(name,domain).replace('connect-src',
+    "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src");
+  const sandboxEnv = {AIRPORT_CHAOS_INTERNAL:'NO', AIRPORT_CHAOS_SANDBOX:'YES',
+    AIRPORT_CHAOS_DISPLAY_NAME:'Airport Chaos Sandbox', SWIFT_ACTIVE_COMPILATION_CONDITIONS:'AIRPORT_CHAOS_SANDBOX'};
+  const sandboxConfig = {...commercial,airportChaosSandboxOrigin:STAGING_BACKEND_ORIGIN};
+  const sandboxPage = commercialPage('ios-sandbox',host);
+  writeId(commercialIds(true).app);
+  assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),0);
+  assert.equal(check(storeEnv,appConfig,commercialPage('appstore-production',storeHost)),1);
+  writeId('ca-app-pub-'+'1'.repeat(16)+'~'+'2'.repeat(10));
+  assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),1);
+  assert.equal(check(storeEnv,appConfig,page('appstore-production',storeHost)),1);
+  const storePage = commercialPage('appstore-production',storeHost);
   assert.equal(check(storeEnv,appConfig,storePage),0);
   assert.equal(check(storeEnv,appConfig,marker),1);
   assert.equal(check(storeEnv,appConfig,storePage+marker),1);

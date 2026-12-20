@@ -1,5 +1,5 @@
 import UIKit
-#if AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_APP_STORE
+#if AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_APP_STORE || AIRPORT_CHAOS_SANDBOX
 import AirportChaosInternalAuth
 #else
 import AirportChaosNativeAuth
@@ -12,7 +12,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE
+#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE && !AIRPORT_CHAOS_SANDBOX
         if let response = connectionOptions.notificationResponse { AirportPush.shared.open(response) }
 #endif
         window = UIWindow(windowScene: windowScene)

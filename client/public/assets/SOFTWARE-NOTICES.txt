@@ -246,6 +246,8 @@ interop-ios-for-google-sdks 101.0.0
 promises 2.4.1
 swift-package-manager-google-mobile-ads 13.9.0
 swift-package-manager-google-user-messaging-platform 3.1.0
+Both Swift Package Manager wrappers are Copyright 2021 Google LLC.
+For the separate Google Mobile Ads SDK terms see https://developers.google.com/admob/ios/terms
 
                                  Apache License
                            Version 2.0, January 2004

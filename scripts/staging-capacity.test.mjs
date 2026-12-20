@@ -22,9 +22,16 @@ test('private relay pins the staging host and uses only the selected agent ident
 
 test('only explicit staging, a specific revision and bounded durations and levels', () => {
   for (const invalid of [['--other', ...args.slice(1)], ['--staging', 'qa', 'baseline'],
-    [...args, 'https://example.invalid'], ...['0', '51', 'NaN', '10.5'].map(n => [...args.slice(0,3), n])])
+    [...args, 'https://example.invalid'], ...['0', '7', '21', '51', 'NaN', '10.5'].map(n => [...args.slice(0,3), n])])
     assert.throws(() => options(invalid));
   assert.equal(options(args).windows, 18);
+  for (const level of [6, 10, 15, 20, 25, 35, 50]) {
+    for (const scenario of ['public', 'mixed']) {
+      const parsed = options(['--staging', revision, scenario, String(level)]);
+      assert.equal(parsed.count, level);
+      assert.equal(parsed.windows, 18);
+    }
+  }
   assert.equal(options(['--staging', revision, 'baseline']).count, 0);
   assert.equal(options([...args, 'stability']).windows, 90);
 });

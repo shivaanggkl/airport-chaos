@@ -215,7 +215,8 @@ test('Pilot Hub presents live Missions and Free Fly cards with integrated naviga
   assert.match(css, /app-shell-header\.is-hub :is\(\.app-shell-action:not\(\.app-shell-avatar\), \.app-shell-wallet \.flight-header-credits\)/);
   assert.match(shell, /this\.advertise\.addEventListener\('click'/);
   assert.match(shell, /this\.friends\.addEventListener\('click'/);
-  assert.match(shell, /this\.advertise\.hidden = appStoreRelease \|\| isPage \|\| !data\.advertiseVisible/);
+  assert.match(read('client/src/bootstrap.ts'), /advertiseVisible: publicSponsorshipEnabled \|\| iosSponsorVisible\(\)/);
+  assert.match(shell, /this\.advertise\.hidden = isPage \|\| !data\.advertiseVisible/);
   assert.match(css, /\.app-shell-currency-icon img \{[^}]*width: 100%; height: 100%/);
   assert.match(shell, /brand\.addEventListener\('click', handlers\.home\)/);
   assert.match(shell, /this\.garage\.addEventListener\('click', handlers\.garage\)/);
