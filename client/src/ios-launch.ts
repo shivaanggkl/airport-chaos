@@ -2,9 +2,11 @@ import { registerPlugin } from '@capacitor/core';
 import { appleConsentPermitted } from './native-purchases';
 import { setCommercialAccess } from './transport';
 
-type Access = 'adult' | 'teen' | 'child' | 'unavailable' | 'pending' | 'denied' | 'restricted';
+type Access = 'adult' | 'teen' | 'child' | 'unavailable' | 'pending' | 'denied' | 'restricted'
+  | 'declined' | 'required' | 'unsupported';
 const access = registerPlugin<{
   check(): Promise<{ access: Access }>;
+  setAccess(options: { permitted: boolean }): Promise<{ enabled: boolean }>;
 }>('AirportChaosAge');
 
 // Never create a guest or start profile migration before the App Store checks.
@@ -25,6 +27,11 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
   let approved: 'teen' | 'adult' | undefined;
   let checking = false;
   let backgrounded = false;
+  let generation = 0;
+  const suspend = () => {
+    setCommercialAccess(false);
+    void access.setAccess({permitted:false}).catch(() => {});
+  };
   const hold = (text: string) => {
     message.textContent = text;
     if (!panel.open) panel.showModal();
@@ -32,25 +39,37 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
   const verify = async () => {
     if (checking || document.hidden) return;
     checking = true;
+    const attempt = generation;
     retry.disabled = true;
+    retry.hidden = false;
+    retry.textContent = 'TRY AGAIN';
     setCommercialAccess(false);
     try {
       // Ask once at launch. A foreground transition only checks the
       // transaction and withdrawal status, never re-prompts for age.
       const result = approved ?? (await access.check()).access;
       if (result !== 'adult' && result !== 'teen') {
+        retry.hidden = result === 'unsupported' || result === 'child' || result === 'denied';
+        if (result === 'declined') retry.textContent = 'CHECK SHARING AGAIN';
         hold(result === 'child' ? 'Airport Chaos is for players aged 13 and older.' :
+          result === 'unsupported' ? 'This device does not support Apple’s age range check. It needs iOS or iPadOS 26 or later.' :
+          result === 'declined' ? 'Sharing is optional. Without an age range, Airport Chaos cannot open a player account or start a flight.' :
+          result === 'required' ? 'An Apple age range check is required here before you can play.' :
           result === 'pending' ? 'Waiting for a parent or guardian to approve this update.' :
           result === 'restricted' || result === 'denied' ? 'Family settings restrict access. Please check with a parent or guardian.' :
-          'Your age range could not be confirmed. Check your Apple Account and iOS version, then try again.');
+          'Apple’s age range check is unavailable. Please try again later.');
         return;
       }
+      if (document.hidden || attempt !== generation) return;
       if (!await appleConsentPermitted()) {
         if (approved) { location.reload(); return; }
         hold('App access could not be verified. Check your connection and Apple Account permissions.');
         return;
       }
-      if (document.hidden) return;
+      if (document.hidden || attempt !== generation) return;
+      const { enabled } = await access.setAccess({permitted: result === 'adult'});
+      if (document.hidden || attempt !== generation) { suspend(); return; }
+      if (enabled !== (result === 'adult')) throw new Error('App access changed');
       setCommercialAccess(result === 'adult');
       panel.close();
       if (!approved) {
@@ -58,28 +77,31 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
         try { await start(); }
         catch {
           approved = undefined;
-          setCommercialAccess(false);
+          suspend();
           hold('Airport Chaos could not start. Reopen the app to try again.');
         }
       }
     } catch {
-      setCommercialAccess(false);
+      suspend();
       if (approved) { location.reload(); return; }
       hold('We could not verify app access. Check your connection and try again.');
     } finally {
       checking = false;
       retry.disabled = false;
+      if (!document.hidden && approved && generation !== attempt) void verify();
     }
   };
   retry.onclick = () => void verify();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       backgrounded = true;
-      setCommercialAccess(false);
+      generation++;
+      suspend();
+      if (approved) hold('Checking app access…');
+      else if (checking) hold('The access check was interrupted. Please try again.');
     } else if (backgrounded) {
       backgrounded = false;
-      if (approved) hold('Checking app access…');
-      void verify();
+      if (approved) void verify();
     }
   });
   await verify();

@@ -11,6 +11,17 @@ const endpoint = 'wss://airport-chaos-staging.onrender.com/';
 const emptyModes = () => ({ 'free-fly': 0, missions: 0, 'air-assault': 0, 'sky-duel': 0 });
 export class PilotError extends Error {}
 
+// Only the recipient sees their own pilot ID. The opponent is identified by
+// the temporary player ID from another verified Duel welcome in this run.
+export function verifyDuelParticipants(card, playerId, pilotId, duelPlayers) {
+  const isA = card.playerAId === playerId;
+  const opponent = isA ? card.playerBId : card.playerAId;
+  if (!duelPlayers.has(playerId) || !duelPlayers.has(opponent) || opponent === playerId ||
+      (!isA && card.playerBId !== playerId) || (isA ? card.pilotAId : card.pilotBId) !== pilotId ||
+      (isA ? card.pilotBId : card.pilotAId) !== opponent)
+    throw new PilotError('Unexpected Duel participant');
+}
+
 // Keep funded fixtures first in the reusable pool. Round Duel to real pairs.
 export function plan(scenario, count) {
   if (!['public', 'mixed'].includes(scenario) || !Number.isInteger(count) || count < 1 || count > 50)
@@ -75,7 +86,7 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
     return { mode, pilotId, meter: activity(mode), connected: false, transitionUntil: 0,
       headers: { Cookie: 'airport_chaos_session=' + cookie, Origin: origin, 'X-Expected-Pilot': pilotId } };
   });
-  const duelIds = new Set(roster.filter(r => r.mode === 'sky-duel').map(r => r.pilotId));
+  const duelPlayers = new Set();
   const control = new AbortController();
   const stop = AbortSignal.any([signal, control.signal]);
   setMaxListeners(0, stop);
@@ -206,6 +217,9 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
             const credits = m.profile.credits, fee = competitiveModes.skyDuel.entryCredits;
             if (!m.skyDuelStakesEnabled || !Number.isSafeInteger(credits) || credits < fee || credits > 1_000_000 - fee)
               throw new PilotError('Sky Duel pilot ineligible');
+            if (typeof playerId !== 'string' || !playerId || duelPlayers.has(playerId))
+              throw new PilotError('Invalid Duel player');
+            duelPlayers.add(playerId);
             send('skyDuelQueue');
           } else {
             setPose(m.airborneSpawn ?? m.runwaySpawn ?? runway(m.spawnPosition));
@@ -223,8 +237,8 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
           state();
           if (!m.active) send('skyDuelReady');
         } else if (duel && m.type === 'skyDuelLoading') {
-          if (!duelIds.has(m.pilotAId) || !duelIds.has(m.pilotBId) || m.pilotAId === m.pilotBId ||
-              ![m.pilotAId, m.pilotBId].includes(r.pilotId)) throw new PilotError('Unexpected Duel participant');
+          verifyDuelParticipants(m, playerId, r.pilotId, duelPlayers);
+          if (!m.matchId || (match && m.matchId !== match)) throw new PilotError('Unexpected Duel match');
           match = m.matchId;
           send('skyDuelPresentationReady');
         } else if (duel && m.type === 'skyDuelState') {
@@ -355,6 +369,7 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
         clearTimeout(handshake);
         clearTimeout(terminate);
         stop.removeEventListener('abort', finish);
+        if (duel) duelPlayers.delete(playerId);
         r.connected = false;
         r.meter.pause(performance.now());
         if (planned || stop.aborted) return resolve();

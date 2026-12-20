@@ -17,6 +17,20 @@
 - For a separately authorized production continuation, match the app ID and continuation unit across the signed bundle and [server settings](production-configuration.md). Verify the publisher, metadata and live SSV binding first. Only then allow `AIRPORT_CHAOS_ADMOB_IOS_LIVE_APPROVED=1` with master, iOS and continuation enabled and test mode off. No web or Android activation. Do not switch units or disable settlement while legitimate attempts remain open.
 - **Credit video hold.** The QA rules still grant 50, 75, 100, then 150 Credits per free-claim hour. In an isolated wallet a pilot at 450 could not enter Sky Duel. A synthetic +50 grant funded entry and the other winner received 1,000. The owner declined separating ad-earned Credits. Keep one shared Credit balance and preserve all existing eligibility, reward amounts, cooldowns, duel stakes and payouts. The pooled reward raises an unresolved question under [Google’s non-transferability requirement](https://support.google.com/admob/answer/7313578). Keep live Credit videos blocked pending provider clearance for these exact rules. Do not treat permission for the separate, zero-Credit continuation as approval for Credit rewards.
 
+For Mission Continue, [Google’s SSV tester](https://developers.google.com/admob/ios/ssv) can check callback delivery when a publisher unit is available. Use only an isolated test destination. [The handler](../server/src/index.ts) can acknowledge a signed but unmatched callback with HTTP 200. Confirm an eligible synthetic checkpoint, one receipt, one successful resume and zero ad Credits before reporting end-to-end success. Keep staging on the official demo unit.
+
+## Google policy inquiry • draft for owner approval, unsent
+
+After owner approval, sign in with the Ecleva LLC publisher account and use [AdMob Help → Contact us](https://support.google.com/admob/gethelp). Choose the closest policy category and the private publisher support option offered. [Available channels depend on the account](https://support.google.com/admob/answer/9948073). A community reply cannot clear this launch decision.
+
+> **Subject — Can rewarded Credits fund entry to a skill-based duel?**
+>
+> Ecleva LLC is preparing Airport Chaos for US iOS. Players earn Credits through gameplay. Our proposed optional Watch & Earn videos add 50, 75, 100 and 150 Credits in a one-hour window to that same balance. Players cannot buy Credits directly, convert purchased Sky Tokens into Credits, gift or trade Credits, redeem them for cash or withdraw money.
+>
+> Sky Duel is a skill-based flight combat match. Each player pays 500 Credits. The server awards the 1,000-Credit pool to the winner by score or forfeit. Draws and cancellations refund both entries. A player with 450 Credits could earn 50 from a video, enter and lose to another player who then receives the pool.
+>
+> Does this exact shared-balance design meet AdMob’s [non-transferability requirement](https://support.google.com/admob/answer/7313578), or does the opponent’s potential payout count as a transfer?
+
 ## Privacy and SDK inventory
 
 The pinned [Google Mobile Ads 13.9.0](https://github.com/googleads/swift-package-manager-google-mobile-ads/tree/13.9.0) and [UMP 3.1.0](https://github.com/googleads/swift-package-manager-google-user-messaging-platform/tree/3.1.0) matched cached iOS arm64 frameworks and package revisions. The [notices](../client/public/assets/SOFTWARE-NOTICES.txt) retain Apache 2.0 for both Google LLC wrappers. [Google SDK terms](https://developers.google.com/admob/ios/terms) also apply.

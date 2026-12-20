@@ -32,6 +32,10 @@ async function iosClient(platform, mode = 'testflight', scenario = '') {
       };
       export const registerPlugin = name => ({
         check: async () => { signal.calls++; return {access:signal.age}; },
+        setAccess: async ({permitted}) => {
+          signal.native = permitted && signal.age === 'adult' && !signal.refuse;
+          return {enabled:signal.native};
+        },
         consentStatusKey: async () => ({transactionDigest:signal.digest}),
         request: async options => {
           requests.push({name, ...options});
@@ -161,29 +165,51 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
     const app = await iosClient('ios','ios-sandbox',age);
     let starts = 0;
     await app.launchIos(async()=>{starts++;});
-    for (const unavailable of ['child','denied','pending','restricted','unavailable','unexpected']) {
+    for (const unavailable of ['child','denied','pending','restricted','unsupported','declined','required','unavailable','unexpected']) {
       app.signal.age = unavailable;
       elements.button.onclick();
       await new Promise(resolve=>setImmediate(resolve));
       assert.equal(elements.dialog.open,true);
       assert.equal(starts,0);
       assert.equal(app.requests.length,0);
+      assert.equal(app.signal.native === true,false);
+      if (unavailable==='unsupported') assert.equal(elements.button.hidden,true);
+      if (unavailable==='declined') {
+        assert.match(elements.p.textContent,/Sharing is optional/);
+        const checks=app.signal.calls;
+        document.hidden=true; visibility();
+        document.hidden=false; visibility();
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(app.signal.calls,checks);
+      }
+      if (unavailable==='required') assert.match(elements.p.textContent,/required here/);
     }
     app.signal.age=age;
     elements.button.onclick();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(starts,0);
+    assert.equal(app.signal.native === true,false);
     app.signal.permitted=true;
+    if (age==='adult') {
+      app.signal.refuse=true;
+      elements.button.onclick();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(starts,0);
+      assert.equal(app.signal.native,false);
+      app.signal.refuse=false;
+    }
     elements.button.onclick();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(starts,1);
     assert.equal(elements.dialog.open,false);
     assert.equal(await app.iosCommercialAccess(),age==='adult');
+    assert.equal(app.signal.native,age==='adult');
     const calls = app.signal.calls;
     const before = reloads;
     for (const lost of [false,true]) {
       document.hidden=true; visibility();
       assert.equal(await app.iosCommercialAccess(),false);
+      assert.equal(app.signal.native,false);
       if (lost && age==='adult') app.signal.permitted=false;
       if (lost && age==='teen') app.signal.digest='b'.repeat(64);
       document.hidden=false; visibility();
@@ -192,6 +218,7 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
       assert.equal(app.signal.calls,calls);
       assert.equal(reloads,before+Number(lost));
       assert.equal(await app.iosCommercialAccess(),!lost && age==='adult');
+      assert.equal(app.signal.native,!lost && age==='adult');
     }
   }
 });
