@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { enemyAiLevels, enemyAiProfile, skyHuntersDifficulty, type EnemyAiLevel } from '../../shared/enemy-ai.mjs';
 import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
+import { journeyDallas10 } from '../../shared/journey-mission.mjs';
 import { aircraftFlightEnvelope } from '../../shared/aircraft-flight-envelope.mjs';
 import { ballisticShotSpeed, fireIntervalMs } from '../../shared/protocol.mjs';
 import { airAssaultManifest, airAssaultTiers } from '../../shared/air-assault.mjs';
@@ -37,6 +38,17 @@ test('4 aircraft × 5 levels × every compatible livery including premium and re
    }
   }
  }
+});
+
+test('Mission 19 can spawn all four escorts and keeps their distinct health HUD identities', () => {
+  const mission = journeyDallas10;
+  for (let i = 0; i < mission.escortCount; i++) {
+    const aircraft = mission.escortAircraft[i];
+    const livery = mission.escortLiveries[i];
+    const escort = createOpponent({ ...definition, behavior: 'escort', aircraft, livery, health: mission.escortHealth[i] });
+    assert.deepEqual(escort.cosmetics, { [`livery:${aircraft}`]: livery });
+  }
+  assert.throws(() => createOpponent({ ...definition, aircraft: 'cargo', livery: 'nightowl-standard' }), /livery does not belong/);
 });
 
 test('invalid aircraft, city, level, cosmetic, hull, runway and client override are rejected without substitution',()=>{

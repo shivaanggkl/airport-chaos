@@ -21,7 +21,11 @@ export type OpponentRuntime = {
   detectedTarget?: string; detectedAt: number; dodgeAt: number; dodgeUntil: number;
   threatAt?: number; threatOwner?: string; tactics?: TacticalMemory;
 };
-const liveries = new Map(cosmeticCatalog.map(item => [item.id, item]));
+const opponentLiveryAircraft = new Map(cosmeticCatalog
+  .filter(item => item.category === 'livery')
+  .map(item => [item.id, item.aircraftRestriction]));
+// The stock Nightowl paint is outside the shop catalog. The escort HUD needs its explicit ID.
+opponentLiveryAircraft.set('nightowl-standard', 'privateJet');
 const finiteVector = (p: V) => p && [p.x,p.y,p.z].every(Number.isFinite);
 
 /** Server-authored only: no player entitlement or wallet operation occurs here. */
@@ -38,10 +42,10 @@ export function createOpponent(definition: OpponentDefinition): OpponentRuntime 
     !Number.isFinite(definition.health) || definition.health <= 0) throw new Error('Invalid opponent flight or hull');
   if (definition.airportId && !cityAirports[definition.cityId].some(a => a.id === definition.airportId)) throw new Error('Invalid opponent runway');
   if (definition.encounterId !== undefined && (!definition.encounterId || !definition.ownerId)) throw new Error('Invalid opponent encounter ownership');
-  const cosmetic = definition.livery === undefined ? undefined : liveries.get(definition.livery);
-  if (definition.livery !== undefined && (!cosmetic || cosmetic.category !== 'livery' || cosmetic.aircraftRestriction !== definition.aircraft)) throw new Error('Opponent livery does not belong to aircraft');
+  const { aircraft, livery } = definition;
+  if (livery !== undefined && opponentLiveryAircraft.get(livery) !== aircraft) throw new Error('Opponent livery does not belong to aircraft');
   return { definition: Object.freeze({ ...definition, position: Object.freeze({...definition.position}), rotation: Object.freeze({...definition.rotation}) }),
-    profile, cosmetics: Object.freeze(cosmetic ? { [`livery:${definition.aircraft}`]: cosmetic.id } : {}), detectedAt: 0,
+    profile, cosmetics: Object.freeze(livery !== undefined ? { [`livery:${aircraft}`]: livery } : {}), detectedAt: 0,
     dodgeAt: -Infinity, dodgeUntil: 0 };
 }
 
