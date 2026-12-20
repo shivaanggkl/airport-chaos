@@ -28,7 +28,7 @@ test('Direct homepage modes keep separate mission and multiplayer routes', () =>
   assert.match(bootstrap, /type CityJourneyMode = 'missions' \| 'free-fly' \| 'multiplayer'/);
   assert.match(bootstrap, /requestHubFly\('missions'\)[\s\S]*showSelector\('', \{ mode: 'multiplayer', preferDallas: true \}\)/);
   assert.match(bootstrap, /if \(cityJourneyMode === 'free-fly'\) \{\s*abandonPendingJourneyLaunch\(\);\s*showTimeSelection\(city\);\s*return;/);
-  assert.match(bootstrap, /if \(city\.id === 'dallas'\) \{\s*showMissionJourney\(\)/);
+  assert.match(bootstrap, /if \(city\.id === 'dallas'\) \{\s*if \(cityJourneyMode === 'missions' && !dallasUnlocked\(\)\) \{[\s\S]*?openDallasLocked\([\s\S]*?return;\s*\}\s*showMissionJourney\(true, true, city\);\s*return;/);
   assert.match(bootstrap, /if \(state\.training\) void startTrainingFromHub\(\)/);
   assert.match(bootstrap, /cityJourneyMode === 'missions' \? 'VIEW MISSIONS' : 'CONTINUE'/);
   assert.doesNotMatch(missionJourney, /data-mission-free|FREE FLY DALLAS/);
@@ -76,7 +76,7 @@ test('short landscape restores two-column progress and Garage presentation', () 
 test('canceling completed training leaves Dallas available to launch', () => {
   const activate=bootstrap.slice(bootstrap.indexOf('function activateCityJourneyCard('),bootstrap.indexOf('function cityJourneyFullCardSrc('));
   const training=bootstrap.slice(bootstrap.indexOf('async function startTrainingFromHub('),bootstrap.indexOf('async function enterCity('));
-  const code=ts.transpileModule(activate+training,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const code=ts.transpileModule((activate+training).replaceAll('import.meta.env.DEV','false'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   let promptCount=0, dallasLaunches=0;
   const context={cityJourneyLaunching:false,pendingDallasUnlock:false,cityJourneyMode:'missions',cityJourneyClickBlockedUntil:0,
     cityJourneyIndex:0,cityJourneyEntries:[{id:'milwaukee'},{id:'dallas'}],authoritativeHomeProfile:{tutorial:{completedAt:1}},

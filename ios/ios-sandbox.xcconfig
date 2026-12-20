@@ -1,0 +1,9 @@
+// Unsigned local validation or an authorized, separately signed Sandbox run.
+AIRPORT_CHAOS_BACKEND_HOST = airport-chaos-staging.onrender.com
+AIRPORT_CHAOS_DISPLAY_NAME = Airport Chaos Sandbox
+AIRPORT_CHAOS_INTERNAL = NO
+AIRPORT_CHAOS_APP_STORE = NO
+AIRPORT_CHAOS_SANDBOX = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) AIRPORT_CHAOS_SANDBOX
+CURRENT_PROJECT_VERSION = 4
+CAPACITOR_DEBUG = false

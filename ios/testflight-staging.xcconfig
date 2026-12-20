@@ -1,0 +1,7 @@
+// Pass explicitly with -configuration Release -xcconfig ios/testflight-staging.xcconfig.
+// Do not change the app identifier, signing identity or provisioning here.
+AIRPORT_CHAOS_BACKEND_HOST = airport-chaos-staging.onrender.com
+AIRPORT_CHAOS_DISPLAY_NAME = Airport Chaos QA
+AIRPORT_CHAOS_INTERNAL = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) AIRPORT_CHAOS_INTERNAL
+CAPACITOR_DEBUG = false

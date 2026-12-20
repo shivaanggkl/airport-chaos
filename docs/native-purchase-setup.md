@@ -1,32 +1,54 @@
-# Firehawk native purchase setup
-
-The shared server entitlement is `REDSPEAR_FIGHTER_PREMIUM`. Store proof is
-verified by the Airport Chaos server before that entitlement is granted. No
-store credential belongs in the iOS or Android bundle.
+# iOS Sky Token purchases
 
 ## App Store Connect
 
-- Product ID: `com.vadensoftware.airportchaos.firehawk`
-- Type: Non-Consumable
-- Reference name: `Firehawk Permanent Unlock`
-- Display name: `Firehawk`
-- Description: `Permanently unlock the Firehawk aircraft in Airport Chaos.`
-- United States price: exactly `$24.00 USD`
-- App Store Server Notifications V2 URL:
-  `https://fly.vadensoftware.com/api/store/apple/notifications`
+Ecleva LLC • Airport Chaos • `com.vadensoftware.airportchaos`. The Assignment 16 account check found the Paid Apps Agreement, banking and US tax active. The four localized US-only [consumable products](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/create-consumable-or-non-consumable-in-app-purchases/) are drafts in Prepare for Submission. These are repeatable purchases. Purchased Tokens do not expire or convert to cash. [Apple’s US price table](https://developer.apple.com/in-app-purchase/) supports whole dollars. Never substitute a nearby price.
 
-Create the product under the existing `com.vadensoftware.airportchaos` app,
-complete its localization and review metadata, and make it available to the
-Apple Sandbox/TestFlight build. If App Store Connect does not offer an exact
-$24.00 price point, stop instead of substituting another price.
+| Product ID | US price | English display name | Description |
+| --- | ---: | --- | --- |
+| `com.vadensoftware.airportchaos.skytokens100` | $1.00 | 100 Sky Tokens | 100 Sky Tokens for aircraft and cosmetics. |
+| `com.vadensoftware.airportchaos.skytokens500` | $5.00 | 500 Sky Tokens | 500 Sky Tokens for aircraft and cosmetics. |
+| `com.vadensoftware.airportchaos.skytokens1200` | $12.00 | 1,200 Sky Tokens | 1,200 Sky Tokens for aircraft and cosmetics. |
+| `com.vadensoftware.airportchaos.skytokens2400` | $24.00 | 2,400 Sky Tokens | 2,400 Sky Tokens for aircraft and cosmetics. |
 
-The server needs `AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT` (`sandbox` during
-Sandbox/TestFlight validation, `production` for release), the numeric App
-Apple ID in `AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID`, and Apple's public root CA
-DER certificates as comma-separated base64 in
-`AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64`.
+**Review materials pending.** On a verified, eligible test account, open the Hub → Sky Tokens balance. Check each localized price returned by StoreKit. Capture [the actual purchase screen](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/) with the relevant quantity, price and Buy button fully visible for each product. Exclude personal details. Suggested review note for each item — Sign in with the provided review login. Tap the Sky Tokens balance on the Hub, choose the specified quantity, tap Buy and confirm Apple's sandbox prompt. The updated balance is tied to that signed-in pilot. The Garage shows eligible unlocks. Include the four products with the first approved submission. This setup does not authorize upload or submission.
 
-## Google Play Console
+## Separate server configurations
+
+Use the existing [protected transition](ios-production-cutover.md). Only change switches after the legacy web application has stopped. Never enable a production-verification key on staging. Use server-only settings. The existing internal build has no StoreKit plugin.
+
+| Setting | Dedicated sandbox on staging | Production after approval |
+| --- | --- | --- |
+| `AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT` | `sandbox` | `production` |
+| `AIRPORT_CHAOS_SKY_TOKEN_IOS_SANDBOX_ENABLED` | `true` | `false` |
+| `AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED` | `false` | `true` |
+| `AIRPORT_CHAOS_SKY_TOKEN_IOS_INDEPENDENT` | `false` | `true` |
+| `AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED` and `AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED` | `false` | `false` |
+| `AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED` | `false` | `false` |
+
+Use the numeric App Apple ID from App Information in `AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID` and approved [Apple root certificates](https://www.apple.com/certificateauthority/) as comma-separated base64 DER in `AIRPORT_CHAOS_APPLE_IAP_ROOT_CERTIFICATES_BASE64`. Keep the account, origin, signing chain and environment consistent. Confirm [Paid Apps status](https://developer.apple.com/documentation/technotes/tn3186-troubleshooting-in-app-purchases-availability-in-the-sandbox). New iOS sales can be paused independently by switching off the respective iOS flag. Keep verification and recovery configured.
+
+In App Information → [App Store Server Notifications](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/enter-server-urls-for-app-store-server-notifications/) use **Version 2** separately for each server. Verify both with Apple test notifications after authorization.
+
+- Sandbox — `https://airport-chaos-staging.onrender.com/api/store/apple/notifications`
+- Production — `https://fly.vadensoftware.com/api/store/apple/notifications`
+
+**Review isolation is required.** [App Review uses the sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). A staging developer build proves only the staging path. The live verifier intentionally rejects sandbox proofs. Before submission provide and test an isolated review account, receipt verifier and wallet behind the approved public backend. Never grant sandbox currency to a real account or infer review status from a client flag.
+
+## Verification before submission
+
+1. Use an authorized development build on iOS 26+ with Declared Age Range, a verified sandbox app transaction, US storefront and sandbox tester. Check all four exact prices, eligibility, pending approval, cancellation, rejected requests and successful purchases. Record opening balance, expected grant net of any existing deficit, receipt count, closing balance and unchanged Credits.
+2. Interrupt after authorization, sign back into the same synthetic pilot, and verify [unfinished transactions](https://developer.apple.com/documentation/storekit/transaction/unfinished) are finished only after durable verification. Try a different pilot, a second device and a clean simulator installation. Confirm no duplicate grants, wrong-account delivery or ownership loss.
+3. Exercise signed [one-time charge, refund, revoke and reversal events](https://developer.apple.com/documentation/appstoreservernotifications/notificationtype), including callback-first, delay and duplicate delivery. Verify [prorated refund percentages](https://developer.apple.com/documentation/appstoreservernotifications/revocationpercentage), deficit recovery and independently owned aircraft. Consumption requests never trigger automatic disclosure of usage.
+4. Test [parental consent withdrawal](https://developer.apple.com/support/age-assurance/) independently. The server verifies the outer and nested app signatures and records a scoped digest in its existing notification ledger. The iOS consent check sends the same digest without a raw app transaction ID. A negative lookup cannot prove age or permission. Recheck after restoring a backup for any missed notifications. Review restoration of consent separately.
+
+No provider sandbox, real-device purchase, refund delivery or installed-app recovery is established by synthetic tests alone.
+
+## Historical Firehawk
+
+Do not create, enable or sell direct Firehawk products. Preserve `com.vadensoftware.airportchaos.firehawk`, the Google `firehawk` ID and the existing `REDSPEAR_FIGHTER_PREMIUM` entitlement for verified historical recovery. The $24 legacy entitlement and $9.99 historical Stripe receipt are separate from the 2,400-Token pack.
+
+## Existing Google Play recovery configuration (Android postponed)
 
 - Product ID: `firehawk`
 - Product type: one-time product, permanent/non-consumed entitlement
@@ -34,10 +56,8 @@ DER certificates as comma-separated base64 in
 - Description: `Permanently unlock the Firehawk aircraft in Airport Chaos.`
 - United States price: exactly `$24.00 USD`
 
-Activate the product for an internal-testing release, add license testers, and
-grant a least-privilege service account access to verify and acknowledge
-purchases with the Google Play Developer API. Configure Real-time Developer
-Notifications through Pub/Sub to push to
+Keep the legacy verification and acknowledgement configuration available.
+Preserve Real-time Developer Notifications through authenticated Pub/Sub at
 `https://fly.vadensoftware.com/api/store/google/notifications` using an OIDC
 service account.
 

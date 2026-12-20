@@ -109,10 +109,14 @@ export class SkyTokenStore {
 
   updateBalance(balance: number): void { this.balance.textContent = balance.toLocaleString(); }
   setMessage(message: string): void { this.message.textContent = message; }
-  close(): void {
-    if (this.busy) return;
+  close(pilotChanged = false): void {
+    if (this.busy && !pilotChanged) return;
     if (this.overlay.hidden) return;
     this.overlay.hidden = true;
+    if (pilotChanged) {
+      this.list.replaceChildren();
+      this.message.textContent = this.balance.textContent = '';
+    }
     this.onClose?.();
     if (this.previousFocus?.isConnected) this.previousFocus.focus();
     this.previousFocus = null;

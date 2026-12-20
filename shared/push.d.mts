@@ -1,3 +1,4 @@
+export const publicPushDeliveryEnabled: boolean;
 export type PushType = 'N01' | 'N02' | 'N03' | 'N04' | 'N05' | 'N06' | 'N07' | 'N08';
 export type PushSetting = Exclude<PushType, 'N07' | 'N08'> | 'updates' | 'enabled';
 export type PushPreferences = Record<PushSetting, boolean>;

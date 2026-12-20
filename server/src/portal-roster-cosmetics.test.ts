@@ -10,8 +10,8 @@ test('committed public portal roster preserves humans and profile-less bot cosme
     const start = source.indexOf('function sendPortal(');
     const fn = source.slice(start, source.indexOf('\nfunction applyPortalPose', start));
     const peers = [
-        { profile: { cosmetics: { equipped: { paint: 'human' } } } },
-        { npcOpponent: { cosmetics: { paint: 'npc' } } },
+        { displayName: 'Custom Pilot', publicAlias: 'Pilot-123456', profile: { cosmetics: { equipped: { paint: 'human' } } } },
+        { displayName: 'NPC', npcOpponent: { cosmetics: { paint: 'npc' } } },
         { bot: { opponent: { cosmetics: { paint: 'bot' } } } },
         { bot: { escort: true } },
         {},
@@ -29,6 +29,9 @@ test('committed public portal roster preserves humans and profile-less bot cosme
         transportEscortCosmetics: (bot: any) => bot?.escort ? { paint: 'escort' } : undefined,
     });
     assert.equal(packet.players.length, peers.length);
+    assert.equal(packet.players[0].displayName, 'Pilot-123456');
+    assert.equal(packet.players[1].displayName, 'NPC');
+    assert.equal(JSON.stringify(packet).includes('Custom Pilot'), false);
     assert.deepEqual(JSON.parse(JSON.stringify(packet.players.map((peer: any) => peer.equippedCosmetics))), [
         { paint: 'human' }, { paint: 'npc' }, { paint: 'bot' }, { paint: 'escort' }, {},
     ]);

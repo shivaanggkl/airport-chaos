@@ -64,6 +64,8 @@ try {
   const pilots = count ? await activity.prepare({ db, count, scenario, passes }) : [];
   child = fork(new URL('./performance-probe.mjs', import.meta.url), [], {
     env: { NODE_ENV: 'test', PORT: '0', AIRPORT_CHAOS_PROFILE_DB: db,
+      // Scope the requested admission limit to this synthetic child only.
+      AIRPORT_CHAOS_MAX_ACTIVE_PLAYERS: String(count || 6),
       PERF_IPV6: count > 60 ? '1' : '0',
       AIRPORT_CHAOS_SKY_DUEL_STAKES_ENABLED: '1' },
     execArgv: [], silent: true,

@@ -166,22 +166,41 @@ export class PushStore {
       WHERE pilot_id=? ORDER BY awarded_at DESC LIMIT 1),'') WHERE pilot=?`).run(pilot,pilot);
   }
 
-  request(session: SessionIdentity, data: Record<string,unknown>, now = Date.now()) {
+  request(session: SessionIdentity, data: Record<string,unknown>, now = Date.now(), ready = true) {
     const {pilotId: pilot,tokenHash} = session;
-    const {installation,zone,token,foreground,action,key,value,event} = data;
-    if (pilot !== data.pilot || typeof installation !== 'string' || !uuid.test(installation) ||
+    const {action,key,value,event} = data;
+    if (pilot !== data.pilot || typeof action !== 'string' ||
+        !['status','revoke','sync','enroll','change','shown','dismissed','denied','open','view'].includes(action)) return;
+    const revoke = action === 'revoke' || data.revoked === true;
+    let device: { installation:string; zone:string; foreground:boolean; token?:string } | undefined;
+    if (ready && !revoke && (action === 'sync' || action === 'enroll')) {
+      const {installation,zone,foreground,token} = data;
+      if (typeof installation !== 'string' || !uuid.test(installation) ||
         typeof zone !== 'string' || zone.length > 64 || !/^[A-Za-z_]+(?:\/[\w+_-]+){0,2}$/.test(zone) ||
-        typeof foreground !== 'boolean' || typeof action !== 'string' ||
-        !['sync','enroll','change','shown','dismissed','denied','open','view'].includes(action) ||
+        typeof foreground !== 'boolean' ||
         (token !== undefined && (typeof token !== 'string' || !/^[\w:.-]{20,4096}$/.test(token)))) return;
-    try { clock(zone,now); } catch { return; }
+      try { clock(zone,now); } catch { return; }
+      device = {installation,zone,foreground,token};
+    }
     return this.atomic(() => {
       if (!this.db.prepare('SELECT 1 FROM pilot_sessions WHERE pilot_id=? AND token_hash=? AND revoked_at IS NULL AND expires_at>?')
         .get(pilot,tokenHash,now)) return;
-      this.db.prepare('INSERT OR IGNORE INTO push_accounts(pilot,active,zone,enrolled) VALUES(?,0,?,?)').run(pilot,zone,now);
-      const a = this.account(pilot)!;
-      const prefs = preferences(a);
-      const before = this.devices(pilot,now)[0];
+      // Old clients can still send full sync payloads. A paused service or revoked
+      // device must never create an account, update activity or rebind a token.
+      const current = this.account(pilot);
+      const prefs = current ? preferences(current) : {...defaults};
+      const disabled = !current?.consent || !prefs.enabled;
+      const optOut = action === 'change' && key === 'enabled' && value === false && current;
+      if ((!ready && !optOut) || revoke || action === 'status' || (action === 'sync' && disabled)) {
+        if (revoke || !ready || disabled) this.db.prepare('DELETE FROM push_devices WHERE session=? AND pilot=?').run(tokenHash,pilot);
+        return { prefs, consent: Boolean(current?.consent),
+          prompted: Boolean(current?.prompted), binding: '' };
+      }
+      if (!current) {
+        if (action !== 'enroll' && action !== 'shown') return { unavailable: true };
+        this.db.prepare('INSERT INTO push_accounts(pilot,active,zone,enrolled) VALUES(?,0,?,?)').run(pilot,device?.zone ?? 'UTC',now);
+      }
+      const a = current ?? this.account(pilot)!;
       let destination: PushDestination | undefined;
       if (action === 'view') this.viewed(pilot,data.section === 'daily',data.section === 'leaderboard',now);
       if (action === 'open') {
@@ -219,17 +238,22 @@ export class PushStore {
         a.prompted = 1;
         this.metric(pilot,action,'permission',event);
       }
+      if (!prefs.enabled) this.db.prepare('DELETE FROM push_devices WHERE session=?').run(tokenHash);
+      if (!device || !prefs.enabled || !a.consent) {
+        if (action === 'open' && prefs.enabled && a.consent) this.activity(a,now);
+        return { prefs, consent: Boolean(a.consent), prompted: Boolean(a.prompted), destination, binding: '' };
+      }
+      const {installation,zone,foreground,token} = device;
+      const before = this.devices(pilot,now)[0];
       const old = this.db.prepare('SELECT binding,token,cities FROM push_devices WHERE installation=? AND pilot=? AND session=?')
         .get(installation,pilot,tokenHash);
       const binding = String(old?.binding ?? randomUUID());
       // An installed build may lack a newly released city. Its catalog can only narrow server availability.
       const cities = Array.isArray(data.cities) ? JSON.stringify(data.cities.filter(id =>
         typeof id === 'string' && Object.hasOwn(cityRegistry,id))) : String(old?.cities ?? '[]');
-      // A fresh guest on the same installation must invalidate any previous owner's registration,
-      // even when this pilot has not consented to registering a new token.
+      // Only a consented registration can replace the previous device binding.
       this.db.prepare('DELETE FROM push_devices WHERE installation=? AND session!=?').run(installation,tokenHash);
-      if (data.revoked === true || !prefs.enabled) this.db.prepare('DELETE FROM push_devices WHERE session=?').run(tokenHash);
-      else if (a.consent && (token || old?.token)) {
+      if (token || old?.token) {
         this.db.prepare('INSERT OR REPLACE INTO push_devices VALUES(?,?,?,?,?,?,?,?,?)')
           .run(installation,pilot,tokenHash,token ?? old!.token,binding,zone,now,+foreground,cities);
         if (!foreground) this.resume(pilot,now);
@@ -241,12 +265,12 @@ export class PushStore {
         this.db.prepare("UPDATE push_jobs SET due=MIN(due,?) WHERE pilot=? AND state='pending' AND kind!='N06'").run(now,pilot);
       }
       this.activity(a,now);
-      if (a.consent && prefs.enabled && (before || token)) {
+      if (before || token) {
         if ((!before && token) || action === 'enroll') this.reward(a,now);
         this.weekly(a,now);
       }
-      return { prefs, consent: Boolean(a.consent), prompted: Boolean(a.prompted), destination,
-        binding: a.consent && prefs.enabled && !data.revoked ? binding : '' };
+      return { prefs, consent: true, prompted: Boolean(a.prompted), destination,
+        binding: token || old?.token ? binding : '' };
     });
   }
 

@@ -31,10 +31,11 @@ test('exit flight and city guide behavior remains available without cluttering a
   assert.match(main, /exitFlight: requestFlightExit/);
   assert.match(main, /Current mission progress will be abandoned\./);
   assert.match(main, /abandonMission: \{ cityId: missionCityId, expectedAttemptId: activeMission\.attemptId \}/);
-  assert.match(main, /latest\.pilotId !== serverProfile\.pilotId \|\| profileActiveMissionAttempt\(latest\)/);
+  assert.match(main, /pilotId === connectedPilot &&\s*pilotId === sessionPilot && pilotId === serverProfile\.pilotId/);
+  assert.match(main, /!pilot\.accepts\(latest\) \|\| profileActiveMissionAttempt\(latest\)/);
   assert.match(main, /closingSocket\.addEventListener\('close'/);
   assert.match(main, /url\.searchParams\.delete\(CITY_QUERY_PARAM\)/);
-  assert.equal(cityDefinition('dallas')?.briefing?.title, 'DALLAS OPERATIONS');
+  assert.equal(cityDefinition('dallas')?.briefing?.title, 'SKY PLAINS OPERATIONS');
   assert.match(cityDefinition('dallas')?.briefing?.summary ?? '', /contracts, capture territories, fight rivals/);
   assert.ok(cityDefinition('milwaukee')?.briefing);
   assert.match(main, /if \(guidedTutorialActive \|\| trainingRequested\) return;/);

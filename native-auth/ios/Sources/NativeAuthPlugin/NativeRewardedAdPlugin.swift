@@ -30,7 +30,7 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
     @objc public func loadAd(_ call: CAPPluginCall) {
         Task { @MainActor in
             guard !loading, rewardedAd == nil, showCall == nil,
-                  let adUnitID = call.getString("adUnitId"), qaAdUnit(adUnitID),
+                  let adUnitID = call.getString("adUnitId"), allowedUnits.contains(adUnitID),
                   let customData = call.getString("customData"), validReference(customData) else {
                 call.reject("Unable to start video.")
                 return
@@ -41,19 +41,23 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
             do {
                 try await prepareConsent()
                 guard generation == loadGeneration else { return }
-                guard ConsentInformation.shared.canRequestAds else {
+                guard allowedUnits.contains(adUnitID), ConsentInformation.shared.canRequestAds else {
                     loading = false
                     loadCall = nil
                     call.reject("Video privacy choices are required before loading an ad.")
                     return
                 }
                 if !sdkStarted {
-                    sdkStarted = true
+                    MobileAds.shared.requestConfiguration.maxAdContentRating = .general
                     MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState = .disabled
                     MobileAds.shared.requestConfiguration.setPublisherFirstPartyIDEnabled(false)
                     await MobileAds.shared.start()
+                    sdkStarted = true
                 }
                 guard generation == loadGeneration else { return }
+                guard allowedUnits.contains(adUnitID), ConsentInformation.shared.canRequestAds else {
+                    throw NSError(domain: "VideoPrivacy", code: 2)
+                }
                 let request = Request()
                 let extras = Extras()
                 extras.additionalParameters = ["npa": "1"]
@@ -79,8 +83,8 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
     }
 
     @objc public func showAd(_ call: CAPPluginCall) {
-        Task { @MainActor in
-            guard !privacyBusy, UIApplication.shared.applicationState == .active, ConsentInformation.shared.canRequestAds,
+        Task { @MainActor [self] in
+            guard !allowedUnits.isEmpty, !privacyBusy, UIApplication.shared.applicationState == .active, ConsentInformation.shared.canRequestAds,
                   showCall == nil, let ad = rewardedAd, let presenter = bridge?.viewController else {
                 rewardedAd = nil
                 call.reject("Unable to start video.")
@@ -91,17 +95,33 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
             showCall = call
             qualified = false
             ad.fullScreenContentDelegate = self
-            ad.present(from: presenter) { [weak self] in
+            ad.present(from: presenter) { [weak self, weak ad] in
+                guard let ad, self?.presentingAd === ad else { return }
                 self?.qualified = true
+            }
+            // Recover a missing presentation callback after an interruption. Never
+            // time out a visible ad or dismiss another controller on the user's behalf.
+            Task { @MainActor [weak self, weak ad] in
+                while true {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    guard let self, let ad, self.presentingAd === ad else { return }
+                    if UIApplication.shared.applicationState == .active && presenter.viewIfLoaded?.window?.isKeyWindow == true &&
+                        presenter.presentedViewController == nil {
+                        self.finishShow(state: self.qualified ? "qualified" : "failed")
+                        return
+                    }
+                }
             }
         }
     }
 
     public func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        guard presentingAd === (ad as AnyObject) else { return }
         finishShow(state: qualified ? "qualified" : "closed")
     }
 
     public func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        guard presentingAd === (ad as AnyObject) else { return }
         finishShow(state: "failed")
     }
 
@@ -126,23 +146,44 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
         }
     }
 
-    private var qaEnabled: Bool {
-#if DEBUG
-        return true
+    @MainActor private var allowedUnits: Set<String> {
+#if AIRPORT_CHAOS_COMMERCIAL
+        guard AirportChaosAgePlugin.commercialAccess,
+              let info = Bundle.main.infoDictionary,
+              info["GADDelayAppMeasurementInit"] as? Bool == true,
+              let appID = info["GADApplicationIdentifier"] as? String else { return [] }
+#if AIRPORT_CHAOS_AD_TEST
+        guard info["AirportChaosBackendHost"] as? String == "airport-chaos-staging.onrender.com",
+              appID == "ca-app-pub-3940256099942544~1458002511" else { return [] }
+        return ["ca-app-pub-3940256099942544/1712485313"]
 #else
-        return false
+        guard info["AirportChaosBackendHost"] as? String == "fly.vadensoftware.com",
+              appID.range(of: #"^ca-app-pub-[0-9]{16}~[0-9]{10}$"#, options: .regularExpression) != nil,
+              !appID.hasPrefix("ca-app-pub-3940256099942544"),
+              let unit = info["AirportChaosAdMobContinuationUnit"] as? String,
+              unit.range(of: #"^ca-app-pub-[0-9]{16}/[0-9]{10}$"#, options: .regularExpression) != nil,
+              unit.hasPrefix(String(appID.prefix { $0 != "~" }) + "/"),
+              unit != (info["AirportChaosAdMobCreditUnit"] as? String) else { return [] }
+        return [unit]
+#endif
+#else
+#if DEBUG
+        return ["ca-app-pub-3940256099942544/1712485313"]
+#else
+        return []
+#endif
 #endif
     }
 
-    private func qaAdUnit(_ value: String) -> Bool {
-        qaEnabled && value == "ca-app-pub-3940256099942544/1712485313"
-    }
-
     @MainActor private func prepareConsent() async throws {
+        guard !allowedUnits.isEmpty else { throw NSError(domain: "VideoPrivacy", code: 2) }
         if privacyPrepared { return }
         guard !privacyBusy else { throw NSError(domain: "VideoPrivacy", code: 1) }
         privacyBusy = true
         defer { privacyBusy = false }
+#if AIRPORT_CHAOS_COMMERCIAL
+        UserDefaults.standard.set(true, forKey: "gad_rdp")
+#endif
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters())
             try await ConsentForm.loadAndPresentIfRequired(from: bridge?.viewController)
@@ -156,14 +197,14 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
 
     @objc public func getPrivacyStatus(_ call: CAPPluginCall) {
         Task { @MainActor in
-            call.resolve(["required": qaEnabled && ConsentInformation.shared.privacyOptionsRequirementStatus == .required,
-                          "canRequestAds": qaEnabled && ConsentInformation.shared.canRequestAds])
+            call.resolve(["required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required,
+                          "canRequestAds": !allowedUnits.isEmpty && ConsentInformation.shared.canRequestAds])
         }
     }
 
     @objc public func preparePrivacy(_ call: CAPPluginCall) {
         Task { @MainActor in
-            guard qaEnabled else { call.resolve(["required": false, "canRequestAds": false]); return }
+            guard !allowedUnits.isEmpty else { call.resolve(["required": false, "canRequestAds": false]); return }
             do {
                 try await prepareConsent()
                 call.resolve(["required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required,
@@ -178,7 +219,7 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
 
     @objc public func showPrivacyOptions(_ call: CAPPluginCall) {
         Task { @MainActor in
-            guard qaEnabled, !loading, showCall == nil, !privacyBusy,
+            guard !loading, showCall == nil, !privacyBusy,
                   ConsentInformation.shared.privacyOptionsRequirementStatus == .required else {
                 call.reject("Video privacy options are unavailable."); return
             }

@@ -3,6 +3,7 @@ import { policyPage } from '../server/src/legal-pages.ts';
 import { readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
+import { publicSponsorshipEnabled } from '../shared/advertising-packages.mjs';
 import sonnissSelection from '../scripts/audio/sonniss-selection.json';
 import { audioClips } from './src/audio-clips';
 
@@ -29,13 +30,17 @@ const publicPages = (): Plugin => ({
   configurePreviewServer(server) { server.middlewares.use(publicPageMiddleware); },
 });
 
+const lightweightIos = (mode: string) => mode === 'testflight' || mode === 'ios-sandbox' || mode === 'appstore';
+
 const releaseChecks = (): Plugin => ({
   name: 'airport-chaos-release-checks',
   apply: 'build',
   configResolved({ isProduction, mode, envDir }) {
     if (!isProduction) throw new Error('Release builds require production settings.');
+    if (lightweightIos(mode) && publicSponsorshipEnabled) throw new Error('Lightweight iOS requires sponsorships off.');
     const env = loadEnv(mode, envDir, 'VITE_');
-    const expected = mode === 'staging' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
+    if (!['production', 'staging', 'testflight', 'appstore', 'ios-sandbox'].includes(mode)) throw new Error('Unknown release build mode.');
+    const expected = mode === 'staging' || mode === 'testflight' || mode === 'ios-sandbox' ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN;
     if (env.VITE_NATIVE_BACKEND_ORIGIN && env.VITE_NATIVE_BACKEND_ORIGIN !== expected) {
       throw new Error('VITE_NATIVE_BACKEND_ORIGIN does not match the build mode.');
     }
@@ -82,6 +87,12 @@ const releaseChecks = (): Plugin => ({
 export default defineConfig(({ command, mode }) => ({
   // A release must never embed arbitrary local VITE_* values.
   envPrefix: command === 'serve' ? ['VITE_WS_URL'] : mode === 'staging' ? ['VITE_STAGING_TOKEN_STORE_PREVIEW'] : [],
-  plugins: [publicPages(), releaseChecks()],
-  build: { rollupOptions: { input: { main: resolve(import.meta.dirname, 'index.html'), advertise: resolve(import.meta.dirname, 'advertise.html') } } },
+  plugins: [publicPages(), releaseChecks(), lightweightIos(mode) && {
+    name: 'ios-release-channel',
+    transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'airport-chaos-channel', content: mode === 'appstore' ? 'appstore-production' : mode === 'ios-sandbox' ? 'ios-sandbox' : 'testflight-staging' } }],
+  }],
+  build: { rollupOptions: { input: {
+    main: resolve(import.meta.dirname, 'index.html'),
+    ...(lightweightIos(mode) ? {} : { advertise: resolve(import.meta.dirname, 'advertise.html') }),
+  } } },
 }));

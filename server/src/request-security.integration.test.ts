@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PRODUCTION_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
+import { advertisingEmailWaitlistConsent } from '../../shared/advertising-packages.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +16,7 @@ import { createBackup } from './database-backup.js';
 import { cutoverEvidence } from './staging-cutover.js';
 import { initializeDatabase } from './database-migration.js';
 import { PlayerProfileStore } from './player-profiles.js';
+import { publicPilotAliases } from './public-pilot-names.js';
 import { maxRealtimePayload, RealtimeBudget, validRealtimeMessage } from './realtime-security.js';
 
 test('flight input limits allow normal traffic and full discovery sync, then recover after bursts', () => {
@@ -45,6 +47,28 @@ async function receivePacket(socket: WebSocket, type: string) {
   assert.fail(`Socket closed before ${type}`);
 }
 
+test('public aliases are server-only and independent of private profile edits', () => {
+  for (const environment of ['local', 'unknown'] as const) assert.equal(publicPilotAliases(environment, 'true'), undefined);
+  for (const environment of ['staging', 'production'] as const) {
+    assert.equal(publicPilotAliases(environment, undefined), undefined);
+    assert.equal(publicPilotAliases(environment, 'false'), undefined);
+    assert.throws(() => publicPilotAliases(environment, 'yes'), /PUBLIC_ALIASES_ENABLED/);
+    const aliases = publicPilotAliases(environment, 'true')!;
+    const store = new PlayerProfileStore(':memory:');
+    const first = store.getOrCreate('first', 'Original Pilot');
+    store.recordWeeklyLeaderboard('first', 'dallas', 'kills', 8);
+    const standings = (alias?: (id: string) => string) =>
+      store.weeklyLeaderboardSnapshot('dallas', alias)('other', 'session').find(b => b.category === 'kills')!.top;
+    const display = aliases('first');
+    assert.match(display, /^Pilot-\d{6}$/);
+    assert.deepEqual(standings(aliases), [{ pilotId: 'rank-1', pilotName: display, value: 8 }]);
+    assert.equal(store.setPilotName('first', 'Updated Pilot')?.pilotName, 'Updated Pilot');
+    assert.equal(standings(aliases)[0].pilotName, display);
+    assert.equal(standings()[0].pilotName, 'Updated Pilot');
+    assert.equal(store.getOrCreate('first', 'Pilot').credits, first.credits);
+  }
+});
+
 test('production enforces session, request and QA boundaries even with tester flags set', { timeout: 30_000 }, async t => {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -73,9 +97,10 @@ test('production enforces session, request and QA boundaries even with tester fl
       NODE_ENV: 'production', AIRPORT_CHAOS_APP_REVISION: candidate, PORT: String(address.port), AIRPORT_CHAOS_PROFILE_DB: database, AIRPORT_CHAOS_WEB_ORIGIN: origin,
       REDSPEAR_TESTER_CODE_HASH: createHash('sha256').update(testerCode).digest('hex'),
       AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
+      AIRPORT_CHAOS_PUBLIC_ALIASES_ENABLED: 'true',
       AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
       AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
-      SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED: 'true', SPONSORSHIP_GLOBAL_PAUSE: 'false',
+      AIRPORT_CHAOS_IOS_EMAIL_WAITLIST_ENABLED: 'true', SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED: 'true', SPONSORSHIP_GLOBAL_PAUSE: 'false',
       SPONSORSHIP_QA_SERVING_ENABLED: 'true', SPONSORSHIP_ESTIMATE_EVENTS_ENABLED: 'true',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -123,7 +148,7 @@ test('production enforces session, request and QA boundaries even with tester fl
   const cookie = guest.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie);
   const post = (body: string, session: string, source = origin) => fetch(url, {
-    method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json' }, body,
+    method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId }, body,
   });
   const get = async <T>(path: string, source = origin): Promise<T> => {
     const response = await fetch(endpoint + path, { headers: { Cookie: cookie, Origin: source } });
@@ -135,6 +160,29 @@ test('production enforces session, request and QA boundaries even with tester fl
   assert.equal(auth.firehawkRecoveryEnabled, true);
   assert.equal((await get<{ firehawkRecoveryEnabled: boolean }>('/api/auth/status', 'capacitor://localhost')).firehawkRecoveryEnabled, false);
   assert.equal((await get<{ checkoutEnabled: boolean }>('/api/sky-tokens/catalog')).checkoutEnabled, false);
+  const iosOrigin = 'capacitor://localhost';
+  assert.equal((await get<{ checkoutEnabled: boolean }>('/api/sky-tokens/catalog', iosOrigin)).checkoutEnabled, false);
+  const lookup = (source: string, transactionDigest: string) => fetch(endpoint + '/api/store/apple/consent', {
+    method: 'POST', headers: { Origin: source, 'Content-Type': 'application/json' }, body: JSON.stringify({ transactionDigest }),
+  });
+  const digest = 'd'.repeat(64);
+  assert.equal((await lookup(origin, digest)).status, 403);
+  assert.equal((await lookup(iosOrigin, 'malformed')).status, 400);
+  const unconfigured = await lookup(iosOrigin, digest);
+  assert.equal(unconfigured.status, 200);
+  assert.equal(unconfigured.headers.has('set-cookie'), false);
+  assert.deepEqual(await unconfigured.json(), { permitted: false });
+  const rejectedNotification = await fetch(endpoint + '/api/store/apple/notifications', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ signedPayload: 'invalid' }),
+  });
+  assert.equal(rejectedNotification.status, 400);
+  for (const action of ['context', 'verify']) {
+    const denied = await fetch(endpoint + '/api/sky-tokens/native/' + action, {
+      method: 'POST', headers: { Origin: iosOrigin, Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId },
+      body: JSON.stringify({ packId: 'SKY_TOKENS_100' }),
+    });
+    assert.equal(denied.status, 403, 'guests cannot buy or attach an Apple transaction');
+  }
   for (const path of ['/api/sponsorship/waitlist', '/api/sponsorship/inquiries']) {
     assert.deepEqual(await get(path), { available: false });
     const denied = await fetch(endpoint + path, {
@@ -143,6 +191,46 @@ test('production enforces session, request and QA boundaries even with tester fl
     });
     assert.equal(denied.status, 503);
   }
+  assert.deepEqual(await get('/api/sponsorship/waitlist', iosOrigin), { available: true });
+  assert.deepEqual(await get('/api/sponsorship/inquiries', iosOrigin), { available: false });
+  const joinWaitlist = (patch: Record<string, unknown>, from = iosOrigin) => fetch(endpoint + '/api/sponsorship/waitlist', {
+    method: 'POST', headers: { Origin: from, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestKind: 'WAITLIST', emailOnly: true, emailConsent: true,
+      workEmail: 'advertiser@example.test', packageId: 'HUB_SPOTLIGHT', ...patch }),
+  });
+  assert.equal((await joinWaitlist({}, 'https://localhost')).status, 503);
+  assert.equal((await joinWaitlist({ emailConsent: false })).status, 400);
+  assert.equal((await joinWaitlist({ packageId: 'CITY_PARTNER' })).status, 400);
+  for (const field of ['contactName', 'companyName', 'website', 'message', 'pilotId', 'accountId']) {
+    assert.equal((await joinWaitlist({ [field]: 'Synthetic' })).status, 400, field);
+  }
+  const signup = async (workEmail: string, packageId: string) => {
+    const result = await joinWaitlist({ workEmail, packageId });
+    assert.equal(result.status, 201);
+    const receipt = await result.json() as { requestId: string };
+    assert.match(receipt.requestId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(receipt, { requestId: receipt.requestId, status: 'RECEIVED' });
+    return receipt.requestId;
+  };
+  const hub = await signup('Advertiser@example.test', 'HUB_SPOTLIGHT');
+  assert.equal((await joinWaitlist({ workEmail: 'ADVERTISER@example.test' })).status, 429);
+  const network = await signup('network@example.test', 'DALLAS_NETWORK');
+  const inspection = new DatabaseSync(database, { readOnly: true });
+  try {
+    const entries = inspection.prepare('SELECT * FROM sponsorship_inquiries ORDER BY package_id').all();
+    assert.deepEqual(entries.map(row => [row.id, row.work_email, row.package_id, row.interest]), [
+      [network, 'network@example.test', 'DALLAS_NETWORK', 'DALLAS'],
+      [hub, 'advertiser@example.test', 'HUB_SPOTLIGHT', 'HUB'],
+    ]);
+    for (const { id, work_email, package_id, interest, created_at, ...stored } of entries) {
+      assert.ok(created_at);
+      assert.deepEqual(stored, {
+        request_kind: 'WAITLIST', status: 'NEW', email_consent: 1,
+        consented_at: created_at, consent_text: advertisingEmailWaitlistConsent,
+        company_name: '', contact_name: null, website: null, message: '',
+      }, 'no personal fields beyond the supplied email or linkage to the session');
+    }
+  } finally { inspection.close(); }
   const catalog = await get<{ measurementEnabled: boolean; hub: unknown; world: unknown[]; sponsors: unknown[] }>('/api/sponsorship/catalog');
   assert.equal(catalog.measurementEnabled, false);
   assert.equal(catalog.hub, null);
@@ -150,9 +238,22 @@ test('production enforces session, request and QA boundaries even with tester fl
   assert.deepEqual(catalog.sponsors, []);
   assert.equal((await fetch(endpoint + '/api/sponsorship/events', { method: 'POST', headers: { Origin: origin } })).status, 503);
   assert.equal((await get<{ rewardedAds: { supported: boolean } }>('/api/rewarded-ads/status', 'capacitor://localhost')).rewardedAds.supported, false);
+  for (const path of ['attempt', 'journey-attempt']) {
+    const denied = await fetch(endpoint + '/api/rewarded-ads/' + path, {
+      method: 'POST', headers: { Origin: 'capacitor://localhost', Cookie: cookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId },
+      body: '{}',
+    });
+    assert.equal(denied.status, 403, 'a guest cannot initiate an iOS rewarded offer');
+  }
   assert.equal((await post(JSON.stringify({ testerCode }), cookie)).status, 400);
   assert.equal((await post('{}', cookie, endpoint)).status, 403);
   assert.equal((await post('{}', '')).status, 401);
+  for (const path of ['/api/profile', '/api/auth/pilot-name']) {
+    const missing = await fetch(endpoint + path, {
+      method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(missing.status, 409, path + ' requires the initiating pilot');
+  }
   assert.equal((await post('{"credits":999999}', cookie)).status, 400);
   const synced = await post('{"progress":{"credits":999999}}', cookie);
   assert.equal(synced.status, 200);
@@ -171,10 +272,33 @@ test('production enforces session, request and QA boundaries even with tester fl
     body: JSON.stringify({ action: 'reserve', flightTab }),
   });
   assert.equal(reserved.status, 200);
+  const aliases = new PlayerProfileStore(database);
+  assert.equal(aliases.setPilotName(profile.pilotId, 'Private Flight')?.pilotName, 'Private Flight');
+  aliases.recordWeeklyLeaderboard(profile.pilotId, 'milwaukee', 'kills', 3);
   socket = new WebSocket(`${socketUrl}&flightTab=${flightTab}`, { origin, headers: { Cookie: cookie } });
   const welcome = await receivePacket(socket, 'welcome');
   assert.equal(welcome.profile.pilotId, profile.pilotId);
   assert.equal(welcome.profile.testerCodeEnabled, false);
+  assert.equal(welcome.profile.pilotName, 'Private Flight');
+  // A separate real loopback connection must see only the same generated
+  // display alias in the welcome, live roster and historical weekly board.
+  const otherCookie = hinted.headers.get('set-cookie')!.split(';')[0];
+  const otherTab = randomUUID();
+  const otherReserve = await fetch(endpoint + '/api/gameplay/admission', {
+    method: 'POST', headers: { Origin: origin, Cookie: otherCookie, 'Content-Type': 'application/json', 'X-Expected-Pilot': fresh.pilotId },
+    body: JSON.stringify({ action: 'reserve', flightTab: otherTab }),
+  });
+  assert.equal(otherReserve.status, 200);
+  const other = new WebSocket(`${socketUrl}&flightTab=${otherTab}`, { origin, headers: { Cookie: otherCookie } });
+  try {
+    const [peer, roster] = await Promise.all([receivePacket(other, 'welcome'), receivePacket(other, 'leaderboard')]);
+    const label = peer.players.find((p: { playerId: string }) => p.playerId === welcome.playerId)?.displayName;
+    assert.match(label, /^Pilot-\d{6}$/);
+    assert.equal(roster.players.find((p: { playerId: string }) => p.playerId === welcome.playerId)?.displayName, label);
+    assert.equal(peer.weeklyLeaderboards.find((b: { category: string }) => b.category === 'kills').top[0].pilotName, label);
+    for (const value of ['Private Flight', profile.pilotId]) assert.equal(JSON.stringify([peer, roster]).includes(value), false);
+  } finally { other.terminate(); }
+  assert.equal((await get<{ pilotName: string }>('/api/profile')).pilotName, 'Private Flight');
   socket.send(JSON.stringify({ type: 'redeemTesterCode', testerCode }));
   assert.equal((await receivePacket(socket, 'testerCodeResult')).ok, false);
   assert.deepEqual((await get<{ unlockedAircraft: string[] }>('/api/profile')).unlockedAircraft, ['trainer']);
@@ -243,7 +367,7 @@ test('production enforces session, request and QA boundaries even with tester fl
       try {
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_sessions').get()?.n, 0);
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_events').get()?.n, 0);
-        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM sponsorship_inquiries').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM sponsorship_inquiries').get()?.n, 2);
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM sponsor_daily_measurement').get()?.n, 0);
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM pilot_daily_reward_claims').get()?.n, 1);
       } finally { reporting.close(); }
@@ -255,7 +379,7 @@ test('production enforces session, request and QA boundaries even with tester fl
       assert.equal(report.ready, true);
       assert.equal(report.admission.limit, 6);
       assert.equal(report.admission.rejectedLaunches, 0);
-      assert.equal(report.reservationToJoin.measured, 1);
+      assert.equal(report.reservationToJoin.measured, 2, 'both independently admitted synthetic pilots were measured');
       assert.ok(report.storage.databaseBytes > 0);
       assert.ok(report.counts.authenticationFailures >= 2);
       assert.ok(report.counts.wsInvalidMessages >= 2);

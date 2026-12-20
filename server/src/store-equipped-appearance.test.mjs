@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { pilotGuard } from '../../client/src/profile-sync.ts';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { storeFeatured, storeAircraft, storeItemById, storeItemState, isStoreItemEquipped, storeEquipAppearanceId } from '../../client/src/store-catalog.ts';
 
 const defaultOffer = storeFeatured.find(item => item.id === 'fighter');
-const profile = () => ({ selectedAircraft: 'fighter', unlockedAircraft: ['trainer', 'fighter'],
+const profile = () => ({ pilotId: 'pilot', selectedAircraft: 'fighter', unlockedAircraft: ['trainer', 'fighter'],
  aircraftEntitlements: [firehawkProduct.entitlement], cosmetics: {
  ownedIds: ['firehawk-stealth-gray', 'firehawk-midnight-black'],
  equipped: { 'livery:fighter': 'firehawk-midnight-black' },
@@ -46,11 +47,11 @@ test('Nightowl cards track their own purchases, swatches and equipped appearance
 });
 
 const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
-const equipSource = bootstrap.slice(bootstrap.indexOf('function pilotHeaders('), bootstrap.indexOf('function recordGarageBusinessEvent(')) +
+const equipSource = bootstrap.slice(bootstrap.indexOf('let pilotRevision = 0;'), bootstrap.indexOf('function recordGarageBusinessEvent(')) +
  bootstrap.slice(bootstrap.indexOf('async function equipStoreItem('), bootstrap.indexOf('async function startStoreFirehawkTrial('));
 function fixture(confirmAppearance = true) {
  const current = profile(), requests = [];
- const context = vm.createContext({ garageProfile: current, storeEquipAppearanceId, isStoreItemEquipped,
+ const context = vm.createContext({ pilotGuard, garageProfile: current, storeEquipAppearanceId, isStoreItemEquipped,
   apiUrl: () => new URL('https://example.invalid/api/profile'), garageIdentity: { pilotId: 'pilot', displayName: 'Pilot' },
   apiFetch: async (_url, options) => {
    assert.equal(options.headers['X-Expected-Pilot'], 'pilot');

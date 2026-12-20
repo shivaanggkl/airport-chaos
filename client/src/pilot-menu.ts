@@ -19,7 +19,7 @@ import { legalConfig } from '../../shared/legal-config.mjs';
 import { legalPolicyHref } from './brand';
 import { recordProductIntent } from './product-analytics';
 import { hapticsManager } from './haptics-manager';
-import { apiUrl } from './transport';
+import { apiUrl, appStoreRelease } from './transport';
 export type PilotMenuAction = { label: string; run: () => void; disabled?: boolean; title?: string; intent?: 'primary' | 'danger' };
 export type PilotMenuSection = 'MISSION' | 'PROFILE' | 'ACCOUNT' | 'MISSIONS' | 'REWARDS' | 'MAP' | 'PLAYERS' | 'TERRITORIES' | 'PROGRESS' | 'GARAGE' | 'CONTROLS' | 'AUDIO' | 'NOTIFICATIONS' | 'HELP' | 'WORLD / CITIES' | 'LEGAL / SUPPORT' | 'DATA LICENSES';
 const hubSettingsSections: readonly PilotMenuSection[] = ['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT', 'NOTIFICATIONS'];
@@ -474,9 +474,14 @@ export class PilotMenu {
       privacy.hidden = true;
       void privacyManager.current().then(value => { privacy.hidden = !value.required; }).catch(() => undefined);
       supportContent.append(privacy, status, externalLink('Report a video ad', `mailto:${legalConfig.supportEmail}?subject=Rewarded%20video%20ad%20concern`),
-        textElement('p', 'Describe the ad and concern. Do not include account secrets or personal information. This does not automatically identify the video.', 'pilot-menu-muted'));
+        textElement('p', `Email ${legalConfig.supportEmail} to report an inappropriate ad. Describe what you saw and when. Leave out personal and account details.`, 'pilot-menu-muted'));
     }
 
+    supportContent.append(this.dataLicenses());
+    if (appStoreRelease) {
+      if (this.options.appShell) legal.append(moreSupport);
+      return [legal];
+    }
     const advertising = section('BUSINESS CONTACT');
     const sponsorInfo = document.createElement('div'); sponsorInfo.className = 'pilot-menu-sponsor-info';
     sponsorInfo.append(textElement('p', 'Interested in advertising in Airport Chaos?'),
@@ -487,7 +492,6 @@ export class PilotMenu {
       this.advertisingOpen = !this.advertisingOpen;
       sponsorInfo.hidden = !this.advertisingOpen;
     } }), sponsorInfo);
-    supportContent.append(this.dataLicenses());
     if (this.options.appShell) { moreSupport.append(advertising); legal.append(moreSupport); return [legal]; }
     return [legal, advertising];
   }

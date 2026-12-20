@@ -81,5 +81,8 @@ if (standalonePage) {
   document.write(standalonePage);
   document.close();
 } else {
-  void import('./bootstrap');
+  const start = () => import('./bootstrap');
+  if (import.meta.env.MODE === 'appstore' || import.meta.env.MODE === 'ios-sandbox') {
+    void import('./ios-launch').then(({ launchIos }) => launchIos(start));
+  } else void start();
 }

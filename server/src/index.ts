@@ -52,6 +52,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
+import { publicPilotAliases } from './public-pilot-names.js';
 import { PlayerProfileStore, normalizePilotName, type LegacyProfileImport, type ObjectiveActivity, type ObjectiveUpdate, type PlayerProfile, type ProfileProgress, type WeeklyLeaderboardCategory } from './player-profiles.js';
 import type { XpAwardResult } from './pilot-xp-ledger.js';
 import { PilotProfileSummaryStore } from './pilot-profile-summary.js';
@@ -104,7 +105,7 @@ import { SkyTokenPayments } from './sky-token-payments.js';
 import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googleVoidedPurchaseNotification, type NativePurchaseProvider } from './native-purchases.js';
 import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnection, type SessionIdentity } from './session-auth.js';
 import { checkGoogleDeployment, createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
-import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
+import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest, sameProfileWriter } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 import { acceptedFlightMs, scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
 import { boostJitterAllowance, boostVelocityCap, restoreBoost, validateBoost, type BoostReserve } from './boost-validation.js';
@@ -161,6 +162,9 @@ type PlayerState = Transform & {
   timePreset?: 'day' | 'dusk' | 'evening';
   lastDiscoveryCheckAt?: number;
   displayName: string;
+  // Generated once per human admission for peer-facing packets only.
+  // Private profile sync and tied-score ordering still use displayName.
+  readonly publicAlias?: string;
   score: number;
   health: number;
   lifeState: PlayerLifeState;
@@ -466,7 +470,7 @@ function sendSkyDuelCards(session: SkyDuelSession, message: object, recipient?: 
     if (recipient && recipient !== id) continue;
     sendToPlayer(id, { ...message,
       playerAId: session.playerA, playerBId: session.playerB,
-      pilotA: a?.displayName, pilotB: b?.displayName,
+      pilotA: a?.publicAlias ?? a?.displayName, pilotB: b?.publicAlias ?? b?.displayName,
       pilotAId: id === session.playerA ? a?.pilotId : session.playerA,
       pilotBId: id === session.playerB ? b?.pilotId : session.playerB,
       levelA: a?.profile?.pilotProgress.level, levelB: skyDuelPilotLevel(b, session.aiOpponent === true),
@@ -495,7 +499,7 @@ function sendSkyDuelPeerState(playerId: string, recipientId?: string): void {
     type: 'playerState', playerId, cityId: 'dallas', position: player.position, rotation: player.rotation,
     altitudeMeters: Math.max(0, player.position.y - botTerrainHeight('dallas', player.position.x, player.position.z)),
     aircraftType: player.aircraftType, equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
-    displayName: player.displayName, lifeState: player.lifeState, health: player.health,
+    displayName: player.publicAlias ?? player.displayName, lifeState: player.lifeState, health: player.health,
     maxHealth: skyDuelHealth, isBot: player.isBot, boostActive: player.boostActive,
   });
 }
@@ -661,8 +665,8 @@ function skyDuelFinish(session: SkyDuelSession, outcome: DuelOutcome, now: numbe
   if (session.aiOpponent) removeBot(session.playerB);
   const sharedResult = { type: 'skyDuelResult', matchId: session.id, outcome,
     scoreA: session.scoreA, scoreB: session.scoreB,
-    pilotNameA: players.get(session.playerA)?.displayName,
-    pilotNameB: session.aiOpponent ? 'AI PLAYER' : players.get(session.playerB)?.displayName,
+    pilotNameA: players.get(session.playerA)?.publicAlias ?? players.get(session.playerA)?.displayName,
+    pilotNameB: session.aiOpponent ? 'AI PLAYER' : players.get(session.playerB)?.publicAlias ?? players.get(session.playerB)?.displayName,
     levelA: players.get(session.playerA)?.profile?.pilotProgress.level,
     levelB: skyDuelPilotLevel(players.get(session.playerB), session.aiOpponent === true),
     entry: competitiveModes.skyDuel.entryCredits,
@@ -949,6 +953,8 @@ const cityEvents = new Map<CityId, CityEvent>();
 const lastEventTypes = new Map<CityId, DynamicEventType>();
 const admission = new GameplayCapacity<WebSocket>();
 const release = serverConfiguration();
+const aliasForPilot = publicPilotAliases(release.environment, process.env.AIRPORT_CHAOS_PUBLIC_ALIASES_ENABLED);
+
 const analyticsScope = analyticsDeployment(release.environment, process.env.NODE_ENV);
 let capacity: CapacityCounters | undefined;
 const profileDatabasePath = release.database;
@@ -975,6 +981,9 @@ const sponsorshipGates = sponsorshipEnabled ? sponsorDeliveryGates() : disabledS
 const sponsorshipDelivery = new SponsorshipDelivery(sponsorshipManagementStore, sponsorshipGates);
 const sponsorshipReportStore = new SponsorshipReportStore(profileDatabasePath);
 const sponsorshipMeasurementStore = new SponsorshipMeasurementStore(profileDatabasePath);
+// Independent of campaign delivery, website inquiries, payments and measurement.
+const iosEmailWaitlistEnabled = release.environment !== 'unknown' &&
+  process.env.AIRPORT_CHAOS_IOS_EMAIL_WAITLIST_ENABLED === 'true';
 const sponsorshipInquiriesEnabled = sponsorshipEnabled && process.env.SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED === 'true';
 // Paid entry is deliberately opt-in. Public production must keep this unset
 // until the operator has commercial, legal, and platform clearance.
@@ -1003,7 +1012,7 @@ function startAirAssault(ownerId: string, owner: PlayerState, now: number): void
     elevation: (x, z) => botRunwayHeight(owner.cityId, x, z),
     safeWaypoint: (from, to) => safeBotWaypoint(owner.cityId, from, to, 170),
     activate: enemy => {
-      const bot: PlayerState = { ...owner, profile: { ...owner.profile, cosmetics: { ...owner.profile.cosmetics, equipped: { ...owner.profile.cosmetics.equipped, ...enemy.equippedCosmetics } } }, pilotId: `assault:${enemy.id}`, accountId: undefined, sessionTokenHash: undefined, isBot: true, npcOpponent:enemy.opponent, aircraftType: enemy.aircraftType ?? 'fighter', displayName: `${enemy.tier.toUpperCase()} ${enemy.ordinal + 1}`, score: 0, health: enemy.health, lifeState: 'alive', position: { ...enemy.position }, rotation: { ...enemy.rotation }, velocity: { ...enemy.velocity }, hasRespawnTransform: true, spawnProtectedUntil: 0, lastStateAt: Date.now(), lastFireAt: 0, lockedTargetId: undefined, assistedAim: undefined, recentShotIds: new Set(), territoryIds: new Set(), airAssaultId: encounter.id, airAssaultOwnerId: ownerId };
+      const bot: PlayerState = { ...owner, publicAlias: undefined, profile: { ...owner.profile, cosmetics: { ...owner.profile.cosmetics, equipped: { ...owner.profile.cosmetics.equipped, ...enemy.equippedCosmetics } } }, pilotId: `assault:${enemy.id}`, accountId: undefined, sessionTokenHash: undefined, isBot: true, npcOpponent:enemy.opponent, aircraftType: enemy.aircraftType ?? 'fighter', displayName: `${enemy.tier.toUpperCase()} ${enemy.ordinal + 1}`, score: 0, health: enemy.health, lifeState: 'alive', position: { ...enemy.position }, rotation: { ...enemy.rotation }, velocity: { ...enemy.velocity }, hasRespawnTransform: true, spawnProtectedUntil: 0, lastStateAt: Date.now(), lastFireAt: 0, lockedTargetId: undefined, assistedAim: undefined, recentShotIds: new Set(), territoryIds: new Set(), airAssaultId: encounter.id, airAssaultOwnerId: ownerId };
       players.set(enemy.id, bot);
     },
     move: enemy => { const bot = players.get(enemy.id); if (!bot)
@@ -1620,7 +1629,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
   // Both endpoints can accept waitlist data. Reject before reading any submitted details.
   const emailWaitlistRequest = requestUrl.pathname === '/api/sponsorship/waitlist';
   if (emailWaitlistRequest || requestUrl.pathname === '/api/sponsorship/inquiries') {
-    const available = emailWaitlistRequest ? sponsorshipEnabled : sponsorshipInquiriesEnabled;
+    const iosWaitlist = iosEmailWaitlistEnabled && nativePlatformForOrigin(request.headers.origin) === 'ios';
+    const available = emailWaitlistRequest ? sponsorshipEnabled || iosWaitlist : sponsorshipInquiriesEnabled;
     if (request.method === 'GET') {
       jsonResponse(response, 200, { available }); return;
     }
@@ -1946,8 +1956,13 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
     const payload = await readJson(request);
-    if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+    const currentSession = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+    if (!currentSession) {
       jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+    }
+    if (requestUrl.pathname === '/api/auth/pilot-name' &&
+        !sameProfileWriter(request.headers['x-expected-pilot'], identity.session, currentSession)) {
+      jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' }); return;
     }
     try {
       if (requestUrl.pathname === '/api/auth/native/start') {
@@ -2102,6 +2117,22 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       return;
     }
   }
+  if (requestUrl.pathname === '/api/store/apple/consent') {
+    if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
+    if (nativeAuthPlatform(request) !== 'ios' || !sameOriginJsonRequest(request, configuredWebOrigin)) {
+      jsonResponse(response, 403, { permitted: false }); return;
+    }
+    const limit = limitedBy('apple-consent-ip', trustedClientIp(request), securityLimits.realtimeTicketIp);
+    if (limit.limited) { rateLimited(response, limit.retryAfterMs); return; }
+    const payload = await readJson(request, 128);
+    const digest = payload?.transactionDigest;
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) {
+      jsonResponse(response, 400, { permitted: false }); return;
+    }
+    // This endpoint never creates a guest or authenticates a session.
+    const permitted = nativePurchaseVerifier.appleEnabled && !nativePurchaseLedger.appleConsentWithdrawn(digest);
+    jsonResponse(response, 200, { permitted }); return;
+  }
   if (requestUrl.pathname === '/api/store/apple/notifications') {
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     const payload = await readJson(request, 65_536);
@@ -2110,18 +2141,22 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     try {
       const notification = await nativePurchaseVerifier.decodeAppleNotification(signedPayload);
       authenticated = true;
-      if (notification.tokenPurchase && !notification.tokenPurchase.active) {
-        const pack = skyTokenPacks[notification.tokenPurchase.packId];
-        refundNativeTokens('apple', notification.tokenPurchase.providerTransactionId, pack.tokens);
+      if (notification.withdrawalDigest) {
+        nativePurchaseLedger.recordAppleWithdrawal(notification.notificationId, notification.withdrawalDigest);
+      } else if (notification.tokenEvent) {
+        const pilotId = nativePurchaseLedger.settleAppleTokens(profileStore, notification.notificationId, notification.tokenEvent);
+        if (pilotId) syncWalletProfile(pilotId);
+      } else {
+        if (notification.purchase && !notification.purchase.active)
+          revokeNativeFirehawk('apple', notification.purchase.providerTransactionId, notification.purchase.providerOriginalId);
+        nativePurchaseLedger.recordNotification('apple', notification.notificationId);
       }
-      if (notification.purchase && !notification.purchase.active) revokeNativeFirehawk('apple', notification.purchase.providerTransactionId, notification.purchase.providerOriginalId);
-      nativePurchaseLedger.recordNotification('apple', notification.notificationId);
       jsonResponse(response, 200, { received: true });
     } catch (error) {
       monitor.checkDatabaseError(error);
       if (authenticated) monitor.counts.webhookProcessingErrors++;
       console.warn('[apple-iap] notification rejected');
-      jsonResponse(response, 400, { error: 'Invalid notification.' });
+      jsonResponse(response, authenticated ? 503 : 400, { error: 'Unable to process notification.' });
     }
     return;
   }
@@ -2173,6 +2208,10 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const payload = await readJson(request);
     const packId = typeof payload?.packId === 'string' ? payload.packId : '';
     if (!skyTokenPack(packId)) { jsonResponse(response, 400, { error: 'Unknown Token pack.' }); return; }
+    const current = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+    if (!current || !sameProfileWriter(request.headers['x-expected-pilot'], identity.session, current)) {
+      jsonResponse(response, 409, { error: 'Pilot changed. Refresh before buying.' }); return;
+    }
     const context = profileStore.createSkyTokenPurchaseContext(identity.pilotId, identity.session.accountId, provider, packId as SkyTokenPackId);
     if (!context) { jsonResponse(response, 400, { error: 'Unable to start purchase.' }); return; }
     analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope }, 'sky_token_purchase_started', { source: provider });
@@ -2195,7 +2234,11 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const verified = provider === 'apple' ? await nativePurchaseVerifier.verifySkyTokenApple(signedTransaction)
         : await nativePurchaseVerifier.verifySkyTokenGoogle(purchaseToken, productId);
       if (!verified.active) { jsonResponse(response, 400, { error: 'This purchase is not active.' }); return; }
-      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) { jsonResponse(response, 401, { error: 'Secure session required.' }); return; }
+      const current = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+      if (!current) { jsonResponse(response, 401, { error: 'Secure session required.' }); return; }
+      if (verified.productId !== productId || !sameProfileWriter(request.headers['x-expected-pilot'] ?? identity.pilotId, identity.session, current)) {
+        jsonResponse(response, 409, { error: 'Purchase or pilot changed. Please try again.' }); return;
+      }
       const grant = profileStore.recordVerifiedSkyTokenPurchase({ pilotId: identity.pilotId, accountId: identity.session.accountId,
         provider, transactionId: verified.providerTransactionId, packId: verified.packId, productId: verified.productId,
         amountCents: verified.amountCents, currency: verified.currency, environment: verified.environment,
@@ -2577,7 +2620,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const data = await readJson(request);
     try {
       if (!push) { jsonResponse(response,503,{error:'Notifications unavailable.'}); return; }
-      const result = data && push.store.request(session,data);
+      const result = data && push.store.request(session,data,Date.now(),push.ready);
       if (!result) { jsonResponse(response,400,{error:'Invalid notification request.'}); return; }
       const boards = result.destination === 'leaderboard' ? weeklyLeaderboardSnapshot('dallas',session.pilotId) : undefined;
       jsonResponse(response,200,{...result,ready:push.ready,boards});
@@ -2629,6 +2672,20 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const platform = nativeAuthPlatform(request);
     if (!session || !platform) { jsonResponse(response, 401, { error: 'Rewarded videos require a mobile player session.' }); return; }
     if (stalePilot(request, response, session.pilotId)) return;
+    // Apply sign-in only to new hosted iOS offers. Existing pilot-bound
+    // receipts and server-verified checkpoint redemptions must stay recoverable.
+    if (platform === 'ios' && release.environment !== 'local') {
+      if (!session.accountId && requestUrl.pathname === '/api/rewarded-ads/status' && request.method === 'GET') {
+        jsonResponse(response, 200, { rewardedAds: { supported: false, creditRewardsEnabled: false, continuationEnabled: false } });
+        return;
+      }
+      if (requestUrl.pathname === '/api/rewarded-ads/attempt' || requestUrl.pathname === '/api/rewarded-ads/journey-attempt') {
+        if (!session.accountId) { jsonResponse(response, 403, { error: 'Sign in to request a video.' }); return; }
+        if (request.headers['x-expected-pilot'] !== session.pilotId) {
+          jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' }); return;
+        }
+      }
+    }
     profileStore.getOrCreate(session.pilotId, 'Pilot');
     const clientIp = trustedClientIp(request);
     const statusRequest = request.method === 'GET';
@@ -2913,6 +2970,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const currentProfile = hasActiveFlight ? profile : profileStore.consumeExpiredFighterTrial(identity.pilotId) ?? profile;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ ...currentProfile, skyDuelStakesEnabled,
+        legacyImportPending: !identity.session.accountId && currentProfile.legacyImportPending,
         legendaryPilot: journeyStore.progress(identity.pilotId, journeyDallas24.id).completed,
         profileSummary: pilotProfileSummaryStore.summary(identity.pilotId) }));
       return;
@@ -2920,8 +2978,12 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method === 'POST') {
       if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
       const payload = await readJson(request);
-      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+      const currentSession = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+      if (!currentSession) {
         jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+      }
+      if (!sameProfileWriter(request.headers['x-expected-pilot'], identity.session, currentSession)) {
+        jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' }); return;
       }
       let profile: PlayerProfile | undefined;
       let error: string | undefined;
@@ -3346,9 +3408,10 @@ function broadcastLeaderboard(cityId: CityId, immediate = false): void {
     cityId,
     players: [...players.entries()]
       .filter(([playerId, player]) => player.cityId === cityId && !player.isBot && isPublicCityActor(playerId, player))
+      .sort(([, a], [, b]) => b.score - a.score || a.displayName.localeCompare(b.displayName))
       .map(([playerId, player]) => ({
         playerId,
-        displayName: player.displayName,
+        displayName: player.publicAlias ?? player.displayName,
         score: player.score,
         cityId: player.cityId,
         entityType: player.entityType,
@@ -3362,8 +3425,7 @@ function broadcastLeaderboard(cityId: CityId, immediate = false): void {
         // is culled or high-rate browser transforms are temporarily throttled.
         position: player.position,
         altitudeMeters: Math.max(0, player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z)),
-      }))
-      .sort((a, b) => b.score - a.score || a.displayName.localeCompare(b.displayName)),
+      })),
   };
   const encoded = encodeSocketMessage(message);
 
@@ -4261,7 +4323,7 @@ function restoreJourneyRecovery(playerId: string, attempt: JourneyAttempt, recov
     if (saved.opponent?.tactics) saved.opponent.tactics.targetId=playerId;
     if (opponent && saved.opponent) Object.assign(opponent, {detectedAt:saved.opponent.detectedAt,
       detectedTarget:undefined, dodgeAt:saved.opponent.dodgeAt ?? 0,dodgeUntil:saved.opponent.dodgeUntil,tactics:saved.opponent.tactics});
-    players.set(saved.id, { ...pilot, pilotId: saved.id, accountId: undefined, sessionTokenHash: undefined,
+    players.set(saved.id, { ...pilot, publicAlias: undefined, pilotId: saved.id, accountId: undefined, sessionTokenHash: undefined,
       isBot:true, profile:undefined as unknown as PlayerProfile, position:{...saved.position}, rotation:{...saved.rotation}, velocity:{...saved.velocity},
       health:saved.health, lifeState:'alive', aircraftType:saved.aircraftType, displayName:saved.displayName,
       bot:{...bot,opponent}, lastStateAt:0, lastAcceptedPosition:{...saved.position}, lastAcceptedTransformAt:0,
@@ -4514,7 +4576,7 @@ function syncRefundedFirehawkProfile(pilotId: string, profile: PlayerProfile): v
     broadcastToCity(player.cityId, {
       type: 'playerState', playerId, health: player.health, lifeState: player.lifeState,
       position: player.position, rotation: player.rotation, aircraftType: player.aircraftType,
-      cityId: player.cityId, displayName: player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
+      cityId: player.cityId, displayName: player.publicAlias ?? player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
     });
   }
 }
@@ -4621,7 +4683,7 @@ function recordWeeklyActivity(playerId: string, category: WeeklyLeaderboardCateg
   const player = players.get(playerId);
   if (!isHumanPilot(player) || !progressionEnabled(player) || amount <= 0) return;
   profileStore.recordWeeklyLeaderboard(player.pilotId, player.cityId, category, amount, highest);
-  const forRecipient = profileStore.weeklyLeaderboardSnapshot(player.cityId);
+  const forRecipient = profileStore.weeklyLeaderboardSnapshot(player.cityId, aliasForPilot);
   for (const [socket, recipientId] of playerSockets.inCity(player.cityId)) {
     const recipient = players.get(recipientId);
     if (recipient?.cityId !== player.cityId || socket.readyState !== WebSocket.OPEN) continue;
@@ -4630,7 +4692,7 @@ function recordWeeklyActivity(playerId: string, category: WeeklyLeaderboardCateg
 }
 
 function weeklyLeaderboardSnapshot(cityId: CityId, playerId: string): object[] {
-  return profileStore.weeklyLeaderboardSnapshot(cityId)(players.get(playerId)?.pilotId ?? playerId, playerId);
+  return profileStore.weeklyLeaderboardSnapshot(cityId, aliasForPilot)(players.get(playerId)?.pilotId ?? playerId, playerId);
 }
 
 function recordObjectiveActivity(playerId: string, activity: ObjectiveActivity, amount = 1, airportId?: string): void {
@@ -5139,7 +5201,7 @@ function territorySnapshot(cityId: CityId): Array<{ id: string; controllerId?: s
   return territoryStates(cityId).map((territory) => ({
     id: territory.definition.id,
     controllerId: territory.controllerId,
-    controllerName: territory.controllerId ? players.get(territory.controllerId)?.displayName : undefined,
+    controllerName: territory.controllerId ? players.get(territory.controllerId)?.publicAlias ?? players.get(territory.controllerId)?.displayName : undefined,
     capturingPlayerId: territory.capturingPlayerId,
     defenderBotId: territory.defenderBotId,
     captureProgress: Math.round(territory.captureProgress),
@@ -5269,7 +5331,7 @@ function updateTerritoryDefense(territory: TerritoryRuntime, attackerId: string 
   }
   if (owner && !owner.isBot && owner.cityId === cityId && owner.lifeState === 'alive' && territory.defenseNotifiedOwnerId !== territory.controllerId) {
     sendToPlayer(territory.controllerId, {
-      type: 'territoryNotice', territoryId: territory.definition.id, kind: 'underAttack', attackerName: activeAttacker.displayName,
+      type: 'territoryNotice', territoryId: territory.definition.id, kind: 'underAttack', attackerName: activeAttacker.publicAlias ?? activeAttacker.displayName,
     });
     territory.defenseNotifiedOwnerId = territory.controllerId;
   }
@@ -6089,7 +6151,7 @@ function updateRespawningPlayers(now: number): void {
       aircraftType: player.aircraftType,
       equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
       cityId: player.cityId,
-      displayName: player.displayName,
+      displayName: player.publicAlias ?? player.displayName,
       isBot: player.isBot,
       boostActive: player.boostActive,
       maxHealth: player.skyDuelMode ? skyDuelHealth : maxHealthForAircraft(player.aircraftType, player),
@@ -6635,7 +6697,7 @@ function broadcastProjectileStates(now: number): void {
   for (const [cityId, projectiles] of statesByCity) {
     for (const [socket, playerId] of playerSockets.inCity(cityId)) {
       const viewer = players.get(playerId);
-      if (!viewer || viewer.cityId !== cityId || viewer.skyDuelMode || viewer.airAssaultId) continue;
+      if (!viewer || viewer.cityId !== cityId || viewer.skyDuelMode || viewer.airAssaultId || viewer.soloExploreMode) continue;
       const visible = projectiles.filter(p => {
         const shot = globalProjectiles.get(p.projectileId);
         return shot?.ownerId === playerId;
@@ -6694,7 +6756,7 @@ function applyCombatHit(ownerId: string, victimId: string, cityId: CityId, now: 
       markPlayerDestroyed(victimId, victim, now);
       sendSkyDuel(session, { type: 'destroyed', cause: 'combat', playerId: victimId,
         position: victim.position, aircraftType: victim.aircraftType, killerId: ownerId,
-        killerDisplayName: owner.displayName, victimDisplayName: victim.displayName,
+        killerDisplayName: owner.publicAlias ?? owner.displayName, victimDisplayName: victim.publicAlias ?? victim.displayName,
         killerScore: 0, killerReward: 0 });
       skyDuelScoreDestruction(session, victimId, now);
       sendSkyDuelScore(session);
@@ -6924,7 +6986,7 @@ function applyCombatHit(ownerId: string, victimId: string, cityId: CityId, now: 
     if (eligibleForReward && !victim.isBot) recordObjectiveActivity(ownerId, 'kill');
   }
   const destroyedMessage = {
-    type: 'destroyed', cause: 'combat', playerId: victimId, position: victim.position, aircraftType: victim.aircraftType, killerId: ownerId, killerDisplayName: killer.displayName, victimDisplayName: victim.displayName, killerScore: killer.score, killerReward: killReward.score,
+    type: 'destroyed', cause: 'combat', playerId: victimId, position: victim.position, aircraftType: victim.aircraftType, killerId: ownerId, killerDisplayName: killer.publicAlias ?? killer.displayName, victimDisplayName: victim.publicAlias ?? victim.displayName, killerScore: killer.score, killerReward: killReward.score,
   };
   if (victim.bot?.journeyRearGuardEscort || victim.bot?.journeyFirstContact || victim.bot?.journeyCrossfire) sendToPlayer(ownerId, destroyedMessage);
   else broadcastToCity(cityId, destroyedMessage);
@@ -7030,15 +7092,15 @@ function applyAircraftCollision(firstId: string, secondId: string, now: number):
       [firstId, secondId, first, second], [secondId, firstId, second, first],
     ] as const) sendSkyDuel(session, { type: 'destroyed', cause: 'collision', playerId: victimId,
       position: victim.position, aircraftType: victim.aircraftType, killerId,
-      killerDisplayName: killer.displayName, victimDisplayName: victim.displayName,
+      killerDisplayName: killer.publicAlias ?? killer.displayName, victimDisplayName: victim.publicAlias ?? victim.displayName,
       killerScore: 0, killerReward: 0 });
     sendSkyDuelScore(session);
     return true;
   }
   markPlayerDestroyed(firstId, first, now);
   markPlayerDestroyed(secondId, second, now);
-  broadcastToCity(first.cityId, { type: 'destroyed', cause: 'collision', playerId: firstId, position: first.position, aircraftType: first.aircraftType, killerId: secondId, killerDisplayName: second.displayName, victimDisplayName: first.displayName, killerScore: second.score, killerReward: 0 });
-  broadcastToCity(first.cityId, { type: 'destroyed', cause: 'collision', playerId: secondId, position: second.position, aircraftType: second.aircraftType, killerId: firstId, killerDisplayName: first.displayName, victimDisplayName: second.displayName, killerScore: first.score, killerReward: 0 });
+  broadcastToCity(first.cityId, { type: 'destroyed', cause: 'collision', playerId: firstId, position: first.position, aircraftType: first.aircraftType, killerId: secondId, killerDisplayName: second.publicAlias ?? second.displayName, victimDisplayName: first.publicAlias ?? first.displayName, killerScore: second.score, killerReward: 0 });
+  broadcastToCity(first.cityId, { type: 'destroyed', cause: 'collision', playerId: secondId, position: second.position, aircraftType: second.aircraftType, killerId: firstId, killerDisplayName: first.publicAlias ?? first.displayName, victimDisplayName: second.publicAlias ?? second.displayName, killerScore: first.score, killerReward: 0 });
   broadcastLeaderboard(first.cityId);
   updateKing(first.cityId);
   handleWantedDestruction(secondId, firstId, now);
@@ -9333,7 +9395,7 @@ function updateConnectedPilotName(pilotId: string, profile: PlayerProfile): void
       type: 'playerState', playerId, health: player.health, lifeState: player.lifeState,
       position: player.position, rotation: player.rotation, aircraftType: player.aircraftType,
       equippedCosmetics: player.profile.cosmetics.equipped, cityId: player.cityId,
-      displayName: player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
+      displayName: player.publicAlias ?? player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
     });
     broadcastLeaderboard(player.cityId);
   }
@@ -9941,6 +10003,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
     aircraftType: activeAircraftType,
     trialFlight: activeAircraftType === 'fighter' && !ownsFirehawk(profile),
     displayName: profile.pilotName,
+    publicAlias: aliasForPilot?.(profile.pilotId),
     score: 0,
     health: survivalResume?.health ?? captureResume?.health ?? maxHealthForAircraft(activeAircraftType, { competitiveFlight }),
     lifeState: survivalResume || captureResume || resumingBonus ? 'alive' : 'respawning',
@@ -10133,7 +10196,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         .map(([existingPlayerId, player]) => ({
           playerId: existingPlayerId,
           cityId: player.cityId,
-          displayName: player.displayName,
+          displayName: player.publicAlias ?? player.displayName,
           position: player.position,
           altitudeMeters: Math.max(0, player.position.y - botTerrainHeight(player.cityId, player.position.x, player.position.z)),
           rotation: player.rotation,
@@ -10162,7 +10225,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         cityId: 'dallas', position: opponent.position, rotation: opponent.rotation,
         altitudeMeters: Math.max(0, opponent.position.y - botTerrainHeight('dallas', opponent.position.x, opponent.position.z)),
         aircraftType: opponent.aircraftType, equippedCosmetics: opponent.profile?.cosmetics?.equipped ?? {},
-        displayName: opponent.displayName, lifeState: opponent.lifeState, health: opponent.health,
+        displayName: opponent.publicAlias ?? opponent.displayName, lifeState: opponent.lifeState, health: opponent.health,
         maxHealth: skyDuelHealth, isBot: opponent.isBot, boostActive: opponent.boostActive,
       });
       sendSkyDuelCards(session, { type: session.phase === 'loading' ? 'skyDuelLoading' : 'skyDuelFound', matchId: session.id,
@@ -10404,7 +10467,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
           markPlayerDestroyed(playerId, player, now);
           const destroyed = { type: 'destroyed', cause: 'collision', playerId, position: player.position,
             aircraftType: player.aircraftType, killerId: '', killerDisplayName: '',
-            victimDisplayName: player.displayName, killerScore: 0, killerReward: 0 };
+            victimDisplayName: player.publicAlias ?? player.displayName, killerScore: 0, killerReward: 0 };
           if (session) {
             sendSkyDuel(session, destroyed);
             if (session.phase === 'active') {
@@ -10564,7 +10627,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         broadcastToCity(player.cityId, {
           type: 'playerState', playerId, health: player.health, lifeState: player.lifeState,
           position: player.position, rotation: player.rotation, aircraftType: player.aircraftType, equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
-          cityId: player.cityId, displayName: player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
+          cityId: player.cityId, displayName: player.publicAlias ?? player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
         });
         return;
       }
@@ -10626,7 +10689,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         broadcastToCity(player.cityId, {
           type: 'playerState', playerId, health: player.health, lifeState: player.lifeState,
           position: player.position, rotation: player.rotation, aircraftType: player.aircraftType, equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
-          cityId: player.cityId, displayName: player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
+          cityId: player.cityId, displayName: player.publicAlias ?? player.displayName, boostActive: player.boostActive, maxHealth: maxHealthForAircraft(player.aircraftType, player),
         });
         return;
       }
@@ -11338,7 +11401,7 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         aircraftType: player.aircraftType,
         equippedCosmetics: player.profile?.cosmetics?.equipped ?? {},
         cityId: player.cityId,
-        displayName: player.displayName,
+        displayName: player.publicAlias ?? player.displayName,
         // Periodic transforms are independent snapshots. The client decodes
         // absent lifeState as alive and absent boostActive as false, even
         // immediately after a respawn or a dropped frame. Keep joins explicit.
@@ -11409,7 +11472,7 @@ function portalPose(p: PlayerState): PortalPose { return { position: { ...p.posi
 function sendPortal(playerId: string, f: PortalFlight) { const p = players.get(playerId); if (!p)
     return; sendToPlayer(playerId, { type: 'portalTransition', id: f.id, phase: f.phase,recovered:f.phase==='CANCELLED'&&!p.portalTransit, from: f.from, to: f.to, startedAt: f.startedAt, pose: f.pose, health: f.health, reward: f.reward, cityId: p.cityId, destinationTimePreset: f.to === 'milwaukee' ? 'day' : f.dallasTimePreset ?? 'day', navigation: portalNavigation(p), territories: p.soloExploreMode ? [] : territorySnapshot(p.cityId), social: p.soloExploreMode ? undefined : socialSnapshot(p.cityId), event: !p.soloExploreMode && cityEvents.get(p.cityId) ? (eventSnapshot(cityEvents.get(p.cityId)!) as {
         event?: unknown;
-    }).event : undefined, players: f.phase === 'COMMITTED' && !p.soloExploreMode ? [...players.entries()].filter(([id, o]) => id !== playerId && o.cityId === p.cityId && !o.soloExploreMode && !o.portalTransit && !o.skyDuelMode && !o.airAssaultId && !o.tutorialMode && !o.trainingOwnerId && !playerJourneyAttempts.has(id) && !pausedJourneyPlayers.has(id) && !pausedTrainingPlayers.has(id) && !o.bot?.journeyAttemptId && !o.bot?.journeyLeader && !o.bot?.journeyTargetPlayerId).map(([playerId, o]) => ({ playerId, position: o.position, rotation: o.rotation, velocity: o.velocity, aircraftType: o.aircraftType, equippedCosmetics: o.npcOpponent?.cosmetics ?? o.bot?.opponent?.cosmetics ?? transportEscortCosmetics(o.bot) ?? o.profile?.cosmetics?.equipped ?? {}, displayName: o.displayName, cityId: o.cityId, lifeState: o.lifeState, health: o.health, maxHealth: maxHealthForAircraft(o.aircraftType, o), isBot: o.isBot, entityType: o.entityType })) : [] }); }
+    }).event : undefined, players: f.phase === 'COMMITTED' && !p.soloExploreMode ? [...players.entries()].filter(([id, o]) => id !== playerId && o.cityId === p.cityId && !o.soloExploreMode && !o.portalTransit && !o.skyDuelMode && !o.airAssaultId && !o.tutorialMode && !o.trainingOwnerId && !playerJourneyAttempts.has(id) && !pausedJourneyPlayers.has(id) && !pausedTrainingPlayers.has(id) && !o.bot?.journeyAttemptId && !o.bot?.journeyLeader && !o.bot?.journeyTargetPlayerId).map(([playerId, o]) => ({ playerId, position: o.position, rotation: o.rotation, velocity: o.velocity, aircraftType: o.aircraftType, equippedCosmetics: o.npcOpponent?.cosmetics ?? o.bot?.opponent?.cosmetics ?? transportEscortCosmetics(o.bot) ?? o.profile?.cosmetics?.equipped ?? {}, displayName: o.publicAlias ?? o.displayName, cityId: o.cityId, lifeState: o.lifeState, health: o.health, maxHealth: maxHealthForAircraft(o.aircraftType, o), isBot: o.isBot, entityType: o.entityType })) : [] }); }
 function applyPortalPose(p: PlayerState, pose: PortalPose) { Object.assign(p, pose); p.lastAcceptedPosition = { ...pose.position }; p.lastAcceptedTransformAt = Date.now(); p.acceptedStateSequence = undefined; p.lockedTargetId = undefined; p.assistedAim = undefined; p.territoryIds.clear(); p.health = Math.max(0, p.health); p.hasRespawnTransform = true; p.lifeState = 'alive'; }
 function handlePortalMessage(id: string, p: PlayerState, m: {
     type?: string;
@@ -11486,12 +11549,12 @@ function handlePortalMessage(id: string, p: PlayerState, m: {
         finishPortalArrival(id, p, f, now);
 }
 function finishPortalArrival(id: string, p: PlayerState, f: PortalFlight, now: number) { f.pose=portalPose(p);f.health=p.health; f.phase = 'ARRIVED'; f.finishedAt = now; f.updatedAt = now; p.portalTransit = false; portalStore.save(f); if (!p.soloExploreMode) {
-    broadcastToCity(p.cityId, { type: 'playerState', playerId: id, ...portalPose(p),cityId:p.cityId, aircraftType: p.aircraftType, displayName: p.displayName, health: p.health, maxHealth: maxHealthForAircraft(p.aircraftType, p), lifeState: p.lifeState, equippedCosmetics: p.profile.cosmetics.equipped });
+    broadcastToCity(p.cityId, { type: 'playerState', playerId: id, ...portalPose(p),cityId:p.cityId, aircraftType: p.aircraftType, displayName: p.publicAlias ?? p.displayName, health: p.health, maxHealth: maxHealthForAircraft(p.aircraftType, p), lifeState: p.lifeState, equippedCosmetics: p.profile.cosmetics.equipped });
     reconcileBots(p.cityId);broadcastLeaderboard(p.cityId,true);broadcastSocialState(p.cityId);
 } sendPortal(id, f); sendProfile(id, undefined, undefined, undefined, f.reward ? 'Intercity exploration' : undefined); }
 function finishPortalRecovery(id:string,p:PlayerState,f:PortalFlight,now:number){
   p.portalTransit=false;f.pose=portalPose(p);f.health=p.health;f.updatedAt=now;portalStore.save(f);
-  if(!p.soloExploreMode){broadcastToCity(p.cityId,{type:'playerState',playerId:id,...portalPose(p),cityId:p.cityId,aircraftType:p.aircraftType,displayName:p.displayName,health:p.health,maxHealth:maxHealthForAircraft(p.aircraftType, p),lifeState:p.lifeState,equippedCosmetics:p.profile.cosmetics.equipped});reconcileBots(p.cityId);broadcastLeaderboard(p.cityId,true);broadcastSocialState(p.cityId);}
+  if(!p.soloExploreMode){broadcastToCity(p.cityId,{type:'playerState',playerId:id,...portalPose(p),cityId:p.cityId,aircraftType:p.aircraftType,displayName:p.publicAlias??p.displayName,health:p.health,maxHealth:maxHealthForAircraft(p.aircraftType, p),lifeState:p.lifeState,equippedCosmetics:p.profile.cosmetics.equipped});reconcileBots(p.cityId);broadcastLeaderboard(p.cityId,true);broadcastSocialState(p.cityId);}
   sendPortal(id,f);
 }
 function rollbackPortal(id: string, p: PlayerState, f: PortalFlight) { const gate = portalGate(f.from)!; f.pose = portalExit(gate, f.pose, f.entry, (x, z) => portalGround(f.from, x, z), true, f.entryGround); f.phase = 'CANCELLED'; f.finishedAt = Date.now(); f.updatedAt = Date.now(); p.cityId = f.from; playerSockets.refreshCity(id); p.portalTransit = true; applyPortalPose(p, f.pose); landingFlightState.set(id, { baselineY: p.position.y - 8, airborne: true }); portalStore.save(f); sendPortal(id, f); }

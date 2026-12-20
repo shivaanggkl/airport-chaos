@@ -177,7 +177,9 @@ test('real reservation, rejected join, competitive session, Journey GO and recon
   const base = 'http://127.0.0.1:' + port;
   const headers = (cookie: string) => ({ Cookie: 'airport_chaos_session=' + cookie, Origin: base, 'Content-Type': 'application/json' });
   const post = (path: string, data: object, cookie = pilot.cookie) =>
-    fetch(base + path, { method: 'POST', headers: headers(cookie), body: JSON.stringify(data) });
+    fetch(base + path, { method: 'POST', headers: {
+      ...headers(cookie), ...(path === '/api/profile' ? { 'X-Expected-Pilot': cookie === other.cookie ? other.pilotId : pilot.pilotId } : {}),
+    }, body: JSON.stringify(data) });
   const wait = async (condition: () => boolean) => {
     for (let i = 0; i < 400 && !condition() && server.exitCode === null; i++) await sleep(25);
     assert.ok(condition(), logs);

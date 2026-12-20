@@ -12,6 +12,7 @@ import { GoogleAuth, OAuth2Client } from 'google-auth-library';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { releaseEnvironment, type ReleaseEnvironment } from './release-config.js';
+import type { PlayerProfileStore } from './player-profiles.js';
 
 export type NativePurchaseProvider = 'apple' | 'google';
 export type PurchaseAccount = { accountId?: string; pilotId: string };
@@ -35,6 +36,18 @@ export type NativePurchaseGrant = {
   pilotId?: string;
   source?: string;
   duplicate?: boolean;
+};
+
+type AppleTokenPurchase = VerifiedNativePurchase & { packId: SkyTokenPackId; refundedQuantity: number };
+type AppleNotice = {
+  notificationId: string;
+  withdrawalDigest?: string;
+  purchase?: VerifiedNativePurchase;
+  tokenEvent?: {
+    type: 'ONE_TIME_CHARGE' | 'REFUND' | 'REVOKE' | 'REFUND_REVERSED';
+    signedAt: number;
+    transaction: AppleTokenPurchase;
+  };
 };
 
 type PurchaseContextRow = {
@@ -252,6 +265,65 @@ export class NativePurchaseLedger {
       .run(provider, notificationId, now).changes > 0;
   }
 
+  recordAppleWithdrawal(notificationId: string, transactionDigest: string): void {
+    if (!safeIdentifier(notificationId, 128) || !/^[a-f0-9]{64}$/.test(transactionDigest))
+      throw new Error('APPLE_WITHDRAWAL_INVALID');
+    withSavepoint(this.database, () => {
+      this.recordNotification('apple', notificationId);
+      this.recordNotification('apple', `withdrawn:${transactionDigest}`);
+    });
+  }
+
+  appleConsentWithdrawn(transactionDigest: string): boolean {
+    return Boolean(this.database.prepare(`SELECT 1 FROM firehawk_purchase_notifications
+      WHERE provider='apple' AND notification_id=?`).get(`withdrawn:${transactionDigest}`));
+  }
+
+  // The Apple-signed appAccountToken names the original checkout. A device
+  // doesn't need to be online for the same durable, account-bound grant.
+  settleAppleTokens(profiles: PlayerProfileStore, id: string, event: NonNullable<AppleNotice['tokenEvent']>) {
+    const { type, signedAt, transaction: tx } = event;
+    if (profiles.purchaseDatabase !== this.database || tx.provider !== 'apple' || tx.environment !== this.environment ||
+        !safeIdentifier(id, 128)) throw new Error('APPLE_SETTLEMENT_INVALID');
+    return profiles.purchaseTransaction(() => {
+      if (!this.recordNotification('apple', id)) return;
+      const existing = this.database.prepare(`SELECT pilot_id,account_id,pack_id,environment,product_id FROM sky_token_purchases
+        WHERE provider='apple' AND provider_transaction_id=?`).get(tx.providerTransactionId);
+      if (existing && (existing.environment !== this.environment || existing.pack_id !== tx.packId || existing.product_id !== tx.productId))
+        throw new Error('APPLE_RECEIPT_MISMATCH');
+      const owner = this.database.prepare(`SELECT pilot_id,account_id FROM sky_token_purchase_contexts
+        WHERE provider='apple' AND context_id=? AND pack_id=?`).get(tx.accountBinding ?? '', tx.packId) as
+        { pilot_id: string; account_id: string } | undefined;
+      // Never transfer an existing receipt, even if Apple returns a modified
+      // account token. A refund with no token still uses the exact receipt.
+      if (existing && owner && (existing.pilot_id !== owner.pilot_id || existing.account_id !== owner.account_id))
+        throw new Error('APPLE_RECEIPT_OWNER_MISMATCH');
+
+      if (type !== 'ONE_TIME_CHARGE') {
+        // Notifications retry and can arrive out of order. Store Apple's most
+        // recent signed adjustment in the existing provider receipt index.
+        const latest = this.database.prepare(`INSERT INTO firehawk_purchase_notifications(provider,notification_id,received_at)
+          VALUES ('apple',?,?) ON CONFLICT(provider,notification_id) DO UPDATE SET received_at=excluded.received_at
+          WHERE received_at<excluded.received_at`).run(`adjustment:${tx.providerTransactionId}`, signedAt);
+        if (!latest.changes) return;
+      }
+      if (existing) {
+        if (type === 'ONE_TIME_CHARGE') return;
+        if (type === 'REFUND_REVERSED') return profiles.reverseAppleTokenRefund(tx.providerTransactionId, signedAt);
+        const refund = profiles.refundVerifiedSkyTokenPurchase('apple', tx.providerTransactionId, tx.refundedQuantity, signedAt);
+        return refund.applied ? refund.profile?.pilotId : undefined;
+      }
+      if (!tx.accountBinding) throw new Error('APPLE_TOKEN_BINDING_REQUIRED');
+      if (!owner) throw new Error('APPLE_TOKEN_CONTEXT_UNKNOWN');
+      const grant = profiles.recordVerifiedSkyTokenPurchase({
+        pilotId: owner.pilot_id, accountId: owner.account_id, provider: 'apple', transactionId: tx.providerTransactionId,
+        packId: tx.packId, productId: tx.productId, accountBinding: tx.accountBinding, environment: tx.environment,
+        purchasedAt: tx.purchasedAt, amountCents: tx.amountCents, currency: tx.currency, initialRefundedQuantity: tx.refundedQuantity,
+      });
+      if (grant.applied) return owner.pilot_id;
+    });
+  }
+
   revoke(provider: NativePurchaseProvider, providerTransactionId: string, now = Date.now(), originalId?: string): { pilotId: string; source: string } | undefined {
     if (!this.environment || !safeIdentifier(providerTransactionId)) return undefined;
     // A refund can arrive before the device sends its first proof. Use the
@@ -360,11 +432,17 @@ export class NativePurchaseVerifier {
     }
     this.googleRefundNotificationsEnabled = this.googleEnabled && Boolean(this.googlePushAudience && this.googlePushServiceAccount);
 
-    // Neither store guarantees sandbox billing before purchase. Keep test
-    // releases limited to verified sandbox recovery, even with sales flags set.
+    // Legacy master-off installations stay off unless the independent iOS
+    // launch has been explicitly selected with both web switches disabled.
     const commerce = release === 'production' && env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'true';
+    const independent = env.AIRPORT_CHAOS_SKY_TOKEN_IOS_INDEPENDENT === 'true' &&
+      env.AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED === 'false' && env.AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED === 'false';
+    const iosEnabled = env.AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED === 'true';
+    const sandboxEnabled = env.AIRPORT_CHAOS_SKY_TOKEN_IOS_SANDBOX_ENABLED === 'true';
     this.checkout = {
-      apple: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED === 'true' && this.appleEnabled,
+      apple: this.appleEnabled && (
+        (release === 'production' && iosEnabled && !sandboxEnabled && (commerce || independent)) ||
+        (release === 'staging' && sandboxEnabled && !iosEnabled)),
       google: commerce && env.AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED === 'true' && this.googleRefundNotificationsEnabled,
     };
   }
@@ -384,6 +462,10 @@ export class NativePurchaseVerifier {
   async verifyApple(signedTransaction: string): Promise<VerifiedNativePurchase> {
     if (!this.appleVerifier || !this.appleEnvironment || signedTransaction.length < 100 || signedTransaction.length > 32_000) throw new Error('APPLE_PURCHASE_UNAVAILABLE');
     const transaction = await this.appleVerifier.verifyAndDecodeTransaction(signedTransaction);
+    return this.appleFirehawkProof(transaction);
+  }
+
+  private appleFirehawkProof(transaction: JWSTransactionDecodedPayload): VerifiedNativePurchase {
     const expectedEnvironment = this.appleEnvironment === Environment.PRODUCTION ? 'production' : 'sandbox';
     const active = transaction.revocationDate === undefined;
     if (!safeIdentifier(transaction.transactionId, 128) || transaction.productId !== firehawkProduct.appleProductId ||
@@ -401,9 +483,13 @@ export class NativePurchaseVerifier {
     };
   }
 
-  async verifySkyTokenApple(signedTransaction: string): Promise<VerifiedNativePurchase & { packId: SkyTokenPackId }> {
+  async verifySkyTokenApple(signedTransaction: string): Promise<AppleTokenPurchase> {
     if (!this.appleVerifier || !this.appleEnvironment || signedTransaction.length < 100 || signedTransaction.length > 32_000) throw new Error('APPLE_PURCHASE_UNAVAILABLE');
     const transaction = await this.appleVerifier.verifyAndDecodeTransaction(signedTransaction);
+    return this.appleTokenProof(transaction);
+  }
+
+  private appleTokenProof(transaction: JWSTransactionDecodedPayload): AppleTokenPurchase {
     const packId = (Object.keys(skyTokenPacks) as SkyTokenPackId[]).find(id => skyTokenPacks[id].appleProductId === transaction.productId);
     if (!packId || !safeIdentifier(transaction.transactionId, 128) || transaction.bundleId !== 'com.vadensoftware.airportchaos' ||
         transaction.environment !== this.appleEnvironment || transaction.type !== Type.CONSUMABLE ||
@@ -411,23 +497,45 @@ export class NativePurchaseVerifier {
         !Number.isFinite(transaction.purchaseDate)) throw new Error('APPLE_TOKEN_PURCHASE_INVALID');
     const currency = typeof transaction.currency === 'string' ? transaction.currency.toLowerCase() : undefined;
     const amountCents = Number.isSafeInteger(transaction.price) ? Math.round(transaction.price! / 10) : undefined;
-    // Other storefronts may use local currencies and regional prices.
-    if (transaction.storefront === 'USA' && currency === 'usd' && transaction.price !== undefined &&
-        transaction.price !== skyTokenPacks[packId].usdCents * 10) throw new Error('APPLE_TOKEN_PRICE_MISMATCH');
+    if (transaction.storefront === 'USA' && (currency !== 'usd' || transaction.price !== skyTokenPacks[packId].usdCents * 10))
+      throw new Error('APPLE_TOKEN_PRICE_MISMATCH');
+    const revoked = transaction.revocationDate !== undefined;
+    const percentage = transaction.revocationPercentage ?? (revoked ? 100_000 : 0);
+    if (!Number.isSafeInteger(percentage) || percentage < 0 || percentage > 100_000 ||
+        (!revoked && percentage !== 0) || (revoked && !Number.isSafeInteger(transaction.revocationDate)) ||
+        (transaction.revocationType === 'REFUND_PRORATED' && transaction.revocationPercentage === undefined))
+      throw new Error('APPLE_TOKEN_REVOCATION_INVALID');
     return { provider: 'apple', providerTransactionId: transaction.transactionId,
       productId: transaction.productId!, environment: this.appleEnvironment === Environment.PRODUCTION ? 'production' : 'sandbox',
-      purchasedAt: transaction.purchaseDate!, amountCents, currency, accountBinding: transaction.appAccountToken,
-      active: transaction.revocationDate === undefined, packId };
+      purchasedAt: transaction.purchaseDate!, amountCents, currency, accountBinding: transaction.appAccountToken?.toLowerCase(),
+      active: !revoked, packId, refundedQuantity: Math.floor(skyTokenPacks[packId].tokens * percentage / 100_000) };
   }
 
-  async decodeAppleNotification(signedPayload: string): Promise<{ notificationId: string; purchase?: VerifiedNativePurchase; tokenPurchase?: VerifiedNativePurchase & { packId: SkyTokenPackId } }> {
+  async decodeAppleNotification(signedPayload: string): Promise<AppleNotice> {
     if (!this.appleVerifier || signedPayload.length < 100 || signedPayload.length > 64_000) throw new Error('APPLE_NOTIFICATION_INVALID');
     const notification = await this.appleVerifier.verifyAndDecodeNotification(signedPayload);
     if (!safeIdentifier(notification.notificationUUID, 128)) throw new Error('APPLE_NOTIFICATION_INVALID');
+    const notificationId = notification.notificationUUID;
+    const type = notification.notificationType;
+    if (type === 'RESCIND_CONSENT') {
+      const signed = notification.appData?.signedAppTransactionInfo;
+      if (!signed || notification.data || !this.appleEnvironment) throw new Error('APPLE_WITHDRAWAL_INVALID');
+      const app = await this.appleVerifier.verifyAndDecodeAppTransaction(signed);
+      if (app.bundleId !== 'com.vadensoftware.airportchaos' || app.receiptType !== this.appleEnvironment ||
+          !safeIdentifier(app.appTransactionId, 128)) throw new Error('APPLE_WITHDRAWAL_INVALID');
+      return { notificationId, withdrawalDigest: createHash('sha256').update(`airport-chaos:consent:${app.appTransactionId}`).digest('hex') };
+    }
+    if (type === 'TEST' || type === 'REFUND_DECLINED' || type === 'CONSUMPTION_REQUEST') return { notificationId };
     const signedTransaction = notification.data?.signedTransactionInfo;
-    if (!signedTransaction) return { notificationId: notification.notificationUUID };
-    try { return { notificationId: notification.notificationUUID, purchase: await this.verifyApple(signedTransaction) }; }
-    catch { return { notificationId: notification.notificationUUID, tokenPurchase: await this.verifySkyTokenApple(signedTransaction) }; }
+    if (!signedTransaction || !Number.isSafeInteger(notification.signedDate) ||
+        (type !== 'ONE_TIME_CHARGE' && type !== 'REFUND' && type !== 'REFUND_REVERSED' && type !== 'REVOKE'))
+      throw new Error('APPLE_NOTIFICATION_UNSUPPORTED');
+    const transaction = await this.appleVerifier.verifyAndDecodeTransaction(signedTransaction);
+    if ((type === 'REFUND' || type === 'REVOKE') !== (transaction.revocationDate !== undefined))
+      throw new Error('APPLE_NOTIFICATION_STATUS_INVALID');
+    if (transaction.productId === firehawkProduct.appleProductId)
+      return { notificationId, purchase: this.appleFirehawkProof(transaction) };
+    return { notificationId, tokenEvent: { type, signedAt: notification.signedDate!, transaction: this.appleTokenProof(transaction) } };
   }
 
   async verifyGoogle(purchaseToken: string): Promise<VerifiedNativePurchase> {

@@ -1108,12 +1108,13 @@ export class PlayerProfileStore {
         (input.provider === 'google' && input.productId !== pack.googleProductId) ||
         !Number.isSafeInteger(input.initialRefundedQuantity ?? 0) || (input.initialRefundedQuantity ?? 0) < 0 ||
         (input.initialRefundedQuantity ?? 0) > pack.tokens ||
-        (input.provider !== 'stripe' && input.initialRefundedQuantity)) throw new Error('INVALID_TOKEN_PURCHASE');
+        (input.provider === 'google' && input.initialRefundedQuantity)) throw new Error('INVALID_TOKEN_PURCHASE');
     return this.wallet.transaction((wallet) => {
-      const existing = this.database.prepare('SELECT pilot_id,account_id,pack_id,status FROM sky_token_purchases WHERE provider=? AND provider_transaction_id=?')
-        .get(input.provider, input.transactionId) as { pilot_id: string; account_id: string; pack_id: string; status: string } | undefined;
+      const existing = this.database.prepare('SELECT pilot_id,account_id,pack_id,status,environment FROM sky_token_purchases WHERE provider=? AND provider_transaction_id=?')
+        .get(input.provider, input.transactionId) as { pilot_id: string; account_id: string; pack_id: string; status: string; environment: string } | undefined;
       if (existing) {
-        if (existing.pilot_id !== input.pilotId || existing.account_id !== input.accountId || existing.pack_id !== input.packId) throw new Error('TOKEN_PURCHASE_ACCOUNT_MISMATCH');
+        if (existing.pilot_id !== input.pilotId || existing.account_id !== input.accountId ||
+            existing.pack_id !== input.packId || existing.environment !== input.environment) throw new Error('TOKEN_PURCHASE_ACCOUNT_MISMATCH');
         if (existing.status === 'refunded' && input.provider !== 'stripe') throw new Error('TOKEN_PURCHASE_REFUNDED');
         return { applied: false, profile: this.toProfile(this.getRow(input.pilotId)!), reference: input.transactionId.slice(-12) };
       }
@@ -1168,7 +1169,7 @@ export class PlayerProfileStore {
     });
   }
 
-  refundVerifiedSkyTokenPurchase(provider: 'stripe' | 'apple' | 'google', transactionId: string, refundedQuantity: number): { applied: boolean; profile?: PlayerProfile; delta?: number } {
+  refundVerifiedSkyTokenPurchase(provider: 'stripe' | 'apple' | 'google', transactionId: string, refundedQuantity: number, appleAdjustmentAt?: number): { applied: boolean; profile?: PlayerProfile; delta?: number } {
     return this.wallet.transaction((wallet) => {
       const purchase = this.database.prepare('SELECT pilot_id,quantity,refunded_quantity FROM sky_token_purchases WHERE provider=? AND provider_transaction_id=?')
         .get(provider, transactionId) as { pilot_id: string; quantity: number; refunded_quantity: number } | undefined;
@@ -1184,7 +1185,8 @@ export class PlayerProfileStore {
       const balance = wallet.balances(purchase.pilot_id)?.skyTokens ?? 0;
       const removed = Math.min(balance, delta);
       if (removed > 0) {
-        const refundKey = createHash('sha256').update(`${provider}:${transactionId}:${refundedQuantity}`).digest('hex');
+        const adjustment = provider === 'apple' && appleAdjustmentAt ? `:${appleAdjustmentAt}` : '';
+        const refundKey = createHash('sha256').update(`${provider}:${transactionId}:${refundedQuantity}${adjustment}`).digest('hex');
         const debit = wallet.debit({ pilotId: purchase.pilot_id, currency: 'SKY_TOKENS', amount: removed, reason: 'SKY_TOKEN_REFUND',
           idempotencyKey: `refund:${refundKey}`, referenceId: transactionId.slice(0, 160) });
         if (!debit.ok || !debit.applied) throw new Error('TOKEN_REFUND_WALLET_FAILED');
@@ -1193,6 +1195,30 @@ export class PlayerProfileStore {
       this.database.prepare(`UPDATE sky_token_purchases SET refunded_quantity=?,status=?,updated_at=? WHERE provider=? AND provider_transaction_id=?`)
         .run(refundedQuantity, refundedQuantity === purchase.quantity ? 'refunded' : 'partially_refunded', Date.now(), provider, transactionId);
       return { applied: true, profile: this.toProfile(this.getRow(purchase.pilot_id)!), delta };
+    });
+  }
+
+  // A signed Apple REFUND_REVERSED reactivates only the already reversed
+  // amount. Retired debt must be settled before any Tokens become spendable.
+  reverseAppleTokenRefund(transactionId: string, signedAt: number): string | undefined {
+    return this.wallet.transaction(wallet => {
+      const receipt = this.database.prepare(`SELECT pilot_id,refunded_quantity,sky_token_deficit FROM sky_token_purchases
+        JOIN player_profiles USING (pilot_id) WHERE provider='apple' AND provider_transaction_id=?`)
+        .get(transactionId) as { pilot_id: string; refunded_quantity: number; sky_token_deficit: number } | undefined;
+      if (!receipt?.refunded_quantity) return;
+      const settled = Math.min(receipt.refunded_quantity, receipt.sky_token_deficit);
+      const amount = receipt.refunded_quantity - settled;
+      if (amount > 0) {
+        const key = createHash('sha256').update(`apple:${transactionId}:${signedAt}`).digest('hex');
+        const grant = wallet.credit({ pilotId: receipt.pilot_id, currency: 'SKY_TOKENS', amount, reason: 'SKY_TOKEN_PURCHASE',
+          idempotencyKey: `reversal:${key}`, referenceId: transactionId, context: { provider: 'apple', refundReversed: true, deficitSettled: settled } });
+        if (!grant.ok || !grant.applied || grant.committedAmount !== amount) throw new Error('APPLE_REFUND_REVERSAL_FAILED');
+      }
+      if (settled) this.database.prepare('UPDATE player_profiles SET sky_token_deficit=sky_token_deficit-? WHERE pilot_id=?')
+        .run(settled, receipt.pilot_id);
+      this.database.prepare(`UPDATE sky_token_purchases SET refunded_quantity=0,status='paid',updated_at=?
+        WHERE provider='apple' AND provider_transaction_id=?`).run(Date.now(), transactionId);
+      return receipt.pilot_id;
     });
   }
 
@@ -2032,7 +2058,7 @@ export class PlayerProfileStore {
 
   // A single synchronous broadcast sees the same standings. Only retain the
   // top ten and rank lookup until the last recipient has been served.
-  weeklyLeaderboardSnapshot(cityId: CityId) {
+  weeklyLeaderboardSnapshot(cityId: CityId, aliasForPilot?: (pilotId: string) => string) {
     const week = weekId();
     const query = this.flightStatement(`SELECT pilot_id, value FROM weekly_leaderboard
       WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC`);
@@ -2049,7 +2075,9 @@ export class PlayerProfileStore {
     // Resolve current aliases once for the visible pilots across all boards.
     // Historical names still break score ties but are never sent to peers.
     const names = new Map<string, string>();
-    if (visible.size) {
+    if (aliasForPilot) {
+      for (const id of visible) names.set(id, aliasForPilot(id));
+    } else if (visible.size) {
       const withAuth = this.hasIdentityStore();
       const rows = this.flightStatement(`SELECT p.pilot_id, p.pilot_name
         ${withAuth ? ', provider_display_name, normalized_email, provider_subject' : ''}

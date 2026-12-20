@@ -88,7 +88,8 @@ test('six shared gameplay slots protect launches, sessions and player data', { t
   assert.ok(ready, 'isolated server started');
 
   const post = (p: Pilot, url: string, body: object, requestOrigin = origin) => fetch(origin + url, {
-    method: 'POST', headers: { Cookie: cookie(p.cookie), Origin: requestOrigin, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { Cookie: cookie(p.cookie), Origin: requestOrigin, 'Content-Type': 'application/json',
+      ...(url.startsWith('/api/profile') ? { 'X-Expected-Pilot': p.pilotId } : {}) },
     body: JSON.stringify(body),
   });
   const admission = (p: Pilot, action = 'reserve') =>

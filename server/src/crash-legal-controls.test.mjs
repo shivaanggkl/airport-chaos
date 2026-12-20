@@ -49,7 +49,9 @@ test('all public legal and support routes render standalone pages', () => {
   assert.match(html, /src="\/src\/entry\.ts"/);
   assert.doesNotMatch(html, /src="\/src\/bootstrap\.ts"/);
   assert.match(entry, /policyPage\(window\.location\.pathname\)/);
-  assert.match(entry, /if \(standalonePage\)[\s\S]+document\.write\(standalonePage\)[\s\S]+else \{\s*void import\('\.\/bootstrap'\)/);
+  assert.match(entry, /if \(standalonePage\)[\s\S]+document\.write\(standalonePage\)[\s\S]+else \{\s*const start = \(\) => import\('\.\/bootstrap'\)/);
+  assert.match(entry, /MODE === 'appstore' \|\| import\.meta\.env\.MODE === 'ios-sandbox'[\s\S]+import\('\.\/ios-launch'\)[\s\S]+launchIos\(start\)[\s\S]+else void start\(\)/);
+  assert.equal(entry.match(/import\('\.\/bootstrap'\)/g)?.length,1);
   assert.match(pilotMenu, /externalLink\('Support', legalPolicyHref\(legalConfig\.policyRoutes\.support\)\)/);
   assert.match(brand, /export function legalPolicyHref\(path: string\)/);
   assert.match(policyPage('/terms'), /h2\{[^}]+color:#F9B00A/);
@@ -114,5 +116,5 @@ test('deletion results are separate from public information and never imply imme
   }
   assert.match(policyPage('/privacy'), /Optional game analytics are paused/);
   assert.match(policyPage('/privacy'), /Public sponsor measurement is off/);
-  assert.match(policyPage('/terms'), /does not reserve space or take payment/);
+  assert.match(policyPage('/terms'), /does not reserve space, start a campaign or take payment/);
 });

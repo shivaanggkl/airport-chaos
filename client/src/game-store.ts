@@ -1,3 +1,4 @@
+import { appStoreRelease, internalTestFlight } from './transport';
 import { audioManager } from './audio-manager';
 import { createContextBackButton, createContextPageTitle } from './context-page-shell';
 import './game-store.css';
@@ -87,7 +88,7 @@ export class GameStore {
   private tokenSpendingAvailable = false;
   private tokenCheckoutAvailable = false;
   private purchaseAvailable = true;
-  private category: StoreCategory = 'FEATURED';
+  private category: StoreCategory = categories[0]!;
 
   constructor(private readonly element: HTMLElement, private readonly handlers: StoreHandlers) {
     element.innerHTML = `<div class="store-frame"><header class="store-heading context-page-heading"></header><div class="store-category-rail"><nav class="store-tabs" aria-label="Store categories"></nav></div><div class="store-content"><div class="store-rail"><div class="store-grid" tabindex="0" role="region" aria-label="Products, scroll horizontally" aria-live="polite"></div><button class="store-rail-arrow store-rail-prev" type="button" aria-label="Previous products" hidden></button><button class="store-rail-arrow store-rail-next" type="button" aria-label="Next products" hidden></button><div class="store-rail-progress" role="progressbar" aria-label="Product scroll position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="store-rail-thumb"></span></div></div></div><p class="store-notice" role="status" aria-live="polite"></p></div><div class="store-detail-overlay" hidden></div>`;
@@ -158,7 +159,7 @@ export class GameStore {
     this.element.hidden = false; this.render();
     if (wasClosed) recordProductIntent('store_opened');
   }
-  close(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); this.category = 'FEATURED'; }
+  close(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); this.category = categories[0]!; }
   hide(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); }
   releasePreviewsForFlight(): void {
     if (this.isOpen()) return;
@@ -186,7 +187,7 @@ export class GameStore {
     this.notice.classList.remove('is-temporary');
   }
   setCategory(category: StoreCategory): void {
-    if (category === this.category) return;
+    if (category === this.category || !categories.includes(category)) return;
     hapticsManager.emit('selection');
     this.category = category;
     recordProductIntent('store_category_viewed', { category: category.toLowerCase() });
@@ -197,7 +198,7 @@ export class GameStore {
   }
   private render(): void {
     if (!this.isOpen()) return;
-    if (!this.purchaseAvailable) this.notice.textContent = 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
+    if (!this.purchaseAvailable) this.notice.textContent = internalTestFlight ? 'PURCHASES DISABLED IN TESTFLIGHT' : 'STORE UPDATE REQUIRED — PRICES FOR PREVIEW ONLY; PURCHASES UNAVAILABLE';
     for (const tab of this.tabs.querySelectorAll<HTMLButtonElement>('button')) {
       const active = tab.dataset.category === this.category;
       tab.classList.toggle('is-active', active);
@@ -228,7 +229,7 @@ export class GameStore {
       this.grid.removeAttribute('aria-busy');
       const items = (this.category === 'FEATURED' ? storeFeatured : storeAircraftTab)
         .filter(item => this.catalog?.has(item.id));
-      const qaPreview = selectedFirehawkQaPaint();
+      const qaPreview = !appStoreRelease && selectedFirehawkQaPaint();
       if (this.category === 'AIRCRAFT' && qaPreview) items.push(qaPreview);
       if (items.length) for (const item of items) this.grid.append(this.card(item));
       else {
@@ -451,7 +452,7 @@ export class GameStore {
   }
 
   private async performTrial(): Promise<void> {
-    if (this.busy || !this.profile?.firehawkTrialEnabled) return;
+    if (internalTestFlight || this.busy || !this.profile?.firehawkTrialEnabled) return;
     if (!this.authenticated) { this.handlers.login(); return; }
     this.busy = true; this.render();
     try { const result = await this.handlers.trial(); this.setNotice(result.message); }

@@ -120,7 +120,9 @@ body:has(> #advertise-root) { margin: 0; }
 .adp-form-status:empty, .adp-fallback span:empty { display: none; }
 .adp-form-status:is([data-state='error'],[data-state='invalid'],[data-state='rate-limited']) { color: #a12430; }
 .adp-form-status[data-state='success'] { color: #176439; text-align: center; }
-.adp-content:has([data-state='success']) :is(.adp-email-label, .adp-privacy-note, [data-package-context]) { display: none; }
+.adp-content .adp-email-consent { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.adp-content .adp-email-consent input[type=checkbox] { appearance: auto; flex: none; width: 22px; height: 22px; min-height: 0; padding: 0; margin: 0; }
+.adp-content:has([data-state='success']) :is(.adp-email-label, .adp-email-consent, .adp-privacy-note, [data-package-context]) { display: none; }
 .adp-content .adp-button:disabled { cursor: not-allowed; opacity: .6; }
 .adp-fallback { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 0 20px; }
 .adp-fallback :is(a,button) { min-height: 40px; padding: 9px 0; border: 0; background: transparent; color: #075e97; font-size: 14px; font-weight: 750; text-decoration: underline; }

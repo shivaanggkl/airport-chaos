@@ -45,6 +45,19 @@ test('native checkout requires explicit production switches, while recovery stay
     assert.equal(verifier.appleEnabled, true);
     assert.equal(verifier.googleRefundNotificationsEnabled, true);
   }
+  const iosOnly = { ...production, AIRPORT_CHAOS_SKY_TOKEN_COMMERCE_ENABLED: 'false',
+    AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED: 'false', AIRPORT_CHAOS_SKY_TOKEN_IOS_INDEPENDENT: 'true' };
+  assert.equal(new NativePurchaseVerifier(iosOnly).skyTokenCheckoutEnabled('apple'), true);
+  assert.equal(new NativePurchaseVerifier(iosOnly).skyTokenCheckoutEnabled('google'), false);
+  for (const overrides of [{ AIRPORT_CHAOS_SKY_TOKEN_IOS_INDEPENDENT: undefined }, { AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'false' },
+    { AIRPORT_CHAOS_SKY_TOKEN_LIVE_ENABLED: 'true' }, { AIRPORT_CHAOS_SKY_TOKEN_IOS_SANDBOX_ENABLED: 'true' },
+    { AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'sandbox' }]) {
+    assert.equal(new NativePurchaseVerifier({ ...iosOnly, ...overrides }).skyTokenCheckoutEnabled('apple'), false);
+  }
+  const sandboxOnly = { ...staging, AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'false', AIRPORT_CHAOS_SKY_TOKEN_IOS_SANDBOX_ENABLED: 'true' };
+  assert.equal(new NativePurchaseVerifier(sandboxOnly).skyTokenCheckoutEnabled('apple'), true);
+  assert.equal(new NativePurchaseVerifier({ ...sandboxOnly, AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'true' }).skyTokenCheckoutEnabled('apple'), false);
+  assert.equal(new NativePurchaseVerifier({ ...sandboxOnly, AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT: 'production' }).skyTokenCheckoutEnabled('apple'), false);
   assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_SKY_TOKEN_IOS_ENABLED: 'false' }).skyTokenCheckoutEnabled('apple'), false);
   assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_SKY_TOKEN_ANDROID_ENABLED: 'false' }).skyTokenCheckoutEnabled('google'), false);
   assert.equal(new NativePurchaseVerifier({ ...production, AIRPORT_CHAOS_APPLE_IAP_APP_APPLE_ID: undefined }).appleEnabled, false);
@@ -191,7 +204,8 @@ test('StoreKit Token proofs require verification, exact application, product, en
   let proof = { ...transaction };
   Object.assign(verifier, { appleEnvironment: 'Sandbox', appleVerifier: { verifyAndDecodeTransaction: async () => proof } });
   assert.equal((await verifier.verifySkyTokenApple(signed)).packId, 'SKY_TOKENS_100');
-  for (const bad of [{ productId: 'other' }, { bundleId: 'wrong' }, { environment: 'Production' }, { quantity: 2 }, { price: 500 }]) {
+  for (const bad of [{ productId: 'other' }, { bundleId: 'wrong' }, { environment: 'Production' }, { quantity: 2 },
+    { price: 500 }, { currency: 'EUR' }, { price: undefined }, { currency: undefined }, { revocationPercentage: 10 }]) {
     proof = { ...transaction, ...bad };
     await assert.rejects(verifier.verifySkyTokenApple(signed), /APPLE_TOKEN/);
   }

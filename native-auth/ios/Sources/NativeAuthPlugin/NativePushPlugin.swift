@@ -85,7 +85,8 @@ public final class NativePushPlugin: CAPPlugin, CAPBridgedPlugin {
                 let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
                 var result: [String: Any] = [
                     "permission": settings.authorizationStatus == .notDetermined ? "prompt" : allowed ? "granted" : "denied",
-                    "configured": self.push.configured
+                    "configured": self.push.configured,
+                    "bound": !(UserDefaults.standard.string(forKey: self.push.bindingKey) ?? "").isEmpty
                 ]
                 result["event"] = UserDefaults.standard.string(forKey: self.push.pendingKey)
                 if allowed && call.getBool("register") == true {

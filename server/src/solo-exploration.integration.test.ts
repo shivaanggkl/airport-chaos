@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import WebSocket from 'ws';
 import {PlayerProfileStore} from './player-profiles.js';
 import {PilotSessionStore} from './session-auth.js';
+import {dallasElevationAt} from './dallas-elevation.js';
 import {cityAirports} from '../../shared/city-airports.mjs';
 import {PROTOCOL_VERSION} from '../../shared/protocol.mjs';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
@@ -17,15 +18,11 @@ class Client{
  packets:Packet[]=[];socket:WebSocket;
  constructor(port:number,cookie:string,mode:string,city='dallas'){this.socket=new WebSocket(`ws://127.0.0.1:${port}/?city=${city}&launchMode=${mode}&protocol=${PROTOCOL_VERSION}`,{origin:`http://127.0.0.1:${port}`,headers:{Cookie:`airport_chaos_session=${cookie}`}});this.socket.on('message',b=>this.packets.push(JSON.parse(String(b))));}
  send(packet:Packet){this.socket.send(JSON.stringify(packet));}
- async wait(type:string){for(let n=0;n<200;n++){const p=this.packets.find(p=>p.type===type);if(p)return p;await sleep(30);}throw new Error(`Missing ${type}`);}
+ async wait(type:string,matches:(packet:Packet)=>boolean=()=>true){for(let n=0;n<200;n++){const p=this.packets.find(p=>p.type===type&&matches(p));if(p)return p;await sleep(30);}throw new Error(`Missing ${type}`);}
 }
 function runwayPose(){
- const d=JSON.parse(readFileSync('client/src/data/dallas-elevation.json','utf8'));
- const bytes=Buffer.from(d.elevations,'base64'),samples=new Uint16Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/2);
  const airport=cityAirports.dallas.find(a=>a.id==='dfw')!;
- const x=(airport.x-d.bounds.minX)/(d.bounds.maxX-d.bounds.minX)*(d.width-1),z=(airport.z-d.bounds.minZ)/(d.bounds.maxZ-d.bounds.minZ)*(d.height-1);
- const x0=Math.floor(x),z0=Math.floor(z),at=(a:number,b:number)=>d.baseElevation+samples[b*d.width+a]*d.scale,mix=(a:number,b:number,t:number)=>a+(b-a)*t;
- return {x:airport.x+Math.sin(airport.heading)*airport.runwayLength*.32,y:mix(mix(at(x0,z0),at(x0+1,z0),x-x0),mix(at(x0,z0+1),at(x0+1,z0+1),x-x0),z-z0),z:airport.z+Math.cos(airport.heading)*airport.runwayLength*.32};
+ return {x:airport.x+Math.sin(airport.heading)*airport.runwayLength*.32,y:dallasElevationAt(airport.x,airport.z),z:airport.z+Math.cos(airport.heading)*airport.runwayLength*.32};
 }
 test('solo exploration starts at DFW and remains isolated from public traffic, combat, missions and territory', {timeout:30000},async()=>{
  const directory=mkdtempSync(join(tmpdir(),'solo-explore-')),path=join(directory,'profiles.sqlite');
@@ -47,7 +44,16 @@ test('solo exploration starts at DFW and remains isolated from public traffic, c
   a.send(state);b.send(state);publicClient.send(state);
   a.send({type:'fire',targetId:normal.players[0].playerId,clientShotId:'forged-solo-shot'});
   a.send({type:'missionAccept',missionId:'sightseeing'});a.send({type:'eventJoin',eventId:'forged'});a.send({type:'challengeStart',challengeId:'dfw-speed'});a.send({type:'skyDuelQueue'});a.send({type:'airAssaultReady'});a.send({type:'equipAircraft',aircraftType:'fighter',equipRequestId:1});
-  await sleep(1500);
+  // Pass spawn protection, then verify actual public fire before checking Solo isolation.
+  for(let step=1;step<=35;step++){
+    await sleep(100);
+    publicClient.send({...state,position:{...position,y:position.y+step*8,z:position.z-step*20},stateSequence:step+1});
+  }
+  publicClient.send({type:'fire',clientShotId:'public-ballistic',stateSequence:36});
+  const shot=await publicClient.wait('projectileSpawn',p=>p.clientShotId==='public-ballistic');
+  await publicClient.wait('projectileStates',p=>p.projectiles.some((q:Packet)=>q.projectileId===shot.projectileId));
+  await sleep(100);
+  for(const solo of [a,b]) assert.ok(!solo.packets.some(p=>p.type==='projectileStates'),'Solo pilots must not receive public projectile updates');
   assert.ok(a.packets.some(p=>p.type==='equipRejected'),'ownership checks are retained');
   assert.ok(!a.packets.some(p=>['playerState','state','projectileSpawn','projectileState','damage','territories','event','airAssault','skyDuelFound'].includes(p.type)&&p.playerId!==welcome.playerId),JSON.stringify(a.packets.map(p=>p.type)));
   assert.ok(!publicClient.packets.some(p=>p.playerId===welcome.playerId||p.playerId===second.playerId),'solo movement is never broadcast to normal Dallas');

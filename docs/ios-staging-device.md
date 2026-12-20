@@ -16,3 +16,39 @@ xcrun devicectl device process launch --device 00008150-001269A21132401C com.vad
 ```
 
 The device ID above is the paired `ShivaanggKl` iPhone; check `xcrun devicectl list devices` if it changes. This uses the existing bundle ID, so it replaces the installed Airport Chaos app on that phone. The production iOS path remains `npm run cap:sync:ios` followed by a **Release** build. Never reuse staging-synced web assets for a Release install.
+
+## Internal TestFlight preparation
+
+In a dedicated checkout with installed packages, keep a private, populated Swift package
+cache at `.cache/internal/TestFlightPackages` or set `INTERNAL_PACKAGES` to a dedicated
+copy. Never use a shared package cache as the working copy. Allow at least 7 GiB free,
+monitor free space throughout and stop with a margin above 3 GiB. The web build writes
+`client/dist`. New Xcode projects and outputs go under `.cache/internal/TestFlight-*/`.
+
+```bash
+npm run ios:testflight:build     # unsigned local check
+npm run ios:testflight:archive   # local archive with existing signing and profile
+```
+
+Choose the relevant command. Both select the internal Release project, enforce pinned
+offline Swift dependencies and override the host. Neither installs, updates provisioning
+or uploads. Do not follow with a standard Capacitor sync. Ordinary Release uses the original
+project, production host and full package without the override.
+
+Internal sessions, API requests, sockets and invitations use `airport-chaos-staging.onrender.com`.
+The generated app retains the original auth source, Google callback and Apple entitlement.
+It excludes the push, ad and purchase plugins, Google Mobile Ads, UMP and Firebase Messaging.
+Only generated copies drop ad identifiers, SKAdNetwork entries, tracking usage text,
+Firebase flags, remote notifications and the push entitlement. The omitted push plugin
+is the only direct app user of UserDefaults. Recheck the app reason when adding native code.
+SDK manifests stay intact. Check actual signed entitlements separately from the profile.
+
+Before an in-place update verify the app ID, signing team, target device and a recoverable
+test login. Compare the pilot and saved progress before signing out. Never uninstall to
+resolve a signing error. Verify actual provider returns, reconnect and device traffic
+separately. The matching notification protocol must precede any future opt-in rollout.
+
+In Xcode Organizer, select the exact archive and use Generate Privacy Report. Compare
+the SDK declarations with actual traffic and the first-party data inventory. Verify
+team access, app record, build number and distribution signing before separately authorized
+TestFlight Internal Only distribution. A development archive alone cannot establish acceptance.

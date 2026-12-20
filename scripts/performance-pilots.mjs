@@ -22,7 +22,10 @@ export async function prepare({ db, count, scenario, passes = false }) {
     const sessions = new PilotSessionStore(db, conn);
     const mixed = scenario === 'mixed' || scenario === 'soak';
     const duel = mixed && count >= 6 ? 2 * Math.max(1, Math.round(count / 20)) : 0;
-    const publicCount = mixed ? Math.round(count / 2) : count;
+    // Reserve a Journey and Air Assault pilot in the six-player 07B mix.
+    const publicCount = mixed && passes && count >= 6
+      ? Math.min(Math.round(count / 2), count - duel - 2)
+      : mixed ? Math.round(count / 2) : count;
     const journey = Math.floor((count - duel - publicCount) * .625 + .5);
     return Array.from({ length: count }, (_, index) => {
       // Put the Duel pair(s) first for the same lane and firing offsets as 07B.

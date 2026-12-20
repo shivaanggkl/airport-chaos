@@ -1,6 +1,6 @@
 import { createPrivateKey } from 'node:crypto';
 import { GoogleAuth } from 'google-auth-library';
-import type { PushType } from '../../shared/push.mjs';
+import { publicPushDeliveryEnabled, type PushType } from '../../shared/push.mjs';
 import { releaseEnvironment } from './release-config.js';
 
 export type Delivery = {
@@ -11,7 +11,6 @@ export type ProviderResult = 'accepted' | 'invalid' | 'retry' | 'failed';
 export type Provider = { prepare(): Promise<(message: Delivery) => Promise<ProviderResult>> };
 
 // Keep delivery dormant for the web launch, even if legacy credentials are present.
-const publicPushDeliveryEnabled = false;
 export function fcmProvider(env: NodeJS.ProcessEnv = process.env): Provider | undefined {
   return publicPushDeliveryEnabled ? configuredFcmProvider(env) : undefined;
 }

@@ -1,3 +1,4 @@
+import { apiFetch, appStoreRelease, iosSponsorVisible } from './transport';
 import { legalConfig } from '../../shared/legal-config.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './advertise-page.css';
@@ -11,6 +12,15 @@ import { recordSponsorMeasurement, setSponsorMeasurementCatalog } from './sponso
 export type BusinessRoute = 'advertise' | 'sponsors' | 'details';
 type Options = { route: BusinessRoute; sponsorId?: string; detailIntentSource?: 'HUB'; onNavigate: (route: BusinessRoute, sponsorId?: string) => void; onClose: () => void; embeddedHeader?: boolean; onRouteChange?: (route: BusinessRoute) => void };
 const email = legalConfig.supportEmail;
+const packageName = (item: AdvertisingPackage) =>
+  appStoreRelease && item.id === 'DALLAS_NETWORK' ? 'Dallas Network' : item.name;
+
+function waitlist(init: RequestInit) {
+  const url = sponsorshipApi('/api/sponsorship/waitlist');
+  if (!appStoreRelease) return fetch(url, init);
+  if (!iosSponsorVisible()) return Promise.reject(new Error('Waitlist unavailable'));
+  return apiFetch(url, init);
+}
 
 export function mountAdvertiseExperience(root: HTMLElement, options: Options): { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } {
   const originalTitle = document.title;
@@ -31,17 +41,17 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
                 ? '<img class="adp-hub-banner" src="/media/advertise/hub-current.jpg" alt="Sponsor banner below the Pilot Hub game cards" />'
                 : `<img src="/media/advertise/firehawk-rooftop.jpg" alt="Rooftop billboard in ${cityDisplayNames.dallas}" />`}
               <span class="adp-package-status">COMING SOON</span>
-              <button class="adp-info" type="button" data-info="${item.id}" aria-label="${item.name} information" aria-haspopup="dialog"><span>i</span></button>
+              <button class="adp-info" type="button" data-info="${item.id}" aria-label="${packageName(item)} information" aria-haspopup="dialog"><span>i</span></button>
             </div>
             <div class="adp-summary">
               <div>
-                <h2 id="adp-${item.id}">${item.name}</h2>
+                <h2 id="adp-${item.id}">${packageName(item)}</h2>
                 <p>${hub ? 'Exclusive Pilot Hub banner' : 'Multiple city placements'}</p>
               </div>
               <p class="adp-price"><strong>$${item.plannedUsd}</strong> ${item.durationDays} days</p>
             </div>
             <button class="adp-button context-action context-action--gold" type="button" data-package="${item.id}"
-              aria-label="Join the ${item.name} waitlist" aria-haspopup="dialog">JOIN WAITLIST</button>
+              aria-label="Join the ${packageName(item)} waitlist" aria-haspopup="dialog">JOIN WAITLIST</button>
           </article>`;
         }).join('')}
       </section>
@@ -67,6 +77,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
         <input type="hidden" name="packageId" value="" />
         <p data-package-context></p>
         <label class="adp-email-label">Email<input name="workEmail" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com" /></label>
+        ${appStoreRelease ? '<label class="adp-email-consent"><input type="checkbox" required /> I agree to receive the requested availability email.</label>' : ''}
         <p class="adp-privacy-note">${advertisingEmailWaitlistConsent} <a href="${legalPolicyHref(legalConfig.policyRoutes.privacy)}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p>
         <p class="adp-form-status" role="status" aria-live="polite" data-status></p>
         <button class="adp-button context-action context-action--gold" type="submit" disabled data-submit>JOIN WAITLIST</button>
@@ -145,7 +156,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     details.hidden = view !== 'info';
     form.hidden = view !== 'join';
     if (view === 'info' && item) {
-      dialogTitle.textContent = item.name;
+      dialogTitle.textContent = packageName(item);
       coverage.textContent = item.id === 'HUB_SPOTLIGHT'
         ? 'Show your brand on one exclusive banner below the game cards in the Pilot Hub.'
         : `Your ad could appear on airport signs, billboards, buildings, sky banners and blimps in ${cityDisplayNames.dallas}. Locations are subject to approval.`;
@@ -154,7 +165,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
       dialogTitle.textContent = 'Join waitlist';
       form.reset();
       packageSelect.value = item?.id ?? '';
-      packageContext.textContent = item ? `We’ll email you when ${item.name} opens.` : 'We’ll email you when advertising opens.';
+      packageContext.textContent = item ? `We’ll email you when ${packageName(item)} opens.` : 'We’ll email you when advertising opens.';
       copyStatus.textContent = '';
       showAvailability();
     }
@@ -298,7 +309,8 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     if (status.dataset.state === 'success') { dialog.close(); return; }
     if (submit.disabled || !available) return;
     if (!form.checkValidity()) {
-      setStatus('Please enter a valid email address.', 'invalid');
+      setStatus(form.querySelector('.adp-email-consent input:invalid') ?
+        'Confirm you want the availability email before joining.' : 'Please enter a valid email address.', 'invalid');
       form.reportValidity(); return;
     }
     const fields = new FormData(form);
@@ -307,7 +319,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     // A reply for a dismissed package must never replace another package's form.
     const version = signupVersion;
     try {
-      const response = await fetch(sponsorshipApi('/api/sponsorship/waitlist'), {
+      const response = await waitlist({
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body,
         signal: AbortSignal.timeout(12_000),
       });
@@ -325,7 +337,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
     }
   });
 
-  void fetch(sponsorshipApi('/api/sponsorship/waitlist'), { credentials: 'include', signal: AbortSignal.timeout(10_000) })
+  void waitlist({ credentials: 'include', signal: AbortSignal.timeout(10_000) })
     .then(async response => response.ok && (await response.json() as { available?: boolean }).available === true)
     .catch(() => false)
     .then(enabled => { available = enabled; showAvailability(); });
