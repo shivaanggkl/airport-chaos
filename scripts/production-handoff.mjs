@@ -50,6 +50,9 @@ const guard = `
 async function bundle(code) {
   const result = await build({
     bundle: true, platform: 'node', target: 'node22', format: 'esm', write: false, metafile: true,
+    // The retention module also defines the scheduled S3 client. The
+    // offline handoff must never bundle or depend on that optional path.
+    external: ['@aws-sdk/client-s3'],
     stdin: { resolveDir: process.cwd(), contents: guard + code },
   });
   // Refuse ignored/untracked shadow modules in either bundle.
@@ -57,6 +60,12 @@ async function bundle(code) {
     if (file === '<stdin>') continue;
     assert.match(file, /^(server\/src|shared)\/[\w.-]+$/);
     assert.equal(revision('HEAD:' + file), git('hash-object', '--no-filters', file));
+  }
+  // Fail closed if tree shaking ever leaves a non-Node runtime import.
+  for (const output of Object.values(result.metafile.outputs)) {
+    for (const dependency of output.imports) {
+      assert.match(dependency.path, /^node:[a-z0-9_/-]+$/, 'Unexpected handoff dependency');
+    }
   }
   return result.outputFiles[0].contents;
 }
