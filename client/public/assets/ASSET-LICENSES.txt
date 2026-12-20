@@ -1,8 +1,17 @@
 Airport Chaos — Art, audio and map credits
 
+Operated by Ecleva LLC, doing business as Vaden Consultancy.
+Vaden Software is the public brand.
+Original game artwork includes images created with ChatGPT.
+
 Aircraft
 Airport Chaos uses procedural aircraft models for Bluejay, Nightowl,
 Firehawk and Mammoth.
+
+Ashen Warlord
+Created in Tripo Studio from original character artwork. The exported
+rig and motion clips were adapted for the game.
+https://www.tripo3d.ai/
 
 Airport terminal, control tower, hangar and downtown landmarks
 - Kenney City Kit (Commercial) 2.1 — https://kenney.nl/assets/city-kit-commercial
@@ -45,6 +54,12 @@ CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 Additional game sound effects
 Sonniss GDC 2026 Game Audio Bundle
 https://sonniss.com/gdc-bundle-license/
+Used in the game under the bundle license. No separate sound library
+or permission to reuse these recordings is provided.
+
+Game narration
+Synthesized with Google Cloud Text-to-Speech, en-US-Studio-Q.
+https://docs.cloud.google.com/text-to-speech/docs/basics
 
 Dr. Boss M1 drinking and swallowing audio (33A)
 - "Swallowing Liquid 3, high pitched.mp3" by UnderASpell
@@ -60,15 +75,15 @@ The two stories use edited versions of "Unsolved Investigation" by isaiah658
 are in /media/stories/m19-dr-boss/credits.txt.
 https://opengameart.org/content/unsolved-investigation
 
-The first story's character dialogue was synthesized with Piper,
-en_US-libritts_r-medium, reader 2816, then edited, equalized and mixed.
+The first story's character dialogue was synthesized offline with Piper,
+en_US-libritts_r-medium, speaker 899 (reader 2816), then edited, equalized and mixed.
 https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD
 
 LibriTTS-R: A Restored Multi-Speaker Text-to-Speech Corpus (2023)
 Yuma Koizumi, Heiga Zen, Shigeki Karita, Yifan Ding, Kohei Yatabe, Nobuyuki Morioka,
 Michiel Bacchiani, Yu Zhang, Wei Han and Ankur Bapna.
 https://www.openslr.org/141/
-Creative Commons Attribution 4.0 International (CC BY 4.0)
+Corpus license — Creative Commons Attribution 4.0 International (CC BY 4.0)
 https://creativecommons.org/licenses/by/4.0/
 
 Maps and elevation
