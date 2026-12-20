@@ -62,7 +62,7 @@ export function startPush(path: string, analytics: AnalyticsStore, host: Pick<An
         });
       },
       viewed(pilot: string) {
-        if (draining) return;
+        if (!ready || draining) return;
         try { store.viewed(pilot,true,true); } catch { /* best effort */ }
       },
     };

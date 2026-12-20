@@ -69,6 +69,7 @@ public final class NativePushPlugin extends Plugin {
         boolean configured = !FirebaseApp.getApps(context).isEmpty();
         JSObject result = new JSObject();
         result.put("configured", configured);
+        result.put("bound", !store.getString("binding", "").isEmpty());
         result.put("permission", allowed ? "granted" : prompt ? "prompt" : "denied");
         result.put("event", store.getString("event", ""));
         result.put("foreground", foreground);

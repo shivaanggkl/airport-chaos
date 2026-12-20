@@ -139,7 +139,7 @@ test('Pilot Hub routes to canonical Garage and profile screens without duplicate
   assert.match(bootstrap, /profile: \(\) => \{ hapticsManager\.emit\('selection'\); void openHubPilotMenu\('PROFILE', true, !missionJourneyReturnPending\); \}/);
   assert.doesNotMatch(bootstrap, /settings: \(\) => \{ void openHubPilotMenu\('SETTINGS'\); \}/);
   assert.match(bootstrap, /const hubPilotMenu = new PilotMenu\(pilotMenuOverlay/);
-  assert.match(bootstrap, /sections: nativeAuthPlatform \? \['CONTROLS', 'AUDIO', 'NOTIFICATIONS', 'HELP', 'ACCOUNT'\] : \['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'\]/);
+  assert.match(bootstrap, /sections: nativeAuthPlatform && publicPushDeliveryEnabled && !freeIosBuild \? \['CONTROLS', 'AUDIO', 'NOTIFICATIONS', 'HELP', 'ACCOUNT'\] : \['CONTROLS', 'AUDIO', 'HELP', 'ACCOUNT'\]/);
   assert.match(bootstrap, /const hubSection = section === 'MISSIONS' \? 'PROFILE' : section/);
   assert.match(bootstrap, /closeLabel: \(\) => hubPilotMenuReturnState === 'CITY_SELECTION' \? 'BACK TO CITY SELECTION' : hubPilotMenuReturnState === 'MISSION_JOURNEY' \? 'BACK TO MISSIONS' : hubPilotMenuReturnState === 'STORE' \? 'BACK TO STORE' : 'BACK TO PILOT HUB'/);
   assert.match(bootstrap, /onClose: \(\) => \{[\s\S]*hubPilotMenuReturnState === 'CITY_SELECTION'[\s\S]*showSelector\(\)[\s\S]*void showHome\(\)/);
@@ -215,7 +215,7 @@ test('Pilot Hub presents live Missions and Free Fly cards with integrated naviga
   assert.match(css, /app-shell-header\.is-hub :is\(\.app-shell-action:not\(\.app-shell-avatar\), \.app-shell-wallet \.flight-header-credits\)/);
   assert.match(shell, /this\.advertise\.addEventListener\('click'/);
   assert.match(shell, /this\.friends\.addEventListener\('click'/);
-  assert.match(shell, /this\.advertise\.hidden = isPage \|\| !data\.advertiseVisible/);
+  assert.match(shell, /this\.advertise\.hidden = appStoreRelease \|\| isPage \|\| !data\.advertiseVisible/);
   assert.match(css, /\.app-shell-currency-icon img \{[^}]*width: 100%; height: 100%/);
   assert.match(shell, /brand\.addEventListener\('click', handlers\.home\)/);
   assert.match(shell, /this\.garage\.addEventListener\('click', handlers\.garage\)/);

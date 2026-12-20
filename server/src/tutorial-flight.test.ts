@@ -524,7 +524,8 @@ test('training HUD provides authoritative fresh entry, persistent exits, and fre
   assert.match(server, /resetTutorialRun\(player\.pilotId,message\.tutorialResetReason==='crash'\)[\s\S]*resetHumanToSafeRunway\(playerId,player,profile,Date\.now\(\),true,'trainer'\)/);
   assert.match(server, /if\(slide==='landing'\)sendTutorialLandingApproach\(playerId,player,true\)/);
   assert.doesNotMatch(readFileSync(new URL('../../client/index.html', import.meta.url),'utf8'),/tutorial-crash-actions|RETRY TUTORIAL|CONTINUE FREE PRACTICE/);
-  assert.match(main, /if\(!response\.ok\)throw new Error\('Training session did not close'\)/);
+  assert.match(main, /if \(!response\.ok\) return undefined;\s*const profile: unknown = await response\.json\(\);\s*if \(!isNetworkProfile\(profile\) \|\| !pilot\.accepts\(profile\)\)/);
+  assert.match(main, /const profile = await updateFlightProfile\(body\);\s*if \(!profile\) throw new Error\('Training session did not close'\)/);
   assert.match(css, /\.training-mode-label/);
   assert.match(css, /body\[data-tutorial-control="targetLock"\] #acquisition-circle/);
   assert.match(css, /body\[data-tutorial-control="fire"\] \[data-touch-control="fire"\]/);

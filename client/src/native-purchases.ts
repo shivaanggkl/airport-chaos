@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
-import { apiFetch, apiUrl } from './transport';
+import { apiFetch, apiUrl, freeIosBuild } from './transport';
 
 export type NativePurchaseProvider = 'apple' | 'google';
 export type NativeStoreOffer = { productId: string; localizedPrice: string; displayName?: string };
@@ -22,7 +22,7 @@ const NativePurchase = registerPlugin<{
 }>('NativePurchase');
 
 const platform = Capacitor.getPlatform();
-export const nativePurchaseProvider: NativePurchaseProvider | undefined = Capacitor.isNativePlatform()
+export const nativePurchaseProvider: NativePurchaseProvider | undefined = !freeIosBuild && Capacitor.isNativePlatform()
   ? platform === 'ios' ? 'apple' : platform === 'android' ? 'google' : undefined
   : undefined;
 

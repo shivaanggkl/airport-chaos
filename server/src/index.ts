@@ -104,7 +104,7 @@ import { SkyTokenPayments } from './sky-token-payments.js';
 import { NativePurchaseLedger, NativePurchaseVerifier, googleNotificationToken, googleSkyTokenNotification, googleVoidedPurchaseNotification, type NativePurchaseProvider } from './native-purchases.js';
 import { PilotSessionStore, normalizeAccountEmail, shouldReplaceRealtimeConnection, type SessionIdentity } from './session-auth.js';
 import { checkGoogleDeployment, createAuthorizationUrl, exchangeAndVerifyProviderCode, verifyAndRevokeForDeletion, nativeProviderConfig, pkceChallenge, providerConfig, verifyNativeProviderToken, type NativeAuthPlatform, type OAuthProvider } from './oauth-providers.js';
-import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest } from './auth-request-security.js';
+import { allowedOAuthReturn, isAppleOAuthFormPostCallback, matchesOAuthState, oauthStateCookie, rejectsApiRequestOrigin, sameOriginJsonRequest, sameProfileWriter } from './auth-request-security.js';
 import { applyCors, isNativeAppOrigin, isTrustedRequestOrigin, nativePlatformForOrigin } from './request-origin.js';
 import { acceptedFlightMs, scoringSpeedScale, validateClientRotation, validateClientTransform } from './transform-validation.js';
 import { boostJitterAllowance, boostVelocityCap, restoreBoost, validateBoost, type BoostReserve } from './boost-validation.js';
@@ -1946,8 +1946,13 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
     const payload = await readJson(request);
-    if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+    const currentSession = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+    if (!currentSession) {
       jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+    }
+    if (requestUrl.pathname === '/api/auth/pilot-name' &&
+        !sameProfileWriter(request.headers['x-expected-pilot'], identity.session, currentSession)) {
+      jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' }); return;
     }
     try {
       if (requestUrl.pathname === '/api/auth/native/start') {
@@ -2577,7 +2582,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     const data = await readJson(request);
     try {
       if (!push) { jsonResponse(response,503,{error:'Notifications unavailable.'}); return; }
-      const result = data && push.store.request(session,data);
+      const result = data && push.store.request(session,data,Date.now(),push.ready);
       if (!result) { jsonResponse(response,400,{error:'Invalid notification request.'}); return; }
       const boards = result.destination === 'leaderboard' ? weeklyLeaderboardSnapshot('dallas',session.pilotId) : undefined;
       jsonResponse(response,200,{...result,ready:push.ready,boards});
@@ -2913,6 +2918,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       const currentProfile = hasActiveFlight ? profile : profileStore.consumeExpiredFighterTrial(identity.pilotId) ?? profile;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ ...currentProfile, skyDuelStakesEnabled,
+        legacyImportPending: !identity.session.accountId && currentProfile.legacyImportPending,
         legendaryPilot: journeyStore.progress(identity.pilotId, journeyDallas24.id).completed,
         profileSummary: pilotProfileSummaryStore.summary(identity.pilotId) }));
       return;
@@ -2920,8 +2926,12 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     if (request.method === 'POST') {
       if (!sameOriginJsonRequest(request, configuredWebOrigin)) { jsonResponse(response, 403, { error: 'Request could not be verified.' }); return; }
       const payload = await readJson(request);
-      if (!pilotSessions.resolveTokenHash(identity.session.tokenHash)) {
+      const currentSession = pilotSessions.resolveTokenHash(identity.session.tokenHash);
+      if (!currentSession) {
         jsonResponse(response, 401, { error: 'Secure session required.' }); return;
+      }
+      if (!sameProfileWriter(request.headers['x-expected-pilot'], identity.session, currentSession)) {
+        jsonResponse(response, 409, { error: 'Pilot changed. Refresh before trying again.' }); return;
       }
       let profile: PlayerProfile | undefined;
       let error: string | undefined;

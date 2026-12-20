@@ -1,3 +1,4 @@
+import { appStoreRelease } from './transport';
 import { mountAirportChaosLogo } from './brand';
 import { createRankHelmet, rankHelmetForLevel } from './rank-helmets';
 
@@ -36,6 +37,7 @@ export type AppShellHandlers = {
 
 const advertiseIcon = '<img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />';
 const friendsIcon = '<img src="/media/hub/friends.avif" alt="" aria-hidden="true" />';
+const storeLabel = appStoreRelease ? 'Collection' : 'Store';
 const storeIcon = '<img src="/media/hub/store.png" alt="" aria-hidden="true" />';
 const rewardsIcon = '<img src="/media/hub/rewards.png" alt="" aria-hidden="true" />';
 const creditIcon = '<img src="/media/hub/credits.avif" alt="" aria-hidden="true" />';
@@ -126,8 +128,8 @@ export class AppShellHeader {
     this.store = document.createElement('button');
     this.store.type = 'button';
     this.store.className = 'flight-header-control app-shell-action app-shell-store';
-    this.store.setAttribute('aria-label', 'Store');
-    this.store.innerHTML = `<div class="app-shell-badge-art">${storeIcon}<i class="app-shell-notification-badge" data-store-indicator aria-hidden="true" hidden></i></div><span>STORE</span>`;
+    this.store.setAttribute('aria-label', storeLabel);
+    this.store.innerHTML = `<div class="app-shell-badge-art">${storeIcon}<i class="app-shell-notification-badge" data-store-indicator aria-hidden="true" hidden></i></div><span>${storeLabel.toUpperCase()}</span>`;
     this.storeIndicator = this.store.querySelector('[data-store-indicator]')!;
     this.store.addEventListener('click', handlers.store);
 
@@ -199,11 +201,11 @@ export class AppShellHeader {
 
   show(data: AppShellHeaderData): void {
     this.updateIdentity(data.pilotName, data.credits, data.skyTokens, data.pilotLevel);
-    this.tokenCard.disabled = data.readOnlyWallet === true || data.tokenStoreAvailable !== true;
+    this.tokenCard.disabled = appStoreRelease || data.readOnlyWallet === true || data.tokenStoreAvailable !== true;
     this.tokenAdd.hidden = this.tokenCard.disabled;
     this.tokenCard.dataset.storeAvailable = String(Boolean(data.tokenStoreAvailable));
     this.updateRewards(data.rewardsAvailable, data.rewardsAvailableInMs, data.rewardsCount);
-    this.setBadge(this.store, this.storeIndicator, data.storeAttention, 'Store');
+    this.setBadge(this.store, this.storeIndicator, appStoreRelease ? false : data.storeAttention, storeLabel);
     const isPage = Boolean(data.pageTitle);
     this.element.classList.toggle('is-hub', data.hubActions || isPage);
     this.element.classList.toggle('is-page', isPage);
@@ -221,9 +223,9 @@ export class AppShellHeader {
     this.utilities.hidden = isPage;
     this.store.classList.toggle('has-offers', data.storeHasOffers);
     this.store.hidden = !data.hubActions && data.active !== 'STORE';
-    this.advertise.hidden = isPage || !data.advertiseVisible;
+    this.advertise.hidden = appStoreRelease || isPage || !data.advertiseVisible;
     if (!this.advertise.hidden && !this.advertise.firstChild) this.advertise.innerHTML = `${advertiseIcon}<span>ADVERTISE</span>`;
-    this.friends.hidden = isPage;
+    this.friends.hidden = appStoreRelease || isPage;
     this.rewards.hidden = !data.hubActions;
     this.setActive(this.store, data.active === 'STORE');
     this.setActive(this.garage, data.active === 'GARAGE');
@@ -365,7 +367,7 @@ export class AppShellHeader {
 
   focusBack(): void { this.pageBack.focus(); }
 
-  private setBadge(control: HTMLButtonElement, badge: HTMLElement, attention: boolean | number | undefined, label: 'Store' | 'Rewards'): void {
+  private setBadge(control: HTMLButtonElement, badge: HTMLElement, attention: boolean | number | undefined, label: 'Store' | 'Collection' | 'Rewards'): void {
     const visible = typeof attention === 'number' ? Number.isInteger(attention) && attention > 0 : attention === true;
     const text = typeof attention === 'number' ? attention > 99 ? '99+' : String(attention) : label === 'Rewards' ? '1' : '!';
     badge.hidden = !visible;

@@ -149,6 +149,14 @@ test('iOS secure session transport pins each build to its configured backend', (
   assert.doesNotMatch(capacitor, /CapacitorHttp|CapacitorCookies/);
 });
 
+test('iOS forwards the normalized pilot precondition without allowing arbitrary request headers', () => {
+  const swift = readFileSync(new URL('../../ios/App/App/SecureSessionTransport.swift', import.meta.url), 'utf8');
+  const transport = readFileSync(new URL('../../client/src/transport.ts', import.meta.url), 'utf8');
+  assert.match(transport, /Object\.fromEntries\(new Headers\(init\.headers\)\.entries\(\)\)/);
+  assert.match(swift, /for name in \["Accept", "Content-Type", "X-Expected-Pilot"\] \{/);
+  assert.match(swift, /headers\[name\.lowercased\(\)\] as\? String \{\s*request\.setValue\(value, forHTTPHeaderField: name\)/);
+});
+
 test('staging iOS keeps its player cache separate from production', () => {
   const storage = readFileSync(new URL('../../client/src/player-storage.ts', import.meta.url), 'utf8');
   const bootstrap = readFileSync(new URL('../../client/src/bootstrap.ts', import.meta.url), 'utf8');
@@ -156,8 +164,8 @@ test('staging iOS keeps its player cache separate from production', () => {
   assert.match(storage, /Capacitor\.isNativePlatform\(\) && testingBackend/);
   assert.match(storage, /`airport-chaos-player-v1:\$\{new URL\(apiOrigin\)\.host\}`/);
   assert.match(storage, /: 'airport-chaos-player-v1'/);
-  assert.match(bootstrap, /import \{ PLAYER_STORAGE_KEY \} from '\.\/player-storage'/);
-  assert.match(gameplay, /import \{ PLAYER_STORAGE_KEY \} from '\.\/player-storage'/);
+  assert.match(bootstrap, /import \{ PLAYER_STORAGE_KEY, pendingImport, setPendingImport \} from '\.\/player-storage'/);
+  assert.match(gameplay, /import \{ PLAYER_STORAGE_KEY, pendingImport, setPendingImport \} from '\.\/player-storage'/);
 });
 
 test('staging Token preview cannot start a native purchase', () => {

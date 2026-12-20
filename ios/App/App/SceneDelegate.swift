@@ -1,5 +1,9 @@
 import UIKit
+#if AIRPORT_CHAOS_INTERNAL || AIRPORT_CHAOS_APP_STORE
+import AirportChaosInternalAuth
+#else
 import AirportChaosNativeAuth
+#endif
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -8,7 +12,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
+#if !AIRPORT_CHAOS_INTERNAL && !AIRPORT_CHAOS_APP_STORE
         if let response = connectionOptions.notificationResponse { AirportPush.shared.open(response) }
+#endif
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = AirportChaosBridgeViewController()
         window?.makeKeyAndVisible()

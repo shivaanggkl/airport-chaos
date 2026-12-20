@@ -1,4 +1,5 @@
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
+import { appStoreRelease } from './transport';
 import { publicSponsorshipEnabled } from '../../shared/advertising-packages.mjs';
 import {SkyDuelPresenceBadge} from './sky-duel-presence';
 import { audioManager } from './audio-manager';
@@ -194,17 +195,24 @@ export class HomeHangar {
     addMode(`Free Fly, Single Player, Explore ${cityDisplayNames.dallas}`, '/media/hub/free-fly-card.webp', handlers.explore, { infoTitle: 'Free Fly' });
     const previous=element.querySelector<HTMLButtonElement>('[data-home-mode-previous]')!;
     const next=element.querySelector<HTMLButtonElement>('[data-home-mode-next]')!;
+    const visibleModes = () => appStoreRelease && !this.isSkyDuelEnabled() ? cards.filter(card => card !== this.duelCard) : cards;
     this.refreshModes=()=>{
       this.closeInfo();
-      cards.forEach((card, index) => {
-        positionMenuCarouselCard(card, index - this.modeIndex);
-        card.inert = Math.abs(index - this.modeIndex) > 1;
+      const visible = visibleModes();
+      if (!visible.includes(cards[this.modeIndex]!)) this.modeIndex = 0;
+      const selected = visible.indexOf(cards[this.modeIndex]!);
+      if (appStoreRelease && this.duelCard) this.duelCard.style.display = this.isSkyDuelEnabled() ? '' : 'none';
+      visible.forEach((card, index) => {
+        positionMenuCarouselCard(card, index - selected);
+        card.inert = Math.abs(index - selected) > 1;
       });
-      previous.hidden=this.modeIndex===0;next.hidden=this.modeIndex===cards.length-1;
+      previous.hidden=selected===0;next.hidden=selected===visible.length-1;
       this.syncDuelPresence();
     };
     const move = (direction: number, swiped = false) => {
-      const index = Math.max(0, Math.min(cards.length - 1, this.modeIndex + direction));
+      const visible = visibleModes();
+      const target = visible[visible.indexOf(cards[this.modeIndex]!) + direction];
+      const index = target ? cards.indexOf(target) : this.modeIndex;
       if (index === this.modeIndex) return this.closeInfo();
       this.modeIndex = index;
       this.refreshModes();
@@ -221,10 +229,15 @@ export class HomeHangar {
     });
     carousel.addEventListener('wheel',event=>{if(Math.abs(event.deltaX)<15&&Math.abs(event.deltaY)<15)return;event.preventDefault();if(performance.now()<this.modeClickBlockedUntil)return;this.modeClickBlockedUntil=performance.now()+250;move((Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)>0?1:-1);},{passive:false});
     this.refreshModes();
-    element.querySelector('[data-home-store]')!.addEventListener('click', handlers.store);
+    const store = element.querySelector<HTMLButtonElement>('[data-home-store]')!;
+    if (appStoreRelease) {
+      store.querySelector('span')!.textContent = 'COLLECTION';
+      store.setAttribute('aria-label', 'Open aircraft collection');
+    }
+    store.addEventListener('click', handlers.store);
     const promotion = element.querySelector<HTMLTemplateElement>('[data-home-promotion]')!;
     this.sponsor = promotion.content.querySelector<HTMLButtonElement>('[data-home-sponsor]')!;
-    if (publicSponsorshipEnabled) carousel.append(this.sponsor);
+    if (!appStoreRelease && publicSponsorshipEnabled) carousel.append(this.sponsor);
     const links = document.querySelector('.brand-loading .web-policy-links');
     if (links) carousel.append(links.cloneNode(true));
     this.houseSponsor = Array.from(this.sponsor.children);
@@ -245,7 +258,7 @@ export class HomeHangar {
       this.measureSponsor();
       this.syncSponsorRotation();
     }, { threshold: [0, 0.5, 1] });
-    if (publicSponsorshipEnabled) this.sponsorObserver.observe(this.sponsor);
+    if (!appStoreRelease && publicSponsorshipEnabled) this.sponsorObserver.observe(this.sponsor);
     const syncVisibility = (): void => {
       if (document.hidden) this.closeInfo();
       element.classList.toggle('is-backgrounded', document.hidden);
@@ -260,10 +273,12 @@ export class HomeHangar {
 
   setSkyDuelEnabled(enabled: boolean): void {
     if (!this.duelCard || !this.duelLock) return;
+    const changed = this.duelLock.hidden !== enabled;
     this.duelLock.hidden = enabled;
     this.duelCard.classList.toggle('is-locked', !enabled);
     this.duelCard.querySelector('.home-mode-action')?.setAttribute('aria-disabled', String(!enabled));
-    this.syncDuelPresence();
+    if (appStoreRelease && changed) this.refreshModes();
+    else this.syncDuelPresence();
   }
 
   isSkyDuelEnabled(): boolean { return this.duelLock?.hidden === true; }
@@ -275,7 +290,7 @@ export class HomeHangar {
   }
 
   isSkyDuelSelected(): boolean {
-    return this.isVisible() && this.duelCard?.classList.contains('is-selected') === true;
+    return this.isVisible() && (!appStoreRelease || this.isSkyDuelEnabled()) && this.duelCard?.classList.contains('is-selected') === true;
   }
 
   show(data: HomeHangarData): void {

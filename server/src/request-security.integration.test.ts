@@ -123,7 +123,7 @@ test('production enforces session, request and QA boundaries even with tester fl
   const cookie = guest.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie);
   const post = (body: string, session: string, source = origin) => fetch(url, {
-    method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json' }, body,
+    method: 'POST', headers: { Origin: source, Cookie: session, 'Content-Type': 'application/json', 'X-Expected-Pilot': profile.pilotId }, body,
   });
   const get = async <T>(path: string, source = origin): Promise<T> => {
     const response = await fetch(endpoint + path, { headers: { Cookie: cookie, Origin: source } });
@@ -153,6 +153,12 @@ test('production enforces session, request and QA boundaries even with tester fl
   assert.equal((await post(JSON.stringify({ testerCode }), cookie)).status, 400);
   assert.equal((await post('{}', cookie, endpoint)).status, 403);
   assert.equal((await post('{}', '')).status, 401);
+  for (const path of ['/api/profile', '/api/auth/pilot-name']) {
+    const missing = await fetch(endpoint + path, {
+      method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(missing.status, 409, path + ' requires the initiating pilot');
+  }
   assert.equal((await post('{"credits":999999}', cookie)).status, 400);
   const synced = await post('{"progress":{"credits":999999}}', cookie);
   assert.equal(synced.status, 200);

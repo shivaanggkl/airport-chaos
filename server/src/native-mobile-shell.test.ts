@@ -99,6 +99,6 @@ test('local stability diagnostics expose frame, scene, streaming, and realtime c
   assert.match(main, /frame ms avg\/p95\/max/);
   assert.match(main, /scene objects .* meshes/);
   assert.match(main, /sockets created\/open\/close\/reconnect/);
-  assert.match(main, /if \(cityWorld\.updateWorldStreaming\) cityWorld\.updateWorldStreaming/);
+  assert.match(main, /if \(!portalInTransit && cityWorld\.updateWorldStreaming\) cityWorld\.updateWorldStreaming\(streamingPosition,/);
   assert.doesNotMatch(main, /updateOsmCityChunks\(airplane\.position\);\s*cityWorld\.updateWorldStreaming/);
 });

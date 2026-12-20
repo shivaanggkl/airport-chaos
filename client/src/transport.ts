@@ -1,16 +1,27 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { PRODUCTION_BACKEND_ORIGIN, resolveTransport, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
-const transport = resolveTransport({
+export const internalTestFlight = import.meta.env?.MODE === 'testflight';
+export const appStoreRelease = import.meta.env?.MODE === 'appstore';
+export const freeIosBuild = internalTestFlight || appStoreRelease;
+if (freeIosBuild && (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'ios')) {
+  throw new Error('This build requires the iOS bridge.');
+}
+// The public app has no runtime host selector, including for invite and ticket URLs.
+const transport = appStoreRelease ? {
+  apiOrigin: PRODUCTION_BACKEND_ORIGIN,
+  websocketOrigin: PRODUCTION_BACKEND_ORIGIN.replace('https:', 'wss:'),
+} : resolveTransport({
   native: Capacitor.isNativePlatform(),
   development: import.meta.env?.DEV === true,
-  staging: import.meta.env?.MODE === 'staging',
-  pageOrigin: globalThis.location?.origin ?? PRODUCTION_BACKEND_ORIGIN,
+  staging: internalTestFlight || import.meta.env?.MODE === 'staging',
+  nativeBackendOrigin: internalTestFlight ? STAGING_BACKEND_ORIGIN : undefined,
+  pageOrigin: internalTestFlight ? STAGING_BACKEND_ORIGIN : globalThis.location?.origin ?? PRODUCTION_BACKEND_ORIGIN,
   webSocketOverride: import.meta.env?.DEV ? import.meta.env.VITE_WS_URL : undefined,
 });
 
 export const apiOrigin = transport.apiOrigin;
-export const testingBackend = import.meta.env?.DEV === true || apiOrigin === STAGING_BACKEND_ORIGIN;
+export const testingBackend = !appStoreRelease && (import.meta.env?.DEV === true || apiOrigin === STAGING_BACKEND_ORIGIN);
 const useIosNativeHttp = Capacitor.getPlatform() === 'ios';
 type SecureSessionResponse = { status: number; url: string; headers: Record<string, string>; body: string };
 const SecureSessionHttp = registerPlugin<{ request(options: {
@@ -19,6 +30,10 @@ const SecureSessionHttp = registerPlugin<{ request(options: {
 
 export function apiUrl(path: string): URL {
   return new URL(path, apiOrigin);
+}
+
+export function referralUrl(code: string): string {
+  return apiUrl(`/invite/${encodeURIComponent(code)}`).href;
 }
 
 export class RealtimeSessionExpired extends Error {}
@@ -61,6 +76,9 @@ export async function apiFetch(pathOrUrl: string | URL, init: RequestInit = {}, 
   const url = pathOrUrl instanceof URL ? pathOrUrl : apiUrl(pathOrUrl);
   if (url.origin !== apiOrigin) throw new Error('Backend request origin rejected.');
 
+  if (freeIosBuild && /^\/api\/(?:native-push|rewarded-ads|analytics|sponsorship|sky-tokens|firehawk)(?:\/|$)/.test(url.pathname)) {
+    throw new Error('Service disabled in this build.');
+  }
   if (useIosNativeHttp) {
     if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     if (init.body !== undefined && init.body !== null && typeof init.body !== 'string') {

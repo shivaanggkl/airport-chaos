@@ -1,5 +1,13 @@
 import type { IncomingMessage } from 'node:http';
+import type { SessionIdentity } from './session-auth.js';
 import { isTrustedRequestOrigin } from './request-origin.js';
+
+// Compare the originating pilot with the authenticated session again after
+// reading the body. A client-supplied ID never selects the record to write.
+export function sameProfileWriter(expected: unknown, started: SessionIdentity, current: SessionIdentity): boolean {
+  return expected === started.pilotId && current.pilotId === started.pilotId &&
+    current.accountId === started.accountId && current.tokenHash === started.tokenHash;
+}
 
 export function sameOriginJsonRequest(request: IncomingMessage, configuredWebOrigin = 'https://fly.vadensoftware.com'): boolean {
   const contentType = String(request.headers['content-type'] ?? '').toLowerCase();

@@ -23,6 +23,11 @@ final class SecureSessionHttpPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         guard let host = Bundle.main.object(forInfoDictionaryKey: "AirportChaosBackendHost") as? String,
               let url = URL(string: "https://\(host)"), url.host == host,
               url.port == nil, url.path.isEmpty || url.path == "/" else { return nil }
+#if AIRPORT_CHAOS_APP_STORE
+        guard host == "fly.vadensoftware.com" else { return nil }
+#elseif AIRPORT_CHAOS_INTERNAL
+        guard host == "airport-chaos-staging.onrender.com" else { return nil }
+#endif
         return url
     }
     private let nativeOrigin = "capacitor://localhost"
@@ -47,7 +52,7 @@ final class SecureSessionHttpPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         request.httpShouldHandleCookies = true
         request.setValue(nativeOrigin, forHTTPHeaderField: "Origin")
         if let headers = call.getObject("headers") {
-            for name in ["Accept", "Content-Type"] {
+            for name in ["Accept", "Content-Type", "X-Expected-Pilot"] {
                 if let value = headers[name] as? String {
                     request.setValue(value, forHTTPHeaderField: name)
                 } else if let value = headers[name.lowercased()] as? String {

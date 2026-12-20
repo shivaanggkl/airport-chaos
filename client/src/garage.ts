@@ -1,7 +1,7 @@
 import { legalPolicyHref } from './brand';
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
 import { isMetallicNightowlPaint } from './aircraft-paint-material';
-import { testingBackend } from './transport';
+import { appStoreRelease, freeIosBuild, testingBackend } from './transport';
 import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
@@ -177,6 +177,11 @@ export class AircraftGarage {
     const equippedPage = document.createElement('div');
     equippedPage.className = 'garage-equipped-page';
     this.equippedPanel = createAircraftDetailPanel(closeTopUiLayer, this.onOpenStore);
+    if (appStoreRelease && this.onOpenStore) {
+      const collection = this.equippedPanel.querySelector<HTMLButtonElement>('.store-detail-store')!;
+      collection.textContent = 'COLLECTION';
+      collection.setAttribute('aria-label', 'Open aircraft collection');
+    }
     equippedPage.append(this.equippedPanel);
     element.append(equippedPage);
     const statusRow = element.querySelector<HTMLElement>('.garage-status-row')!;
@@ -523,7 +528,7 @@ export class AircraftGarage {
   }
 
   private canPayTokens(price: number | undefined): boolean {
-    return price !== undefined && this.tokenSpendingEnabled &&
+    return !freeIosBuild && price !== undefined && this.tokenSpendingEnabled &&
       ((this.profile.skyTokens ?? 0) >= price || this.tokenCheckoutEnabled);
   }
 
@@ -665,7 +670,7 @@ export class AircraftGarage {
     this.element.querySelector('[data-garage-message]')!.textContent = this.actionMessage;
     const tester = this.element.querySelector<HTMLElement>('[data-garage-tester]')!;
     const premium = this.element.querySelector<HTMLElement>('[data-garage-premium]')!;
-    premium.hidden = !profileReady || this.selected !== 'fighter' || owned;
+    premium.hidden = appStoreRelease || !profileReady || this.selected !== 'fighter' || owned;
     const buy = this.element.querySelector<HTMLButtonElement>('[data-garage-premium-buy]')!;
     buy.textContent = !this.canPayTokens(tokenPrice) ? 'SKY TOKEN UNLOCK UNAVAILABLE'
       : tokenMissing ? `GET SKY TOKENS · NEED ${tokenMissing.toLocaleString()} MORE` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`;
@@ -834,7 +839,7 @@ export class AircraftGarage {
       list.append(card);
     }
     const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
-    const lockedAppearance = profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
+    const lockedAppearance = !freeIosBuild && profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
     const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
     const tokenCost = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
     const tokenPrice = this.canPayTokens(tokenCost) ? tokenCost : undefined;
@@ -932,7 +937,7 @@ export class AircraftGarage {
       economyVersion: profile.economyVersion,
       aircraftEntitlements: Array.isArray(profile.aircraftEntitlements) ? profile.aircraftEntitlements.filter((value): value is string => typeof value === 'string') : [],
       testerCodeEnabled: testingBackend && profile.testerCodeEnabled === true,
-      firehawkTrialEnabled: profile.firehawkTrialEnabled === true,
+      firehawkTrialEnabled: !appStoreRelease && profile.firehawkTrialEnabled === true,
       fighterTrial: profile.fighterTrial ?? { status: 'available' },
       cosmetics: { ownedIds: [...ownedIds], equipped },
     };
