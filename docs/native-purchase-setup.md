@@ -48,7 +48,6 @@ in `AIRPORT_CHAOS_GOOGLE_PLAY_PUBSUB_SERVICE_ACCOUNT`.
 
 ## Web Stripe
 
-Create new immutable test and live Stripe Prices for exactly `$24.00 USD` and
-set the matching `STRIPE_FIREHAWK_PRICE_ID`, `STRIPE_SECRET_KEY`,
-`STRIPE_WEBHOOK_SECRET`, and `STRIPE_MODE` in the server environment. Existing
-$9.99 purchase rows and their entitlement sources remain valid.
+Direct Firehawk checkout is retired. Follow the [sales-off cutover](sky-token-commerce.md#sales-off-cutover)
+for existing test and live Prices and signed settlement. Preserve original
+receipts and honor verified refunds at the price actually paid.

@@ -220,13 +220,18 @@ export class FirehawkPayments {
     const stripeMode = this.mode;
     if (!paymentIntentId || event.currency !== firehawkProduct.currency || !Number.isSafeInteger(refundedAmount) ||
         refundedAmount < 0 || refundedAmount > event.amount) return undefined;
-    const row = this.database.prepare(`SELECT checkout_session_id,COALESCE(entitled_pilot_id,pilot_id) entitled_pilot_id,amount,refunded_amount,status
-      FROM firehawk_purchases WHERE payment_intent_id=? AND stripe_mode=? AND entitlement=? AND product=? LIMIT 1`)
-      .get(paymentIntentId, stripeMode, firehawkProduct.entitlement, firehawkProduct.productId) as {
-        checkout_session_id: string; entitled_pilot_id: string; amount: number; refunded_amount: number; status: string;
-      } | undefined;
+    const rows = this.database.prepare(`SELECT checkout_session_id,COALESCE(entitled_pilot_id,pilot_id) entitled_pilot_id,amount,currency,refunded_amount
+      FROM firehawk_purchases WHERE payment_intent_id=? AND stripe_mode=? AND entitlement=? AND product=? LIMIT 2`)
+      .all(paymentIntentId, stripeMode, firehawkProduct.entitlement, firehawkProduct.productId) as Array<{
+        checkout_session_id: string; entitled_pilot_id: string; amount: number; currency: string; refunded_amount: number;
+      }>;
+    if (rows.length > 1) throw new Error('FIREHAWK_PAYMENT_AMBIGUOUS');
+    const row = rows[0];
     if (!row && event.metadata.product === firehawkProduct.productId) throw new Error('FIREHAWK_REFUND_PURCHASE_PENDING');
-    if (!row || event.amount !== row.amount || row.amount !== firehawkProduct.amountCents) return undefined;
+    if (!row) return undefined;
+    // Historical prices differ. Only reverse the original verified receipt, never a catalog amount.
+    if (!Number.isSafeInteger(row.amount) || row.amount <= 0 || event.amount !== row.amount || event.currency !== row.currency)
+      throw new Error('FIREHAWK_REFUND_MISMATCH');
     if (refundedAmount <= row.refunded_amount) return undefined;
     const fullRefund = refundedAmount >= row.amount;
     const updated = this.database.prepare(`UPDATE firehawk_purchases SET refunded_amount=?,refund_updated_at=?,refunded_at=CASE WHEN ? THEN ? ELSE refunded_at END,
@@ -252,12 +257,16 @@ export class FirehawkPayments {
 
   status(pilotId: string, sessionId: string): { status: 'completed' | 'pending'; reference?: string; recoveryCode?: string } {
     if (!this.ledgerEnabled) return { status: 'pending' };
-    const row = this.database.prepare(`SELECT checkout_session_id FROM firehawk_purchases WHERE pilot_id=? AND checkout_session_id=? AND status='paid' AND stripe_mode=?`).get(pilotId, sessionId, this.mode) as { checkout_session_id: string } | undefined;
+    // A recovery transfer moves the entitlement, while pilot_id retains the original buyer.
+    const receipt = `checkout_session_id=? AND stripe_mode=? AND status='paid'
+      AND COALESCE(entitled_pilot_id,pilot_id)=? AND entitlement=? AND product=?`;
+    const owner = [sessionId, this.mode, pilotId, firehawkProduct.entitlement, firehawkProduct.productId];
+    const row = this.database.prepare(`SELECT 1 FROM firehawk_purchases WHERE ${receipt}`).get(...owner);
     if (!row) return { status: 'pending' };
     const code = newRecoveryCode();
-    const created = this.database.prepare('UPDATE firehawk_purchases SET recovery_hash=?,recovery_created_at=? WHERE pilot_id=? AND checkout_session_id=? AND recovery_hash IS NULL')
-      .run(recoveryHash(code), Date.now(), pilotId, sessionId);
-    return { status: 'completed', reference: row.checkout_session_id.slice(-12), recoveryCode: created.changes > 0 ? code : undefined };
+    const created = this.database.prepare(`UPDATE firehawk_purchases SET recovery_hash=?,recovery_created_at=? WHERE ${receipt} AND recovery_hash IS NULL`)
+      .run(recoveryHash(code), Date.now(), ...owner);
+    return { status: 'completed', reference: sessionId.slice(-12), recoveryCode: created.changes > 0 ? code : undefined };
   }
 
   restore(code: string, pilotId: string): { ok: boolean; recoveryCode?: string; reference?: string; previousPilotId?: string; sessionId?: string; stripeMode?: StripeMode } {

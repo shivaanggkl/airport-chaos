@@ -70,6 +70,10 @@ db.exec(`
     amount,currency,status,stripe_mode,created_at,paid_at,entitled_pilot_id,account_id,recovery_hash)
     VALUES('event','checkout','payment','apple-pilot','REDSPEAR_FIGHTER_PREMIUM','firehawk',2400,'usd',
       'paid','live',${now},${now},'apple-pilot','apple-account','synthetic-recovery');
+  INSERT INTO firehawk_purchases(stripe_event_id,checkout_session_id,payment_intent_id,pilot_id,entitlement,product,
+    amount,currency,status,stripe_mode,created_at,paid_at,entitled_pilot_id,refunded_amount,refunded_at)
+    VALUES('legacy-event','legacy-checkout','legacy-payment','guest-without-session','REDSPEAR_FIGHTER_PREMIUM',
+      'firehawk',999,'usd','refunded','live',${now},${now},'guest-without-session',999,${now});
   INSERT INTO analytics_events(event_name,pilot_id,source,environment,host,created_at)
     VALUES('aircraft_unlocked','tester','tester_code','production','example.invalid',${now});
   INSERT INTO firehawk_trial_network_usage VALUES ('synthetic-network',${now},${now + 86_400_000});

@@ -2160,7 +2160,7 @@ async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic'
   } catch (error) { garage.showActionResult(error instanceof Error ? error.message : 'SERVER UNAVAILABLE'); }
 }
 
-void verifyCheckoutReturn({ pilotId: garageIdentity.pilotId, pilotName: garageIdentity.displayName }).then(async result => {
+void verifyCheckoutReturn().then(async result => {
   if (result.state === 'none') return;
   entryState = 'AIRCRAFT';
   garageReturnState = 'HANGAR';
@@ -2171,13 +2171,13 @@ void verifyCheckoutReturn({ pilotId: garageIdentity.pilotId, pilotName: garageId
   citySelector.hidden = true;
   showAppHeader('GARAGE');
   garage.open(garageProfile, true);
-  if (result.state === 'cancelled') garage.showActionResult('CHECKOUT CANCELLED — FIREHAWK REMAINS LOCKED');
+  if (result.state === 'cancelled') garage.showActionResult('CHECKOUT CANCELLED');
   else if (result.state === 'completed') {
     const profile = await loadGarageProfile(); garage.updateProfile(profile);
     garage.showActionResult(`FIREHAWK UNLOCKED · PURCHASE CONFIRMED · REF ${result.reference ?? 'AVAILABLE'}${result.recoveryCode ? ` · SAVE RECOVERY CODE: ${result.recoveryCode}` : ''}`);
     audioManager.playCue('27A', { scope: 'ui', eventKey: 'checkout:' + (result.reference ?? 'firehawk') }, 'purchase');
     hapticsManager.emit('rewardSuccess', `checkout:${result.reference ?? 'firehawk'}`);
-  } else garage.showActionResult('PAYMENT RECEIVED — VERIFYING · YOUR UNLOCK WILL APPEAR SHORTLY');
+  } else garage.showActionResult('PURCHASE NOT CONFIRMED · CONTACT SUPPORT IF CHARGED');
   const clean = new URL(window.location.href); clean.searchParams.delete('checkout'); clean.searchParams.delete('session_id');
   window.history.replaceState(null, '', `${clean.pathname}${clean.search}${clean.hash}`);
 }).catch(() => garage.showActionResult('PURCHASE VERIFICATION UNAVAILABLE'));

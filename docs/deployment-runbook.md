@@ -12,7 +12,7 @@ Read-only review of effective host settings, with recommendations for the **new 
 
 | Feature | Implemented | Local evidence | Production configuration observed | Launch | Dependency |
 |---|---|---|---|---|---|
-| Stripe web checkout | Yes | Mocked signatures, ownership, retries, refunds | **Both sales switches on**, live mode, destination active, signature binding unverified | **OFF** | Close new checkout. Retain signed recovery and settlement |
+| Stripe web checkout | Yes | Mocked signatures, ownership, retries, refunds | **Both sales switches on**, live mode, destination active, signing secret previously matched privately. Recheck at handoff | **OFF** | Close new checkout. Retain signed recovery and settlement |
 | Sky Token packs, 100 / 500 / 1,200 / 2,400 | Yes | USD $1 / $5 / $12 / $24 fixtures | Live default Price IDs and listed amounts match | OFF | Verify account, one-time USD prices, quantity and receipts before enabling |
 | Aircraft and cosmetics | Yes | Catalog, spend, equip, replay, historical grants | Internal wallet, no external checkout required for held funds | ON | Confirm migrated balances and ownership |
 | Firehawk trial | Yes | Five minutes, pilot and network restrictions | Secret configured in production, absent on staging | ON in production | Keep stable secret and network attribution. Staging stays OFF |

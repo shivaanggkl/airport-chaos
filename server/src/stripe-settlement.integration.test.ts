@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import Stripe from 'stripe';
+import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { initializeDatabase } from './database-migration.js';
 import { PlayerProfileStore } from './player-profiles.js';
@@ -32,6 +33,14 @@ test('signed webhooks settle all packs without an open browser, across failures,
     return { pilotId, accountId, cookie: 'airport_chaos_session=' + token };
   }
   const owner = account(), other = account();
+  // Before account linking and the price change, a direct purchase was $9.99.
+  const legacy = { session: 'cs_test_historical', payment: 'pi_historical', amount: 999 };
+  db.prepare(`INSERT INTO firehawk_purchases
+    (stripe_event_id,checkout_session_id,payment_intent_id,pilot_id,entitled_pilot_id,entitlement,product,
+     amount,currency,status,stripe_mode,created_at,paid_at) VALUES(?,?,?,?,?,?,?,?,'usd','paid','test',?,?)`)
+    .run('evt_original', legacy.session, legacy.payment, owner.pilotId, owner.pilotId,
+      firehawkProduct.entitlement, firehawkProduct.productId, legacy.amount, now, now);
+  profiles.grantAircraftEntitlements(owner.pilotId, ['fighter'], 'stripe:test');
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const address = probe.address();
@@ -81,6 +90,65 @@ test('signed webhooks settle all packs without an open browser, across failures,
       assert.equal(db.prepare('SELECT COUNT(*) n FROM ' + table).get()!.n, count, String(table));
   };
   const completed = 'checkout.session.completed';
+  const headers = { Origin: origin, Cookie: owner.cookie, 'Content-Type': 'application/json' };
+  const catalog = await fetch(origin + '/api/sky-tokens/catalog', { headers });
+  assert.equal(catalog.status, 200);
+  assert.deepEqual(await catalog.json(), {
+    enabled: false, checkoutEnabled: false, recoveryEnabled: false, spendingEnabled: true,
+    packs: Object.entries(skyTokenPacks).map(([id, pack]) => ({ id, tokens: pack.tokens, usdCents: pack.usdCents })),
+  });
+  for (const [path, status] of [['sky-tokens', 403], ['firehawk', 409]] as const) {
+    const blocked = await fetch(origin + '/api/' + path + '/checkout', {
+      method: 'POST', headers, body: JSON.stringify({ packId: 'SKY_TOKENS_100' }),
+    });
+    assert.equal(blocked.status, status);
+  }
+  state(0, 0, 0);
+
+  const historicalStatus = async () => {
+    const response = await fetch(origin + '/api/firehawk/purchase-status?sessionId=' + legacy.session, { headers });
+    assert.equal(response.status, 200);
+    return await response.json() as { status: string; recoveryCode?: string };
+  };
+  const original = await historicalStatus();
+  assert.equal(original.status, 'completed');
+  assert.ok(original.recoveryCode);
+  const refundLegacy = async (amount: number, refunded: number) => {
+    const charge = { id: 'ch_historical', payment_intent: legacy.payment, paid: true, captured: true,
+      amount, amount_refunded: refunded, currency: 'usd', livemode: false };
+    const intent = { id: legacy.payment, latest_charge: charge, status: 'succeeded', amount, amount_received: amount,
+      currency: 'usd', livemode: false, metadata: { pilotId: owner.pilotId, product: firehawkProduct.productId,
+        entitlement: firehawkProduct.entitlement } };
+    const refund = { id: 're_historical', charge: charge.id, payment_intent: intent.id, amount: refunded,
+      status: 'succeeded', currency: 'usd' };
+    writeFileSync(fixture, JSON.stringify({ session: { id: legacy.session }, intent, refunds: [refund] }));
+    return send('charge.refunded', charge);
+  };
+  const legacyState = (refunded: number) => {
+    const full = refunded === legacy.amount;
+    const row = db.prepare(`SELECT p.amount,p.refunded_amount,p.status,l.status AS ledger,p.recovery_hash IS NULL AS cleared
+      FROM firehawk_purchases p JOIN firehawk_purchase_ledger l ON l.provider_transaction_id=p.checkout_session_id
+      WHERE l.provider='stripe' AND p.checkout_session_id=?`).get(legacy.session);
+    assert.deepEqual({ ...row }, { amount: legacy.amount, refunded_amount: refunded, status: full ? 'refunded' : 'paid',
+      ledger: full ? 'refunded' : 'active', cleared: Number(full) });
+    assert.equal(profiles.getOrCreate(owner.pilotId, 'Pilot').aircraftEntitlements.includes(firehawkProduct.entitlement), !full);
+  };
+  legacyState(0);
+  db.exec(`INSERT INTO firehawk_purchases
+    (stripe_event_id,checkout_session_id,payment_intent_id,pilot_id,entitlement,product,amount,currency,status,stripe_mode,created_at,paid_at)
+    SELECT 'evt_conflict','cs_test_conflict',payment_intent_id,pilot_id,entitlement,product,amount,currency,status,stripe_mode,created_at,paid_at
+    FROM firehawk_purchases WHERE stripe_event_id='evt_original'`);
+  assert.equal(await refundLegacy(legacy.amount, legacy.amount), 400);
+  legacyState(0);
+  db.exec("DELETE FROM firehawk_purchases WHERE stripe_event_id='evt_conflict'");
+  assert.equal(await refundLegacy(2400, 2400), 400);
+  legacyState(0);
+  assert.equal(await refundLegacy(legacy.amount, 250), 200);
+  legacyState(250);
+  assert.equal(await refundLegacy(legacy.amount, legacy.amount), 200);
+  legacyState(legacy.amount);
+  assert.equal((await historicalStatus()).status, 'pending');
+  state(0, 0, 0);
   let balance = 0, count = 0;
   for (const packId of Object.keys(skyTokenPacks) as SkyTokenPackId[]) {
     const { tokens, usdCents: amount } = skyTokenPacks[packId];
@@ -121,6 +189,10 @@ test('signed webhooks settle all packs without an open browser, across failures,
       state(0, 0, 0);
       await stop();
       stop = await start();
+      assert.equal(await refundLegacy(legacy.amount, legacy.amount), 200);
+      legacyState(legacy.amount);
+      state(0, 0, 0);
+      publish();
       assert.equal(await send('checkout.session.async_payment_succeeded', session), 200);
       assert.equal(await status(owner.cookie), 'paid');
       assert.notEqual(await status(other.cookie), 'paid');
@@ -144,6 +216,7 @@ test('signed webhooks settle all packs without an open browser, across failures,
       for (const status of ['pending', 'failed']) {
         refund.status = status; publish();
         await send('refund.updated', refund);
+        if (status === 'failed') assert.equal(await send('refund.failed', refund), 200);
         state(balance, count, count);
       }
       refund.status = 'succeeded'; publish();
