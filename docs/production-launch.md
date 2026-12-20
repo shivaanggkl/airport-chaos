@@ -33,6 +33,8 @@ No new recurring charge has been incurred. Use existing approved storage, mail a
 
 ## Release pair
 
+Maintain a separate private staging acceptance record (`Staging-acceptance.md` in the encrypted release directory) after each deployment. Include both full SHAs, outgoing staging SHA, date, backup and restoration result, validation scope, limitations and maintenance state. Staging acceptance never authorizes production.
+
 Record the latest accepted full QA commit and its full staging merge commit in the release approval after reviewing the code and verifying the deployed staging revision and its checks. Include any backup, monitoring and operator changes. Set `approved_qa` and `approved_staging` from that record in Bash. Never derive approval from branch tips. Confirm the staging service still runs `approved_staging`. Stop on drift and repeat review and affected staging checks for any newer pair.
 
 ```bash
@@ -90,7 +92,7 @@ ops verify "$root/$first"
 ops restore "$root/$first" "$root/legacy-restore"
 ```
 
-6. Require the exact outgoing revision and schema 0. Install only the temporary health listener outside all web roots. Stop if the private directory already exists.
+6. Require the exact outgoing revision and schema 0. Run the [private receipt check](sky-token-commerce.md#private-price-and-receipt-checks) against the verified legacy restore before continuing. Install only the temporary health listener outside all web roots. Stop if the private directory already exists.
 
 ```bash
 remote 'set -eu; umask 077; d=/var/data/.airport-chaos-handoff; mkdir -m 700 "$d"; cat >"$d/holder.mjs"' <"$root/holder/holder.mjs"
@@ -105,7 +107,7 @@ remote 'umask 077; exec node --input-type=module - digest' <"$root/holder/legacy
 node -e 'const [a,b]=process.argv.slice(1).map(p=>require(p)); if (!a.committedStateSha256 || a.committedStateSha256!==b.committedStateSha256) process.exit(1)' "$root/legacy.json" "$root/standby.json"
 ```
 
-9. Resume step 3 at **Every protected handoff** with `holder=$outgoing`. Require a fresh ID different from `$first`, actual SQLite exclusion, encrypted off-host transfer, verified manifest, isolated restore and migration. Compare the aggregate balances, deficits, ownership, receipts, deletion requests and account links against the original copy. Pause between the proof creation and upload commands. Check that the second manifest and proof match the held snapshot and the original logical digest. Identical database bytes are expected when unchanged.
+9. Resume step 3 at **Every protected handoff** with `holder=$outgoing`. Require a fresh ID different from `$first`, actual SQLite exclusion, encrypted off-host transfer, verified manifest, isolated restore and migration. Compare the aggregate balances, deficits, ownership, receipts, deletion requests and account links against the original copy. Repeat the [private receipt check](sky-token-commerce.md#private-price-and-receipt-checks) on the migrated restore. Pause between the proof creation and upload commands. Check that the second manifest and proof match the held snapshot and the original logical digest. Identical database bytes are expected when unchanged.
 
 ```bash
 test "$id" != "$first"

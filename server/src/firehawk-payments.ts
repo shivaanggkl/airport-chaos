@@ -257,12 +257,16 @@ export class FirehawkPayments {
 
   status(pilotId: string, sessionId: string): { status: 'completed' | 'pending'; reference?: string; recoveryCode?: string } {
     if (!this.ledgerEnabled) return { status: 'pending' };
-    const row = this.database.prepare(`SELECT checkout_session_id FROM firehawk_purchases WHERE pilot_id=? AND checkout_session_id=? AND status='paid' AND stripe_mode=?`).get(pilotId, sessionId, this.mode) as { checkout_session_id: string } | undefined;
+    // A recovery transfer moves the entitlement, while pilot_id retains the original buyer.
+    const receipt = `checkout_session_id=? AND stripe_mode=? AND status='paid'
+      AND COALESCE(entitled_pilot_id,pilot_id)=? AND entitlement=? AND product=?`;
+    const owner = [sessionId, this.mode, pilotId, firehawkProduct.entitlement, firehawkProduct.productId];
+    const row = this.database.prepare(`SELECT 1 FROM firehawk_purchases WHERE ${receipt}`).get(...owner);
     if (!row) return { status: 'pending' };
     const code = newRecoveryCode();
-    const created = this.database.prepare('UPDATE firehawk_purchases SET recovery_hash=?,recovery_created_at=? WHERE pilot_id=? AND checkout_session_id=? AND recovery_hash IS NULL')
-      .run(recoveryHash(code), Date.now(), pilotId, sessionId);
-    return { status: 'completed', reference: row.checkout_session_id.slice(-12), recoveryCode: created.changes > 0 ? code : undefined };
+    const created = this.database.prepare(`UPDATE firehawk_purchases SET recovery_hash=?,recovery_created_at=? WHERE ${receipt} AND recovery_hash IS NULL`)
+      .run(recoveryHash(code), Date.now(), ...owner);
+    return { status: 'completed', reference: sessionId.slice(-12), recoveryCode: created.changes > 0 ? code : undefined };
   }
 
   restore(code: string, pilotId: string): { ok: boolean; recoveryCode?: string; reference?: string; previousPilotId?: string; sessionId?: string; stripeMode?: StripeMode } {

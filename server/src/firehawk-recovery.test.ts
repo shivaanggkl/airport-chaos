@@ -72,6 +72,10 @@ test('interrupted recovery preserves the original owner and recovery code until 
   assert.equal(ledger.activeEntitlementOwners()[0].pilotId, recipient);
   assert.equal(payments.restore(code, owner).ok, false);
   assert.equal(payments.completedForPilot(owner), false);
+  assert.deepEqual(payments.status(owner, 'cs_paid'), { status: 'pending' });
+  const status = payments.status(recipient, 'cs_paid');
+  assert.equal(status.status, 'completed');
+  assert.equal(status.recoveryCode, undefined);
   assert.equal(profiles.getOrCreate(owner, 'Original').unlockedAircraft.includes('fighter'), false);
   assert.equal(profiles.getOrCreate(recipient, 'Restored').unlockedAircraft.includes('fighter'), true);
 });
