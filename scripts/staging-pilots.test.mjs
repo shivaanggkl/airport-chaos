@@ -7,7 +7,7 @@ import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { PROTOCOL_VERSION } from '../shared/protocol.mjs';
-import { activity, fly, plan } from './staging-pilots.mjs';
+import { activity, fly, plan, verifyDuelParticipants } from './staging-pilots.mjs';
 
 const pilots = Array.from({ length: 5 }, (_, i) => ({ pilotId: 'pilot' + i, cookie: String(i).repeat(43) }));
 const options = { staging: true, pilots, scenario: 'mixed', signal: new AbortController().signal, fail: assert.fail };
@@ -26,6 +26,15 @@ test('staging only, unique existing credentials and real Duel pairs within the c
     assert.equal(modes.filter(m => m === 'sky-duel').length % 2, 0);
     assert.deepEqual(plan('public', count), Array(count).fill('free-fly'));
   }
+});
+
+test('Duel rejects a mismatched recipient, private peer ID, self or unverified peer', () => {
+  const players = new Set(['socketA', 'socketB', 'socketC']);
+  const card = { playerAId: 'socketA', playerBId: 'socketB', pilotAId: 'pilot0', pilotBId: 'socketB' };
+  for (const changes of [{ pilotAId: 'pilot1' }, { pilotBId: 'pilot1' }, { playerAId: 'socketC' },
+    { playerBId: 'socketA', pilotBId: 'socketA' }, { playerBId: 'unknown', pilotBId: 'unknown' }])
+    assert.throws(() => verifyDuelParticipants({ ...card, ...changes }, 'socketA', 'pilot0', players),
+      /Unexpected Duel participant/);
 });
 
 test('warm-up, idle, matchmaking and respawn time are excluded', () => {
@@ -62,6 +71,7 @@ test('preflight never enrolls, follows redirects or retries a blocked pilot', as
 test('a welcome alone never counts, each active mode needs motion, cancellation closes all peers',
   { timeout: 10_000 }, async t => {
     const stop = new AbortController(), errors = [], peers = new Map();
+    const queued = new Set();
     let rematches = 0;
     t.mock.method(globalThis, 'fetch', async (_url, init) => Response.json(init.method === 'POST'
       ? { attempt: { attemptId: 'attempt', missionId: 'journey-dallas-01' } } : { eligible: true }));
@@ -84,7 +94,7 @@ test('a welcome alone never counts, each active mode needs motion, cancellation 
         const send = message => peer.send(JSON.stringify(message));
         const position = { x: 0, y: 100, z: 0 };
         peers.set(pilotId, { peer, send });
-        send({ type: 'welcome', pilotId, playerId: pilotId, protocolVersion: PROTOCOL_VERSION,
+        send({ type: 'welcome', pilotId, playerId: duel ? 'socket-' + pilotId : pilotId, protocolVersion: PROTOCOL_VERSION,
           cityId: 'dallas', competitiveFlight: duel || mode === 'free-fly', airAssaultSupported: mode === 'air-assault',
           profile: { credits: 500, tutorial: { dallasUnlocked: true } }, skyDuelStakesEnabled: duel,
           activeAircraftType: 'trainer', airborneSpawn: { position, heading: 0 } });
@@ -96,9 +106,16 @@ test('a welcome alone never counts, each active mode needs motion, cancellation 
           if (type === 'skyDuelQueue' || type === 'skyDuelRematchReady') {
             if (type === 'skyDuelRematchReady') rematches++;
             const matchId = type === 'skyDuelQueue' ? 'match' : 'rematch';
-            send({ type: 'skyDuelSpawn', position, heading: 0 });
-            send({ type: 'skyDuelLoading', matchId, pilotAId: 'pilot0', pilotBId: 'pilot1' });
-            send({ type: 'skyDuelState', matchId, phase: 'active' });
+            queued.add(pilotId);
+            if (queued.size < 2) return;
+            for (const id of queued) {
+              const deliver = peers.get(id).send;
+              deliver({ type: 'skyDuelSpawn', position, heading: 0 });
+              deliver({ type: 'skyDuelLoading', matchId, playerAId: 'socket-pilot0', playerBId: 'socket-pilot1',
+                pilotAId: id === 'pilot0' ? id : 'socket-pilot0', pilotBId: id === 'pilot1' ? id : 'socket-pilot1' });
+              deliver({ type: 'skyDuelState', matchId, phase: 'active' });
+            }
+            queued.clear();
           }
         });
       });
