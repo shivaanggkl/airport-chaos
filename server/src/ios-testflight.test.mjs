@@ -1,6 +1,7 @@
+import { prepareDeclarations } from '../../ios/internal-declarations.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +115,30 @@ test('internal sign-in uses only the ordinary Capacitor and Google Sign-In versi
     assert.match(read('ios/App/App/'+delegate+'.swift'),
       /#if AIRPORT_CHAOS_INTERNAL\s+import AirportChaosInternalAuth\s+#else\s+import AirportChaosNativeAuth\s+#endif/);
   }
+});
+
+test('internal plist generation drops ad and push declarations while preserving authentication', {skip:process.platform !== 'darwin'}, t=>{
+  const root = mkdtempSync(join(tmpdir(),'airport-chaos-declarations-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const read = file => JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',join(root,file)]));
+  for (const file of ['Info.plist','App.entitlements','PrivacyInfo.xcprivacy']) {
+    copyFileSync(new URL('../../ios/App/App/'+file,import.meta.url), join(root,file));
+  }
+  const original = read('Info.plist');
+  const background = {...original, UIBackgroundModes:['remote-notification','audio'], NSUserTrackingUsageDescription:'fixture'};
+  writeFileSync(join(root,'Info.plist'),JSON.stringify(background));
+  prepareDeclarations(root);
+  const info = read('Info.plist');
+  for (const key of ['FirebaseAppDelegateProxyEnabled','FirebaseMessagingAutoInitEnabled',
+    'GADApplicationIdentifier','SKAdNetworkItems','NSUserTrackingUsageDescription']) assert.ok(!(key in info));
+  assert.deepEqual(info.UIBackgroundModes,['audio']);
+  for (const key of ['CFBundleURLTypes','WKAppBoundDomains','AirportChaosBackendHost']) assert.deepEqual(info[key],original[key]);
+  const entitlements = read('App.entitlements');
+  assert.ok(!('aps-environment' in entitlements));
+  assert.deepEqual(entitlements['com.apple.developer.applesignin'],['Default']);
+  assert.deepEqual(read('PrivacyInfo.xcprivacy').NSPrivacyAccessedAPITypes,[]);
+  writeFileSync(join(root,'Info.plist'),JSON.stringify({...info,CFBundleURLTypes:[]}));
+  assert.throws(()=>prepareDeclarations(root),/Google Sign-In callback missing/);
 });
 
 test('Xcode rejects mixed channels, debug, remote content and unexpected bridges', {skip:process.platform !== 'darwin'}, t=>{

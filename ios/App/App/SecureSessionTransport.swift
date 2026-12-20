@@ -23,6 +23,9 @@ final class SecureSessionHttpPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         guard let host = Bundle.main.object(forInfoDictionaryKey: "AirportChaosBackendHost") as? String,
               let url = URL(string: "https://\(host)"), url.host == host,
               url.port == nil, url.path.isEmpty || url.path == "/" else { return nil }
+#if AIRPORT_CHAOS_INTERNAL
+        guard host == "airport-chaos-staging.onrender.com" else { return nil }
+#endif
         return url
     }
     private let nativeOrigin = "capacitor://localhost"

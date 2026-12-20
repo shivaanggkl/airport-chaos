@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { constants, cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { prepareDeclarations } from './internal-declarations.mjs';
 import { STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -50,6 +51,13 @@ if (!read(join(app, 'public/index.html')).includes(marker) || config.server?.url
 }
 const allowed = ['AirportChaosNativeAuthPlugin', 'HapticsPlugin', 'CAPNetworkPlugin', 'SharePlugin'];
 if (!allowed.every(name => config.packageClassList.includes(name))) throw new Error('Required TestFlight plugin missing.');
+prepareDeclarations(app);
+// Limit WebKit fetch, XHR and WebSocket even if a future caller skips the bridge.
+const entry = join(app, 'public/index.html');
+const html = read(entry);
+if (!html.includes('<head>')) throw new Error('Missing internal document head.');
+const connections = `connect-src 'self' blob: data: ${STAGING_BACKEND_ORIGIN} ${STAGING_BACKEND_ORIGIN.replace('https:', 'wss:')}`;
+writeFileSync(entry, html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${connections}">`));
 config.packageClassList = allowed;
 config.airportChaosInternalOrigin = STAGING_BACKEND_ORIGIN;
 writeFileSync(path, JSON.stringify(config, null, 2) + '\n');

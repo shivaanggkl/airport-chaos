@@ -19,35 +19,36 @@ The device ID above is the paired `ShivaanggKl` iPhone; check `xcrun devicectl l
 
 ## Internal TestFlight preparation
 
-Use a separate checkout for each variant. Keep separate, prepopulated local Swift package
-directories for internal and ordinary builds. Set `INTERNAL_PACKAGES` to the absolute path
-of the internal cache. The web build writes `client/dist` in its own checkout. Preparation
-creates a new project under `.cache/internal/` without replacing ordinary iOS resources.
+In a dedicated checkout with installed packages, keep a private, populated Swift package
+cache at `.cache/internal/TestFlightPackages` or set `INTERNAL_PACKAGES` to a dedicated
+copy. Never use a shared package cache as the working copy. Allow at least 7 GiB free,
+monitor free space throughout and stop with a margin above 3 GiB. The web build writes
+`client/dist`. New Xcode projects and outputs go under `.cache/internal/TestFlight-*/`.
 
 ```bash
-: "${INTERNAL_PACKAGES:?Use an isolated populated Swift package directory}"
-prepared="$(npm run --silent ios:testflight:prepare)" || exit 1
-internal="$(printf '%s\n' "$prepared" | tail -n 1)"
-case "$internal" in "$PWD"/.cache/internal/TestFlight-*) ;; *) exit 1 ;; esac
-xcodebuild -project "$internal/ios/App/App.xcodeproj" -scheme App -configuration Release \
-  -xcconfig "$internal/ios/testflight-staging.xcconfig" -destination 'generic/platform=iOS' \
-  -derivedDataPath "$internal/DerivedData" -clonedSourcePackagesDirPath "$INTERNAL_PACKAGES" \
-  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
-  -disablePackageRepositoryCache -scmProvider system CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+npm run ios:testflight:build     # unsigned local check
+npm run ios:testflight:archive   # local archive with existing signing and profile
 ```
 
-Use the generated project with its matching override. Never sync it with the ordinary Capacitor command.
-It stages the same sign-in source, callback schemes and locked Google Sign-In dependencies in a
-separate Swift module. It omits Google Mobile Ads, User Messaging Platform, Firebase Messaging
-and the ad, push and purchase bridges. The shared plist and entitlements template still contain
-ad and push declarations. Ordinary Release uses the original project and full package without
-the override. Mixed channels fail the build.
+Choose the relevant command. Both select the internal Release project, enforce pinned
+offline Swift dependencies and override the host. Neither installs, updates provisioning
+or uploads. Do not follow with a standard Capacitor sync. Ordinary Release uses the original
+project, production host and full package without the override.
 
-Internal API, realtime, invites and the pilot cache use `airport-chaos-staging.onrender.com`.
-Optional analytics and sponsorships stay off. Deploy the matching notification protocol before
-any future opt-in rollout. The paused client makes no registration requests.
+Internal sessions, API requests, sockets and invitations use `airport-chaos-staging.onrender.com`.
+The generated app retains the original auth source, Google callback and Apple entitlement.
+It excludes the push, ad and purchase plugins, Google Mobile Ads, UMP and Firebase Messaging.
+Only generated copies drop ad identifiers, SKAdNetwork entries, tracking usage text,
+Firebase flags, remote notifications and the push entitlement. The omitted push plugin
+is the only direct app user of UserDefaults. Recheck the app reason when adding native code.
+SDK manifests stay intact. Check actual signed entitlements separately from the profile.
 
-Before distribution, verify the signed archive again. Check the root `PrivacyInfo.xcprivacy`
-(app-private UserDefaults, CA92.1), backend host and app-bound domains, bundled web channel,
-bridge allowlist, entitlements and device traffic. The app keeps its existing bundle identifier.
-Review App Privacy separately. The manifest covers required-reason APIs, not the full server data inventory.
+Before an in-place update verify the app ID, signing team, target device and a recoverable
+test login. Compare the pilot and saved progress before signing out. Never uninstall to
+resolve a signing error. Verify actual provider returns, reconnect and device traffic
+separately. The matching notification protocol must precede any future opt-in rollout.
+
+In Xcode Organizer, select the exact archive and use Generate Privacy Report. Compare
+the SDK declarations with actual traffic and the first-party data inventory. Verify
+team access, app record, build number and distribution signing before separately authorized
+TestFlight Internal Only distribution. A development archive alone cannot establish acceptance.
