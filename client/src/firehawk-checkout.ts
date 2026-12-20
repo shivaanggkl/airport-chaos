@@ -8,8 +8,7 @@ function endpoint(path: string): URL {
 
 export async function beginFirehawkCheckout(identity: CheckoutIdentity): Promise<never> {
   const url = endpoint('/api/firehawk/checkout');
-  url.searchParams.set('pilotId', identity.pilotId); url.searchParams.set('pilotName', identity.pilotName);
-  const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Expected-Pilot': identity.pilotId }, body: '{}' });
   const result = await response.json() as { url?: string; error?: string };
   if (!response.ok || !result.url) throw new Error(result.error ?? 'Checkout unavailable');
   const checkout = new URL(result.url);

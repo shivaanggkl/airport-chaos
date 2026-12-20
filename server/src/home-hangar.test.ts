@@ -99,7 +99,7 @@ test('flight entry keeps the city visible until gameplay is ready and the launch
   const bootstrap = read('client/src/bootstrap.ts');
   const css = read('client/src/style.css');
   const game = read('client/src/main.ts');
-  assert.match(bootstrap, /await city\.loadWorld\(\);\s*await import\('\.\/main'\);\s*notifySharedMenuPreferences\(\);\s*gameRoot\.hidden = false;\s*missionJourney\.hide\(\);\s*appHeader\.hide\(\);\s*citySelector\.hidden = true;/);
+  assert.match(bootstrap, /await city\.loadWorld\(\);\s*await import\('\.\/main'\);\s*} catch \(error\) {\s*cancelAdmission\(\);\s*throw error;\s*}\s*(?:\/\/[^\n]*\s*)*garage\.dispose\(\);\s*gameStore\.releasePreviewsForFlight\(\);\s*notifySharedMenuPreferences\(\);\s*gameRoot\.hidden = false;\s*missionJourney\.hide\(\);\s*appHeader\.hide\(\);\s*citySelector\.hidden = true;/);
   assert.doesNotMatch(css, /#game-root\.launch-cinematic-pending > canvas \{ opacity: 0;/);
   assert.match(css, /#game-root\.launch-cinematic-active > :not\(canvas\)/);
   assert.match(game, /skyTokens\?: number;[\s\S]*profile\.skyTokens === undefined \|\| \(Number\.isSafeInteger\(profile\.skyTokens\)/);
@@ -182,7 +182,7 @@ test('Hub renderer and ambient motion pause offscreen or in the background', () 
   const home = read('client/src/home-hangar.ts');
   const css = read('client/src/style.css');
   assert.match(garage, /document\.addEventListener\('visibilitychange'/);
-  assert.match(garage, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.hidden\) pause\(\); else resume\(\); \}\)/);
+  assert.match(garage, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.hidden\) pause\(\); else resume\(\); \}, \{ signal \}\)/);
   assert.match(garage, /window\.addEventListener\('blur'[^\n]*this\.windowBlurred = true; pause\(\)/);
   assert.match(garage, /window\.addEventListener\('focus'[^\n]*this\.windowBlurred = false; resume\(\)/);
   assert.match(garage, /this\.idleOrbitAnchor = this\.orbitYaw;[\s\S]*this\.targetOrbitYaw = this\.orbitYaw;[\s\S]*this\.idleOrbitStartedAt = performance\.now\(\)/);

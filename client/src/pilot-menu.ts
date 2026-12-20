@@ -916,7 +916,7 @@ export class PilotMenu {
           const input = document.createElement('input'); input.name = 'pilotName'; input.value = account.pilotName;
           input.minLength = 3; input.maxLength = 20; input.required = true; input.dataset.pilotNameEditor = '';
           input.id = 'pilot-profile-name-input'; input.setAttribute('autocomplete', 'nickname');
-          const label = textElement('label', 'PILOT NAME', 'pilot-profile-name-label'); label.htmlFor = input.id;
+          const label = textElement('label', 'Public nickname · Keep your real name private', 'pilot-profile-name-label'); label.htmlFor = input.id;
           const cancel = actionButton({ label: 'CANCEL', run: () => { this.profileNameEditing = false; this.render(data, true); } });
           const save = actionButton({ label: 'SAVE', run: () => undefined }); save.type = 'submit';
           cancel.classList.add('context-action', 'context-action--blue');

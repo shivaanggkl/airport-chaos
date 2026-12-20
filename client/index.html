@@ -11,6 +11,10 @@
       .brand-loading { position: fixed; z-index: 100; inset: 0; overflow: hidden; color: #fff; background: #1b407c url('/media/menu/airport-runway.jpg') center / cover no-repeat; opacity: 1; transition: opacity 300ms ease, visibility 300ms ease; }
       .brand-loading-logo { position: absolute; top: 44%; left: 50%; width: min(36vw, 550px); max-height: 52%; object-fit: contain; transform: translate(-50%, -50%); }
       .brand-loading[hidden] { display: none; }
+      .web-policy-links { position: absolute; z-index: 2; display: flex; background: #071c3ce6; border-radius: 12px; font: 700 clamp(12px, 1.5vw, 16px)/1.2 system-ui, sans-serif; }
+      .web-policy-links a { padding: 9px 12px; color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+      .brand-loading .web-policy-links { top: max(8px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+      .native-shell .web-policy-links { display: none; }
       .brand-loading.is-leaving { visibility: hidden; opacity: 0; pointer-events: none; }
       .brand-loading-progress { position: absolute; top: 78.5%; left: 50%; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: clamp(10px,2.5vw,42px); row-gap: clamp(8px,1.2dvh,14px); width: min(44vw,810px); max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 32px); transform: translateX(-50%); text-shadow: 0 2px 8px rgb(8 22 54 / 70%); }
       .brand-loading-progress > span { grid-column: 1 / -1; color: #f6fbff; font: 700 clamp(11px,1.2vw,20px)/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; letter-spacing: .16em; text-align: center; white-space: nowrap; }
@@ -37,6 +41,11 @@
   <body>
     <header id="app-shell-header" class="app-shell-header" aria-label="Airport Chaos navigation" hidden></header>
     <main id="brand-loading" class="brand-loading" aria-label="Loading Airport Chaos">
+      <nav class="web-policy-links" aria-label="Game information">
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+        <a href="/support" target="_blank" rel="noopener noreferrer">Support</a>
+      </nav>
       <img class="brand-loading-logo" src="/brand/airport-chaos-logo-transparent.avif" alt="Airport Chaos" />
       <div class="brand-loading-progress">
         <span>LOADING FLIGHT SYSTEMS...</span>
@@ -64,10 +73,12 @@
         <img src="/media/hub/store.png" alt="" aria-hidden="true" />
         <span>STORE</span>
       </button>
-      <button class="home-hangar-sponsor" type="button" data-home-sponsor aria-label="Advertise in Airport Chaos">
-        <img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />
-        <span><small>SPONSORSHIP AVAILABLE</small><strong>YOUR BRAND HERE</strong></span>
-      </button>
+      <template data-home-promotion>
+        <button class="home-hangar-sponsor" type="button" data-home-sponsor aria-label="Advertise in Airport Chaos">
+          <img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />
+          <span><small>SPONSORSHIP AVAILABLE</small><strong>YOUR BRAND HERE</strong></span>
+        </button>
+      </template>
       <div class="home-hangar-utilities">
         <button id="hub-music-toggle" class="music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music"></button>
         <button class="home-hangar-settings" type="button" data-home-settings aria-label="Settings">

@@ -17,10 +17,10 @@ async function run([command, arg, extra, ...rest]: string[]) {
   // still enforces the pinned release, absolute path, and Render mount.
   const offline = command === 'init' || command === 'restore';
   const { database, environment } = serverConfiguration(process.env, offline ? 'initialize' : 'open');
-  if (process.env.RENDER === 'true' && !['check', 'status', 'tester-count', 'deletion-review'].includes(command) &&
+  if (process.env.RENDER === 'true' && !['check', 'status', 'tester-count', 'deletion-review', 'deletion-check'].includes(command) &&
       lstatSync(pausePath(database, process.env.RENDER_GIT_COMMIT!), { throwIfNoEntry: false }))
     throw new Error('[database] Operation unavailable during protected maintenance.');
-  if (command === 'deletion-review' || command === 'deletion-apply') {
+  if (command === 'deletion-review' || command === 'deletion-apply' || command === 'deletion-check') {
     const apply = command === 'deletion-apply';
     if (extra !== undefined || (apply ? arg !== '--verified-offline' : arg !== undefined) ||
       !process.env.AIRPORT_CHAOS_PROFILE_DB || process.stdin.isTTY) throw new Error();
@@ -28,9 +28,10 @@ async function run([command, arg, extra, ...rest]: string[]) {
     let body = '';
     for await (const chunk of process.stdin.setEncoding('utf8')) {
       body += chunk;
-      if (body.length > 4096) throw new Error();
+      if (body.length > (command === 'deletion-check' ? 4 * 1024 * 1024 : 4096)) throw new Error();
     }
-    const { processDeletion } = await import('./account-deletion.js');
+    const { processDeletion, checkPrivacyRestore } = await import('./account-deletion.js');
+    if (command === 'deletion-check') return checkPrivacyRestore(database, environment, JSON.parse(body));
     return processDeletion(database, environment, JSON.parse(body), apply);
   }
   const scheduled = process.env.AIRPORT_CHAOS_BACKUP_DAILY === 'true';

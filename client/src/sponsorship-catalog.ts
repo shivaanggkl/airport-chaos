@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { publicSponsorshipEnabled } from '../../shared/advertising-packages.mjs';
 import { apiUrl } from './transport';
 
 export type PublicSponsor = {
@@ -53,6 +54,7 @@ function validated(value: unknown): SponsorCatalog {
 }
 
 export async function getSponsorCatalog(force = false): Promise<SponsorCatalog> {
+  if (!publicSponsorshipEnabled) return empty;
   if (!force && cached && performance.now() < cached.expires) return cached.value;
   if (inFlight) return inFlight;
   inFlight = fetch(sponsorshipApi('/api/sponsorship/catalog'), { credentials: 'omit', signal: AbortSignal.timeout(5000), cache: 'no-store' })

@@ -73,6 +73,24 @@ test('privacy and support explain pilot-linked analytics, retention and deletion
   assert.match(bootstrap, /apiUrl\('\/api\/account\/deletion-request'\)[\s\S]*?pilotHeaders\(expectedPilotId\)[\s\S]*?JSON\.stringify\(\{ expectedPilotId \}\)/);
 });
 
+test('web privacy choices and family help are available before play without third-party content', () => {
+  for (const route of ['/privacy', '/terms', '/support']) {
+    assert.ok(html.match(/<main id="brand-loading"[\s\S]*?<\/main>/)?.[0].includes(`href="${route}"`));
+    const page = policyPage(route);
+    assert.match(page, /Vaden Consultancy/);
+    assert.match(page, /teens aged 13 and older/);
+    assert.doesNotMatch(page, /<(script|iframe|form|img)\b/i);
+  }
+  for (const route of ['/privacy', '/support']) {
+    assert.match(policyPage(route), /id="families"[\s\S]*verify authority/);
+  }
+  const privacy = policyPage('/privacy');
+  assert.match(privacy, /Do Not Track/);
+  assert.match(privacy, /material changes on this page/);
+  assert.match(privacy, /no automatic expiry/);
+  assert.doesNotMatch(privacy, /if you join the advertising waitlist|may see your pilot name, identifier/i);
+});
+
 test('desktop controls bar is centered, single-line, gold, and still hidden for touch layouts', () => {
   const bar = css.match(/\.desktop-controls-help\s*\{[^}]+\}/s)?.[0] ?? '';
   assert.match(bar, /left:\s*50%/);

@@ -10,7 +10,13 @@ export type Delivery = {
 export type ProviderResult = 'accepted' | 'invalid' | 'retry' | 'failed';
 export type Provider = { prepare(): Promise<(message: Delivery) => Promise<ProviderResult>> };
 
+// Keep delivery dormant for the web launch, even if legacy credentials are present.
+const publicPushDeliveryEnabled = false;
 export function fcmProvider(env: NodeJS.ProcessEnv = process.env): Provider | undefined {
+  return publicPushDeliveryEnabled ? configuredFcmProvider(env) : undefined;
+}
+
+export function configuredFcmProvider(env: NodeJS.ProcessEnv): Provider | undefined {
   const project = env.AIRPORT_CHAOS_FCM_PROJECT;
   const secret = env.AIRPORT_CHAOS_FCM_CREDENTIALS;
   if (env.AIRPORT_CHAOS_PUSH_ENABLED !== 'true' || releaseEnvironment(env) !== 'production' ||

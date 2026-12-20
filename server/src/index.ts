@@ -116,7 +116,8 @@ import { advanceCargoRush, canCompleteLandingChaosEvent } from '../../shared/cha
 import { BoundedRateLimiter, trustedClientIp, type RateLimitRule } from './rate-limiter.js';
 import { SponsorshipInquiryStore, validateSponsorshipInquiry } from './sponsorship-inquiries.js';
 import { SponsorshipManagementStore } from './sponsorship-management.js';
-import { SponsorshipDelivery, SponsorshipReportStore, sponsorDeliveryGates, sponsorReportReasons } from './sponsorship-delivery.js';
+import { SponsorshipDelivery, SponsorshipReportStore, disabledSponsorGates, sponsorDeliveryGates, sponsorReportReasons } from './sponsorship-delivery.js';
+import { publicSponsorshipEnabled } from '../../shared/advertising-packages.mjs';
 import { SponsorshipMeasurementStore, sponsorMeasurementEnabled, validSponsorEvent } from './sponsorship-measurement.js';
 import { TrialNetworkGuard } from './trial-network-guard.js';
 import { launchAircraft, ownsFirehawk, trialExpired, trialMissionGrace } from './firehawk-trial-flight.js';
@@ -457,12 +458,21 @@ function markSkyDuelDisconnected(playerId: string, now: number): void {
     { type: 'skyDuelOpponentDisconnected', reconnectSeconds: duelReconnectMs / 1000 });
 }
 
-function skyDuelCardDetails(player: PlayerState | undefined): { aircraft?: AircraftType; avatar?: string } {
-  if (!player) return {};
-  const account = player.accountId
-    ? pilotSessions.status({ pilotId: player.pilotId, accountId: player.accountId, tokenHash: '' })
-    : undefined;
-  return { aircraft: player.aircraftType, avatar: account?.state === 'account' ? account.avatarUrl : undefined };
+// The HUD needs its own pilot ID to determine sides. Only share temporary
+// player IDs with the opponent. Provider photos stay in the signed-in UI.
+function sendSkyDuelCards(session: SkyDuelSession, message: object, recipient?: string): void {
+  const a = players.get(session.playerA), b = players.get(session.playerB);
+  for (const id of [session.playerA, session.playerB]) {
+    if (recipient && recipient !== id) continue;
+    sendToPlayer(id, { ...message,
+      playerAId: session.playerA, playerBId: session.playerB,
+      pilotA: a?.displayName, pilotB: b?.displayName,
+      pilotAId: id === session.playerA ? a?.pilotId : session.playerA,
+      pilotBId: id === session.playerB ? b?.pilotId : session.playerB,
+      levelA: a?.profile?.pilotProgress.level, levelB: skyDuelPilotLevel(b, session.aiOpponent === true),
+      aircraftA: a?.aircraftType, aircraftB: b?.aircraftType,
+    });
+  }
 }
 
 function skyDuelBotRoute(position: Vector3, heading: number): Vector3[] {
@@ -553,12 +563,7 @@ function startSkyDuelHumanMatch(playerId: string, opponentId: string, now: numbe
   skyDuelSpawn(playerId, session, now); skyDuelSpawn(opponentId, session, now);
   sendProfile(playerId, undefined, undefined, undefined, 'Sky Duel Entry', true);
   sendProfile(opponentId, undefined, undefined, undefined, 'Sky Duel Entry', true);
-  sendSkyDuel(session, { type: 'skyDuelLoading', matchId: session.id, pilotA: player.displayName,
-    playerAId: session.playerA, playerBId: session.playerB,
-    pilotB: other.displayName, pilotAId: player.pilotId, pilotBId: other.pilotId,
-    levelA: player.profile.pilotProgress.level, levelB: other.profile.pilotProgress.level,
-    aircraftA: player.aircraftType, aircraftB: other.aircraftType,
-    avatarA: skyDuelCardDetails(player).avatar, avatarB: skyDuelCardDetails(other).avatar,
+  sendSkyDuelCards(session, { type: 'skyDuelLoading', matchId: session.id,
     entry: competitiveModes.skyDuel.entryCredits, prize: competitiveModes.skyDuel.prizeCredits });
   return true;
 }
@@ -654,20 +659,21 @@ function skyDuelFinish(session: SkyDuelSession, outcome: DuelOutcome, now: numbe
   if (!receipt) return;
   const rematch = outcome === 'CANCELLED' ? undefined : offerSkyDuelRematch(session, now);
   if (session.aiOpponent) removeBot(session.playerB);
-  const resultMessage = { type: 'skyDuelResult', matchId: session.id, outcome,
+  const sharedResult = { type: 'skyDuelResult', matchId: session.id, outcome,
     scoreA: session.scoreA, scoreB: session.scoreB,
-    pilotA: receipt.match.pilotA, pilotB: receipt.match.pilotB,
     pilotNameA: players.get(session.playerA)?.displayName,
     pilotNameB: session.aiOpponent ? 'AI PLAYER' : players.get(session.playerB)?.displayName,
     levelA: players.get(session.playerA)?.profile?.pilotProgress.level,
     levelB: skyDuelPilotLevel(players.get(session.playerB), session.aiOpponent === true),
-    balanceA: receipt.balanceA, balanceB: receipt.balanceB,
     entry: competitiveModes.skyDuel.entryCredits,
     prize: outcome === 'WIN_A' || outcome === 'WIN_B' && !(session.aiOpponent && cause === 'absence') ? competitiveModes.skyDuel.prizeCredits : 0,
     aiOpponent: session.aiOpponent === true, rematchAvailable: Boolean(rematch) };
-  sendSkyDuel(session, resultMessage);
   for (const playerId of [session.playerA, session.playerB]) {
     const player = players.get(playerId);
+    const resultMessage = playerId === session.playerA
+      ? { ...sharedResult, pilotA: receipt.match.pilotA, pilotB: session.playerB, balanceA: receipt.balanceA }
+      : { ...sharedResult, pilotA: session.playerA, pilotB: receipt.match.pilotB, balanceB: receipt.balanceB };
+    sendToPlayer(playerId, resultMessage);
     // The connection may fail between sending the result and the client's acknowledgement.
     if (player?.sessionTokenHash && !player.isBot)
       pendingSkyDuelResults.set(player.pilotId, { matchId: session.id, message: resultMessage,
@@ -785,17 +791,8 @@ function skyDuelTick(now: number): void {
         const participant = players.get(participantId);
         if (participant) participant.spawnProtectedUntil = session.countdownEndsAt + competitiveModes.skyDuel.protectionMs;
       }
-      sendSkyDuel(session, { type: 'skyDuelFound', matchId: session.id, practice: session.practice === true,
+      sendSkyDuelCards(session, { type: 'skyDuelFound', matchId: session.id, practice: session.practice === true,
         aiOpponent: session.aiOpponent === true,
-        playerAId: session.playerA, playerBId: session.playerB,
-        pilotA: players.get(session.playerA)?.displayName, pilotB: players.get(session.playerB)?.displayName,
-        pilotAId: players.get(session.playerA)?.pilotId, pilotBId: players.get(session.playerB)?.pilotId,
-        levelA: players.get(session.playerA)?.profile?.pilotProgress.level,
-        levelB: skyDuelPilotLevel(players.get(session.playerB), session.aiOpponent === true),
-        aircraftA: skyDuelCardDetails(players.get(session.playerA)).aircraft,
-        aircraftB: skyDuelCardDetails(players.get(session.playerB)).aircraft,
-        avatarA: skyDuelCardDetails(players.get(session.playerA)).avatar,
-        avatarB: skyDuelCardDetails(players.get(session.playerB)).avatar,
         countdownEndsAt: session.countdownEndsAt, entry: competitiveModes.skyDuel.entryCredits,
         prize: competitiveModes.skyDuel.prizeCredits, protectedUntil: session.countdownEndsAt + competitiveModes.skyDuel.protectionMs });
     }
@@ -972,11 +969,13 @@ const portalStore=new PortalTransitionStore(profileDatabasePath);
 const portalFlights=new Map<string,PortalFlight>();
 const sponsorshipInquiryStore = new SponsorshipInquiryStore(profileDatabasePath);
 const sponsorshipManagementStore = new SponsorshipManagementStore(profileDatabasePath, { assetRoot: process.env.AIRPORT_CHAOS_SPONSOR_ASSET_ROOT });
-const sponsorshipGates = sponsorDeliveryGates();
+// Keep isolated QA fixtures usable. No hosted deployment can opt in through legacy flags alone.
+const sponsorshipEnabled = (publicSponsorshipEnabled && release.environment !== 'unknown') || localQaEnabled();
+const sponsorshipGates = sponsorshipEnabled ? sponsorDeliveryGates() : disabledSponsorGates;
 const sponsorshipDelivery = new SponsorshipDelivery(sponsorshipManagementStore, sponsorshipGates);
 const sponsorshipReportStore = new SponsorshipReportStore(profileDatabasePath);
 const sponsorshipMeasurementStore = new SponsorshipMeasurementStore(profileDatabasePath);
-const sponsorshipInquiriesEnabled = release.environment !== 'unknown' && process.env.SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED === 'true';
+const sponsorshipInquiriesEnabled = sponsorshipEnabled && process.env.SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED === 'true';
 // Paid entry is deliberately opt-in. Public production must keep this unset
 // until the operator has commercial, legal, and platform clearance.
 const skyDuelStakesEnabled = release.skyDuelStakes;
@@ -1618,15 +1617,15 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
     }
     jsonResponse(response,200,{online:skyDuelPresenceCache.online});return;
   }
-  // Email-only interest signup is independent of commercial/business inquiries.
-  // This route rejects the business form payload, even while its gate is closed.
+  // Both endpoints can accept waitlist data. Reject before reading any submitted details.
   const emailWaitlistRequest = requestUrl.pathname === '/api/sponsorship/waitlist';
   if (emailWaitlistRequest || requestUrl.pathname === '/api/sponsorship/inquiries') {
+    const available = emailWaitlistRequest ? sponsorshipEnabled : sponsorshipInquiriesEnabled;
     if (request.method === 'GET') {
-      jsonResponse(response, 200, { available: emailWaitlistRequest || sponsorshipInquiriesEnabled }); return;
+      jsonResponse(response, 200, { available }); return;
     }
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'GET, POST' }); response.end(); return; }
-    if (!emailWaitlistRequest && !sponsorshipInquiriesEnabled) { jsonResponse(response, 503, { error: 'Online inquiries are temporarily unavailable.' }); return; }
+    if (!available) { jsonResponse(response, 503, { error: 'Online inquiries are temporarily unavailable.' }); return; }
     const inquiryOrigin = String(request.headers.origin ?? '');
     const inquiryHost = String(request.headers.host ?? '').toLowerCase();
     let sameSite = false;
@@ -1849,6 +1848,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
   const publicPolicy = request.method === 'GET' || request.method === 'HEAD' ? policyPage(requestUrl.pathname) : undefined;
   if (publicPolicy) {
     response.writeHead(200, {
+      'Referrer-Policy': 'no-referrer',
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'public, max-age=300',
       'X-Content-Type-Options': 'nosniff',
@@ -1917,7 +1917,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       if (!result.ok || !result.identity || !result.cookie || !result.expiresAt) {
         redirectOAuthResult(response, flow.returnTo, provider, result.collision ? 'collision' : 'failed'); return;
       }
-      profileStore.getOrCreate(result.identity.pilotId, verified.displayName ?? 'Pilot');
+      profileStore.getOrCreate(result.identity.pilotId, 'Pilot');
       if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope, platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
       if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope }, 'referral_signup_attributed');
       response.appendHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
@@ -2012,7 +2012,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         if (!result.ok || !result.identity || !result.cookie || !result.expiresAt) {
           jsonResponse(response, result.collision ? 409 : 401, { error: result.error ?? 'Provider authentication failed.' }); return;
         }
-        const profile = reconcilePaidFirehawk(profileStore.getOrCreate(result.identity.pilotId, verified.displayName ?? 'Pilot'));
+        const profile = reconcilePaidFirehawk(profileStore.getOrCreate(result.identity.pilotId, 'Pilot'));
         if (result.createdAccount) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope, platform: analyticsPlatform(request) }, 'account_created', { source: result.referralAttributed ? 'referral' : 'unknown' });
         if (result.referralAttributed) analyticsStore.recordEvent({ pilotId: result.identity.pilotId, ...analyticsScope }, 'referral_signup_attributed');
         response.setHeader('Set-Cookie', sessionCookie(request, result.cookie, result.expiresAt));
@@ -2089,7 +2089,7 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
         const name = normalizePilotName(payload.pilotName);
         if (!name) { jsonResponse(response, 400, { error: 'Pilot name must be 3–20 characters using letters, numbers, spaces, hyphens or underscores.' }); return; }
         const profile = profileStore.setPilotName(identity.pilotId, name);
-        if (!profile) { jsonResponse(response, 400, { error: 'Pilot name could not be changed.' }); return; }
+        if (!profile) { jsonResponse(response, 400, { error: 'Choose a public nickname that does not identify you.' }); return; }
         updateConnectedPilotName(identity.pilotId, profile);
         jsonResponse(response, 200, { account: pilotSessions.status(identity.session), profile, message: 'Pilot name updated.' });
         return;
@@ -9273,11 +9273,6 @@ function protocolMatchesRequest(request: IncomingMessage): boolean {
   return requested === String(PROTOCOL_VERSION);
 }
 
-function requestedPilotName(request: IncomingMessage): string {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  return (url.searchParams.get('pilotName') ?? '').slice(0, 20);
-}
-
 // A tab may still show the previous account after another tab switches.
 // This optional precondition can only reject an already authenticated request.
 function stalePilot(request: IncomingMessage, response: ServerResponse, pilotId: string): boolean {
@@ -9291,14 +9286,15 @@ function authenticatedIdentity(request: IncomingMessage, response: ServerRespons
   const clientIp = trustedClientIp(request);
   const resolved = pilotSessions.resolveSession(request.headers.cookie);
   if (resolved && stalePilot(request, response, resolved.pilotId)) return;
-  if (resolved) return { pilotId: resolved.pilotId, pilotName: requestedPilotName(request), clientIp, session: resolved };
+  if (resolved) return { pilotId: resolved.pilotId, pilotName: 'Pilot', clientIp, session: resolved };
   const url = new URL(request.url ?? '/', 'http://localhost');
   if (request.method !== 'GET' || (url.pathname !== '/api/profile' && url.pathname !== '/api/auth/status')) {
     jsonResponse(response, 401, { error: 'Secure session required.' }); return undefined;
   }
   const issuanceLimit = limitedBy('session-ip', clientIp, securityLimits.sessionIp);
   if (issuanceLimit.limited) { rateLimited(response, issuanceLimit.retryAfterMs); return undefined; }
-  const legacyId = url.searchParams.get('pilotId') ?? '';
+  const cachedPilot = request.headers['x-expected-pilot'];
+  const legacyId = typeof cachedPilot === 'string' ? cachedPilot : url.searchParams.get('pilotId') ?? '';
   const validLegacyId = /^[a-zA-Z0-9-]{16,80}$/.test(legacyId);
   const existingLegacyProfile = validLegacyId && profileStore.hasProfile(legacyId);
   // A cached pilot ID is public. It can signal a stale local cache, never
@@ -9308,7 +9304,7 @@ function authenticatedIdentity(request: IncomingMessage, response: ServerRespons
     profileStore.createFreshGuest(issued.pilotId);
   }
   response.setHeader('Set-Cookie', sessionCookie(request, issued.cookie, issued.expiresAt));
-  return { pilotId: issued.pilotId, pilotName: requestedPilotName(request), clientIp, session: { pilotId: issued.pilotId, tokenHash: issued.tokenHash } };
+  return { pilotId: issued.pilotId, pilotName: 'Pilot', clientIp, session: { pilotId: issued.pilotId, tokenHash: issued.tokenHash } };
 }
 
 function sessionIdentity(request: IncomingMessage): { pilotId: string; pilotName: string; session: SessionIdentity & { expiresAt: number } } | undefined {
@@ -9316,7 +9312,7 @@ function sessionIdentity(request: IncomingMessage): { pilotId: string; pilotName
   const session = ticket
     ? (request.headers.origin === 'capacitor://localhost' ? pilotSessions.consumeWebSocketTicket(ticket) : undefined)
     : pilotSessions.resolveSession(request.headers.cookie);
-  return session ? { pilotId: session.pilotId, pilotName: requestedPilotName(request), session } : undefined;
+  return session ? { pilotId: session.pilotId, pilotName: 'Pilot', session } : undefined;
 }
 
 function closeSessionConnections(tokenHash: string): void {
@@ -10169,24 +10165,15 @@ function acceptGameplay(socket: WebSocket, request: IncomingMessage, identity: N
         displayName: opponent.displayName, lifeState: opponent.lifeState, health: opponent.health,
         maxHealth: skyDuelHealth, isBot: opponent.isBot, boostActive: opponent.boostActive,
       });
-      sendToPlayer(playerId, { type: session.phase === 'loading' ? 'skyDuelLoading' : 'skyDuelFound', matchId: session.id,
-        playerAId: session.playerA, playerBId: session.playerB,
+      sendSkyDuelCards(session, { type: session.phase === 'loading' ? 'skyDuelLoading' : 'skyDuelFound', matchId: session.id,
         practice: session.practice === true, aiOpponent: session.aiOpponent === true,
         phase: session.phase, recovered: true,
         opponentDisconnected: Boolean(session.playerA === playerId ? session.disconnectedB : session.disconnectedA),
-        pilotA: players.get(session.playerA)?.displayName, pilotB: players.get(session.playerB)?.displayName,
-        pilotAId: players.get(session.playerA)?.pilotId, pilotBId: players.get(session.playerB)?.pilotId,
-        levelA: players.get(session.playerA)?.profile?.pilotProgress.level,
-        levelB: skyDuelPilotLevel(players.get(session.playerB), session.aiOpponent === true),
-        aircraftA: skyDuelCardDetails(players.get(session.playerA)).aircraft,
-        aircraftB: skyDuelCardDetails(players.get(session.playerB)).aircraft,
-        avatarA: skyDuelCardDetails(players.get(session.playerA)).avatar,
-        avatarB: skyDuelCardDetails(players.get(session.playerB)).avatar,
         countdownEndsAt: session.countdownEndsAt, entry: competitiveModes.skyDuel.entryCredits,
         launchStartedAt: session.phase === 'launch' ? session.launchStartedAt : undefined,
         launchCountdownAt: session.phase === 'launch' ? session.launchCountdownAt : undefined,
         launchEndsAt: session.phase === 'launch' ? session.launchEndsAt : undefined,
-        prize: competitiveModes.skyDuel.prizeCredits, protectedUntil: players.get(playerId)?.spawnProtectedUntil });
+        prize: competitiveModes.skyDuel.prizeCredits, protectedUntil: players.get(playerId)?.spawnProtectedUntil }, playerId);
       if (session.phase !== 'loading') sendToPlayer(playerId, { type: 'skyDuelState', matchId: session.id, phase: session.phase,
         scoreA: session.scoreA, scoreB: session.scoreB,
         countdownEndsAt: session.phase === 'countdown' ? session.countdownEndsAt : undefined,

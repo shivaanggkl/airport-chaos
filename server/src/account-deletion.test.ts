@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
-import { processDeletion } from './account-deletion.js';
+import { checkPrivacyRestore, processDeletion } from './account-deletion.js';
 import { initializeDatabase } from './database-migration.js';
 import { checkSchema, schemaVersion } from './database-schema.js';
 import { PilotSessionStore } from './session-auth.js';
 import { PlayerProfileStore } from './player-profiles.js';
 import { FirehawkPayments } from './firehawk-payments.js';
+import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'deletion-'));
@@ -46,6 +47,29 @@ test('no request, changed guest ownership, stale sign-in and wrong account canno
   assert.throws(() => apply(path, stale), /link changed/);
   assert.throws(() => review(path, guest.pilotId, 'incorrect'), /authenticated request/);
   assert.throws(() => apply(path, { ...review(path, guest.pilotId, registration.identity.accountId), ownerVerified: false }), /confirmations/);
+});
+
+test('a child safety hold or missing deletion blocks restore clearance without authorizing erasure', t => {
+  const { path, guest, db, auth } = fixture(t);
+  const register = { environment: 'local', holds: 1, markers: [] as string[] };
+  const check = () => checkPrivacyRestore(path, 'local', register);
+  assert.throws(check, /privacy holds/);
+  assert.throws(() => review(path, guest.pilotId), /authenticated request/);
+  assert.ok(auth.resolveTokenHash(guest.tokenHash));
+  assert.ok(auth.requestAccountDeletion(guest));
+  const request = review(path, guest.pilotId);
+  const before = join(path, '..', 'older.sqlite');
+  db.prepare('VACUUM INTO ?').run(before);
+  db.close();
+  assert.deepEqual(apply(path, request), { status: 'completed' });
+  register.markers.push(request.marker);
+  assert.throws(check, /privacy holds/);
+  register.holds = 0;
+  assert.throws(() => checkPrivacyRestore(before, 'local', register), /register mismatch/);
+  assert.throws(() => checkPrivacyRestore(path, 'staging', register), /environment/);
+  assert.throws(() => checkPrivacyRestore(path, 'local', { ...register, markers: [] }), /register mismatch/);
+  assert.deepEqual(check(), { matched: 1 });
+  assert.deepEqual(check(), { matched: 1 });
 });
 
 test('guest erasure invalidates tickets and sessions, clears the final profile and rearms the storage guard', t => {
@@ -132,9 +156,10 @@ test('provider deletion checks exact identity and single-use proof, protects a t
   const identity = auth.completeProviderAuth(auth.consumeOAuthFlow(login.state, 'apple')!, verified).identity!;
   const { pilotId, accountId } = identity;
   const payments = new FirehawkPayments(path, 'test', { NODE_ENV: 'test' }, db);
-  db.exec(`INSERT INTO firehawk_purchases(stripe_event_id,checkout_session_id,pilot_id,entitlement,product,amount,currency,status,created_at,paid_at)
-    VALUES('evt','checkout','original','flight','historical',100,'usd','paid',1,1)`);
-  const code = payments.status('original', 'checkout').recoveryCode!;
+  db.prepare(`INSERT INTO firehawk_purchases(stripe_event_id,checkout_session_id,pilot_id,entitlement,product,amount,currency,status,created_at,paid_at)
+    VALUES('evt','checkout','original',?,?,999,'usd','paid',1,1)`).run(firehawkProduct.entitlement, firehawkProduct.productId);
+  const code = payments.status('original', 'checkout').recoveryCode;
+  assert.ok(code);
   const transfer = payments.restore(code, pilotId);
   assert.ok(transfer.recoveryCode);
   const start = auth.beginOAuthFlow(identity, 'apple', 'delete', 'native:ios', 'native:ios')!;

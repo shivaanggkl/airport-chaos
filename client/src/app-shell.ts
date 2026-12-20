@@ -108,7 +108,7 @@ export class AppShellHeader {
     this.advertise.type = 'button';
     this.advertise.className = 'flight-header-control app-shell-action app-shell-advertise';
     this.advertise.setAttribute('aria-label', 'Advertise in Airport Chaos');
-    this.advertise.innerHTML = `${advertiseIcon}<span>ADVERTISE</span>`;
+    this.advertise.hidden = true;
     this.advertise.addEventListener('click', () => handlers.advertise(this.advertise));
 
     this.friends = document.createElement('button');
@@ -222,7 +222,8 @@ export class AppShellHeader {
     this.store.classList.toggle('has-offers', data.storeHasOffers);
     this.store.hidden = !data.hubActions && data.active !== 'STORE';
     this.advertise.hidden = isPage || !data.advertiseVisible;
-    this.friends.hidden = isPage || !data.advertiseVisible;
+    if (!this.advertise.hidden && !this.advertise.firstChild) this.advertise.innerHTML = `${advertiseIcon}<span>ADVERTISE</span>`;
+    this.friends.hidden = isPage;
     this.rewards.hidden = !data.hubActions;
     this.setActive(this.store, data.active === 'STORE');
     this.setActive(this.garage, data.active === 'GARAGE');

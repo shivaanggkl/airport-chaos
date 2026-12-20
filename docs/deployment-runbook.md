@@ -17,7 +17,7 @@ Read-only review of effective host settings, with recommendations for the **new 
 | Aircraft and cosmetics | Yes | Catalog, spend, equip, replay, historical grants | Internal wallet, no external checkout required for held funds | ON | Confirm migrated balances and ownership |
 | Firehawk trial | Yes | Five minutes, pilot and network restrictions | Secret configured in production, absent on staging | ON in production | Keep stable secret and network attribution. Staging stays OFF |
 | Rewarded ads and continuation | Verification logic | Synthetic completion, retry and denial | Gates off | OFF | Approved provider, age treatment, consent and device checks |
-| Paid sponsorship delivery | Gated | Synthetic campaigns | Off | OFF | Creative, contracts, redirects and policy review. Existing waitlist is separate |
+| Sponsorship and marketing email | Public launch lock | Closed frontend, waitlist and inquiry APIs | Recheck previous version | OFF | A future reviewed release must also clear the launch lock. Verify both routes report unavailable. |
 | Sponsorship measurement | Gated | Synthetic counters | Off | OFF | Audience, purpose, consent and retention approval |
 | Push notifications | Gated | Local preference and delivery logic | Off | OFF | Platform credentials, opt-in and delivery tests |
 | Referrals | Yes | Qualification, single payout | Internal rules | ON | Verify attribution after migration |
