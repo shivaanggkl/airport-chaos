@@ -75,6 +75,8 @@ test('production enforces session, request and QA boundaries even with tester fl
       AIRPORT_CHAOS_ADMIN_PASSWORD_HASH: createHash('sha256').update(adminPassword).digest('hex'),
       AIRPORT_CHAOS_DEV_QA: '1', JOURNEY_STAGING_UNLOCK_ALL: 'true', AIRPORT_CHAOS_LOCAL_QA_UNLOCK_ALL: 'true',
       AIRPORT_CHAOS_REWARDED_ADS_ENABLED: 'true', AIRPORT_CHAOS_SKY_DUEL_AI_TEST_ENABLED: '1',
+      SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED: 'true', SPONSORSHIP_GLOBAL_PAUSE: 'false',
+      SPONSORSHIP_QA_SERVING_ENABLED: 'true', SPONSORSHIP_ESTIMATE_EVENTS_ENABLED: 'true',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -97,6 +99,16 @@ test('production enforces session, request and QA boundaries even with tester fl
   server.stdout.resume();
 
   const url = `${endpoint}/api/profile?pilotId=${legacy.pilotId}`;
+  const hinted = await fetch(`${endpoint}/api/profile`, { headers: { 'X-Expected-Pilot': legacy.pilotId } });
+  assert.equal(hinted.status, 200);
+  const fresh = await hinted.json();
+  assert.notEqual(fresh.pilotId, legacy.pilotId, 'a cached ID cannot authenticate a guest');
+  assert.match(fresh.pilotName, /^Pilot-\d{3}$/);
+  assert.equal(fresh.legacyImportPending, false, 'a known cached pilot cannot seed a new guest');
+  const uncached = await fetch(`${endpoint}/api/profile?pilotName=Private+Name`, { headers: { 'X-Expected-Pilot': randomUUID() } });
+  const firstVisit = await uncached.json();
+  assert.equal(firstVisit.legacyImportPending, true, 'legacy cache import remains possible');
+  assert.match(firstVisit.pilotName, /^Pilot-\d{3}$/, 'a link cannot set a public name');
   const guest = await fetch(url);
   assert.equal(guest.status, 200);
   const profile = await guest.json() as { pilotId: string; credits: number; testerCodeEnabled: boolean;
@@ -123,7 +135,20 @@ test('production enforces session, request and QA boundaries even with tester fl
   assert.equal(auth.firehawkRecoveryEnabled, true);
   assert.equal((await get<{ firehawkRecoveryEnabled: boolean }>('/api/auth/status', 'capacitor://localhost')).firehawkRecoveryEnabled, false);
   assert.equal((await get<{ checkoutEnabled: boolean }>('/api/sky-tokens/catalog')).checkoutEnabled, false);
-  assert.equal((await get<{ available: boolean }>('/api/sponsorship/waitlist')).available, true);
+  for (const path of ['/api/sponsorship/waitlist', '/api/sponsorship/inquiries']) {
+    assert.deepEqual(await get(path), { available: false });
+    const denied = await fetch(endpoint + path, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestKind: 'WAITLIST', emailOnly: true, workEmail: 'test@example.com', emailConsent: true }),
+    });
+    assert.equal(denied.status, 503);
+  }
+  const catalog = await get<{ measurementEnabled: boolean; hub: unknown; world: unknown[]; sponsors: unknown[] }>('/api/sponsorship/catalog');
+  assert.equal(catalog.measurementEnabled, false);
+  assert.equal(catalog.hub, null);
+  assert.deepEqual(catalog.world, []);
+  assert.deepEqual(catalog.sponsors, []);
+  assert.equal((await fetch(endpoint + '/api/sponsorship/events', { method: 'POST', headers: { Origin: origin } })).status, 503);
   assert.equal((await get<{ rewardedAds: { supported: boolean } }>('/api/rewarded-ads/status', 'capacitor://localhost')).rewardedAds.supported, false);
   assert.equal((await post(JSON.stringify({ testerCode }), cookie)).status, 400);
   assert.equal((await post('{}', cookie, endpoint)).status, 403);
@@ -218,6 +243,8 @@ test('production enforces session, request and QA boundaries even with tester fl
       try {
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_sessions').get()?.n, 0);
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM analytics_events').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM sponsorship_inquiries').get()?.n, 0);
+        assert.equal(reporting.prepare('SELECT COUNT(*) n FROM sponsor_daily_measurement').get()?.n, 0);
         assert.equal(reporting.prepare('SELECT COUNT(*) n FROM pilot_daily_reward_claims').get()?.n, 1);
       } finally { reporting.close(); }
       assert.match(body, /Deletion requests/);

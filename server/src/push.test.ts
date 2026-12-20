@@ -9,9 +9,9 @@ import { PlayerProfileStore, weekId } from './player-profiles.js';
 import { PilotSessionStore } from './session-auth.js';
 import { clock, hour, day, screens } from './push-policy.js';
 import { PushStore } from './push-store.js';
-import { fcmProvider, type Delivery, type Provider, type ProviderResult } from './push-provider.js';
+import { configuredFcmProvider, fcmProvider, type Delivery, type Provider, type ProviderResult } from './push-provider.js';
 
-test('push requires production, explicit activation and valid matching credentials before any worker starts', () => {
+test('public push stays paused even with otherwise valid production delivery credentials', () => {
   // Only construct the provider. No OAuth, worker, or message delivery.
   const project = 'test-project';
   const account = {
@@ -22,7 +22,8 @@ test('push requires production, explicit activation and valid matching credentia
     NODE_ENV: 'production', AIRPORT_CHAOS_WEB_ORIGIN: PRODUCTION_BACKEND_ORIGIN,
     AIRPORT_CHAOS_PUSH_ENABLED: 'true', AIRPORT_CHAOS_FCM_PROJECT: project, AIRPORT_CHAOS_FCM_CREDENTIALS: JSON.stringify(account),
   };
-  assert.ok(fcmProvider(env));
+  assert.ok(configuredFcmProvider(env));
+  assert.equal(fcmProvider(env), undefined);
   for (const overrides of [
     { AIRPORT_CHAOS_PUSH_ENABLED: undefined },
     { NODE_ENV: 'test', AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_WEB_ORIGIN: undefined },
@@ -31,7 +32,7 @@ test('push requires production, explicit activation and valid matching credentia
     { AIRPORT_CHAOS_FCM_CREDENTIALS: undefined },
     { AIRPORT_CHAOS_FCM_CREDENTIALS: 'malformed JSON' },
     { AIRPORT_CHAOS_FCM_CREDENTIALS: JSON.stringify({ ...account, private_key: 'invalid' }) },
-  ]) assert.equal(Boolean(fcmProvider({ ...env, ...overrides })), false);
+  ]) assert.equal(configuredFcmProvider({ ...env, ...overrides }), undefined);
 });
 
 const noon = Date.parse('2027-01-05T12:00:00Z');

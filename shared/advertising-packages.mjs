@@ -1,5 +1,8 @@
 import { cityDisplayNames } from './city-display-names.mjs';
 
+// Keep delivery, public inquiries and waitlist enrollment closed for the initial release.
+export const publicSponsorshipEnabled = false;
+
 // Planned offers only. No purchasing, reservation, or delivery entitlement.
 export const advertisingPackages = Object.freeze([
   Object.freeze({id:'HUB_SPOTLIGHT', interest:'HUB', name:'Hub Spotlight', plannedUsd:199, durationDays:30}),

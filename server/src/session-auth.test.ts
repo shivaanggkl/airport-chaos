@@ -241,6 +241,7 @@ test('guest Google and Apple sign-in atomically attach the current profile and r
     const databasePath = join(mkdtempSync(join(tmpdir(), `airport-chaos-${provider}-guest-`)), 'profiles.sqlite');
     const profiles = new PlayerProfileStore(databasePath); const sessions = new PilotSessionStore(databasePath);
     const guest = sessions.issue(undefined, false, 1_000); profiles.getOrCreate(guest.pilotId, 'Guest Ace');
+    profiles.recordWeeklyLeaderboard(guest.pilotId, 'dallas', 'kills', 3);
     profiles.awardServerReward(guest.pilotId, 321, undefined, 'ADMIN_ADJUSTMENT'); profiles.awardScore(guest.pilotId, 654); profiles.grantAircraftEntitlements(guest.pilotId, ['fighter'], 'test:purchase');
     const result = completeTestProvider(sessions, guest.cookie, provider, 'login', `${provider}-guest-sub`, {
       email: provider === 'apple' ? 'relay@privaterelay.appleid.com' : 'guest@example.com', displayName: 'Guest Ace',
@@ -256,6 +257,14 @@ test('guest Google and Apple sign-in atomically attach the current profile and r
       provider === 'google' ? 'https://lh3.googleusercontent.com/a/verified=s96-c' : undefined);
     const profile = profiles.getOrCreate(linked.pilotId, 'Ignored');
     assert.equal(profile.credits, 321); assert.equal(profile.score, 654); assert.equal(profile.unlockedAircraft.includes('fighter'), true);
+    assert.match(profile.pilotName, /^Pilot-\d{3}$/, 'a legacy public name matching the provider becomes a pilot number');
+    const standings = () => profiles.weeklyLeaderboardSnapshot('dallas')('other-pilot', 'other-player')
+      .find(board => board.category === 'kills')!.top;
+    assert.deepEqual(standings(), [{ pilotId: 'rank-1', pilotName: profile.pilotName, value: 3 }]);
+    for (const name of ['GUEST_Ace', provider === 'apple' ? 'Relay' : 'Guest', `${provider}-guest-sub`, 'pilot@example.com'])
+      assert.equal(profiles.setPilotName(linked.pilotId, name), undefined);
+    assert.equal(profiles.setPilotName(linked.pilotId, 'Cloud Runner')?.pilotName, 'Cloud Runner');
+    assert.deepEqual(standings(), [{ pilotId: 'rank-1', pilotName: 'Cloud Runner', value: 3 }]);
   }
 });
 

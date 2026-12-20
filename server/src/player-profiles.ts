@@ -214,15 +214,13 @@ function parseMastery(value: unknown): Partial<Record<CityId, CityMastery>> {
   return result;
 }
 
-function profileName(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, 20) : fallback;
-}
+const pilotNameSegments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export function normalizePilotName(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 256) return undefined;
   if (/[\p{Cc}\p{Cf}]/u.test(value)) return undefined;
   const name = value.normalize('NFKC').trim().replace(/\s+/g, ' ');
-  const visibleLength = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)].length;
+  const visibleLength = [...pilotNameSegments.segment(name)].length;
   if (visibleLength < 3 || visibleLength > 20) return undefined;
   return /^[\p{L}\p{N}][\p{L}\p{N}\p{M} _-]*[\p{L}\p{N}\p{M}]$/u.test(name) ? name : undefined;
 }
@@ -232,6 +230,10 @@ function assignedPilotName(value: unknown, pilotId: string): string {
   const automatic = /^Pilot-(\d{3})$/i.exec(name);
   if (automatic) return isValidPilotNumber(Number(automatic[1])) ? name : `Pilot-${pilotNumberForId(pilotId)}`;
   return name.toLowerCase() === 'pilot' ? `Pilot-${pilotNumberForId(pilotId)}` : name;
+}
+
+function identityKey(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replace(/[\s._-]/g, '');
 }
 
 function parseEntitlements(value: unknown): string[] {
@@ -1547,11 +1549,37 @@ export class PlayerProfileStore {
     });
   }
 
+  // Protect legacy aliases as well as new edits without rewriting profiles,
+  // leaderboard scores or private account metadata.
+  private hasIdentityStore(): boolean {
+    // Standalone stores can be opened before the auth schema is initialized.
+    return this.identityStoreReady ||= Boolean(this.flightStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_identities'").get());
+  }
+  private identityStoreReady = false;
+
+  private publicPilotName(pilotId: string, value: string, identities?: Array<Record<string, unknown>>): string {
+    if (/^Pilot-\d{3}$/.test(value)) return value;
+    const fallback = `Pilot-${pilotNumberForId(pilotId)}`;
+    const name = normalizePilotName(value);
+    if (!name) return fallback;
+    const key = identityKey(name);
+    if (key === identityKey(pilotId)) return fallback;
+    if (!this.hasIdentityStore()) return name;
+    identities ??= this.flightStatement(`SELECT provider_display_name, normalized_email, provider_subject
+      FROM account_profile_links JOIN auth_identities USING(account_id) WHERE pilot_id=?`).all(pilotId);
+    for (const row of identities) {
+      const localPart = String(row.normalized_email ?? '').split('@')[0].split('+')[0];
+      if (key === identityKey(String(row.provider_display_name ?? '')) ||
+          key === identityKey(String(row.provider_subject ?? '')) || key === identityKey(localPart)) return fallback;
+    }
+    return name;
+  }
+
   setPilotName(pilotId: string, pilotName: string): PlayerProfile | undefined {
     const row = this.getRow(pilotId);
     if (!row) return undefined;
     const normalized = normalizePilotName(pilotName);
-    if (!normalized) return undefined;
+    if (!normalized || this.publicPilotName(pilotId, normalized) !== normalized) return undefined;
     this.database.prepare('UPDATE player_profiles SET pilot_name = ? WHERE pilot_id = ?').run(normalized, pilotId);
     return this.toProfile(this.getRow(pilotId)!);
   }
@@ -2006,20 +2034,42 @@ export class PlayerProfileStore {
   // top ten and rank lookup until the last recipient has been served.
   weeklyLeaderboardSnapshot(cityId: CityId) {
     const week = weekId();
-    const query = this.database.prepare(`SELECT pilot_id, pilot_name, value FROM weekly_leaderboard
+    const query = this.flightStatement(`SELECT pilot_id, value FROM weekly_leaderboard
       WHERE city_id = ? AND week_id = ? AND category = ? ORDER BY value DESC, achieved_at ASC, pilot_name ASC`);
     const categories = ['stunt', 'kills', 'wantedSurvival', 'events', 'territories', 'precisionLanding', 'mastery'] as const;
+    const visible = new Set<string>();
     const boards = categories.map(category => {
-      const rows = query.all(cityId, week, category) as Array<{ pilot_id: string; pilot_name: string; value: number }>;
+      const rows = query.all(cityId, week, category) as Array<{ pilot_id: string; value: number }>;
       const ranks = new Map<string, number>();
       rows.forEach((row, index) => ranks.set(row.pilot_id, index + 1));
-      return { category, ranks, top: rows.slice(0, 10) };
+      const top = rows.slice(0, 10);
+      for (const row of top) visible.add(row.pilot_id);
+      return { category, ranks, top };
     });
+    // Resolve current aliases once for the visible pilots across all boards.
+    // Historical names still break score ties but are never sent to peers.
+    const names = new Map<string, string>();
+    if (visible.size) {
+      const withAuth = this.hasIdentityStore();
+      const rows = this.flightStatement(`SELECT p.pilot_id, p.pilot_name
+        ${withAuth ? ', provider_display_name, normalized_email, provider_subject' : ''}
+        FROM player_profiles p
+        ${withAuth ? 'LEFT JOIN account_profile_links USING(pilot_id) LEFT JOIN auth_identities USING(account_id)' : ''}
+        WHERE p.pilot_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...visible]));
+      const identities = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const id = String(row.pilot_id);
+        if (!identities.has(id)) identities.set(id, []);
+        identities.get(id)!.push(row);
+      }
+      for (const [id, records] of identities)
+        names.set(id, this.publicPilotName(id, String(records[0].pilot_name), records));
+    }
     return (pilotId: string, playerId: string) => boards.map(({ category, ranks, top }) => ({
       category, weekId: week, localRank: ranks.get(pilotId),
       top: top.map((row, index) => ({
         pilotId: row.pilot_id === pilotId ? playerId : 'rank-' + (index + 1),
-        pilotName: row.pilot_name, value: row.value,
+        pilotName: names.get(row.pilot_id) ?? 'Pilot', value: row.value,
       })),
     }));
   }
@@ -2205,7 +2255,7 @@ export class PlayerProfileStore {
     this.ensurePilotProgression(row);
     return {
       pilotId: row.pilot_id,
-      pilotName: profileName(row.pilot_name, 'Pilot'),
+      pilotName: this.publicPilotName(row.pilot_id, row.pilot_name),
       credits,
       skyTokens: boundedInteger(row.sky_tokens, SKY_TOKEN_CAP),
       creditRevision: boundedInteger(row.credit_revision, Number.MAX_SAFE_INTEGER),

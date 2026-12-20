@@ -7597,7 +7597,7 @@ document.body.append(trainingModeLabel);
 tutorialActions.querySelector('[data-guided-skip]')!.addEventListener('click', () => {void endTrainingAndNavigate('city');});
 tutorialActions.querySelector('[data-guided-exit]')!.addEventListener('click', () => {void endTrainingAndNavigate('hub');});
 async function postTrainingSlides(action:'start'|'advance',slideIndex?:number,slideId?:string):Promise<boolean>{
-  const profileUrl=apiUrl('/api/profile');profileUrl.searchParams.set('pilotId',persistedPlayer.pilotId);profileUrl.searchParams.set('pilotName',displayName);
+  const profileUrl=apiUrl('/api/profile');
   try{
     const response=await apiFetch(profileUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tutorialSlides:{action,slideIndex,slideId}})});
     return response.ok;
@@ -7691,7 +7691,7 @@ const trainingSlides=new TrainingSlides({
   },
   onAdvance:(index,step)=>postTrainingSlides('advance',index,step),
   onComplete:async()=>{
-    const profileUrl=apiUrl('/api/profile');profileUrl.searchParams.set('pilotId',persistedPlayer.pilotId);profileUrl.searchParams.set('pilotName',displayName);
+    const profileUrl=apiUrl('/api/profile');
     try{
       const response=await apiFetch(profileUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tutorialSlides:{action:'complete'}})});
       if(!response.ok)return false;
@@ -8051,7 +8051,7 @@ async function endTrainingAndNavigate(destination:'city'|'hub',completion:'fligh
   tutorialExitPending=true;
   clearHeldActions();
   const status=completion==='slides'||guidedTutorialStep==='freePractice'||tutorialCompletionPending?'completed':'skipped';
-  const profileUrl=apiUrl('/api/profile');profileUrl.searchParams.set('pilotId',persistedPlayer.pilotId);profileUrl.searchParams.set('pilotName',displayName);
+  const profileUrl=apiUrl('/api/profile');
   let firstDallasUnlockAt: number | undefined;
   try{
     const body=completion==='slides'?{tutorialSlides:{action:'complete'}}:{tutorialState:{version:TUTORIAL_VERSION,status}};
@@ -12700,11 +12700,12 @@ window.addEventListener('resize', () => {
 async function realtimeSocketUrl(): Promise<URL> {
   const url = await realtimeUrl(flightTab);
   url.searchParams.set(CITY_QUERY_PARAM, cityId);
-  url.searchParams.set('pilotId', connectedPilot ?? persistedPlayer.pilotId);
   url.searchParams.set('flightTab', flightTab);
-  if (resumeFlightSession) url.searchParams.set('resume', '1');
+  if (resumeFlightSession) {
+    url.searchParams.set('resume', '1');
+    url.searchParams.set('pilotId', connectedPilot ?? persistedPlayer.pilotId);
+  }
   if (trainingFlight) url.searchParams.set('training', '1');
-  url.searchParams.set('pilotName', displayName);
   url.searchParams.set('protocol', String(PROTOCOL_VERSION));
   if (syntheticAnalytics) url.searchParams.set('analyticsSession', productAnalyticsSessionId());
   if(new URLSearchParams(location.search).get('newFreeFly')==='1')url.searchParams.set('newFreeFly','1');
@@ -13352,7 +13353,6 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
     const missionCityId = profileActiveMissionCity(serverProfile);
     try {
       const url = apiUrl('/api/profile');
-      url.searchParams.set('pilotId', serverProfile.pilotId);
       const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ abandonMission: { cityId: missionCityId, expectedAttemptId: activeMission.attemptId } }) });
       if (!response.ok) {
         // The server may have finished/abandoned this attempt between the menu

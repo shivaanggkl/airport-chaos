@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SponsorExposureEpisode } from '../../client/src/sponsorship-measurement.js';
+import { getSponsorCatalog } from '../../client/src/sponsorship-catalog.js';
+import { SponsorExposureEpisode, flushSponsorMeasurements, recordSponsorMeasurement, setSponsorMeasurementCatalog } from '../../client/src/sponsorship-measurement.js';
 import { AdPlacementManager } from '../../client/src/ad-placement.js';
 import { Scene } from 'three';
+
+test('the closed public page and forced catalog refresh make no sponsorship or measurement requests', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request'); });
+  await import('../../client/src/advertise-public.js');
+  for (const force of [false, true]) {
+    const catalog = await getSponsorCatalog(force);
+    assert.equal(catalog.hub, null);
+    assert.deepEqual(catalog.world, []);
+    assert.deepEqual(catalog.sponsors, []);
+    assert.equal(catalog.measurementEnabled, false);
+    setSponsorMeasurementCatalog(catalog);
+    recordSponsorMeasurement({ type: 'HUB_ESTIMATED_EXPOSURE', campaignId: 'fixture', creativeId: 'fixture', cityId: 'dallas', placementId: 'hub' });
+    await flushSponsorMeasurements();
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
 
 test('P6 episode rules require one second, three seconds out, and 30-second separation', () => {
   const episode = new SponsorExposureEpisode();

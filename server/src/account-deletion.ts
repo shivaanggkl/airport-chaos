@@ -24,6 +24,28 @@ function digest(...values: unknown[]) {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
 
+// Compare the independent operator register with the existing transactional
+// deletion markers on an isolated restore. Never infer approval from the copy.
+export function checkPrivacyRestore(path: string, environment: ReleaseEnvironment, input: unknown) {
+  const register = input as { environment: string; holds: number; markers: unknown[] };
+  requireSafe(environment !== 'unknown' && lstatSync(path).isFile() && register?.environment === environment &&
+    register.holds === 0 && Array.isArray(register.markers), 'Verify environment and resolve all privacy holds.');
+  const expected = new Set(register.markers);
+  requireSafe(expected.size === register.markers.length &&
+    register.markers.every(marker => typeof marker === 'string' && /^[a-f0-9]{64}$/.test(marker)),
+    'Invalid deletion register.');
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema=OFF; BEGIN');
+    requireSafe(checkSchema(db) === schemaVersion, 'Current schema required.');
+    const message = 'Deletion register mismatch. Keep the restore isolated.';
+    for (const { key } of db.prepare("SELECT key FROM profile_store_metadata WHERE key GLOB 'deletion:*'").iterate())
+      requireSafe(expected.delete(String(key).slice('deletion:'.length)), message);
+    requireSafe(!expected.size, message);
+    return { matched: register.markers.length };
+  } finally { db.close(); }
+}
+
 function review(db: DatabaseSync, environment: ReleaseEnvironment, subject: Subject, now: number): Review {
   const { pilotId, accountId } = subject;
   const request = db.prepare('SELECT requested_at FROM account_deletion_requests WHERE pilot_id=? AND account_id=?')
@@ -194,7 +216,7 @@ export function processDeletion(path: string, environment: ReleaseEnvironment, i
     if (apply && db.prepare('SELECT 1 FROM profile_store_metadata WHERE key=?').get(key))
       return { status: 'already-completed' };
     const current = review(db, environment, subject, Date.now());
-    if (!apply) return current;
+    if (!apply) return { ...current, marker: digest(environment, subject.pilotId, subject.accountId, current.caseId) };
     approve(subject, current);
     checkIntegrity(db);
     erase(db, subject);

@@ -126,6 +126,11 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     'duel-second@example.com', 'a long second password', now);
   assert.equal(signedFirst.ok, true);
   assert.equal(signedSecond.ok, true);
+  db.prepare(`INSERT INTO auth_identities (identity_id,account_id,provider,provider_subject,
+    normalized_email,provider_display_name,provider_avatar_url,created_at,updated_at)
+    VALUES('duel-google',?,'google','private-subject','duel@example.com','Private Name',
+           'https://lh3.googleusercontent.com/a/private-photo',?,?)`)
+    .run(signedFirst.identity!.accountId!, now, now);
   profiles.grantAircraftEntitlements(second.pilotId, ['fighter']);
   assert.equal(profiles.equipAircraft(second.pilotId, 'fighter')?.selectedAircraft, 'fighter');
   db.prepare('UPDATE player_profiles SET credits = 5000 WHERE pilot_id IN (?,?,?,?,?,?)')
@@ -207,7 +212,8 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     await a.waitFor('skyDuelOpponentDisconnected');
     b = new PilotClient(port, signedSecond.cookie!, second.pilotId, false, true);
     assert.equal((await b.waitFor('welcome')).skyDuelRecovery, 'match');
-    assert.equal((await b.waitFor('skyDuelLoading')).matchId, loadingA.matchId);
+    const resumedLoading = await b.waitFor('skyDuelLoading');
+    assert.equal(resumedLoading.matchId, loadingA.matchId);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 4500);
     b.send('skyDuelReady');
     await new Promise(resolveWait => setTimeout(resolveWait, 200));
@@ -223,6 +229,16 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     assert.equal(typeof foundA.aircraftA, 'string');
     assert.equal(typeof foundA.aircraftB, 'string');
     const firstIsA = foundA.pilotAId === first.pilotId;
+    for (const message of [loadingA, loadingB, foundA, foundB, resumedLoading]) {
+      const isFirst = message === loadingA || message === foundA;
+      const localIsA = isFirst === firstIsA;
+      assert.equal(localIsA ? message.pilotAId : message.pilotBId, isFirst ? first.pilotId : second.pilotId);
+      assert.equal(localIsA ? message.pilotBId : message.pilotAId, localIsA ? message.playerBId : message.playerAId);
+      assert.equal(firstIsA ? message.pilotA : message.pilotB, 'First');
+      assert.equal(firstIsA ? message.pilotB : message.pilotA, 'Second');
+      assert.doesNotMatch(JSON.stringify(message), /googleusercontent|private-subject|Private Name|@example\.com/);
+      assert.ok(!JSON.stringify(message).includes(isFirst ? second.pilotId : first.pilotId));
+    }
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4500);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 4500);
     b.close();
@@ -299,6 +315,13 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
     const [resultA, resultB] = await Promise.all([a.waitFor('skyDuelResult'), b.waitFor('skyDuelResult')]);
     assert.equal(resultA.outcome, firstIsA ? 'WIN_B' : 'WIN_A');
     assert.equal(resultB.outcome, firstIsA ? 'WIN_B' : 'WIN_A');
+    for (const [message, own, peer, expected] of [[resultA, first, second, 4500], [resultB, second, first, 5500]] as const) {
+      const localIsA = message.pilotA === own.pilotId;
+      assert.equal(localIsA ? message.pilotA : message.pilotB, own.pilotId);
+      assert.ok(!JSON.stringify(message).includes(peer.pilotId));
+      assert.equal(localIsA ? message.balanceA : message.balanceB, expected);
+      assert.equal(localIsA ? message.balanceB : message.balanceA, undefined);
+    }
     assert.equal(profiles.getOrCreate(first.pilotId, 'First').credits, 4500);
     assert.equal(profiles.getOrCreate(second.pilotId, 'Second').credits, 5500);
     a.send('skyDuelSurrender');
@@ -434,6 +457,8 @@ test('real two-player combat, reconnect, surrender, payouts, and human-only matc
         const result = await returned.waitFor('skyDuelResult');
         assert.equal(result.matchId, loading.matchId);
         assert.equal(result.recovered, true);
+        assert.ok(!JSON.stringify(result).includes(first.pilotId));
+        assert.equal(result.pilotA === second.pilotId ? result.balanceB : result.balanceA, undefined);
         assert.equal(result.outcome, both ? 'CANCELLED' : loading.pilotAId === first.pilotId ? 'WIN_A' : 'WIN_B');
         assert.equal(profiles.getOrCreate(first.pilotId, 'Pilot').credits, both ? 5000 : 5500);
         assert.equal(profiles.getOrCreate(second.pilotId, 'Pilot').credits, both ? 5000 : 4500);

@@ -11,6 +11,7 @@ import { AircraftGarage, type GarageProfile } from './garage';
 import { aircraftDefinitions, aircraftDisplayName, type AircraftType } from './aircraft';
 import { HomeHangar, homeMultiplayerModes, type HomeMultiplayerMode, type HomeHangarData } from './home-hangar';
 import { getSponsorCatalog, type PublicSponsor } from './sponsorship-catalog';
+import { publicSponsorshipEnabled } from '../../shared/advertising-packages.mjs';
 import { setSponsorMeasurementCatalog, flushSponsorMeasurements } from './sponsorship-measurement';
 import type { BusinessRoute } from './advertise-page';
 import { isFreeFlyLaunchMode, LAUNCH_MODE_PARAM, type LaunchMode } from './launch-mode';
@@ -420,7 +421,7 @@ let advertiseOverlay: HTMLElement | undefined;
 let advertiseController: { setRoute: (route: BusinessRoute, sponsorId?: string) => void; destroy: () => void } | undefined;
 let advertiseReturnFocus: HTMLElement | undefined;
 async function openAdvertisePage(trigger: HTMLElement, restoredRoute?: BusinessRoute, sponsorId?: string, detailIntentSource?: 'HUB'): Promise<void> {
-  if (advertiseOverlay) return;
+  if (!publicSponsorshipEnabled || advertiseOverlay) return;
   const { mountAdvertiseExperience } = await import('./advertise-page');
   advertiseReturnFocus = trigger;
   advertiseOverlay = document.createElement('div');
@@ -611,7 +612,7 @@ function showAppHeader(active: AppShellActive): void {
     hubActions: !pageTitle && (entryState === 'HANGAR' || entryState === 'PILOT_MENU'),
     pageTitle,
     pageTitleContent: entryState === 'MISSION_JOURNEY' && pageTitle === `${missionJourneyCity.displayName.toUpperCase()} JOURNEY` ? missionJourney.headerContent : undefined,
-    advertiseVisible: true,
+    advertiseVisible: publicSponsorshipEnabled,
     pilotName: authoritativeHomeProfile?.pilotName ?? garageIdentity.displayName,
     credits: garageProfile.credits,
     skyTokens: Math.max(0, authoritativeHomeProfile?.skyTokens ?? 0),
@@ -691,8 +692,8 @@ function applyAuthoritativeHomeProfile(profile: RemoteGarageProfile, fromAuth = 
 }
 async function loadGarageProfile(): Promise<GarageProfile> {
   const url = apiUrl('/api/profile');
-  url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
-  const response = await apiFetch(url, { cache: 'no-store' });
+  // Preserve the legacy cache hint without putting identity data into request URLs.
+  const response = await apiFetch(url, { cache: 'no-store', headers: { 'X-Expected-Pilot': garageIdentity.pilotId } });
   if (!response.ok) throw new Error('Profile unavailable');
   let profile = await response.json() as RemoteGarageProfile & { skyDuelStakesEnabled?: boolean };
   if (authoritativeHomeProfile && profile.pilotId !== garageIdentity.pilotId) {
@@ -1109,6 +1110,7 @@ const homeHangar = new HomeHangar(homeHangarElement, {
 }, homeHangarData(), deferHubCards ? 'lazy' : 'eager');
 
 async function refreshHubSponsor(): Promise<void> {
+  if (!publicSponsorshipEnabled) return;
   const request = ++hubSponsorRequest;
   if (hubSponsorTimer) clearTimeout(hubSponsorTimer);
   homeHangar.setSponsor(null);
@@ -1486,7 +1488,7 @@ async function hubProviderAccountRequest(provider: 'google' | 'apple', action: '
 
 async function abandonHubMission(cityId: string | undefined, attemptId: string | undefined): Promise<void> {
   if (!cityId || !attemptId) return;
-  const url = apiUrl('/api/profile'); url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
+  const url = apiUrl('/api/profile');
   const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ abandonMission: { cityId, expectedAttemptId: attemptId } }) });
   const result = await response.json() as RemoteGarageProfile & { error?: string };
   if (!response.ok) return;
@@ -1791,7 +1793,6 @@ async function refreshHubProfileSummary(): Promise<void> {
 const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAircraftSelection((async () => {
   const previouslySelected = garageProfile.selectedAircraft;
   const url = apiUrl('/api/profile');
-  url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
   const response = await apiFetch(url, { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ equipAircraft: selectedAircraft }) });
   if (!response.ok) return false;
   const profile = await response.json() as RemoteGarageProfile;
@@ -1819,7 +1820,6 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
 }, async (code) => {
   try {
     const url = apiUrl('/api/profile');
-    url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
     const response = await apiFetch(url, { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ testerCode: code }) });
     const result = await response.json() as RemoteGarageProfile & { error?: string };
     if (!response.ok) { garage.showActionResult(result.error ?? 'CODE REJECTED'); return; }
@@ -1830,7 +1830,7 @@ const garage = new AircraftGarage(garageOverlay, (selectedAircraft) => trackAirc
   } catch { garage.showActionResult('SERVER UNAVAILABLE — CODE NOT REDEEMED'); }
 }, async () => {
   try {
-    const url = apiUrl('/api/profile'); url.searchParams.set('pilotId', garageIdentity.pilotId); url.searchParams.set('pilotName', garageIdentity.displayName);
+    const url = apiUrl('/api/profile');
     const response = await requestGameplay({ url, trial: true,
       init: { method: 'POST', headers: pilotHeaders(), body: JSON.stringify({ startFighterTrial: true }) } });
     if (!response) return;
@@ -2099,8 +2099,6 @@ async function equipStoreItem(item: StoreItem): Promise<{ ok: boolean; message: 
   const pilotId = garageIdentity.pilotId;
   const update = async (payload: Record<string, string>): Promise<RemoteGarageProfile> => {
     const url = apiUrl('/api/profile');
-    url.searchParams.set('pilotId', garageIdentity.pilotId);
-    url.searchParams.set('pilotName', garageIdentity.displayName);
     const response = await apiFetch(url, { method: 'POST', headers: pilotHeaders(pilotId), body: JSON.stringify(payload) });
     const profile = await response.json() as RemoteGarageProfile & { error?: string };
     if (pilotId !== garageIdentity.pilotId) throw new Error('PILOT CHANGED');
@@ -2147,7 +2145,6 @@ async function changeGarageCosmetic(action: 'purchaseCosmetic' | 'equipCosmetic'
     if (action === 'purchaseCosmetic' && !await pricingBackendReady()) return;
     if (pilotId !== garageIdentity.pilotId) return;
     const url = apiUrl('/api/profile');
-    url.searchParams.set('pilotId', garageIdentity.pilotId);
     const response = await apiFetch(url, { method: 'POST', headers: pilotHeaders(pilotId), body: JSON.stringify({ [action]: id, ...(action === 'purchaseCosmetic' ? { cosmeticCurrency: currency } : {}) }) });
     const result = await response.json();
     if (pilotId !== garageIdentity.pilotId) return;
@@ -2451,8 +2448,6 @@ async function startTrainingFromHub(replayConfirmed = false): Promise<void> {
   recordProductIntent('city_selected', { cityId: city.id });
   cityJourneyLaunching = true;
   const url = apiUrl('/api/profile');
-  url.searchParams.set('pilotId', garageIdentity.pilotId);
-  url.searchParams.set('pilotName', garageIdentity.displayName);
   try {
     const response = await requestGameplay({ url, init: {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

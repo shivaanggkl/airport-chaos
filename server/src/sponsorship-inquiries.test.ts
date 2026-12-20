@@ -28,7 +28,7 @@ async function runServer(db: string, enabled: boolean, perform: (url: string) =>
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
     cwd: resolve(import.meta.dirname, '../..'),
-    env: { ...process.env, PORT: String(port), AIRPORT_CHAOS_PROFILE_DB: db,
+    env: { ...process.env, PORT: String(port), AIRPORT_CHAOS_PROFILE_DB: db, AIRPORT_CHAOS_DEV_QA: '1', AIRPORT_CHAOS_WEB_ORIGIN: origin,
       SPONSORSHIP_PUBLIC_INQUIRIES_ENABLED: enabled ? 'true' : 'false', NODE_ENV: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -44,9 +44,20 @@ async function runServer(db: string, enabled: boolean, perform: (url: string) =>
     await perform(origin);
     assert.equal(output.includes('pilot@example.com'), false, 'Contact information must not reach general logs');
   } finally {
-    child.kill('SIGTERM');
-    await new Promise(resolveWait => child.once('exit', resolveWait));
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolveWait => child.once('exit', resolveWait));
+      child.kill('SIGTERM');
+      await exited;
+    }
   }
+}
+
+// Inject the write failure only after startup has validated the unmodified test schema.
+function rejectInquiryWrites(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("CREATE TRIGGER sponsorship_write_fail BEFORE INSERT ON sponsorship_inquiries BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END;");
+  } finally { db.close(); }
 }
 
 function post(origin: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
@@ -137,10 +148,8 @@ test('public API enforces gate, origin, validation, cap, rate and durable respon
     const store = new SponsorshipInquiryStore(db);
     assert.equal(store.list().length, 2);
     store.close();
-    const failing = new DatabaseSync(db);
-    failing.exec("CREATE TRIGGER sponsorship_write_fail BEFORE INSERT ON sponsorship_inquiries BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END;");
-    failing.close();
     await runServer(db, true, async origin => {
+      rejectInquiryWrites(db);
       const response = await post(origin, { ...valid, workEmail: 'failure@example.com' });
       assert.equal(response.status, 503);
       assert.equal(JSON.stringify(await response.json()).includes('failure@example.com'), false);
@@ -205,8 +214,10 @@ test('waitlist API keeps the collection gate, validation and rate limits and con
       assert.equal((await post(origin,{...waitlist,packageId:'DALLAS_NETWORK',workEmail:'dallas@example.com'})).status,201);
       assert.equal((await post(origin,{...waitlist,workEmail:'third@example.com'})).status,429);
     });
-    const broken=new DatabaseSync(db);broken.exec("CREATE TRIGGER waitlist_write_fail BEFORE INSERT ON sponsorship_inquiries BEGIN SELECT RAISE(FAIL,'storage unavailable'); END;");broken.close();
-    await runServer(db,true,async origin=>{assert.equal((await post(origin,{...waitlist,workEmail:'failure@example.com'})).status,503);});
+    await runServer(db,true,async origin=>{
+      rejectInquiryWrites(db);
+      assert.equal((await post(origin,{...waitlist,workEmail:'failure@example.com'})).status,503);
+    });
     const store=new SponsorshipInquiryStore(db);assert.equal(store.list().length,2);store.close();
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
@@ -242,8 +253,8 @@ test('email-only endpoint stores consent and remains separate from disabled busi
       assert.equal((await send({...emailSignup,workEmail:'third@example.com'})).status,429);
     });
     const store=new SponsorshipInquiryStore(db);assert.equal(store.list().length,2);store.close();
-    const broken=new DatabaseSync(db);broken.exec("CREATE TRIGGER email_waitlist_write_fail BEFORE INSERT ON sponsorship_inquiries BEGIN SELECT RAISE(FAIL,'storage unavailable'); END;");broken.close();
     await runServer(db,false,async origin=>{
+      rejectInquiryWrites(db);
       const response=await fetch(origin+'/api/sponsorship/waitlist',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({...emailSignup,workEmail:'failure@example.com'})});assert.equal(response.status,503);
     });
   } finally {rmSync(dir,{recursive:true,force:true});}
