@@ -10,12 +10,18 @@ The active artwork lives in `client/public/media/stories/m19-dr-boss/`.
 
 ## Soundtrack
 
-Render the four lines from original shots 4, 10, 11 and 13 in order into mono `line0.wav` through `line3.wav`. Use Piper 1.8.0 with `en_US-libritts_r-medium`, speaker index 899 (LibriTTS-R reader 2816), and zero sentence silence. The model hash is `10bb85e071d616fcf4071f369f1799d0491492ab3c5d552ec19fb548fac13195`.
+Use the four private approved 48 kHz mono WAVs (`line0.wav`–`line3.wav`). All speech comes from [Google Cloud Text-to-Speech](https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd), stock voice `en-US-Chirp3-HD-Algieba`. Keep these takes and the original masters outside public assets. Do not regenerate speech during builds. The narrator is a different voice.
 
-- For shot 4, render “If I got this right,” at length scale 1.06 and “it'll turn green.” at 1.04, both at noise scale 0.6. Apply `volume=-1.4dB,apad=pad_dur=0.23` to the first clause and `asetrate=22760,aresample=22050,atempo=0.969,volume=0.6dB` to the second. Concatenate the two clauses as `line0.wav`.
-- Original shot 10 uses “What is happening?!” at length/noise scales 1.04/0.66 and “This is not what I expected.” at 1.06/0.57. Apply `asetrate=22900,aresample=22050,apad=pad_dur=0.24` to the first take and `asetrate=21750,aresample=22050,volume=-2.1dB` to the second before joining.
-- Original shot 11 uses “Where's all that energy… coming from?” at length/noise scales 1.04/0.61, with `atempo=1.13` to fit the existing cue.
-- For shot 13, render “What's happening…” at length/noise scales 1.21/0.66 and “to me?” at 1.35/0.61. Apply `asetrate=20100,aresample=22050,apad=pad_dur=0.12,volume=-1.2dB` to the first phrase and `asetrate=18600,aresample=22050,volume=-2dB` to the second. Precede them with 0.05–0.19 s of `exhausted-breathing.wav`, downmixed to mono at 22.05 kHz, filtered at 120 Hz and 4.5 kHz, attenuated by 7 dB, and faded in/out over 18/40 ms. Concatenate the breath and both phrases as `line3.wav`.
+The spoken words follow the subtitles in [the story](../../client/src/m19-origin-story.ts). Direction, punctuation and emphasis affected the takes only. The first three use speaking rates 1.00, 1.10 and 1.03, the last 0.87. The edit tightens pauses, shapes pitch and tempo, and matches the original levels before the existing mix.
+
+| Original shot | Time in seconds | Delivery |
+| --- | --- | --- |
+| 4 | 11.90–14.12 | Quiet confidence |
+| 10 | 26.16–28.85 | Surprise, then disbelief |
+| 11 | 31.18–32.90 | Faster, rising alarm |
+| 13 | 42.78–44.55 | Frightened, fading after the breath |
+
+The last take starts with 0.05–0.19 s of `exhausted-breathing.wav`, mono at 22.05 kHz, filtered at 120 Hz and 4.5 kHz, attenuated by 7 dB and faded in/out over 18/40 ms before conversion to 48 kHz.
 
 Run `python3 scripts/cinematic/mix-m1-image-story.py /path/to/takes /path/to/phase04/masters client/public/media/stories/m19-dr-boss/soundtrack.m4a`. The local AAC file contains two mono stems. The AudioManager centers the dialogue/effects and score and routes them through Master, Combat, Music and mute. Neither voice inference nor asset generation runs in the app.
 
@@ -27,7 +33,7 @@ The `blackout-simple-riser.wav` master is a 48 kHz mono copy of Simple Riser by 
 
 The full monster reveal starts its roar on the cut at 54.058 s. It skips the first 0.22 s of the roar master and uses pitch-preserving stretch, EQ and compression to carry the roar through the five-second shot.
 
-The source records accompany the compressed soundtrack. [Piper model card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD) · [LibriTTS-R](https://www.openslr.org/141/)
+Keep the [credits](../../client/public/media/stories/m19-dr-boss/credits.txt) with the soundtrack. Verify the content revision and full mix hash in [the story test](../../server/src/m19-origin-story.test.mjs) after any approved remaster.
 
 ## Audio to-dos
 

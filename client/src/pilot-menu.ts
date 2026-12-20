@@ -309,21 +309,6 @@ function updateFlightMission(panel: Element, mission: NonNullable<PilotMenuData[
   panel.querySelector<HTMLElement>('.pilot-flight-mission-progress')!.hidden = !mission.progress && !mission.time && meter.hidden;
 }
 
-function providerIcon(provider: 'google' | 'apple'): SVGSVGElement {
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.classList.add('pilot-provider-icon');
-  icon.setAttribute('aria-hidden', 'true');
-  icon.setAttribute('focusable', 'false');
-  if (provider === 'google') {
-    icon.setAttribute('viewBox', '0 0 18 18');
-    icon.innerHTML = '<path fill="#EA4335" d="M17.64 9.205c0-.638-.057-1.252-.164-1.841H9v3.481h4.844a4.14 4.14 0 0 1-1.797 2.715v2.259h2.909c1.703-1.568 2.684-3.878 2.684-6.614z"/><path fill="#4285F4" d="M9 18c2.43 0 4.468-.806 5.956-2.181l-2.909-2.259c-.806.54-1.836.86-3.047.86-2.344 0-4.328-1.584-5.037-3.71H.956v2.332A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.963 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.281-1.71V4.958H.956A9 9 0 0 0 0 9c0 1.452.347 2.827.956 4.042l3.007-2.332z"/><path fill="#34A853" d="M9 3.58c1.321 0 2.507.454 3.441 1.345l2.581-2.582C13.464.891 11.426 0 9 0A9 9 0 0 0 .956 4.958L3.963 7.29C4.672 5.164 6.656 3.58 9 3.58z"/>';
-  } else {
-    icon.setAttribute('viewBox', '0 0 384 512');
-    icon.innerHTML = '<path fill="currentColor" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-77.5-19.7C63.3 141.2 4 183.7 4 270.2 4 295.8 8.7 322.2 18.1 349c12.5 36.7 57.7 126.7 104.9 125.2 24.7-.6 42.2-17.5 74.4-17.5 31.2 0 47.3 17.5 74.8 17.5 47.6-.7 88.4-82.5 100.3-119.3-63.8-30.1-53.8-84.1-53.8-86.2zM260.7 104.5c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/>';
-  }
-  return icon;
-}
-
 function externalLink(label: string, href: string): HTMLAnchorElement {
   const link = textElement('a', label);
   link.href = href;
@@ -853,7 +838,7 @@ export class PilotMenu {
         actionPending = true;
         profile.setAttribute('aria-busy', 'true');
         const label = button.querySelector<HTMLElement>('.pilot-provider-label') ?? button;
-        const originalLabel = label.textContent ?? '';
+        const originalLabel = Array.from(label.childNodes);
         for (const control of profile.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) control.disabled = true;
         label.textContent = 'PLEASE WAIT…';
         message.hidden = false; message.textContent = pendingMessage; message.classList.remove('error');
@@ -870,7 +855,7 @@ export class PilotMenu {
           actionPending = false;
           if (profile.isConnected) {
             profile.removeAttribute('aria-busy');
-            label.textContent = originalLabel;
+            label.replaceChildren(...originalLabel);
             for (const control of profile.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) control.disabled = false;
           }
         }
@@ -887,7 +872,15 @@ export class PilotMenu {
           const button = actionButton({ label: '', run: () => void run(button, () => account.providerAuth(provider, 'login'), 'Signing in…', 'Unable to sign in. Please try again.') });
           button.classList.add('pilot-provider-button', `pilot-provider-${provider}`);
           button.setAttribute('aria-label', label);
-          button.append(providerIcon(provider), textElement('span', label, 'pilot-provider-label'), document.createElement('i'));
+          const content = textElement('span', label, 'pilot-provider-label');
+          if (provider === 'apple') {
+            // Apple's generated artwork includes the localized title and logo.
+            const artwork = document.createElement('img');
+            artwork.alt = label;
+            artwork.src = '/brand/sign-in/apple-continue@4x.png';
+            content.replaceChildren(artwork);
+          }
+          button.append(content);
           providers.append(button);
         }
         const divider = document.createElement('div'); divider.className = 'pilot-auth-divider'; divider.append(document.createElement('span'), textElement('b', 'OR'), document.createElement('span'));

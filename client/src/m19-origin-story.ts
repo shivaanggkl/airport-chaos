@@ -3,7 +3,7 @@ import type { Framing, ShotDetail, ShotDirection } from './image-story-cinematic
 
 const path = '/media/stories/m19-dr-boss';
 // The native and browser caches must address this mix by its content revision.
-export const M19_STORY_AUDIO = path + '/soundtrack.m4a?v=c0f12bfe711a4ce0';
+export const M19_STORY_AUDIO = path + '/soundtrack.m4a?v=6e6ebf88c49ce251';
 const SHOT_SECONDS = 5;
 const bookWide: Framing = [52,51,1.07];
 const bookClose: Framing = [61,59.5,1.78];

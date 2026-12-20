@@ -29,6 +29,14 @@ export type ProductionAudioAssetId = keyof typeof production.assets;
 export const audioEvents: Readonly<Record<AudioEventId, RegisteredEvent>> = production.events;
 export const audioTimelines = production.stories;
 
+// These UI fallbacks already use production encodes, even before full flight audio loads.
+const ui = { category: 'ui' } as const;
+const productionFallbacks = {
+  back: ui, error: ui, swipe: ui, reward: ui, purchase: ui,
+} satisfies Partial<Record<ProductionAudioAssetId, typeof ui>>;
+export const effectClips = { ...audioClips, ...productionFallbacks };
+export type AudioClip = keyof typeof effectClips;
+
 const legacyAssets = Object.fromEntries(Object.entries(audioClips).map(([key, clip]) => [
   key, { seconds: clip.duration, channels: 1, files: { m4a: { url: clip.file, bytes: clip.bytes, sha256: clip.sha256 } } },
 ]));

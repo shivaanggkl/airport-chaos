@@ -75,16 +75,17 @@ The two stories use edited versions of "Unsolved Investigation" by isaiah658
 are in /media/stories/m19-dr-boss/credits.txt.
 https://opengameart.org/content/unsolved-investigation
 
-The first story's character dialogue was synthesized offline with Piper,
-en_US-libritts_r-medium, speaker 899 (reader 2816), then edited, equalized and mixed.
-https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD
+The first story’s Dr. Boss dialogue was synthesized offline with Google Cloud
+Text-to-Speech, en-US-Chirp3-HD-Algieba, then edited, equalized and mixed.
+https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd
 
-LibriTTS-R: A Restored Multi-Speaker Text-to-Speech Corpus (2023)
-Yuma Koizumi, Heiga Zen, Shigeki Karita, Yifan Ding, Kohei Yatabe, Nobuyuki Morioka,
-Michiel Bacchiani, Yu Zhang, Wei Han and Ankur Bapna.
-https://www.openslr.org/141/
-Corpus license — Creative Commons Attribution 4.0 International (CC BY 4.0)
-https://creativecommons.org/licenses/by/4.0/
+Sign-in artwork
+Google and Apple supply their respective sign-in artwork. Their marks belong
+to their respective owners. Use is limited to the corresponding sign-in controls.
+https://developers.google.com/identity/branding-guidelines
+https://developer.apple.com/design/human-interface-guidelines/sign-in-with-apple
+Google Sans Medium subset, Copyright 2025 The Google Sans Project Authors.
+SIL Open Font License 1.1, included at /brand/sign-in/OFL.txt.
 
 Maps and elevation
 © OpenStreetMap contributors, Open Database License 1.0

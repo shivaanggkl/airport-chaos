@@ -8,7 +8,7 @@ import { storyCues, gameplayStoryHandoff } from '../../client/src/story-audio.js
 import { AudioBufferCache } from '../../client/src/audio-buffer-cache.js';
 import { HubMusicStream } from '../../client/src/hub-music-stream.js';
 import { audioClips } from '../../client/src/audio-clips.js';
-import { audioAssets, audioEvents, audioTimelines, preferredAudioFormats } from '../../client/src/audio-registry.js';
+import { audioAssets, audioEvents, audioTimelines, effectClips, preferredAudioFormats } from '../../client/src/audio-registry.js';
 
 function fixture(t: TestContext, options: {
   status?: number;
@@ -84,7 +84,6 @@ function fixture(t: TestContext, options: {
 test('the registry covers 74 events and exactly 200 verified compressed exports', () => {
   assert.equal(Object.keys(audioEvents).length,74);
   assert.deepEqual(audioEvents['22A'].assets,['aircraft-jet-liftoff']);
-  assert.equal(Object.keys(audioClips).length,37);
   const linked = new Set(Object.values(audioEvents).flatMap((event) => [...event.assets]));
   assert.equal(linked.size,98);
   assert(!audioAssets.boost);
@@ -143,24 +142,64 @@ test('the registry covers 74 events and exactly 200 verified compressed exports'
   }
 });
 
+test('only the 17 in-game Sonniss exports are selected, registered and packaged byte-for-byte', () => {
+  const selection = JSON.parse(readFileSync(new URL('../../scripts/audio/sonniss-selection.json', import.meta.url), 'utf8'));
+  const folder = new URL('../../client/public/audio/sonniss-2026/', import.meta.url);
+  const expected = ['activation', 'attack', 'checkpoint', 'click', 'confirm', 'heavyHit', 'incoming', 'lake', 'lock',
+    'minorError', 'outdoor', 'portalEntry', 'portalHum', 'select', 'thunder', 'victory', 'wind'] as const;
+  assert.deepEqual(Object.keys(selection).sort(), expected);
+  assert.deepEqual(Object.keys(audioClips).sort(), expected);
+  assert.deepEqual(readdirSync(folder).sort(), expected.map(key => key + '.m4a'));
+  const digest = createHash('sha256');
+  for (const key of expected) {
+    const clip = audioClips[key];
+    assert.equal(clip.source, selection[key][0]);
+    assert.equal(clip.category, selection[key][2]);
+    assert.equal(clip.file, `/audio/sonniss-2026/${key}.m4a`);
+    assert.equal(audioAssets[key].files.m4a.url, clip.file);
+    const content = readFileSync(new URL(key + '.m4a', folder));
+    assert.equal(content.length, clip.bytes);
+    digest.update(content);
+  }
+  // Concatenated original AAC bytes in filename order, before removing unused exports.
+  assert.equal(digest.digest('hex'), 'c791b1c33c9142bd27dcb67ea64053782035eff4695dec5653920bdb52ab15b9');
+  for (const key of ['back', 'error', 'purchase', 'reward', 'swipe'] as const) {
+    assert.equal(effectClips[key].category, 'ui');
+    assert.equal(audioAssets[key].files.m4a.url, `/audio/production/${key}.m4a`);
+  }
+});
+
 test('preparation coalesces shared assets; rapid playback never fetches or decodes', async (t) => {
   const f=fixture(t);
-  assert.equal(f.manager.playEffect('hit'),false);
+  assert.equal(f.manager.playEffect('heavyHit'),false);
   assert.equal(f.manager.playRegisteredEvent('01'),false);
   assert.equal(f.urls.length,0);
   await Promise.all([f.manager.prepareGameplay(),f.manager.prepareGameplay()]);
-  assert.equal(f.urls.length,37);
+  assert.equal(f.urls.length,22);
+  assert.deepEqual(f.urls.toSorted(), Object.keys(effectClips).map(key => audioAssets[key].files.m4a.url).sort());
   assert(f.counts().maximum<=2);
   await Promise.all([f.manager.prepareEvents(['23B']),f.manager.prepareEvents(['23C'])]);
-  assert.equal(f.urls.length,38);
+  assert.equal(f.urls.length,23);
   const before=f.counts().decodes;
   for(let i=0;i<30;i++){
     f.context.currentTime+=.16;
-    f.manager.playEffect('hit');
+    f.manager.playEffect('heavyHit');
     f.manager.playRegisteredEvent('23B');
   }
-  assert.equal(f.urls.length,38);
+  assert.equal(f.urls.length,23);
   assert.equal(f.counts().decodes,before);
+});
+
+test('released monster attacks retain the cast cue and both impact layers', async (t) => {
+  const { manager, internals, sources } = fixture(t);
+  await manager.prepareGameplay();
+  manager.playMonster('charge');
+  manager.playMonster('attack');
+  assert.equal(sources.length, 3);
+  for (const [index, key] of ['activation', 'attack', 'heavyHit'].entries()) {
+    assert(sources[index].started && sources[index].buffer);
+    assert.equal(sources[index].buffer, internals.cache.get(key));
+  }
 });
 
 test('codec selection falls back only on failure and reuses the decoded result', async (t) => {
@@ -232,10 +271,11 @@ test('pause and ad release playing sources; legacy wind restores and crash tails
   assert.equal(f.internals.loops.size,1);
   f.manager.setScenePaused(true);
   assert.equal(f.internals.voices.size,0);
-  assert.equal(f.manager.playEffect('hit'),false);
+  assert.equal(f.manager.playEffect('heavyHit'),false);
   f.manager.setScenePaused(false);
   assert.equal(f.internals.loops.size,1);
-  assert(f.manager.playEffect('crash',{priority:true}));
+  await f.manager.prepareEvents(['09']);
+  assert(f.manager.playRegisteredEvent('09'));
   const crash=f.sources.at(-1);
   f.manager.setGameplayAudio(false);
   assert.equal(f.internals.loops.size,0);
@@ -364,9 +404,10 @@ test('failed loads back off and stop after three preparation attempts', async (t
 });
 
 test('Phase 07 replaces one-shot fallbacks when ready and does not fetch in combat', async (t) => {
-  const { manager, context, sources, urls, counts } = fixture(t);
+  const { manager, context, sources, urls, counts, internals } = fixture(t);
   await manager.prepareGameplay();
-  assert.equal(manager.playCue('03', { eventKey: 'damage-1' }, 'damage'), true);
+  assert.equal(manager.playCue('03', { eventKey: 'damage-1' }, 'heavyHit'), true);
+  assert.equal(sources.at(-1).buffer, internals.cache.get('heavyHit'));
   await manager.prepareFlightAudio();
   const before = counts().decodes;
   const fetched = urls.length;
@@ -379,10 +420,11 @@ test('Phase 07 replaces one-shot fallbacks when ready and does not fetch in comb
   assert.equal(urls.length, fetched);
   context.currentTime += 1;
   const started = sources.length;
-  manager.playCue('03', { eventKey: 'damage-1' }, 'damage');
+  manager.playCue('03', { eventKey: 'damage-1' }, 'heavyHit');
   assert.equal(sources.length, started);
-  manager.playCue('03', { eventKey: 'damage-2' }, 'damage');
+  manager.playCue('03', { eventKey: 'damage-2' }, 'heavyHit');
   assert.equal(sources.length, started + 1);
+  assert.equal(sources.at(-1).buffer, internals.cache.get('player-damage-metal-thud'));
 });
 
 test('Phase 07 warning clears without bypassing the three-second cooldown', async (t) => {

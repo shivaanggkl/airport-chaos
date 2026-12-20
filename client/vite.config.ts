@@ -1,8 +1,10 @@
 import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite';
 import { policyPage } from '../server/src/legal-pages.ts';
-import { rmSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
+import sonnissSelection from '../scripts/audio/sonniss-selection.json';
+import { audioClips } from './src/audio-clips';
 
 function publicPageMiddleware(request: Connect.IncomingMessage, response: Connect.ServerResponse, next: Connect.NextFunction): void {
   if (request.method !== 'GET' && request.method !== 'HEAD') { next(); return; }
@@ -49,6 +51,14 @@ const releaseChecks = (): Plugin => ({
     }
     const code = Object.values(bundle).map(part => part.type === 'chunk' ? part.code
       : typeof part.source === 'string' ? part.source : '').join('\n');
+    // Both native shells copy this directory too. Fail closed on stale exports or a stale ledger.
+    const selected = new Set(Object.keys(sonnissSelection).map(key => key + '.m4a'));
+    const shipped = readdirSync(resolve(dir, 'audio/sonniss-2026'));
+    if (shipped.length !== selected.size || shipped.some(file => !selected.has(file)) ||
+        Object.keys(audioClips).length !== selected.size || Object.entries(audioClips).some(([key, clip]) =>
+          !selected.has(key + '.m4a') || clip.file !== `/audio/sonniss-2026/${key}.m4a`)) {
+      throw new Error('Sonniss audio must match the approved selection and generated ledger.');
+    }
     // Capacitor also copies this output. Keep the original GLBs available to the rig tests.
     for (const file of ['monster-arrival.glb', 'armored-apex.glb']) {
       if (code.includes(file)) throw new Error(`Archived monster still referenced in the build: ${file}`);
