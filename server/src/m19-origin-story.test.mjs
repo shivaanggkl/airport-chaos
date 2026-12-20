@@ -132,6 +132,7 @@ test('first/upcoming decode failures bypass safely; cancellation releases pendin
 test('story precedes the first Dr. Boss mission, shares the launch clock, keeps skip/countdown cleanup, and preserves mobile compositions',()=>{
  const soundtrack=new URL('../../client/public'+M19_STORY_AUDIO,import.meta.url);
  const digest=createHash('sha256').update(readFileSync(soundtrack)).digest('hex');
+ assert.equal(digest,'6e6ebf88c49ce2510d25eacac9e88019dcec029f62a8cec786b646222fb02201','release must use the reviewed Google Cloud Dr. Boss mix');
  assert.equal(soundtrack.searchParams.get('v'),digest.slice(0,16),'the runtime URL identifies the current voice mix');
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const prepare=main.slice(main.indexOf('async function prepareMonsterMissionIntro'),main.indexOf('function beginFlightLaunchCinematic'));
@@ -193,14 +194,23 @@ test('both Dr. Boss missions prepare their own photo stories before the existing
  }
 });
 
-test('restarting Dr. Boss launches the same internal mission and resets the complete intro',()=>{
+test('restarting Dr. Boss launches the same internal mission and resets the complete intro',async()=>{
  const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
  const retry=main.slice(main.indexOf('async function retryJourneyMission'),main.indexOf("window.addEventListener('airport-chaos-city-exit'"));
- const start=retry.indexOf('apiUrl(')+7,end=retry.indexOf('), {',start),urlExpression=retry.slice(start,end);
+ const launch=ts.transpile(retry+'\nretryJourneyMission();',{target:ts.ScriptTarget.ES2022});
  for(const mission of [journeyMissions.journeyDallas25,journeyMissions.journeyDallas19,journeyMissions.journeyDallas20,journeyMissions.journeyDallas21,journeyMissions.journeyDallas22,journeyMissions.journeyDallas23]){
    const id=mission.id;
-   const actual=vm.runInNewContext(urlExpression,{...journeyMissions,journeyAttempt:{missionId:id}});
-   assert.equal(actual,`/api/journey/dallas/mission-${id.slice(-2)}/launch`,`${id} retries a different mission`);
+   const requests=[],button={disabled:false};
+   await vm.runInNewContext(launch,{
+     ...journeyMissions,journeyMode:true,journeyAttempt:{missionId:id,status:'FAILED'},
+     journeyResultElement:{querySelector:()=>button},apiUrl:url=>url,
+     requestGameplay:async request=>{requests.push(request);return null;},
+   });
+   assert.equal(requests.length,1);
+   assert.equal(requests[0].url,`/api/journey/dallas/mission-${id.slice(-2)}/launch`,`${id} retries a different mission`);
+   assert.equal(requests[0].init.method,'POST');
+   assert.equal(requests[0].inFlight,true);
+   assert.equal(button.disabled,false);
  }
  assert.equal(journeyMissions.journeyMissionSlot(journeyMissions.journeyDallas25.id),0);
  assert.deepEqual(journeyDisplayGroups.find(group=>group.id==='dr-boss').missionIds,[journeyMissions.journeyDallas23.id,journeyMissions.journeyDallas19.id]);

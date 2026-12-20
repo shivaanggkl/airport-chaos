@@ -1,8 +1,7 @@
-import { audioClips, type AudioClip } from './audio-clips';
 import { STORY_AUDIO_SCOPE, type StoryCue } from './story-audio';
 import { registeredGain } from './audio-mix';
 import { AudioBufferCache } from './audio-buffer-cache';
-import { audioAssets, audioEvents, audioTimelines, type AudioEventId, type ProductionAudioAssetId } from './audio-registry';
+import { audioAssets, audioEvents, audioTimelines, effectClips, type AudioClip, type AudioEventId, type ProductionAudioAssetId } from './audio-registry';
 import { HubMusicStream } from './hub-music-stream';
 
 export type AudioLevelKey = 'master' | 'music' | 'engine' | 'combat' | 'ui';
@@ -472,7 +471,7 @@ export class AudioManager {
 
   playCue(id: AudioEventId, options: EventOptions = {}, fallback?: AudioClip): boolean {
     if (this.playRegisteredEvent(id, options)) return true;
-    return fallback !== undefined && this.playBuffer(fallback, audioClips[fallback].category, options,
+    return fallback !== undefined && this.playBuffer(fallback, effectClips[fallback].category, options,
       audioEvents[id].priority, audioEvents[id].cooldown, audioEvents[id].priority >= 80 ? .65 : 0);
   }
 
@@ -548,12 +547,12 @@ export class AudioManager {
 
   /** Legacy playback never fetches, decodes or queues a stale sound. */
   playEffect(key: AudioClip, options: { gain?: number; pan?: number; priority?: boolean; cooldown?: number } = {}): boolean {
-    const cooldown = options.cooldown ?? (key === 'hit' || key === 'heavyHit' ? .075 : .12);
-    return this.playBuffer(key, audioClips[key].category, options, options.priority ? 75 : 40, cooldown, options.priority ? .65 : 0);
+    const cooldown = options.cooldown ?? (key === 'heavyHit' ? .075 : .12);
+    return this.playBuffer(key, effectClips[key].category, options, options.priority ? 75 : 40, cooldown, options.priority ? .65 : 0);
   }
 
   playOnce(id: string, key: AudioClip, options: Parameters<AudioManager['playEffect']>[1] = {}): boolean {
-    if (!this.rememberEvent(id, audioClips[key].category === 'ui' ? 'ui' : 'gameplay') || !this.canPlay()) return true;
+    if (!this.rememberEvent(id, effectClips[key].category === 'ui' ? 'ui' : 'gameplay') || !this.canPlay()) return true;
     if (!this.playEffect(key, options)) {
       if (key === 'purchase') this.playPurchaseSuccess();
       else if (key === 'victory' || key === 'reward') this.playReward();
@@ -573,15 +572,15 @@ export class AudioManager {
 
   private prepareUiAudio(): Promise<void> {
     if (!this.canPlay()) return Promise.resolve();
-    return Promise.all([this.prepareEvents(hubEvents, 'ui'), ...(Object.keys(audioClips) as AudioClip[])
-      .filter((key) => audioClips[key].category === 'ui').map((key) => this.cache.load(key, 'ui'))]).then(() => {});
+    return Promise.all([this.prepareEvents(hubEvents, 'ui'), ...(Object.keys(effectClips) as AudioClip[])
+      .filter((key) => effectClips[key].category === 'ui').map((key) => this.cache.load(key, 'ui'))]).then(() => {});
   }
 
   prepareGameplay(): Promise<void> {
     if (!this.canPlay()) return Promise.resolve();
     if (this.preparingGameplay) return this.preparingGameplay;
-    const pending = Promise.all((Object.keys(audioClips) as AudioClip[])
-      .map((key) => this.cache.load(key, audioClips[key].category === 'ui' ? 'ui' : 'gameplay')))
+    const pending = Promise.all((Object.keys(effectClips) as AudioClip[])
+      .map((key) => this.cache.load(key, effectClips[key].category === 'ui' ? 'ui' : 'gameplay')))
       .then(() => {});
     this.preparingGameplay = pending;
     void pending.finally(() => {
@@ -720,7 +719,7 @@ export class AudioManager {
     }
     this.loops.delete(key);
     if (volume > 0) {
-      const loop = this.startLoop(key, audioClips[key].category, key === 'portalHum' ? 'portal' : 'gameplay', volume, 1);
+      const loop = this.startLoop(key, effectClips[key].category, key === 'portalHum' ? 'portal' : 'gameplay', volume, 1);
       if (loop) this.loops.set(key, loop);
     }
   }
@@ -760,9 +759,10 @@ export class AudioManager {
     return true;
   }
   playMonster(kind:'growl'|'attack'|'landing'|'charge'|'beam'|'clap'|'shockwave'|'smash'):void {
-    if(kind==='growl'){if(!this.playEffect(kind,{gain:.7,cooldown:2,priority:true}))this.playTitanRoar();return;}
-    const clip:AudioClip=kind==='landing'||kind==='smash'?'heavyExplosion':kind==='charge'?'activation':kind==='beam'?'transit':kind==='clap'?'cut':kind==='shockwave'?'giantExplosion':'attack';
-    if(!this.playEffect(clip,{gain:.55,cooldown:.8}))this.playTone(80,.25,'triangle',.06,35,0,'impacts');
+    // Released bosses cast and attack. Keep the synthesized fallback for legacy hooks.
+    if (kind === 'growl') return this.playTitanRoar();
+    const clip = kind === 'charge' ? 'activation' : kind === 'attack' ? 'attack' : undefined;
+    if (!clip || !this.playEffect(clip, { gain: .55, cooldown: .8 })) this.playTone(80,.25,'triangle',.06,35,0,'impacts');
     if(kind==='attack'||kind==='smash'||kind==='clap')this.playEffect('heavyHit',{gain:.3,cooldown:.8});
   }
 
@@ -975,7 +975,6 @@ export class AudioManager {
 
   /** Short synthesized creature growl; reuses the existing noise buffer and impact bus. */
   playTitanRoar(): void {
-    if(this.playEffect('growl',{priority:true,cooldown:2}))return;
     const context=this.context;
     if (!context || !this.canPlay()) return;
     this.playSynthesizedCue(() => {
