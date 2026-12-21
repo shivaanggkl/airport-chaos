@@ -16,7 +16,9 @@ async function client() {
       export function registerPlugin() { return store; }
     `,
     './transport': `
+      import { store } from '@capacitor/core';
       export const input = {};
+      export const reviewSandbox = false, readAppleStoreProof = () => store.consentStatusKey();
       export const internalTestFlight = false, nativeStoreKitBuild = true, testingBackend = true;
       export const apiUrl = path => path;
       export const apiFetch = async (...args) => input.send(...args);

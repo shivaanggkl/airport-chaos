@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { createBackup } from './database-backup.js';
 import type { BackupEntry } from './backup-retention.js';
+import { schemaVersion } from './database-schema.js';
 import { committedStateSha256, handoffLifetime, readPrivate } from './staging-cutover.js';
 import { serverConfiguration } from './release-config.js';
 
@@ -44,14 +45,28 @@ export function releaseControl(database: string, scope: string, runtime: string,
   }
   if (phase === 'interrupted') withdraw(readPrivate(marker));
   async function pause(candidate: string) {
-    writeFileSync(marker, candidate, { flag: 'wx', mode: 0o600, flush: true });
+    // An idle staging resize restarts the already accepted revision. No disk
+    // authorization is needed or issued. Never touch an earlier cutover seal.
+    const restart = candidate === runtime;
+    if (!restart) writeFileSync(marker, candidate, { flag: 'wx', mode: 0o600, flush: true });
     phase = 'draining';
     await drain();
     if (!idle()) throw new Error('New work during drain.');
     await holdSnapshot(database, (id, entry, guard) => new Promise<void>(resolve => {
       const expires = Date.parse(entry.createdAt) + handoffLifetime;
+      if (restart && (scope !== 'staging' || entry.revision !== runtime || entry.schemaVersion !== schemaVersion ||
+          lstatSync(marker, { throwIfNoEntry: false }) || !idle() || expires <= Date.now() ||
+          guard.prepare("SELECT value FROM profile_store_metadata WHERE key='release_cutover'").get()?.value !== 'staging:' + runtime))
+        throw new Error('Unverified staging restart.');
       snapshot = { id, candidate, expires };
       phase = 'held';
+      setTimeout(() => {
+        authorize = undefined;
+        if (phase === 'sealed') withdraw(candidate);
+        phase = 'expired';
+        resolve();
+      }, Math.max(0, expires - Date.now())).unref();
+      if (restart) return;
       const proof = database + '.cutover-' + candidate;
       // A platform shutdown signal might not reach a nested Node process.
       // Seal explicitly under the live lock and retain it through replacement.
@@ -71,12 +86,6 @@ export function releaseControl(database: string, scope: string, runtime: string,
         unlinkSync(seal + '.tmp');
         phase = 'sealed';
       };
-      setTimeout(() => {
-        authorize = undefined;
-        if (phase === 'sealed') withdraw(candidate);
-        phase = 'expired';
-        resolve();
-      }, Math.max(0, expires - Date.now())).unref();
     }));
   }
   // SSH-only IPC in a private, unique process directory. No public admin route.
@@ -90,7 +99,7 @@ export function releaseControl(database: string, scope: string, runtime: string,
       if (!data.endsWith('\n')) return;
       socket.pause();
       const [command, expected, candidate, extra] = data.trim().split(' ');
-      if (expected !== runtime || extra !== undefined || !['status', 'pause', 'handoff'].includes(command)) return socket.destroy();
+      if (expected !== runtime || extra !== undefined || !['status', 'pause', 'handoff', 'restart'].includes(command)) return socket.destroy();
       if (command === 'handoff') {
         if (phase !== 'held' || !authorize || candidate !== snapshot?.candidate || !idle())
           return socket.end('refused\n');
@@ -100,8 +109,10 @@ export function releaseControl(database: string, scope: string, runtime: string,
           return socket.end('refused\n');
         }
       }
-      if (command === 'pause') {
-        if (phase !== 'ready' || !candidate || !sha.test(candidate) || candidate === runtime || !idle())
+      if (command === 'pause' || command === 'restart') {
+        const restart = command === 'restart';
+        if (phase !== 'ready' || !candidate || !sha.test(candidate) || restart !== (candidate === runtime) ||
+            (restart && (scope !== 'staging' || lstatSync(marker, { throwIfNoEntry: false }))) || !idle())
           return socket.end('refused\n');
         void pause(candidate).catch(() => {
           phase = 'failed';

@@ -1,6 +1,7 @@
 import { registerPlugin } from '@capacitor/core';
 import { compatibleDialog, installIosCompatibility } from './ios-compatibility';
 import { appleConsentStatus } from './native-purchases';
+import { prepareStoreCache } from './player-storage';
 import { type IosFeatures, setIosAccess } from './transport';
 
 type Access = 'eligible' | 'child' | 'unavailable' | 'pending' | 'denied' | 'restricted'
@@ -84,6 +85,7 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
         document.dispatchEvent(new Event('airport-store-eligibility'));
       }
       if (!previous) {
+        prepareStoreCache();
         try { await start(); }
         catch {
           approved = undefined;

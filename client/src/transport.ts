@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { NativePurchase } from './native-store-bridge';
 import { PRODUCTION_BACKEND_ORIGIN, resolveTransport, STAGING_BACKEND_ORIGIN } from '../../shared/native-transport.mjs';
 
 export const internalTestFlight = import.meta.env?.MODE === 'testflight';
@@ -10,7 +11,7 @@ export type IosFeatures = Readonly<Record<'gameplay' | 'accounts' | 'multiplayer
   'ads' | 'purchases' | 'sponsorship' | 'enrollment' | 'optionalData', boolean>>;
 let features: IosFeatures | undefined;
 export const iosCommercialAccess = async (service: 'ads' | 'purchases') =>
-  !internalTestFlight && (!appStoreRelease || features?.[service] === true);
+  !internalTestFlight && !(reviewSandbox && service === 'ads') && (!appStoreRelease || features?.[service] === true);
 export const iosSponsorVisible = () => appStoreRelease && features?.sponsorship === true;
 export const iosEnrollmentAllowed = () => appStoreRelease && features?.enrollment === true;
 export const multiplayerAllowed = () => !appStoreRelease || features?.multiplayer === true;
@@ -49,7 +50,7 @@ export const freeIosBuild = internalTestFlight || appStoreRelease;
 if (freeIosBuild && (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'ios')) {
   throw new Error('This build requires the iOS bridge.');
 }
-// The public app has no runtime host selector, including for invite and ticket URLs.
+// The public app has no user-configurable host selector, including for invite and ticket URLs.
 const transport = appStoreRelease && !sandboxStore ? {
   apiOrigin: PRODUCTION_BACKEND_ORIGIN,
   websocketOrigin: PRODUCTION_BACKEND_ORIGIN.replace('https:', 'wss:'),
@@ -62,7 +63,32 @@ const transport = appStoreRelease && !sandboxStore ? {
   webSocketOverride: import.meta.env?.DEV ? import.meta.env.VITE_WS_URL : undefined,
 });
 
-export const apiOrigin = transport.apiOrigin;
+export let apiOrigin = transport.apiOrigin;
+export let reviewSandbox = false;
+let pinnedProof: string | undefined;
+
+// Only the native bridge can attest a signed AppTransaction. A review result
+// also requires the staging server's independent verification. No JS inputs,
+// persistent settings or fallback routes may select a different environment.
+export async function readAppleStoreProof() {
+  const proof = await NativePurchase.consentStatusKey();
+  const { transactionDigest, unsupported, reviewSandbox: review } = proof;
+  if (review !== undefined && (review !== true || import.meta.env?.MODE !== 'appstore'))
+    throw new Error('Unexpected store environment.');
+  if (import.meta.env?.MODE !== 'appstore') return proof;
+  if (unsupported === true && transactionDigest === undefined && review === undefined && !pinnedProof) return proof;
+  if (unsupported !== undefined || typeof transactionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(transactionDigest) ||
+      (pinnedProof && (pinnedProof !== transactionDigest || reviewSandbox !== (review === true))))
+    throw new Error('Invalid or changed store proof.');
+  pinnedProof = transactionDigest;
+  if (review === true) {
+    reviewSandbox = true;
+    apiOrigin = STAGING_BACKEND_ORIGIN;
+  }
+  return proof;
+}
+
+// Review must never enable development controls or tester entitlements.
 export const testingBackend = sandboxStore || !appStoreRelease && (import.meta.env?.DEV === true || apiOrigin === STAGING_BACKEND_ORIGIN);
 const useIosNativeHttp = Capacitor.getPlatform() === 'ios';
 type SecureSessionResponse = { status: number; url: string; headers: Record<string, string>; body: string };
@@ -97,7 +123,7 @@ export async function capacityDelay(response: Response): Promise<number | undefi
 
 export async function realtimeUrl(flightTab: string): Promise<URL> {
   if (appStoreRelease && features?.gameplay !== true) throw new Error('Flight access unavailable.');
-  const url = new URL(transport.websocketOrigin);
+  const url = new URL(reviewSandbox ? STAGING_BACKEND_ORIGIN.replace('https:', 'wss:') : transport.websocketOrigin);
   if (!useIosNativeHttp) return url;
   const response = await apiFetch('/api/realtime-ticket?flightTab=' + encodeURIComponent(flightTab), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
@@ -130,7 +156,7 @@ export async function apiFetch(pathOrUrl: string | URL, init: RequestInit = {}, 
       (action === 'sponsorship/waitlist' && iosEnrollmentAllowed()) ||
       (features?.ads === true && ['rewarded-ads/status', 'rewarded-ads/attempt',
         'rewarded-ads/journey-attempt', 'rewarded-ads/event'].includes(action));
-    if (!appStoreRelease || !allowed) throw new Error('Service disabled in this build.');
+    if (!appStoreRelease || !allowed || (reviewSandbox && action.startsWith('rewarded-ads/'))) throw new Error('Service disabled in this build.');
   }
   if (useIosNativeHttp) {
     if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');

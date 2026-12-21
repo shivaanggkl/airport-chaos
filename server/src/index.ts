@@ -2117,6 +2117,28 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       return;
     }
   }
+  if (requestUrl.pathname === '/api/store/apple/review') {
+    // A cookie-free native preflight. No environment selection, guest creation
+    // or session issuance. Production must never process this proof.
+    if (release.environment !== 'staging') { jsonResponse(response, 404, { permitted: false }); return; }
+    if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
+    if (requestUrl.search || request.headers.cookie || request.headers.authorization ||
+        nativeAuthPlatform(request) !== 'ios' || !sameOriginJsonRequest(request, configuredWebOrigin)) {
+      jsonResponse(response, 403, { permitted: false }); return;
+    }
+    const limit = limitedBy('apple-review-ip', trustedClientIp(request), securityLimits.nativePurchaseIp);
+    if (limit.limited) { rateLimited(response, limit.retryAfterMs); return; }
+    if (!nativePurchaseVerifier.appleEnabled) { jsonResponse(response, 503, { permitted: false }); return; }
+    const payload = await readJson(request, 36_864);
+    let digest: string;
+    try {
+      digest = await nativePurchaseVerifier.verifyAppleReview(payload.signedAppTransaction, payload.transactionDigest);
+    } catch {
+      jsonResponse(response, 403, { permitted: false }); return;
+    }
+    jsonResponse(response, 200, { permitted: !nativePurchaseLedger.appleConsentWithdrawn(digest) });
+    return;
+  }
   if (requestUrl.pathname === '/api/store/apple/consent') {
     if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
     if (nativeAuthPlatform(request) !== 'ios' || !sameOriginJsonRequest(request, configuredWebOrigin)) {
@@ -2240,10 +2262,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       if (verified.productId !== productId || !sameProfileWriter(request.headers['x-expected-pilot'] ?? identity.pilotId, identity.session, current)) {
         jsonResponse(response, 409, { error: 'Purchase or pilot changed. Please try again.' }); return;
       }
-      const grant = profileStore.recordVerifiedSkyTokenPurchase({ pilotId: identity.pilotId, accountId: identity.session.accountId,
-        provider, transactionId: verified.providerTransactionId, packId: verified.packId, productId: verified.productId,
-        amountCents: verified.amountCents, currency: verified.currency, environment: verified.environment,
-        purchasedAt: verified.purchasedAt, contextId, accountBinding: verified.accountBinding });
+      const grant = nativePurchaseLedger.recordVerifiedTokens(profileStore,
+        { pilotId: identity.pilotId, accountId: identity.session.accountId }, provider, contextId, verified);
       if (grant.applied) syncWalletProfile(identity.pilotId);
       if (grant.applied) analyticsStore.recordEvent({ pilotId: identity.pilotId, platform: analyticsPlatform(request), ...analyticsScope },
         'sky_token_purchase_succeeded', { amount: skyTokenPacks[verified.packId].tokens, source: provider });

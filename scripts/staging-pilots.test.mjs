@@ -48,6 +48,8 @@ test('warm-up, idle, matchmaking and respawn time are excluded', () => {
   pilot.pause(1600);
   assert.equal(pilot.seconds(2100), .8);
   pilot.move(4000, 'active');
+  assert.equal(pilot.active(5500), true);
+  assert.equal(pilot.active(5501), false);
   assert.equal(pilot.active(5600), false);
   assert.equal(pilot.seconds(6000), 2.3);
 });
@@ -143,6 +145,15 @@ test('a welcome alone never counts, each active mode needs motion, cancellation 
     assert.equal(run.snapshot().messages, 0);
     assert.equal(run.snapshot().totalResults, 4);
     assert.equal(run.snapshot().joins, 5);
+    const now = performance.now.bind(performance);
+    t.mock.method(performance, 'now', () => now() + 1579);
+    const stalled = run.snapshot();
+    assert.equal(stalled.active, 0);
+    assert.ok(stalled.driverMaxTickGapMs >= 1579);
+    await wait(250);
+    const resumed = run.snapshot();
+    assert.equal(resumed.active, 3);
+    assert.ok(resumed.driverMaxTickGapMs >= 1579);
     stop.abort();
     await run.close();
     assert.equal(run.snapshot().connected, 0);

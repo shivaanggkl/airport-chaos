@@ -74,6 +74,10 @@ function safeIdentifier(value: string | undefined, max = 512): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max && /^[A-Za-z0-9._:-]+$/.test(value);
 }
 
+function consentDigest(appTransactionId: string): string {
+  return createHash('sha256').update(`airport-chaos:consent:${appTransactionId}`).digest('hex');
+}
+
 export class NativePurchaseLedger {
   private readonly database: DatabaseSync;
   private readonly environment?: VerifiedNativePurchase['environment'];
@@ -279,6 +283,20 @@ export class NativePurchaseLedger {
       WHERE provider='apple' AND notification_id=?`).get(`withdrawn:${transactionDigest}`));
   }
 
+  // Apply the same ledger and environment boundary as server notifications
+  // before a device receipt can reach a wallet, including unfinished orders.
+  recordVerifiedTokens(profiles: PlayerProfileStore, identity: PurchaseAccount, provider: NativePurchaseProvider,
+                       contextId: string, tx: VerifiedNativePurchase & { packId: SkyTokenPackId }) {
+    if (!this.environment || tx.environment !== this.environment || profiles.purchaseDatabase !== this.database ||
+        !identity.accountId || tx.provider !== provider || !tx.active || tx.revoked) throw new Error('NATIVE_SETTLEMENT_INVALID');
+    return profiles.recordVerifiedSkyTokenPurchase({
+      pilotId: identity.pilotId, accountId: identity.accountId, provider, contextId,
+      transactionId: tx.providerTransactionId, packId: tx.packId, productId: tx.productId,
+      amountCents: tx.amountCents, currency: tx.currency, environment: tx.environment,
+      purchasedAt: tx.purchasedAt, accountBinding: tx.accountBinding,
+    });
+  }
+
   // The Apple-signed appAccountToken names the original checkout. A device
   // doesn't need to be online for the same durable, account-bound grant.
   settleAppleTokens(profiles: PlayerProfileStore, id: string, event: NonNullable<AppleNotice['tokenEvent']>) {
@@ -389,6 +407,7 @@ export class NativePurchaseVerifier {
   private readonly checkout: Readonly<Record<NativePurchaseProvider, boolean>>;
   private readonly appleVerifier?: SignedDataVerifier;
   private readonly appleEnvironment?: Environment;
+  private readonly staging: boolean;
   private readonly googleAuth?: GoogleAuth;
   private readonly googlePushVerifier = new OAuth2Client();
   private readonly googlePushAudience?: string;
@@ -396,6 +415,7 @@ export class NativePurchaseVerifier {
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
     const release = releaseEnvironment(env);
+    this.staging = release === 'staging';
     this.expectedEnvironment = nativeEnvironment(release);
     const environmentValue = env.AIRPORT_CHAOS_APPLE_IAP_ENVIRONMENT;
     const environment = environmentValue === 'production' ? Environment.PRODUCTION : environmentValue === 'sandbox' ? Environment.SANDBOX : undefined;
@@ -511,6 +531,19 @@ export class NativePurchaseVerifier {
       active: !revoked, packId, refundedQuantity: Math.floor(skyTokenPacks[packId].tokens * percentage / 100_000) };
   }
 
+  // A sandbox AppTransaction proves only which store signed this installation.
+  // It cannot authenticate a pilot, choose a wallet or authorize a grant.
+  async verifyAppleReview(signed: unknown, digest: unknown): Promise<string> {
+    if (!this.staging || !this.appleVerifier || this.appleEnvironment !== Environment.SANDBOX ||
+        typeof signed !== 'string' || signed.length < 100 || signed.length > 32_000 ||
+        typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('APPLE_REVIEW_UNAVAILABLE');
+    const app = await this.appleVerifier.verifyAndDecodeAppTransaction(signed);
+    if (app.bundleId !== 'com.vadensoftware.airportchaos' || app.receiptType !== Environment.SANDBOX ||
+        !safeIdentifier(app.appTransactionId, 128) || consentDigest(app.appTransactionId) !== digest)
+      throw new Error('APPLE_REVIEW_INVALID');
+    return digest;
+  }
+
   async decodeAppleNotification(signedPayload: string): Promise<AppleNotice> {
     if (!this.appleVerifier || signedPayload.length < 100 || signedPayload.length > 64_000) throw new Error('APPLE_NOTIFICATION_INVALID');
     const notification = await this.appleVerifier.verifyAndDecodeNotification(signedPayload);
@@ -523,7 +556,7 @@ export class NativePurchaseVerifier {
       const app = await this.appleVerifier.verifyAndDecodeAppTransaction(signed);
       if (app.bundleId !== 'com.vadensoftware.airportchaos' || app.receiptType !== this.appleEnvironment ||
           !safeIdentifier(app.appTransactionId, 128)) throw new Error('APPLE_WITHDRAWAL_INVALID');
-      return { notificationId, withdrawalDigest: createHash('sha256').update(`airport-chaos:consent:${app.appTransactionId}`).digest('hex') };
+      return { notificationId, withdrawalDigest: consentDigest(app.appTransactionId) };
     }
     if (type === 'TEST' || type === 'REFUND_DECLINED' || type === 'CONSUMPTION_REQUEST') return { notificationId };
     const signedTransaction = notification.data?.signedTransactionInfo;

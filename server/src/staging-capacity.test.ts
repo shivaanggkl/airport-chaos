@@ -5,7 +5,37 @@ import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { CapacityCounters, cpuWindow, startStagingCapacity } from './staging-capacity.js';
+import { CapacityCounters, capacityLimits, containerMemory, cpuWindow, startStagingCapacity } from './staging-capacity.js';
+
+const MiB = 1024 ** 2;
+const standard = { cores: 1, memoryBytes: 2048 * MiB };
+const group: Record<string, string> = {
+  'cpu.max': '100000 100000',
+  'memory.max': String(standard.memoryBytes),
+  'cpu.stat': 'usage_usec 20000\nnr_periods 5\nnr_throttled 1\nthrottled_usec 500',
+  'memory.current': String(600 * MiB),
+  'memory.stat': 'anon 226\nfile 195\nkernel 13\nactive_file 157\ninactive_file 38',
+};
+
+test('derive approved CPU and RAM pairs from cgroup v2 only', () => {
+  const small = String(512 * MiB), large = String(2048 * MiB);
+  assert.deepEqual(capacityLimits('10000 20000', small), { cores: 0.5, memoryBytes: 512 * MiB });
+  assert.deepEqual(capacityLimits('100000 100000', large), standard);
+  for (const [cpu, ram] of [['10000 20000', large], ['10000 10000', small], ['max 100000', large],
+      ['10000 10000', 'max'], ['10000 10000', ''], ['10000 10000 10000', large], ['', large], ['0 0', large]]) {
+    assert.equal(capacityLimits(cpu, ram), null);
+  }
+});
+
+test('working memory excludes only inactive file cache, with unknowns when counters are unavailable', () => {
+  const stat = 'anon 226\nfile 195\nkernel 13\nactive_file 157\ninactive_file 38\n';
+  assert.deepEqual(containerMemory('434', stat),
+    { current: 434, anon: 226, file: 195, inactiveFile: 38, working: 396 });
+  assert.equal(containerMemory('434', 'inactive_file 0').working, 434);
+  assert.equal(containerMemory('434', 'active_file 157').working, null);
+  assert.equal(containerMemory('30', stat).working, null);
+  assert.deepEqual(containerMemory('', ''), { current: null, anon: null, file: null, inactiveFile: null, working: null });
+});
 
 test('quota counters distinguish short throttling from absent or reset samples', () => {
   const first = 'usage_usec 20000\nnr_periods 5\nnr_throttled 1\nthrottled_usec 500';
@@ -54,7 +84,9 @@ test('active pilots require recent motion in a mode and a connected socket', () 
 test('private telemetry has one reader, separate windows, clean reset and no persistent data', { timeout: 4000 }, async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   let stats: CapacityCounters | undefined;
-  const close = startStagingCapacity({ clients: new Set([peer]), matches: () => 0, observe: s => { stats = s; } }, env);
+  const counters = { ...group };
+  const close = startStagingCapacity({ clients: new Set([peer]), matches: () => 0, observe: s => { stats = s; } },
+    env, name => counters[name]);
   assert.ok(close);
   t.after(close);
   const socket = createConnection(path);
@@ -65,6 +97,13 @@ test('private telemetry has one reader, separate windows, clean reset and no per
     assert.ok(value && !value.includes('private'));
     const event = JSON.parse(value);
     assert.equal(event.type, type);
+    assert.deepEqual(event.limits, standard);
+    if (type !== 'summary') {
+      assert.ok(event.rss > 0 && event.memory.heapUsed > 0 && event.memory.heapTotal >= event.memory.heapUsed);
+      assert.ok(event.memory.v8Physical > 0 && event.memory.v8Malloced >= 0);
+      assert.ok(event.memory.external > 0 && event.memory.arrayBuffers >= 0);
+      assert.ok(value.length < 8192);
+    }
     return event;
   }
   const ready = await read('ready');
@@ -88,9 +127,12 @@ test('private telemetry has one reader, separate windows, clean reset and no per
   stats.frame(peer, 'é', { type: 'journeyAttempt', attempt: { status: 'COMPLETED' } }, true);
   stats.frame(peer, 'c', { type: 'skyDuelResult' }, false);
   stats.error(Error('database is locked private'));
+  counters['cpu.stat'] = group['cpu.stat'].replace('20000', '21000');
   await wait(70); // real 10 ms event-loop histogram, synthetic reporting interval
   t.mock.timers.tick(10_000);
   const first = await read('window');
+  assert.ok(Math.abs(first.containerCpu * first.elapsedMs - 100) < 1e-6);
+  assert.equal(first.peakContainerMemory, 600 * MiB);
   assert.equal(first.sent, 2);
   assert.equal(first.joins, 1);
   assert.equal(first.bytes, 3);
@@ -112,4 +154,27 @@ test('private telemetry has one reader, separate windows, clean reset and no per
   assert.ok(summary.p99 >= summary.p95 && summary.p95 >= summary.p50 && summary.p50 > 0);
   assert.equal(stats, undefined);
   await once(socket, 'close');
+});
+
+test('relay aborts on unsupported, changing or incomplete allocations and cache-inclusive pressure', { timeout: 4000 }, async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  for (const change of [null, { 'memory.current': '' }, { 'memory.current': String(1844 * MiB) },
+      { 'cpu.max': '50000 100000', 'memory.max': String(512 * MiB), 'memory.current': String(128 * MiB) },
+      { 'memory.stat': '' }, { 'cpu.stat': '' }]) {
+    const counters: Record<string, string> = change ? { ...group } : { ...group, 'cpu.max': 'max 100000' };
+    const close = startStagingCapacity({ clients: new Set(), matches: () => 0, observe() {} }, env, name => counters[name]);
+    assert.ok(close);
+    try {
+      const socket = createConnection(path);
+      const closed = once(socket, 'close');
+      const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+      if (change) {
+        assert.equal(JSON.parse((await lines.next()).value).type, 'ready');
+        Object.assign(counters, change);
+        t.mock.timers.tick(10_000);
+      }
+      assert.equal(JSON.parse((await lines.next()).value).type, 'abort');
+      await closed;
+    } finally { close(); }
+  }
 });

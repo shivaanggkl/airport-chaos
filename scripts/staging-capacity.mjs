@@ -11,10 +11,9 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
-import { fly, plan, PilotError } from './staging-pilots.mjs';
+import { fly, motionWindowMs, plan, PilotError } from './staging-pilots.mjs';
 
 const origin = 'https://airport-chaos-staging.onrender.com';
-const memory = 512 * 1024 ** 2;
 const rungs = [5, 6, 8, 10, 15, 20, 25, 30, 32, 35, 50];
 class Stop extends Error {}
 function check(ok, reason) { if (!ok) throw new Stop(reason); }
@@ -48,12 +47,22 @@ async function readPilots(file, count) {
   } finally { await handle.close(); }
 }
 
-// Render metrics and the cgroup cover the allocation. The Node process is just one contributor.
-// All cpu fields here are already percentages of 0.5 cores.
+// Pin the relay's measured quota for the entire run, including ramp and reset.
+function verifiedLimits(row, previous) {
+  const { cores, memoryBytes } = row.limits ?? {};
+  check((cores === 0.5 && memoryBytes === 512 * 1024 ** 2) ||
+    (cores === 1 && memoryBytes === 2048 * 1024 ** 2), 'Missing or unsupported staging allocation');
+  check(!previous || (cores === previous.cores && memoryBytes === previous.memoryBytes), 'Staging allocation changed');
+  return row.limits;
+}
+
+// Both CPU fields are percentages of the measured quota. RAM peaks include cache.
 export function safety() {
-  let highCpu = 0, highDelay = 0;
+  let highCpu = 0, highDelay = 0, limits;
   return row => {
-    for (const field of ['cpu', 'p95', 'peakRss', 'meanRss', 'elapsedMs', 'lost', 'errors', 'locks', 'rejected',
+    limits = verifiedLimits(row, limits);
+    for (const field of ['cpu', 'containerCpu', 'periods', 'throttledPeriods', 'throttledMs', 'peakContainerMemory',
+      'p95', 'peakRss', 'meanRss', 'elapsedMs', 'lost', 'errors', 'locks', 'rejected',
       'accepted', 'overruns', 'bytes', 'sent', 'players', 'active', 'free', 'db', 'wal', 'dropped', 'buffered',
       'joins', 'totalResults']) {
       check(Number.isFinite(row[field]) && row[field] >= 0, 'Missing telemetry');
@@ -61,8 +70,11 @@ export function safety() {
     check(row.elapsedMs >= 9900 && row.elapsedMs < 12000, 'Incomplete observation window');
     check(row.db > 0 && row.free > 0 && !row.lost && !row.errors && !row.locks, 'Storage, server or delivery error');
     check(!row.rejected, 'Rejected pilot movement');
-    check(Math.max(row.peakRss, row.peakContainerMemory ?? 0) < memory * .9, 'RAM safety stop');
-    highCpu = Math.max(row.cpu, row.containerCpu ?? 0) >= 90 ? highCpu + 1 : 0;
+    const ram = row.memory?.container;
+    check(Number.isSafeInteger(ram?.working) && ram.working >= 0 && ram.working <= ram.current &&
+      ram.current > 0 && ram.current <= row.peakContainerMemory, 'Incomplete container memory');
+    check(Math.max(row.peakRss, row.peakContainerMemory) < limits.memoryBytes * .9, 'RAM safety stop');
+    highCpu = Math.max(row.cpu, row.containerCpu) >= 90 ? highCpu + 1 : 0;
     highDelay = row.p95 > 35 ? highDelay + 1 : 0;
     check(highCpu < 3 && highDelay < 3, 'Sustained safety limit');
   };
@@ -140,6 +152,12 @@ export function review(rows, summary, expected, pilots) {
   const cpu = usage(rows, 'cpu');
   const rss = usage(rows, 'meanRss');
   rss.peak = Math.max(...rows.map(row => row.peakRss));
+  const limits = verifiedLimits(summary);
+  for (const row of rows) verifiedLimits(row, limits);
+  const containerWorking = usage(rows.map(row => ({ elapsedMs: row.elapsedMs, working: row.memory?.container?.working })), 'working');
+  const containerCpu = usage(rows, 'containerCpu');
+  const sustainedCpu = Math.max(cpu.sustained, containerCpu.sustained);
+  const sustainedMemory = Math.max(rss.sustained, containerWorking.sustained);
   check(summary.joins === (pilots?.joins ?? 0), 'Unexpected staging traffic');
   if (pilots) {
     check(Number.isInteger(summary.totalResults) && pilots.totalResults === summary.totalResults, 'Result delivery mismatch');
@@ -150,9 +168,9 @@ export function review(rows, summary, expected, pilots) {
       [pilots.rttP95Ms, pilots.jitterMs, pilots.driverLagP95Ms].every(Number.isFinite) &&
       pilots.driverLagP95Ms < 35, 'Missing workload or saturated driver');
   }
-  const exceeded = cpu.sustained > 70 || rss.sustained > memory * .75 || summary.p95 > 20;
-  return { cpu, rss, exceeded, repeat: !exceeded &&
-    (cpu.sustained >= 65 || rss.sustained >= memory * .70 || summary.p95 > 18),
+  const exceeded = sustainedCpu > 70 || sustainedMemory > limits.memoryBytes * .75 || summary.p95 > 20;
+  return { limits, cpu, rss, containerCpu, containerWorking, exceeded, repeat: !exceeded &&
+    (sustainedCpu >= 65 || sustainedMemory >= limits.memoryBytes * .70 || summary.p95 > 18),
     deliveredBytesPerSecond: (pilots?.bytes ?? 0) / seconds,
     deliveredMessagesPerSecond: (pilots?.messages ?? 0) / seconds,
     // A passing process sample alone cannot authorize escalation or a launch cap.
@@ -164,23 +182,40 @@ export async function measure(config, monitor, startPilots, probe, output, cance
   const target = count ? plan(scenario, count) : [];
   const expected = Object.fromEntries([...new Set(target)].map(m => [m, target.filter(x => x === m).length]));
   const observe = safety();
+  let limits;
   async function receive(type, command) {
     const row = await monitor.next(command);
     check(row.type !== 'abort', 'Server safety stop');
     check(row.type === type && (type === 'summary' || row.revision === revision), 'Wrong release or monitor phase');
+    limits = verifiedLimits(row, limits);
+    if (type === 'ready' || type === 'reset') {
+      const current = row.memory?.container?.current;
+      check(Number.isSafeInteger(current) && current > 0 && current < limits.memoryBytes * .9, 'Unsafe initial container memory');
+    }
     return row;
   }
   const ready = await receive('ready');
   check(ready.players === 0 && ready.matches === 0 && ready.db > 0 && ready.free > 0, 'Staging is not ready or exclusive');
   output({ scenario, count, stability, expected, ready, httpMs: await probe() });
-  let team, starting, priorResults = 0;
+  let team, starting, priorResults = 0, previousSkewMs;
   try {
     if (count) starting = startPilots().then(value => { team = value; });
     const window = async phase => {
       const row = await receive('window');
       const pilots = team?.snapshot();
-      output({ phase, row, pilots });
+      const observationSkewMs = pilots && pilots.observedAt - row.at;
+      output({ phase, row, pilots, observationSkewMs });
       observe(row);
+      // A ten-second server window can arrive after the pilot movement has expired.
+      // Keep both observations for diagnosis and reject the run before comparing counts.
+      if (pilots) {
+        check(pilots.driverMaxTickGapMs >= 0 && pilots.driverMaxTickGapMs < motionWindowMs,
+          'Staging pilot timer stalled');
+        check(Math.abs(observationSkewMs) < motionWindowMs &&
+          (previousSkewMs === undefined || Math.abs(observationSkewMs - previousSkewMs) < motionWindowMs),
+          'Staging activity samples out of sync');
+        previousSkewMs = observationSkewMs;
+      }
       check(row.players <= count && row.joins <= (pilots?.joins ?? 0) && (count || !row.matches),
         'Unrelated traffic or lingering match');
       // SSH and WebSocket frames can arrive out of order. A terminal frame must

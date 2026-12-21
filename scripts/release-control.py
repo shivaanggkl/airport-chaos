@@ -22,6 +22,7 @@ def control(scope, runtime, command, candidate=None):
     require(targets.get(scope) == expected and os.getenv('RENDER') == 'true')
     require(re.fullmatch('[0-9a-f]{40}', runtime) and os.getenv('RENDER_GIT_COMMIT') == runtime)
     require((command == 'status' and candidate is None) or
+            (scope == 'staging' and command == 'restart' and candidate == runtime) or
             (command in ('pause', 'handoff') and candidate != runtime and re.fullmatch('[0-9a-f]{40}', candidate or '')))
 
     live = set(Path('/proc/net/unix').read_text().split())
@@ -38,7 +39,7 @@ def control(scope, runtime, command, candidate=None):
         state = json.loads(client.makefile('rb').readline(1024))
     require(state['scope'] == scope and state['runtime'] == runtime)
     if candidate:
-        if command == 'pause':
+        if command in ('pause', 'restart'):
             require(state['phase'] == 'draining')
         else:
             require(state['phase'] == 'sealed' and state['candidate'] == candidate)
