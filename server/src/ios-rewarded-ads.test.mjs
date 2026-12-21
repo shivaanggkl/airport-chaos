@@ -112,8 +112,11 @@ test('iOS requests one protected video policy without sharing an Apple age signa
   assert.match(ios, /preparedFor == accessGeneration/);
   assert.match(ios, /configurePrivacy\(\)\s+try await ConsentInformation.shared.requestConsentInfoUpdate/);
   assert.match(ios, /func loadAd[\s\S]*?guard mayRequest[\s\S]*?MobileAds.shared.start\(\)[\s\S]*?guard access == accessGeneration, mayRequest[\s\S]*?RewardedAd.load[\s\S]*?guard access == accessGeneration, mayRequest/);
-  assert.match(ios, /ageRestrictedTreatment = \.teen/);
-  assert.match(ios, /maxAdContentRating = \.general/);
+  assert.deepEqual(ios.match(/ageRestrictedTreatment\s*=\s*[^\n]+/g), ['ageRestrictedTreatment = .teen']);
+  const ratings = ios.match(/maxAdContentRating\s*=\s*[^\n]+/g);
+  assert.deepEqual(ratings, ['maxAdContentRating = .teen', 'maxAdContentRating = .general']);
+  assert.match(ios, /#if AIRPORT_CHAOS_COMMERCIAL\s+(?:\/\/[^\n]*\s+)*config\.maxAdContentRating = \.teen\s+#else\s+config\.maxAdContentRating = \.general\s+#endif/);
+  assert.doesNotMatch(ios, /DeclaredAgeRange|AgeRangeService|\.lowerBound|\.upperBound|\.matureAudience/);
   assert.match(ios, /publisherPrivacyPersonalizationState = \.disabled/);
   assert.match(ios, /setPublisherFirstPartyIDEnabled\(false\)/);
   assert.match(ios, /"gad_rdp"/);

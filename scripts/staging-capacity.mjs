@@ -15,7 +15,7 @@ import { fly, plan, PilotError } from './staging-pilots.mjs';
 
 const origin = 'https://airport-chaos-staging.onrender.com';
 const memory = 512 * 1024 ** 2;
-const rungs = [5, 6, 8, 10, 15, 20, 25, 35, 50];
+const rungs = [5, 6, 8, 10, 15, 20, 25, 30, 32, 35, 50];
 class Stop extends Error {}
 function check(ok, reason) { if (!ok) throw new Stop(reason); }
 

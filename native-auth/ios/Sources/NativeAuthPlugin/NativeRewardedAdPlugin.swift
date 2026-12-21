@@ -193,7 +193,13 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
 #endif
         let config = MobileAds.shared.requestConfiguration
         config.ageRestrictedTreatment = .teen
+#if AIRPORT_CHAOS_COMMERCIAL
+        // The 13+ game can request G, PG and T creatives. This is a fixed
+        // app-wide ceiling, independent of the player's age or Apple signals.
+        config.maxAdContentRating = .teen
+#else
         config.maxAdContentRating = .general
+#endif
         config.publisherPrivacyPersonalizationState = .disabled
         config.setPublisherFirstPartyIDEnabled(false)
     }
