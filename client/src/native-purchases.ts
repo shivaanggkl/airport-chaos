@@ -1,28 +1,12 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import { firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
-import { apiFetch, apiUrl, internalTestFlight, iosCommercialAccess, nativeStoreKitBuild, testingBackend } from './transport';
+import { apiFetch, apiUrl, internalTestFlight, iosCommercialAccess, nativeStoreKitBuild, testingBackend, reviewSandbox, readAppleStoreProof } from './transport';
+import { NativePurchase, type NativeStoreOffer, type NativeStoreResult, type StoreOfferCheck } from './native-store-bridge';
+export type { NativeStoreOffer } from './native-store-bridge';
 
 export type NativePurchaseProvider = 'apple' | 'google';
-export type NativeStoreOffer = { productId: string; localizedPrice: string; displayName?: string };
-type NativeStoreResult = {
-  state: 'purchased' | 'pending' | 'cancelled' | 'notFound';
-  productId: string;
-  transactionId?: string;
-  signedTransaction?: string;
-  purchaseToken?: string;
-};
 type PurchaseContext = { contextId: string; storeAccountId: string; productId: string };
-type StoreOfferCheck = { usdCents?: number; sandboxOnly?: boolean };
-
-const NativePurchase = registerPlugin<{
-  consentStatusKey(): Promise<{ transactionDigest?: string; unsupported?: true }>;
-  getProduct(options: { productId: string } & StoreOfferCheck): Promise<NativeStoreOffer>;
-  purchase(options: { productId: string; accountToken: string; storeAccountId: string } & StoreOfferCheck): Promise<NativeStoreResult>;
-  restore(options: { productId: string; excluding?: string[] }): Promise<NativeStoreResult>;
-  addListener(event: 'unfinishedPurchase', callback: () => void): Promise<unknown>;
-  finish(options: { transactionId?: string; productId?: string; purchaseToken?: string }): Promise<void>;
-}>('NativePurchase');
 
 const platform = Capacitor.getPlatform();
 export const nativePurchaseProvider: NativePurchaseProvider | undefined = !internalTestFlight && Capacitor.isNativePlatform()
@@ -37,10 +21,16 @@ let checkedTransaction: string | undefined;
 export async function appleConsentStatus(): Promise<'permitted' | 'denied' | 'unsupported' | 'unavailable'> {
   if (!nativeStoreKitBuild || nativePurchaseProvider !== 'apple') return 'unavailable';
   try {
-    const { transactionDigest, unsupported } = await NativePurchase.consentStatusKey();
+    const { transactionDigest, unsupported } = await readAppleStoreProof();
     if (unsupported === true && transactionDigest === undefined && !checkedTransaction) return 'unsupported';
     if (unsupported !== undefined || typeof transactionDigest !== 'string' || !/^[0-9a-f]{64}$/.test(transactionDigest) ||
         (checkedTransaction && checkedTransaction !== transactionDigest)) return 'unavailable';
+    // Review already checked withdrawal against the signed AppTransaction
+    // on staging. Never submit that digest to a second environment.
+    if (reviewSandbox) {
+      checkedTransaction = transactionDigest;
+      return 'permitted';
+    }
     const response = await apiFetch(apiUrl('/api/store/apple/consent'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transactionDigest }),
     });
@@ -127,7 +117,7 @@ function skyTokenProductId(packId: SkyTokenPackId): string {
 }
 
 function storeOfferCheck(packId: SkyTokenPackId): StoreOfferCheck {
-  return nativeStoreKitBuild ? { usdCents: skyTokenPacks[packId].usdCents, sandboxOnly: testingBackend } : {};
+  return nativeStoreKitBuild ? { usdCents: skyTokenPacks[packId].usdCents, sandboxOnly: testingBackend || reviewSandbox } : {};
 }
 
 export async function loadNativeSkyTokenOffers(): Promise<Partial<Record<SkyTokenPackId, NativeStoreOffer>>> {

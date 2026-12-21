@@ -9,6 +9,7 @@ html="$app/public/index.html"
 flags=" ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} "
 plugins='["AirportChaosNativeAuthPlugin","HapticsPlugin","CAPNetworkPlugin","SharePlugin"]'
 bound=true
+review_socket=''
 case "${AIRPORT_CHAOS_INTERNAL:-NO}:${AIRPORT_CHAOS_APP_STORE:-NO}:${AIRPORT_CHAOS_SANDBOX:-NO}" in
   YES:NO:NO)
     channel=testflight-staging
@@ -18,6 +19,7 @@ case "${AIRPORT_CHAOS_INTERNAL:-NO}:${AIRPORT_CHAOS_APP_STORE:-NO}:${AIRPORT_CHA
   NO:YES:NO)
     channel=appstore-production
     host=fly.vadensoftware.com
+    review_socket=' wss://airport-chaos-staging.onrender.com'
     key=airportChaosAppStoreOrigin
     flag=AIRPORT_CHAOS_APP_STORE
     [ "$AIRPORT_CHAOS_DISPLAY_NAME" = 'Airport Chaos' ] || fail 'Unexpected App Store display name' ;;
@@ -44,7 +46,8 @@ for alternate in AIRPORT_CHAOS_INTERNAL AIRPORT_CHAOS_APP_STORE AIRPORT_CHAOS_SA
 done
 [ "$(grep -o 'airport-chaos-channel' "$html" | wc -l)" -eq 1 ] &&
   grep -Fq "name=\"airport-chaos-channel\" content=\"$channel\"" "$html" &&
-  grep -Fq "connect-src 'self' blob: data: https://$host wss://$host\"" "$html" || fail 'Missing channel or connection policy'
+  [ "$(grep -o 'connect-src' "$html" | wc -l)" -eq 1 ] &&
+  grep -Fq "connect-src 'self' blob: data: https://$host wss://$host$review_socket\"" "$html" || fail 'Missing channel or connection policy'
 [ "$(grep -Eo 'airportChaos(Internal|AppStore|Sandbox)Origin' "$config" | wc -l)" -eq 1 ] &&
   [ "$(plutil -extract "$key" raw -o - "$config")" = "https://$host" ] || fail 'Mismatched iOS origin'
 if [ "$channel" != testflight-staging ]; then

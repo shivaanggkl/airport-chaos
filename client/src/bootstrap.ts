@@ -40,7 +40,7 @@ import { dallasDisplayNames as place } from '../../shared/dallas-display-names.m
 import { cityCapabilities, cityPublicSlugs } from '../../shared/city-registry.mjs';
 import { beginFirehawkCheckout, restoreFirehawkPurchase, verifyCheckoutReturn } from './firehawk-checkout';
 import { requestGameplay, cancelAdmission } from './gameplay-admission';
-import { apiFetch, apiUrl, accountAccessReady, iosSponsorVisible, multiplayerAllowed, appStoreRelease, freeIosBuild, internalTestFlight, nativeStoreKitBuild, referralUrl, testingBackend } from './transport';
+import { apiFetch, apiUrl, accountAccessReady, iosSponsorVisible, multiplayerAllowed, appStoreRelease, freeIosBuild, internalTestFlight, nativeStoreKitBuild, referralUrl, testingBackend, reviewSandbox } from './transport';
 import { publicPushDeliveryEnabled } from '../../shared/push.mjs';
 import { loadNativeSkyTokenOffers, nativePurchaseProvider, purchaseNativeFirehawk, purchaseNativeSkyTokenPack, recoverNativeSkyTokenPurchases, restoreNativeFirehawk, watchNativeSkyTokenUpdates } from './native-purchases';
 import { missionsForCity } from '../../shared/city-missions.mjs';
@@ -270,9 +270,10 @@ async function playJourneyMission(confirmedBonusId?: string): Promise<void> {
     journeyLaunchPending = false;
   }
 }
-const PENDING_FLY_STORAGE_KEY = 'airport-chaos-pending-fly-v1';
-const PENDING_STORE_STORAGE_KEY = 'airport-chaos-pending-store-v1';
-const PENDING_REFERRAL_STORAGE_KEY = 'airport-chaos-pending-referral-v1';
+const reviewKeySuffix = reviewSandbox ? ':app-review' : '';
+const PENDING_FLY_STORAGE_KEY = 'airport-chaos-pending-fly-v1' + reviewKeySuffix;
+const PENDING_STORE_STORAGE_KEY = 'airport-chaos-pending-store-v1' + reviewKeySuffix;
+const PENDING_REFERRAL_STORAGE_KEY = 'airport-chaos-pending-referral-v1' + reviewKeySuffix;
 const referralCodePattern = /^(?:[A-Z0-9]{4}-[A-Z0-9]{4}|[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5})$/i;
 let activeReferralCode: string | undefined;
 function pendingReferralCode(): string | undefined {
@@ -354,7 +355,7 @@ type HubAccountStatus = Pick<PilotMenuData['account'], 'state' | 'email' | 'prov
 function identity(): GarageIdentity {
   let value: Partial<GarageIdentity> = {};
   try { value = JSON.parse(localStorage.getItem(PLAYER_STORAGE_KEY) ?? '{}') ?? {}; } catch { /* use defaults */ }
-  legacy = legacyProfile(value);
+  legacy = reviewSandbox ? undefined : legacyProfile(value);
   const pilotId = validPilotId(value.pilotId)
     ? value.pilotId : (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `pilot-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const displayName = typeof value.displayName === 'string' && value.displayName.trim() ? value.displayName.slice(0, 20) : 'Pilot';

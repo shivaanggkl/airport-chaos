@@ -41,7 +41,9 @@ In App Information → [App Store Server Notifications](https://developer.apple.
 - Sandbox — `https://airport-chaos-staging.onrender.com/api/store/apple/notifications`
 - Production — `https://fly.vadensoftware.com/api/store/apple/notifications`
 
-**Review isolation is required.** [App Review uses the sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). A staging developer build proves only the staging path. The live verifier intentionally rejects sandbox proofs. Before submission provide and test an isolated review account, receipt verifier and wallet behind the approved public backend. Never grant sandbox currency to a real account or infer review status from a client flag.
+**Review isolation.** [App Review uses the sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). The commercial bridge verifies the bundle and store with StoreKit. For sandbox installations only, it submits the signed app transaction over HTTPS without cookies to staging `/api/store/apple/review`. Staging verifies the Apple signature, environment, bundle, transaction digest and withdrawal state before allowing the staging route. A failed check on a supported system blocks access. iOS 15 lacks this review route. Never select a store by flag, login or redirect.
+
+Use a separate authenticated staging test account. Review uses private in-memory session cookies and separate local storage keys, but signing in again to a known staging account reopens that staging pilot. Staging receipts, balances and purchases use only the staging database. Production rejects sandbox proofs. Do not copy pilots or transactions between environments or grant any reviewer exception. Recheck staging capacity and availability before review.
 
 ## Verification before submission
 

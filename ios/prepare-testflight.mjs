@@ -88,7 +88,8 @@ const entry = join(app, 'public/index.html');
 const html = read(entry);
 if (!html.includes('<head>')) throw new Error('Missing internal document head.');
 const restrictions = commercial ? "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; " : '';
-const connections = restrictions + `connect-src 'self' blob: data: ${origin} ${origin.replace('https:', 'wss:')}`;
+const connections = restrictions + `connect-src 'self' blob: data: ${origin} ${origin.replace('https:', 'wss:')}` +
+  (store ? ` ${STAGING_BACKEND_ORIGIN.replace('https:', 'wss:')}` : '');
 writeFileSync(entry, html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${connections}">`));
 config.packageClassList = allowed;
 config[store ? 'airportChaosAppStoreOrigin' : sandbox ? 'airportChaosSandboxOrigin' : 'airportChaosInternalOrigin'] = origin;

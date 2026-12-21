@@ -167,7 +167,8 @@ public final class NativeRewardedAdPlugin: CAPPlugin, CAPBridgedPlugin, FullScre
               appID == "ca-app-pub-3940256099942544~1458002511" else { return [] }
         return ["ca-app-pub-3940256099942544/1712485313"]
 #else
-        guard info["AirportChaosBackendHost"] as? String == "fly.vadensoftware.com",
+        guard NativePurchasePlugin.isProductionStore,
+              info["AirportChaosBackendHost"] as? String == "fly.vadensoftware.com",
               appID.range(of: #"^ca-app-pub-[0-9]{16}~[0-9]{10}$"#, options: .regularExpression) != nil,
               !appID.hasPrefix("ca-app-pub-3940256099942544"),
               let unit = info["AirportChaosAdMobContinuationUnit"] as? String,

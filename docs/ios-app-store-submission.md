@@ -89,7 +89,7 @@ The [Xcode preflight](../ios/verify-testflight.sh) checks the generated AdMob ap
 
 ## App Review
 
-**Purchase review access remains blocked.** [Apple tests purchases in sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). The App Store app uses the production backend, whose [transaction verifier](../server/src/native-purchases.ts) requires production evidence. A review login alone cannot complete a purchase. Before submission, verify a separately authenticated, isolated sandbox review path for the submitted app, including pending transaction recovery and duplicate delivery. Keep sandbox receipts and grants out of live accounts and ledgers. Preserve strict verification in both environments. See [native purchase setup](native-purchase-setup.md).
+**Purchase review needs a device rehearsal.** [Apple tests purchases in sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). On iOS 16+, the commercial app can use the isolated staging backend after both StoreKit and staging verify the sandbox app transaction. Use a dedicated eligible staging sign-in. The review cookie store starts empty and ads are unavailable. Keep staging available and separate from production through review. Before submission, verify the actual distribution build, sign-in, all four purchases, interrupted recovery, receipt replay and withdrawal checks. A development build alone cannot prove this route. See [native purchase setup](native-purchase-setup.md).
 
 **Draft notes — verify production routes and complete the purchase instructions before submission**
 

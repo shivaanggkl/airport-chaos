@@ -38,13 +38,13 @@ const flight = handlers('main.ts', [
   ['function isNetworkProfile(', 'let serverProfile:'],
   ['function flightPilotGuard()', 'let screenplayFlightPaused'],
 ]);
-function menu(cache, send) {
+function menu(cache, send, reviewSandbox = false) {
   const calls = [];
   const closed = { isOpen: () => false };
   const ctx = vm.createContext({
     crypto: { randomUUID: () => 'generated-client-0001' }, PLAYER_STORAGE_KEY: 'fixture',
     localStorage: { getItem: () => cache, setItem: (_, value) => { cache = value; } },
-    legacyProfile, pilotGuard, validPilotId, pendingImport: undefined,
+    legacyProfile, pilotGuard, validPilotId, pendingImport: undefined, reviewSandbox,
     setPendingImport: value => { ctx.pendingImport = value; },
     apiUrl: path => path, apiFetch: (path, init) => { calls.push({ path, ...init }); return send(path, init); },
     authoritativeHomeProfile: undefined, garageProfile: {}, normalizeGarageProfile: p => p,
@@ -76,6 +76,16 @@ test('fresh, malformed, generated-only and server caches never hint or upload, e
   const offline = menu(null, () => reply({}, false));
   await assert.rejects(offline.ctx.loadGarageProfile(), /unavailable/);
   assert.equal(offline.cache(), null);
+});
+
+test('App Review never imports a legacy profile or submits its old pilot as a hint', async () => {
+  const f = menu(JSON.stringify({ ...saved, pilotId: old }), () => reply(first), true);
+  const updated = await f.ctx.loadGarageProfile();
+  assert.equal(updated.pilotId, a);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].headers, undefined);
+  assert.equal(f.calls[0].body, undefined);
+  assert.equal(f.ctx.pendingImport, undefined);
 });
 
 test('both v1 formats migrate only name and selection to the issued pilot, without granting currency or aircraft', async () => {

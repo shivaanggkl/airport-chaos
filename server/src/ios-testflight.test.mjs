@@ -43,8 +43,15 @@ async function iosClient(platform, mode = 'testflight', scenario = '') {
             ads:allowed, multiplayer:allowed, directInvites:allowed && !signal.limited,
             sponsorship:allowed, enrollment:allowed, optionalData:false}};
         },
-        consentStatusKey: async () => signal.ios15 || signal.fakeUnsupported
-          ? {unsupported:true} : {transactionDigest:signal.digest},
+        consentStatusKey: async () => {
+          if (signal.rejectProof) throw new Error('Rejected native proof');
+          const proof = signal.ios15 || signal.fakeUnsupported ? {unsupported:true} : {transactionDigest:signal.digest};
+          return {...proof, reviewSandbox:signal.review};
+        },
+        getProduct: async options => {
+          (signal.offers ??= []).push(options);
+          return {...options, localizedPrice:'Test'};
+        },
         request: async options => {
           requests.push({name, ...options});
           if (options.url.endsWith('/api/store/apple/consent'))
@@ -137,6 +144,68 @@ test('App Store iOS locks account, invite and gameplay traffic to production wit
     PRODUCTION_BACKEND_ORIGIN+'/api/profile',PRODUCTION_BACKEND_ORIGIN+'/api/realtime-ticket?flightTab=store-test',
   ]);
   await assert.rejects(iosClient('web','appstore'),/requires the iOS bridge/);
+});
+
+test('App Review uses only attested staging, isolated cache, one-use tickets and sandbox offers',async t=>{
+  const app = await iosClient('ios','appstore','review');
+  globalThis.document = {
+    body:{append(){}}, addEventListener(){},
+    createElement(){return {style:{},append(){},addEventListener(){},showModal(){},close(){}};},
+  };
+  t.after(()=>{delete globalThis.document;});
+  Object.assign(app.signal,{age:'adult',review:true});
+  let started = 0;
+  await app.launchIos(async()=>{
+    started++;
+    assert.equal(app.PLAYER_STORAGE_KEY,'airport-chaos-player-v1:app-review');
+    await app.apiFetch('/api/profile');
+  });
+  assert.equal(started,1);
+  assert.equal(app.testingBackend,false);
+  assert.equal(app.apiOrigin,STAGING_BACKEND_ORIGIN);
+  assert.equal(app.referralUrl('REVIEW'),STAGING_BACKEND_ORIGIN+'/invite/REVIEW');
+  assert.equal(await app.iosCommercialAccess('ads'),false);
+  assert.equal(await app.iosCommercialAccess('purchases'),true);
+  assert.equal(Object.keys(await app.loadNativeSkyTokenOffers()).length,4);
+  assert.ok(app.signal.offers.every(o=>o.sandboxOnly===true));
+  const ws = await app.realtimeUrl('review');
+  assert.equal(ws.origin,'wss://airport-chaos-staging.onrender.com');
+  assert.equal(ws.searchParams.get('ticket'),'x'.repeat(48));
+  await assert.rejects(app.apiFetch(PRODUCTION_BACKEND_ORIGIN+'/api/profile'),/origin rejected/);
+  for (const action of ['status','attempt','attempt-status','journey-continue'])
+    await assert.rejects(app.apiFetch('/api/rewarded-ads/'+action),/disabled/);
+  for (const override of [{review:undefined},{review:true,digest:'b'.repeat(64)},
+    {review:true,digest:'a'.repeat(64),rejectProof:true},{review:undefined,rejectProof:false,ios15:true}]) {
+    Object.assign(app.signal,override);
+    assert.equal(await app.appleConsentStatus(),'unavailable');
+    assert.equal(app.apiOrigin,STAGING_BACKEND_ORIGIN);
+  }
+  assert.deepEqual(app.requests.map(r=>r.url),[
+    STAGING_BACKEND_ORIGIN+'/api/profile',STAGING_BACKEND_ORIGIN+'/api/realtime-ticket?flightTab=review',
+  ]);
+});
+
+test('App Review rejects malformed proof, non-App Store channels and changes of environment', async()=>{
+  for (const [mode,proof] of [['appstore',{review:'true'}],['appstore',{review:false}],
+    ['appstore',{review:true,ios15:true}],['appstore',{review:true,digest:'bad'}],
+    ['appstore',{rejectProof:true}],['ios-sandbox',{review:true}]]) {
+    const app = await iosClient('ios',mode,JSON.stringify(proof));
+    Object.assign(app.signal,proof);
+    assert.equal(await app.appleConsentStatus(),'unavailable');
+    assert.equal(app.reviewSandbox,false);
+    assert.equal(app.requests.length,0);
+    await assert.rejects(app.realtimeUrl('invalid'),/Flight access/);
+  }
+  const production = await iosClient('ios','appstore','real-store');
+  production.signal.permitted=true;
+  assert.equal(await production.appleConsentStatus(),'permitted');
+  production.setIosAccess(cleared);
+  assert.equal(Object.keys(await production.loadNativeSkyTokenOffers()).length,4);
+  assert.ok(production.signal.offers.every(o=>o.sandboxOnly===false));
+  production.signal.review=true;
+  assert.equal(await production.appleConsentStatus(),'unavailable');
+  assert.equal(production.reviewSandbox,false);
+  assert.deepEqual(production.requests.map(r=>r.url),[PRODUCTION_BACKEND_ORIGIN+'/api/store/apple/consent']);
 });
 
 test('independent commercial permissions gate each offer while recovery stays available',async()=>{
@@ -399,7 +468,9 @@ test('Xcode rejects mixed channels, debug, remote content and unexpected bridges
     GADApplicationIdentifier:appId, GADDelayAppMeasurementInit:delay,
     AirportChaosAdMobContinuationUnit:continuation, AirportChaosAdMobCreditUnit:credit,
   }));
-  const commercialPage = (name,domain) => page(name,domain).replace('connect-src',
+  const commercialPage = (name,domain) => page(name,domain)
+    .replace(`wss://${domain}`, `wss://${domain}`+(name==='appstore-production' ? ` wss://${host}` : ''))
+    .replace('connect-src',
     "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src");
   const sandboxEnv = {AIRPORT_CHAOS_INTERNAL:'NO', AIRPORT_CHAOS_SANDBOX:'YES',
     AIRPORT_CHAOS_DISPLAY_NAME:'Airport Chaos Sandbox', SWIFT_ACTIVE_COMPILATION_CONDITIONS:'AIRPORT_CHAOS_SANDBOX'};
@@ -427,6 +498,11 @@ test('Xcode rejects mixed channels, debug, remote content and unexpected bridges
   assert.equal(check(storeEnv,appConfig,storePage),1);
   writeFileSync(seller,'google.com, pub-'+'1'.repeat(16)+', DIRECT, f08c47fec0942fa0\n');
   assert.equal(check(storeEnv,appConfig,storePage),0);
+  assert.equal(check(storeEnv,appConfig,storePage.replace(` wss://${host}`,'')),1);
+  assert.equal(check(storeEnv,appConfig,storePage.replace(` wss://${host}`,` https://${host} wss://${host}`)),1);
+  assert.equal(check(storeEnv,appConfig,storePage.replace(` wss://${host}`,' wss://other.example')),1);
+  assert.equal(check(storeEnv,appConfig,storePage+'<meta content="connect-src *">'),1);
+  assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage.replace(`wss://${host}`,`wss://${host} wss://${storeHost}`)),1);
   for (const fixture of [
     [appId], [appId,demo.continuation], [appId,publisher+'/'+'0'.repeat(10)],
     [appId,continuation,demo.continuation], [appId,continuation,continuation],
