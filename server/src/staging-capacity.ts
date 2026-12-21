@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmdirSync, statfsSync, statSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { getHeapStatistics } from 'node:v8';
 import { releaseEnvironment, stagingWebOrigin } from './release-config.js';
 
 type Peer = { readyState: number; bufferedAmount: number };
@@ -86,6 +87,24 @@ export function cpuWindow(before: string, after: string, allocation: number) {
     throttledPeriods: delta('nr_throttled'), throttledMs: delta('throttled_usec', 0.001) };
 }
 
+// Instantaneous cgroup v2 bytes. Only exclude inactive file pages, as in
+// backup admission. This never replaces the cache-inclusive peak or abort.
+export function containerMemory(current: string, stat: string) {
+  const bytes = (value?: string) => {
+    const n = Number(value);
+    return value && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  const total = bytes(current);
+  const inactiveFile = bytes(/^inactive_file (\d+)$/m.exec(stat)?.[1]);
+  return {
+    current: total,
+    anon: bytes(/^anon (\d+)$/m.exec(stat)?.[1]),
+    file: bytes(/^file (\d+)$/m.exec(stat)?.[1]),
+    inactiveFile,
+    working: total !== null && inactiveFile !== null && inactiveFile <= total ? total - inactiveFile : null,
+  };
+}
+
 function measure(socket: Socket, source: Source, database: string, revision: string) {
   const stats = new CapacityCounters();
   const run = monitorEventLoopDelay({ resolution: 10 });
@@ -131,8 +150,13 @@ function measure(socket: Socket, source: Source, database: string, revision: str
       const { bsize, bavail } = statfsSync(database);
       const delta = counts();
       for (const key of Object.keys(delta) as (keyof typeof delta)[]) delta[key] = stats.counters[key] - prior[key];
-      const rss = process.memoryUsage.rss();
+      // Only at the private reporting cadence. Array buffers are included in
+      // external. V8 malloc excludes other native allocators such as SQLite.
+      const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage();
+      const { total_physical_size, malloced_memory } = getHeapStatistics();
       const event = { type, at, revision, rss, joins: stats.joins, totalResults: stats.totalResults,
+        memory: { heapUsed, heapTotal, v8Physical: total_physical_size, v8Malloced: malloced_memory,
+          external, arrayBuffers, container: groupRam ? containerMemory(groupValue('memory.current'), groupValue('memory.stat')) : null },
         ...stats.activity(source.clients, at), matches: source.matches(), admission: source.admission?.(),
         db: statSync(database).size, wal: statSync(database + '-wal', { throwIfNoEntry: false })?.size ?? 0, free: bsize * bavail,
         ...(type === 'window' && { ...delta, elapsedMs, buffered: stats.buffered,

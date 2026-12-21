@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measure, options, safety, stagingSSH, usage } from './staging-capacity.mjs';
+import { measure, options, review, safety, stagingSSH, usage } from './staging-capacity.mjs';
 
 const revision = 'a'.repeat(40);
 const args = ['--staging', revision, 'public', '10'];
@@ -48,7 +48,24 @@ test('trailing minute and peak differ, and safety stops use consecutive independ
   }
 });
 
-function fixture(change = {}) {
+test('low process RSS and CPU cannot clear a sustained container failure', () => {
+  const rows = Array.from({ length: 6 }, () => ({ ...window, containerCpu: 50,
+    memory: { container: { working: 384 * 1024 ** 2 } } }));
+  const result = () => review(rows, { elapsedMs: 60000, joins: 0, p50: 10, p95: 12, p99: 16 }, {});
+  assert.equal(result().exceeded, false);
+  for (const row of rows) row.memory.container.working = 396.3125 * 1024 ** 2;
+  assert.equal(result().exceeded, true);
+  assert.equal(result().containerWorking.sustained, 396.3125 * 1024 ** 2);
+  for (const row of rows) {
+    row.memory.container.working = 300 * 1024 ** 2;
+    row.containerCpu = 71;
+  }
+  assert.equal(result().exceeded, true);
+  rows[0].memory.container.working = null;
+  assert.throws(result, /Incomplete resource metrics/);
+});
+
+function fixture(change = {}, pilotSample = () => ({})) {
   let at = 0, reset, closed = false, cancelled = false;
   const emitted = [];
   const monitor = { async next(command) {
@@ -59,11 +76,33 @@ function fixture(change = {}) {
     return { ...window, at: at += 10000, ...change };
   } };
   const team = { snapshot: () => ({ ...window, transitions: 0, messages: 1, totalResults: 0,
-    boosts: 2, shots: 5, rttP95Ms: 40, jitterMs: 7, driverLagP95Ms: 3, activeSeconds: { 'free-fly': 1800 } }),
+    boosts: 2, shots: 5, rttP95Ms: 40, jitterMs: 7, driverLagP95Ms: 3, activeSeconds: { 'free-fly': 1800 },
+    observedAt: at + 10, driverMaxTickGapMs: 108, ...pilotSample(at, reset) }),
     reset() {}, async close() { closed = true; } };
   return { run: () => measure(options(args), monitor, async () => team, async () => 50,
     row => emitted.push(row), () => { cancelled = true; }), emitted, cleaned: () => closed && cancelled };
 }
+
+test('a stale relay or a single driver stall invalidates the sample without extending pilot activity', async () => {
+  // Replay the measured lower bound: 11.579 seconds on the driver for a ten-second server interval.
+  for (const [sample, reason] of [
+    [at => ({ observedAt: at + 1589, active: 7 }), /out of sync/],
+    [at => ({ observedAt: at + 1500 }), /out of sync/],
+    [at => ({ observedAt: at - 1490 }), /out of sync/],
+    [() => ({ driverMaxTickGapMs: 1675 }), /pilot timer stalled/],
+    [() => ({ active: 7 }), /Idle pilot/],
+  ]) {
+    const run = fixture({}, (at, reset) => at - reset === 60000 ? sample(at) : {});
+    await assert.rejects(run.run, reason);
+    const last = run.emitted.at(-1);
+    assert.equal(last.phase, 'measure');
+    assert.equal(last.row.active, 10);
+    assert.equal(last.pilots.active, sample(last.row.at).active ?? 10);
+    assert.equal(last.observationSkewMs, last.pilots.observedAt - last.row.at);
+    assert.equal(last.pilots.driverLagP95Ms, 3);
+    assert.ok(run.cleaned());
+  }
+});
 
 test('measurement starts after activity and warmup, uses whole-run p95, cleans up on success or interruption', async () => {
   const ok = fixture();

@@ -11,7 +11,7 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
-import { fly, plan, PilotError } from './staging-pilots.mjs';
+import { fly, motionWindowMs, plan, PilotError } from './staging-pilots.mjs';
 
 const origin = 'https://airport-chaos-staging.onrender.com';
 const memory = 512 * 1024 ** 2;
@@ -140,6 +140,14 @@ export function review(rows, summary, expected, pilots) {
   const cpu = usage(rows, 'cpu');
   const rss = usage(rows, 'meanRss');
   rss.peak = Math.max(...rows.map(row => row.peakRss));
+  // Older relays have no working set. Never fill gaps with zero or rely on
+  // process RSS to clear a container limit. Render review is still required.
+  const containerWorking = rows.some(row => row.memory?.container != null)
+    ? usage(rows.map(row => ({ elapsedMs: row.elapsedMs, working: row.memory?.container?.working })), 'working')
+    : null;
+  const containerCpu = rows.some(row => row.containerCpu != null) ? usage(rows, 'containerCpu') : null;
+  const sustainedCpu = Math.max(cpu.sustained, containerCpu?.sustained ?? cpu.sustained);
+  const sustainedMemory = Math.max(rss.sustained, containerWorking?.sustained ?? rss.sustained);
   check(summary.joins === (pilots?.joins ?? 0), 'Unexpected staging traffic');
   if (pilots) {
     check(Number.isInteger(summary.totalResults) && pilots.totalResults === summary.totalResults, 'Result delivery mismatch');
@@ -150,9 +158,9 @@ export function review(rows, summary, expected, pilots) {
       [pilots.rttP95Ms, pilots.jitterMs, pilots.driverLagP95Ms].every(Number.isFinite) &&
       pilots.driverLagP95Ms < 35, 'Missing workload or saturated driver');
   }
-  const exceeded = cpu.sustained > 70 || rss.sustained > memory * .75 || summary.p95 > 20;
-  return { cpu, rss, exceeded, repeat: !exceeded &&
-    (cpu.sustained >= 65 || rss.sustained >= memory * .70 || summary.p95 > 18),
+  const exceeded = sustainedCpu > 70 || sustainedMemory > memory * .75 || summary.p95 > 20;
+  return { cpu, rss, containerCpu, containerWorking, exceeded, repeat: !exceeded &&
+    (sustainedCpu >= 65 || sustainedMemory >= memory * .70 || summary.p95 > 18),
     deliveredBytesPerSecond: (pilots?.bytes ?? 0) / seconds,
     deliveredMessagesPerSecond: (pilots?.messages ?? 0) / seconds,
     // A passing process sample alone cannot authorize escalation or a launch cap.
@@ -173,14 +181,25 @@ export async function measure(config, monitor, startPilots, probe, output, cance
   const ready = await receive('ready');
   check(ready.players === 0 && ready.matches === 0 && ready.db > 0 && ready.free > 0, 'Staging is not ready or exclusive');
   output({ scenario, count, stability, expected, ready, httpMs: await probe() });
-  let team, starting, priorResults = 0;
+  let team, starting, priorResults = 0, previousSkewMs;
   try {
     if (count) starting = startPilots().then(value => { team = value; });
     const window = async phase => {
       const row = await receive('window');
       const pilots = team?.snapshot();
-      output({ phase, row, pilots });
+      const observationSkewMs = pilots && pilots.observedAt - row.at;
+      output({ phase, row, pilots, observationSkewMs });
       observe(row);
+      // A ten-second server window can arrive after the pilot movement has expired.
+      // Keep both observations for diagnosis and reject the run before comparing counts.
+      if (pilots) {
+        check(pilots.driverMaxTickGapMs >= 0 && pilots.driverMaxTickGapMs < motionWindowMs,
+          'Staging pilot timer stalled');
+        check(Math.abs(observationSkewMs) < motionWindowMs &&
+          (previousSkewMs === undefined || Math.abs(observationSkewMs - previousSkewMs) < motionWindowMs),
+          'Staging activity samples out of sync');
+        previousSkewMs = observationSkewMs;
+      }
       check(row.players <= count && row.joins <= (pilots?.joins ?? 0) && (count || !row.matches),
         'Unrelated traffic or lingering match');
       // SSH and WebSocket frames can arrive out of order. A terminal frame must

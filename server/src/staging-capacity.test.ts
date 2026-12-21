@@ -5,7 +5,17 @@ import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { CapacityCounters, cpuWindow, startStagingCapacity } from './staging-capacity.js';
+import { CapacityCounters, containerMemory, cpuWindow, startStagingCapacity } from './staging-capacity.js';
+
+test('working memory excludes only inactive file cache, with unknowns when counters are unavailable', () => {
+  const stat = 'anon 226\nfile 195\nkernel 13\nactive_file 157\ninactive_file 38\n';
+  assert.deepEqual(containerMemory('434', stat),
+    { current: 434, anon: 226, file: 195, inactiveFile: 38, working: 396 });
+  assert.equal(containerMemory('434', 'inactive_file 0').working, 434);
+  assert.equal(containerMemory('434', 'active_file 157').working, null);
+  assert.equal(containerMemory('30', stat).working, null);
+  assert.deepEqual(containerMemory('', ''), { current: null, anon: null, file: null, inactiveFile: null, working: null });
+});
 
 test('quota counters distinguish short throttling from absent or reset samples', () => {
   const first = 'usage_usec 20000\nnr_periods 5\nnr_throttled 1\nthrottled_usec 500';
@@ -65,6 +75,12 @@ test('private telemetry has one reader, separate windows, clean reset and no per
     assert.ok(value && !value.includes('private'));
     const event = JSON.parse(value);
     assert.equal(event.type, type);
+    if (type !== 'summary') {
+      assert.ok(event.rss > 0 && event.memory.heapUsed > 0 && event.memory.heapTotal >= event.memory.heapUsed);
+      assert.ok(event.memory.v8Physical > 0 && event.memory.v8Malloced >= 0);
+      assert.ok(event.memory.external > 0 && event.memory.arrayBuffers >= 0);
+      assert.ok(value.length < 8192);
+    }
     return event;
   }
   const ready = await read('ready');

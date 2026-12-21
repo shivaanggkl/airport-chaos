@@ -395,20 +395,47 @@ test('Xcode rejects mixed channels, debug, remote content and unexpected bridges
   const commercial = {...common,ios:{...common.ios,limitsNavigationsToAppBoundDomains:false},
     packageClassList:[...common.packageClassList,'AirportChaosNativePurchasePlugin','AirportChaosNativeRewardedAdPlugin','AirportChaosAgePlugin']};
   const appConfig = {...commercial,airportChaosAppStoreOrigin:PRODUCTION_BACKEND_ORIGIN};
-  const writeId = id => writeFileSync(join(app,'Info.plist'),JSON.stringify({GADApplicationIdentifier:id,GADDelayAppMeasurementInit:true}));
+  const writeAds = (appId, continuation, credit, delay=true) => writeFileSync(join(app,'Info.plist'),JSON.stringify({
+    GADApplicationIdentifier:appId, GADDelayAppMeasurementInit:delay,
+    AirportChaosAdMobContinuationUnit:continuation, AirportChaosAdMobCreditUnit:credit,
+  }));
   const commercialPage = (name,domain) => page(name,domain).replace('connect-src',
     "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src");
   const sandboxEnv = {AIRPORT_CHAOS_INTERNAL:'NO', AIRPORT_CHAOS_SANDBOX:'YES',
     AIRPORT_CHAOS_DISPLAY_NAME:'Airport Chaos Sandbox', SWIFT_ACTIVE_COMPILATION_CONDITIONS:'AIRPORT_CHAOS_SANDBOX'};
   const sandboxConfig = {...commercial,airportChaosSandboxOrigin:STAGING_BACKEND_ORIGIN};
   const sandboxPage = commercialPage('ios-sandbox',host);
-  writeId(commercialIds(true).app);
+  const demo = commercialIds(true);
+  const publisher = 'ca-app-pub-'+'1'.repeat(16);
+  const appId = publisher+'~'+'2'.repeat(10);
+  const continuation = publisher+'/'+'3'.repeat(10);
+  const credit = publisher+'/'+'4'.repeat(10);
+  writeAds(demo.app,demo.continuation);
   assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),0);
   assert.equal(check(storeEnv,appConfig,commercialPage('appstore-production',storeHost)),1);
-  writeId('ca-app-pub-'+'1'.repeat(16)+'~'+'2'.repeat(10));
+  writeAds(demo.app,continuation);
+  assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),1);
+  writeAds(demo.app,demo.continuation,credit);
+  assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),1);
+  writeAds(appId,continuation);
   assert.equal(check(sandboxEnv,sandboxConfig,sandboxPage),1);
   assert.equal(check(storeEnv,appConfig,page('appstore-production',storeHost)),1);
   const storePage = commercialPage('appstore-production',storeHost);
+  assert.equal(check(storeEnv,appConfig,storePage),1);
+  const seller = join(app,'public/app-ads.txt');
+  writeFileSync(seller,'google.com, pub-'+'5'.repeat(16)+', DIRECT, f08c47fec0942fa0\n');
+  assert.equal(check(storeEnv,appConfig,storePage),1);
+  writeFileSync(seller,'google.com, pub-'+'1'.repeat(16)+', DIRECT, f08c47fec0942fa0\n');
+  assert.equal(check(storeEnv,appConfig,storePage),0);
+  for (const fixture of [
+    [appId], [appId,demo.continuation], [appId,publisher+'/'+'0'.repeat(10)],
+    [appId,continuation,demo.continuation], [appId,continuation,continuation],
+    [appId,continuation,false], [appId,continuation,credit,'true'], [publisher+'~'+'0'.repeat(10),continuation],
+  ]) {
+    writeAds(...fixture);
+    assert.equal(check(storeEnv,appConfig,storePage),1);
+  }
+  writeAds(appId,continuation,credit);
   assert.equal(check(storeEnv,appConfig,storePage),0);
   assert.equal(check(storeEnv,appConfig,marker),1);
   assert.equal(check(storeEnv,appConfig,storePage+marker),1);

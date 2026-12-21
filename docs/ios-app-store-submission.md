@@ -29,6 +29,7 @@ Show each [purchase in the app](https://developer.apple.com/help/app-store-conne
 | Keywords | airplane,pilot,arcade,combat,rings,sky,landings,jet,adventure,explore |
 | Promotional text (optional) | Learn to fly in Brick Shore, chase targets over Sky Plains and take on Dr. Boss. Or pick Free Fly and explore at your own pace. |
 | Support URL | https://fly.vadensoftware.com/support |
+| Marketing URL | https://fly.vadensoftware.com/ — verify the [seller file](ios-admob.md#publisher-setup) on the crawled host before ad activation. |
 | Privacy Policy URL | https://fly.vadensoftware.com/privacy |
 | Copyright | 2026 Ecleva LLC, subject to confirmation of the rights holder and year |
 
@@ -60,7 +61,7 @@ Use [Apple’s definitions](https://developer.apple.com/help/app-store-connect/r
 | Check actual controls | Assess parental controls separately from age screening, Screen Time communication limits and approval of significant changes. |
 | Yes if available | Paid advertising, including optional rewarded videos and paid sponsorship placements. Check the final reachable configuration. |
 | No if direct communication is absent | Messaging or chat. No free-form chat identified. Check directed multiplayer challenges for communication between players before filing. |
-| Review before answering | Simulated gambling and contests. Assess Sky Duel’s 500-Credit entry and 1,000-Credit winner award, skill basis and lack of cash-out. Keep purchased Tokens separate. |
+| Review before answering | Simulated gambling. Assess Sky Duel’s 500-Credit entry and 1,000-Credit winner award, skill basis and lack of cash-out separately from skill contests. Keep purchased Tokens separate. |
 | Yes if custom names are public | Verify server-generated aliases in live play, challenges and every leaderboard. Disclose any user-supplied names or other content still visible to players. |
 
 Confirm the final name and reporting controls against [guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content). If treated as user-generated content, verify objectionable-content filtering, reporting, timely response, abusive-user blocking and published contact information. Personal-name masking alone does not establish these. Check any promotional contests separately under [guideline 5.3](https://developer.apple.com/app-store/review/guidelines/#gaming-gambling-and-lotteries), including sponsor, in-app rules and Apple non-involvement if applicable.
@@ -84,7 +85,11 @@ Run `npm run ios:appstore:archive` from a clean isolated checkout with installed
 
 The previous 1.0 (3) export was 105,145,697 bytes, signed by Apple Distribution for Ecleva LLC. That profile expires September 2, 2027. Recheck signatures, version availability, SDK requirements and the [manifest inventory](ios-privacy-release.md) after any rebuild. The iOS WebView uses `capacitor://localhost` for packaged local assets. Verify production game HTTPS and WSS use `fly.vadensoftware.com`. Check Apple, Google and optional ad SDK destinations separately. Keep staging pilot data isolated from production.
 
+The [Xcode preflight](../ios/verify-testflight.sh) checks the generated AdMob app and reward units for channel and publisher consistency. Compare the exported app and unit values privately against the intended AdMob inventory. Passing the format checks establishes neither provider approval nor permission to serve Credit ads.
+
 ## App Review
+
+**Purchase review access remains blocked.** [Apple tests purchases in sandbox](https://developer.apple.com/help/app-review/before-submitting-for-review/configure-in-app-purchases). The App Store app uses the production backend, whose [transaction verifier](../server/src/native-purchases.ts) requires production evidence. A review login alone cannot complete a purchase. Before submission, verify a separately authenticated, isolated sandbox review path for the submitted app, including pending transaction recovery and duplicate delivery. Keep sandbox receipts and grants out of live accounts and ledgers. Preserve strict verification in both environments. See [native purchase setup](native-purchase-setup.md).
 
 **Draft notes — verify production routes and complete the purchase instructions before submission**
 
@@ -93,6 +98,8 @@ The previous 1.0 (3) export was 105,145,697 bytes, signed by Apple Distribution 
 > Open Collection to equip owned aircraft and appearances. Optional sign-in is available from the pilot profile. Settings → Help opens policies and support. Signed-in players can use Settings → Account → Request Account Deletion, then Send Request and verify with the same provider. If full, use Try Again after the retry interval or Back. No push prompts are planned.
 >
 > Use the eligible signed-in review account for the optional Sky Token packs. Tap the Sky Tokens balance in the Hub and select a pack. Apple may require family approval. The server verifies each completed purchase for that pilot. Any outstanding refunded Token deficit is settled before the remaining Tokens become spendable. Review the four consumable items included with the app.
+>
+> Settings → Help → More Support → Report a video ad opens an email draft. Video Ad Privacy Options appears there when Google requires it. If sponsorship enrollment is available, use Hub → Advertise → Join Waitlist to view the optional email form.
 
 Provide a reachable review contact’s name, phone and email privately in App Review Information. Verify full access under [guideline 2.1](https://developer.apple.com/app-store/review/guidelines/#app-completeness). Supply the verified tap path to StoreKit and explain which ad placements, privacy choices, ad reporting and sponsor waitlist are reachable. Do not bypass age, family or withdrawal checks for review. Provide a working non-expiring review account with provider instructions in the secure fields. Isolate sandbox settlement and balances from real accounts. If security or legal obligations preclude review access, obtain Apple’s prior agreement for a full demo mode. Never include personal credentials, privileged accounts or a login bypass. Keep the backend available through review.
 

@@ -42,10 +42,11 @@ function rejectStatus(status, retryAfter) {
 
 // Pair these client-side observations with accepted server movement. Takeoff,
 // matchmaking, respawns and mission restarts contribute no active time.
+export const motionWindowMs = 1500;
 export function activity(mode) {
   let since, last = -Infinity, elapsed = 0;
-  const active = now => since !== undefined && now - last <= 1500;
-  const seconds = now => (elapsed + (since === undefined ? 0 : Math.min(last + 1500, now) - since)) / 1000;
+  const active = now => since !== undefined && now - last <= motionWindowMs;
+  const seconds = now => (elapsed + (since === undefined ? 0 : Math.min(last + motionWindowMs, now) - since)) / 1000;
   function pause(now) {
     elapsed = seconds(now) * 1000;
     since = undefined;
@@ -94,23 +95,29 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
   const jobs = [];
   const rtt = createHistogram(), jitter = createHistogram(), lag = createHistogram();
   const p95 = histogram => histogram.count ? histogram.percentile(95) / 1000 : null;
-  let stats = measurements(), joins = 0, totalResults = 0, flight;
+  let stats = measurements(), joins = 0, totalResults = 0, flight, longestTickMs = 0;
   function snapshot() {
-    const now = performance.now(), modes = emptyModes(), activeSeconds = emptyModes();
-    let connected = 0, active = 0, transitions = 0;
+    const observedAt = Date.now(), now = performance.now(), modes = emptyModes(), activeSeconds = emptyModes();
+    let connected = 0, active = 0, transitions = 0, driverMaxTickGapMs = longestTickMs;
     for (const r of roster) {
-      if (r.connected) connected++;
+      if (r.connected) {
+        connected++;
+        // The relay callback can run before a delayed pilot timer. Include that pending gap.
+        driverMaxTickGapMs = Math.max(driverMaxTickGapMs, now - r.lastTick);
+      }
       if (r.connected && r.meter.active(now)) { active++; modes[r.mode]++; }
       else if (now < r.transitionUntil) transitions++;
       activeSeconds[r.mode] += r.meter.seconds(now);
     }
     return { ...stats, results: { ...stats.results }, joins, totalResults, active, modes, activeSeconds, connected, transitions,
+      observedAt, driverMaxTickGapMs,
       rttP95Ms: p95(rtt), jitterMs: p95(jitter), driverLagP95Ms: p95(lag) };
   }
   function reset() {
     const now = performance.now();
     for (const r of roster) r.meter.reset(now);
     stats = measurements();
+    longestTickMs = 0;
     rtt.reset(); lag.reset(); jitter.reset();
   }
   function failed(error) {
@@ -168,7 +175,8 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
     return new Promise((resolve, reject) => {
       let playerId, aircraftType, cityId, pose, phase, match, gate, lastPing, previousRtt;
       let tick = 0, sequence = 0, shot = 0, nextShot = 0, boostInputMs = 0, gateIndex = 0;
-      let respawnAt, leg = 0, trips = 0, posedAt = 0, planned = false, terminate, previous = performance.now();
+      let respawnAt, leg = 0, trips = 0, posedAt = 0, planned = false, terminate;
+      r.lastTick = performance.now();
       function transition() {
         const now = performance.now();
         r.meter.pause(now);
@@ -282,9 +290,10 @@ export async function fly({ staging, pilots, scenario, stability, signal, fail, 
         }
       }
       function update() {
-        const now = performance.now();
-        lag.record(Math.max(1, Math.round((now - previous - 100) * 1000)));
-        previous = now;
+        const now = performance.now(), gap = now - r.lastTick;
+        longestTickMs = Math.max(longestTickMs, gap);
+        lag.record(Math.max(1, Math.round((gap - 100) * 1000)));
+        r.lastTick = now;
         if (!playerId || planned || ws.readyState !== WebSocket.OPEN) return;
         tick++;
         if (tick % 20 === 1 && !lastPing) { lastPing = now; ws.ping(); }

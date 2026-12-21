@@ -52,13 +52,29 @@ if [ "$channel" != testflight-staging ]; then
   bound=false
   grep -Fq "script-src 'self' 'wasm-unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src" "$html" || fail 'Bridge requires local code only'
   info="$app/Info.plist"
-  [ "$(plutil -extract GADDelayAppMeasurementInit raw -o - "$info")" = true ] || fail 'Early ads measurement'
-  id=$(plutil -extract GADApplicationIdentifier raw -o - "$info")
+  [ "$(plutil -extract GADDelayAppMeasurementInit raw -expect bool -o - "$info")" = true ] || fail 'Early ads measurement'
+  id=$(plutil -extract GADApplicationIdentifier raw -expect string -o - "$info") || fail 'Missing publisher'
+  unit=$(plutil -extract AirportChaosAdMobContinuationUnit raw -expect string -o - "$info") || fail 'Missing continuation unit'
   if [ "$channel" = ios-sandbox ]; then
     [ "$id" = 'ca-app-pub-3940256099942544~1458002511' ] || fail 'Sandbox requires demo app'
+    [ "$unit" = 'ca-app-pub-3940256099942544/1712485313' ] || fail 'Sandbox requires demo continuation'
+    if plutil -type AirportChaosAdMobCreditUnit "$info" >/dev/null 2>&1; then fail 'Unexpected sandbox Credit unit'; fi
   else
-    case "$id" in ca-app-pub-3940256099942544*|ca-app-pub-0000000000000000*) fail 'Demo AdMob publisher' ;; esac
-    echo "$id" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$' || fail 'Missing publisher'
+    case "$id" in ca-app-pub-3940256099942544*|ca-app-pub-0000000000000000*|*~0000000000) fail 'Invalid AdMob publisher' ;; esac
+    [ "${#id}" = 38 ] && printf '%s\n' "$id" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$' || fail 'Invalid publisher'
+    publisher=${id%~*}
+    # Compare with the public seller record copied from this build's web assets.
+    grep -Fxq "google.com, ${publisher#ca-app-}, DIRECT, f08c47fec0942fa0" "$app/public/app-ads.txt" ||
+      fail 'Missing or mismatched AdMob seller'
+    valid_unit() {
+      [ "${1%/*}" = "$publisher" ] && [ "${#1}" = 38 ] && [ "${1##*/}" != 0000000000 ] &&
+        printf '%s\n' "${1##*/}" | grep -Eq '^[0-9]{10}$'
+    }
+    valid_unit "$unit" || fail 'Invalid continuation unit'
+    if plutil -type AirportChaosAdMobCreditUnit "$info" >/dev/null 2>&1; then
+      credit=$(plutil -extract AirportChaosAdMobCreditUnit raw -expect string -o - "$info") || fail 'Invalid Credit unit'
+      valid_unit "$credit" && [ "$credit" != "$unit" ] || fail 'Invalid or reused Credit unit'
+    fi
   fi
 fi
 [ "${CAPACITOR_DEBUG:-}" = false ] &&

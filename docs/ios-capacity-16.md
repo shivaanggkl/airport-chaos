@@ -1,6 +1,6 @@
 # US iOS capacity decision
 
-**Hold six. 25 is unproven. Launching below target needs owner approval.** No production traffic, remote load, configuration changes or paid upgrade during the local investigation. Maintain the same admission rules across every mode, including paid matches, reconnects and reservations.
+**Hold six. 25 is unproven. Launching below target needs owner approval.** Six is the historical limit. The current commercial candidate failed the memory check at six. Maintain the same admission rules across every mode, including paid matches, reconnects and reservations.
 
 ## What was measured
 
@@ -13,7 +13,16 @@ The optimized staging acceptance run at `e1b1aa1e` used six active synthetic pil
 
 No lost results, rejected movement or errors. Six of 13 public and five of six mixed 10-second windows with overruns also showed throttling. This does not establish causality. Earlier, **before optimization**, public 10 had 25.76 ms p95. Mixed 15 missed 48 and 31 ticks in repeated trials. No optimized 25-player Render result exists. A previous local build (07B.1) reached 16.47 ms public p95 at 25, 20.55 at 35 and 23.36 at 50.
 
-## Latest staging evidence
+## December 21 staging stop
+
+At `01920dcf` (QA `32cd24c3`), six public / mixed / public repeat measured 11.58 / 11.08 / 11.45 ms p95. The repeat reached **396.31 MiB** for a minute against 384 MiB. Peak including cache was 435.26 MiB. CPU peaked at 13.65% of quota for a minute on that repeat. Stop before increasing load.
+
+- From 03:23:47 to 03:28:17 UTC process RSS rose from 197.0 to 244.1 MiB while used JS heap went from 42.7 to 40.8 MiB. RSS stayed at 244.1 through 03:33:47. The 35.1 MiB SQLite database size does not measure SQLite RAM. Heap, other V8 storage, shared mappings and native allocations cannot be separated by subtracting used heap from RSS. No leak established.
+- A nearby container sample measured 226.4 MiB anonymous, 157.2 MiB active files and about 13 MiB other working memory. Inactive files were excluded only from working memory. Process RSS overlaps these numbers. No backup worker ran in the failed leg. A separate backup under play finished in 4.72 s at 51.74% CPU and 281.86 MiB peak total after restart. This does not certify steady-state headroom.
+- A later ten-second server window spanned at least 11.579 seconds on the driver, beyond the 1.5-second movement tolerance. Six server pilots versus three locally cannot certify the workload. Reject stale timing separately from inactivity and log the worst timer gap and clock skew. Historical data cannot identify the precise delay source. No change to gameplay, pilot workload or acceptance limits.
+- Request approval for staging **1c-2g** first (+$18/month). Before measuring, verify the actual allocation and match the private CPU and RAM instrumentation to the plan. It currently assumes Starter. Keep the percentage stops, independent backup guard and the 80% rule. Never use a cold restart as capacity evidence.
+
+## Prior staging evidence
 
 On December 20, 2026, staging `742fcd4d` (QA `e0ec2bd2`) ran two six-pilot screens with 60 seconds of warm-up and 180 seconds measured per mode. These results predate the revised iOS age checks.
 
@@ -50,12 +59,12 @@ All completed screens kept their stated population, with accepted movement and a
 ## Before changing the limit
 
 1. Use disposable data on Starter-equivalent isolation or protected exclusive staging, with the private driver off-host. Preserve recovery and rate limits. Never test production.
-2. Run both workloads at 6 → 10 → 15 → 20 → 25 → 35 → 50 after reviewing each prior level. Use 60 s warm-up, 180 s measurement and 10 s windows. The local check after building is `node scripts/performance-local.mjs mixed 6 180 60 --combat-passes` (or `public`). The requested limit affects only the synthetic subprocess.
+2. Run both workloads at 6 → 10 → 15 → 20 → 25 → 30 → 32 → 35 → 50 after reviewing each prior level. Use 60 s warm-up, 180 s measurement and 10 s windows. The local check after building is `node scripts/performance-local.mjs mixed 6 180 60 --combat-passes` (or `public`). The requested limit affects only the synthetic subprocess.
 3. Observe [abort rules](../scripts/staging-capacity.mjs). Require ≤20 ms p95, ≤70% sustained CPU and ≤75% sustained memory. Stop on sustained overruns, incomplete activity, server/driver saturation, delivery loss, disconnects or ledger drift. Compare hosted quota throttling, memory and database growth. Repeat borderline levels.
-4. At 80% of the worse passing scenario, launching at 25 needs ≥32 tested (35 on this ladder). Then prove 25 for 30 minutes split evenly between public and mixed play, with active backup and clean recovery. Include Solo, training, practice, monsters, portals and reconnects. No public launch below 25 without owner approval.
+4. At 80% of the worse passing scenario, launching at 25 needs ≥32 tested. Then prove 25 for 30 minutes split evenly between public and mixed play, with active backup and clean recovery. Include Solo, training, practice, monsters, portals and reconnects. No public launch below 25 without owner approval.
 
 ## Monthly costs and growth
 
-- [Render](https://render.com/pricing) per service plus disk ($0.25/GB) and bandwidth. Starter $7 (0.5 CPU/512 MB), Standard $25 (1 CPU/2 GB), 2c-4g $85 (2 CPU/4 GB). Retain Starter for testing. If quota or memory pressure limits it, request approval to benchmark Standard first (+$18/month). More cores alone cannot parallelize one Node event loop.
+- [Render](https://render.com/pricing) per service plus disk ($0.25/GB) and bandwidth. Starter $7 (0.5 CPU/512 MB), Standard $25 (1 CPU/2 GB), 2c-4g $85 (2 CPU/4 GB). Do not change the service plan without approval. More cores alone cannot parallelize one Node event loop.
 - [WebSocket egress](https://render.com/docs/outbound-bandwidth) at six was 61–129 GB per 1,000 moving pilot-hours. At $0.15/GB after allowances that is $9–19 excluding protocol overhead, assets and other traffic. Larger rooms change the cost.
 - A test pass at 50 would cap admission at 40. To run 50, 100 or 250, separately authorize isolated tests of at least 63, 125 or 313 respectively. Profile sends and SQLite latency first. Beyond one process, partition simulations and coordinate global admission and settlement. [Render disk services cannot scale horizontally](https://render.com/docs/disks).
