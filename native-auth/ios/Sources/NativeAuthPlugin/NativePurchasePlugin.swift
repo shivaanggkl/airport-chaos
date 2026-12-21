@@ -33,8 +33,11 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
     // raw app transaction, age, family details or device verification data.
     @objc public func consentStatusKey(_ call: CAPPluginCall) {
         Task {
-            guard #available(iOS 16.0, *),
-                  let result = try? await AppTransaction.shared,
+            guard #available(iOS 16.0, *) else {
+                call.resolve(["unsupported": true])
+                return
+            }
+            guard let result = try? await AppTransaction.shared,
                   case .verified(let app) = result, app.bundleID == Bundle.main.bundleIdentifier,
                   !app.appTransactionID.isEmpty else {
                 call.reject("Unable to verify app access.")
@@ -46,12 +49,29 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // Screen Time or device management can change while StoreKit is loading.
+    // Neither a new sale restriction nor Ask to Buy should prevent recovery.
+    @MainActor private var canOfferPurchase: Bool {
+#if AIRPORT_CHAOS_COMMERCIAL
+        return AirportChaosAgePlugin.purchaseAccess && AppStore.canMakePayments
+#else
+        return AppStore.canMakePayments
+#endif
+    }
+
+    @MainActor private var offerGeneration: UInt {
+#if AIRPORT_CHAOS_COMMERCIAL
+        return AirportChaosAgePlugin.accessGeneration
+#else
+        return 0
+#endif
+    }
+
     // Repeat the check just before presenting Apple's sheet. Never display a
     // cached price for a product that changed since the catalog opened.
     private func matchesOffer(_ product: Product, call: CAPPluginCall) async throws -> Bool {
 #if AIRPORT_CHAOS_COMMERCIAL
-        guard await AirportChaosAgePlugin.commercialAccess,
-              product.type == .consumable, let cents = call.getInt("usdCents") else { return false }
+        guard product.type == .consumable, let cents = call.getInt("usdCents") else { return false }
 #if AIRPORT_CHAOS_AD_TEST
         guard call.getBool("sandboxOnly") == true else { return false }
 #endif
@@ -70,11 +90,12 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func getProduct(_ call: CAPPluginCall) {
         guard let productID = validProductID(call) else { return }
-        Task {
+        Task { @MainActor in
             do {
-                guard let product = try await Product.products(for: [productID]).first,
+                let generation = offerGeneration
+                guard canOfferPurchase, let product = try await Product.products(for: [productID]).first,
                       product.id == productID, product.type == expectedType(for: productID),
-                      try await matchesOffer(product, call: call) else {
+                      try await matchesOffer(product, call: call), generation == offerGeneration, canOfferPurchase else {
                     call.reject("Product is unavailable from the App Store.")
                     return
                 }
@@ -97,11 +118,12 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Purchase configuration is invalid.")
             return
         }
-        Task {
+        Task { @MainActor in
             do {
-                guard let product = try await Product.products(for: [productID]).first,
+                let generation = offerGeneration
+                guard canOfferPurchase, let product = try await Product.products(for: [productID]).first,
                       product.id == productID, product.type == .consumable,
-                      try await matchesOffer(product, call: call) else {
+                      try await matchesOffer(product, call: call), generation == offerGeneration, canOfferPurchase else {
                     call.reject("Product is unavailable from the App Store.")
                     return
                 }
@@ -109,6 +131,8 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 case .success(let verification):
                     guard case .verified(let transaction) = verification,
                           transaction.productID == productID, transaction.appAccountToken == accountToken,
+                          transaction.productType == .consumable, transaction.purchasedQuantity == 1,
+                          transaction.ownershipType == .purchased,
                           transaction.revocationDate == nil else {
                         call.reject("Unable to verify purchase.")
                         return

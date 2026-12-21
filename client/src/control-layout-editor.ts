@@ -1,3 +1,4 @@
+import { clonePlainData } from './ios-compatibility';
 import { defaultLayout, mobileControlPlacementLimits, type MobileControlId, type MobileControlLayout } from './mobile-input';
 import { arrangeControls, controlsOverlap, fitControl, type LayoutArea, type LayoutBox } from './control-layout-geometry';
 import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
@@ -10,7 +11,7 @@ let editorOpen = false;
 export function openControlLayoutEditor(layout: MobileControlLayout, save: (layout: MobileControlLayout) => void): void {
   if (editorOpen) return;
   editorOpen = true;
-  let draft = structuredClone(layout);
+  let draft = clonePlainData(layout);
   const originalFocus = document.activeElement as HTMLElement | null;
   const overlay = document.createElement('div');
   overlay.className = 'control-layout-editor'; overlay.role = 'dialog';
@@ -53,7 +54,7 @@ export function openControlLayoutEditor(layout: MobileControlLayout, save: (layo
     else {status.textContent='Keep controls apart';size.value=String(draft[selected].scale);}
   };
   size.addEventListener('input',()=>move(selected,draft[selected].x,draft[selected].y,Number(size.value)));
-  const saveButton=action('SAVE',()=>{if(ids.some(id=>!valid(id,draft[id])))return;save(structuredClone(draft));close();});
+  const saveButton=action('SAVE',()=>{if(ids.some(id=>!valid(id,draft[id])))return;save(clonePlainData(draft));close();});
   const resize=()=>{
     const styles=getComputedStyle(overlay), pad=(side:string)=>parseFloat(styles.getPropertyValue(`padding-${side}`))||0;
     area={width:innerWidth,height:innerHeight,left:pad('left')+8,right:pad('right')+8,top:pad('top')+60,bottom:pad('bottom')+8};
@@ -62,7 +63,7 @@ export function openControlLayoutEditor(layout: MobileControlLayout, save: (layo
     saveButton.disabled=!arranged;
     status.textContent=saveButton.disabled?'Use landscape for more space':names[selected];paint();
   };
-  toolbar.append(title,sizeLabel,action('RESET',()=>{draft=structuredClone(defaultLayout);resize();}),action('CANCEL',close),saveButton);
+  toolbar.append(title,sizeLabel,action('RESET',()=>{draft=clonePlainData(defaultLayout);resize();}),action('CANCEL',close),saveButton);
   overlay.append(toolbar,status);
   for(const id of ids){
     const source=document.querySelector<HTMLElement>(id==='radar'?'#radar-panel':`[data-touch-control="${id}"]`)!;

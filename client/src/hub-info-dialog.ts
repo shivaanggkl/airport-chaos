@@ -1,3 +1,4 @@
+import { compatibleDialog } from './ios-compatibility';
 import { legalConfig } from '../../shared/legal-config.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { SPONSOR_CONTACT_EMAIL } from './company-contact';
@@ -5,7 +6,7 @@ import { createContextPageTitle } from './context-page-shell';
 import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 
 export class HubInfoDialog {
-  private readonly dialog = document.createElement('dialog');
+  private readonly dialog = compatibleDialog(document.createElement('dialog'));
   private readonly heading = createContextPageTitle('', 2);
   private readonly lead = document.createElement('strong');
   private readonly description = document.createElement('p');

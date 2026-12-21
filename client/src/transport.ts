@@ -6,10 +6,45 @@ const sandboxStore = import.meta.env?.MODE === 'ios-sandbox';
 export const appStoreRelease = import.meta.env?.MODE === 'appstore' || sandboxStore;
 export const nativeStoreKitBuild = appStoreRelease;
 // Both dedicated channels forbid push, telemetry, legacy checkout and external sales.
-let approvedAdult = false;
-export const iosCommercialAccess = async () => !internalTestFlight && (!appStoreRelease || approvedAdult);
-export const iosSponsorVisible = () => appStoreRelease && approvedAdult;
-export function setCommercialAccess(allowed: boolean): void { approvedAdult = appStoreRelease && allowed; }
+export type IosFeatures = Readonly<Record<'gameplay' | 'accounts' | 'multiplayer' | 'directInvites' |
+  'ads' | 'purchases' | 'sponsorship' | 'enrollment' | 'optionalData', boolean>>;
+let features: IosFeatures | undefined;
+export const iosCommercialAccess = async (service: 'ads' | 'purchases') =>
+  !internalTestFlight && (!appStoreRelease || features?.[service] === true);
+export const iosSponsorVisible = () => appStoreRelease && features?.sponsorship === true;
+export const iosEnrollmentAllowed = () => appStoreRelease && features?.enrollment === true;
+export const multiplayerAllowed = () => !appStoreRelease || features?.multiplayer === true;
+export const directInvitesAllowed = () => !appStoreRelease || (multiplayerAllowed() && features?.directInvites === true);
+
+// An external sign-in can return before the foreground withdrawal check.
+// Only a previously admitted session may wait. Never queue the credential.
+let resume: { ready: Promise<void>; done: () => void } | undefined;
+export async function accountAccessReady(): Promise<boolean> {
+  if (!appStoreRelease) return true;
+  if (resume) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([resume.ready, new Promise<void>(resolve => { timeout = setTimeout(resolve, 15_000); })]);
+    } finally { clearTimeout(timeout); }
+  }
+  return features?.accounts === true;
+}
+
+export function setIosAccess(next?: IosFeatures, rechecking = false): void {
+  if (!appStoreRelease) return;
+  if (rechecking && features && !resume) {
+    let done!: () => void;
+    const ready = new Promise<void>(resolve => { done = resolve; });
+    resume = { ready, done };
+  } else if (!rechecking) {
+    resume?.done();
+    resume = undefined;
+  }
+  // A missing or malformed bridge reply grants no permissions. Analytics
+  // remain disabled independently of age, commercial or guest status.
+  features = next?.gameplay === true && next.accounts === true && next.optionalData === false
+    ? Object.freeze({ ...next }) : undefined;
+}
 export const freeIosBuild = internalTestFlight || appStoreRelease;
 if (freeIosBuild && (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'ios')) {
   throw new Error('This build requires the iOS bridge.');
@@ -61,6 +96,7 @@ export async function capacityDelay(response: Response): Promise<number | undefi
 }
 
 export async function realtimeUrl(flightTab: string): Promise<URL> {
+  if (appStoreRelease && features?.gameplay !== true) throw new Error('Flight access unavailable.');
   const url = new URL(transport.websocketOrigin);
   if (!useIosNativeHttp) return url;
   const response = await apiFetch('/api/realtime-ticket?flightTab=' + encodeURIComponent(flightTab), {
@@ -83,13 +119,18 @@ export async function apiFetch(pathOrUrl: string | URL, init: RequestInit = {}, 
   const url = pathOrUrl instanceof URL ? pathOrUrl : apiUrl(pathOrUrl);
   if (url.origin !== apiOrigin) throw new Error('Backend request origin rejected.');
 
+  if (appStoreRelease && /^\/api\/(?:profile|auth)(?:\/|$)/.test(url.pathname) && features?.accounts !== true)
+    throw new Error('Account access unavailable.');
+
   if (freeIosBuild && /^\/api\/(?:native-push|rewarded-ads|analytics|sponsorship|sky-tokens|firehawk)(?:\/|$)/.test(url.pathname)) {
     const action = url.pathname.slice(5);
     const recovery = ['sky-tokens/native/verify', 'rewarded-ads/attempt-status', 'rewarded-ads/journey-continue'];
-    const offers = ['sky-tokens/native/context', 'sponsorship/waitlist', 'rewarded-ads/status',
-      'rewarded-ads/attempt', 'rewarded-ads/journey-attempt', 'rewarded-ads/event'];
-    if (!appStoreRelease || !(action === 'sky-tokens/catalog' || recovery.includes(action) ||
-        (approvedAdult && offers.includes(action)))) throw new Error('Service disabled in this build.');
+    const allowed = action === 'sky-tokens/catalog' || recovery.includes(action) ||
+      (action === 'sky-tokens/native/context' && features?.purchases === true) ||
+      (action === 'sponsorship/waitlist' && iosEnrollmentAllowed()) ||
+      (features?.ads === true && ['rewarded-ads/status', 'rewarded-ads/attempt',
+        'rewarded-ads/journey-attempt', 'rewarded-ads/event'].includes(action));
+    if (!appStoreRelease || !allowed) throw new Error('Service disabled in this build.');
   }
   if (useIosNativeHttp) {
     if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');

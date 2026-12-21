@@ -1,3 +1,4 @@
+import { compatibleDialog } from './ios-compatibility';
 import { registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
 
 type ServerFullOptions = {
@@ -7,7 +8,7 @@ type ServerFullOptions = {
 };
 
 // Keep the flight recap styling, including its compact landscape layout.
-const dialog = document.createElement('dialog');
+const dialog = compatibleDialog(document.createElement('dialog'));
 dialog.className = 'server-full journey-result is-terminal is-failure is-flight-result';
 dialog.setAttribute('aria-labelledby', 'server-full-title');
 dialog.setAttribute('aria-describedby', 'server-full-message');

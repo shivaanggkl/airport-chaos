@@ -31,12 +31,20 @@ async function iosClient(platform, mode = 'testflight', scenario = '') {
         isNativePlatform: () => ${platform !== 'web'}
       };
       export const registerPlugin = name => ({
-        check: async () => { signal.calls++; return {access:signal.age}; },
-        setAccess: async ({permitted}) => {
-          signal.native = permitted && signal.age === 'adult' && !signal.refuse;
-          return {enabled:signal.native};
+        check: async () => {
+          signal.calls++;
+          return {access:['adult','teen','local'].includes(signal.age) ? 'eligible' : signal.age};
         },
-        consentStatusKey: async () => ({transactionDigest:signal.digest}),
+        setAccess: async ({consent}) => {
+          const allowed = ['adult','teen','local'].includes(signal.age) && !signal.refuse &&
+            consent === (signal.ios15 ? 'unsupported' : 'permitted');
+          signal.native = allowed;
+          return {features: {gameplay:allowed, accounts:allowed, purchases:allowed && !signal.storeBlocked,
+            ads:allowed, multiplayer:allowed, directInvites:allowed && !signal.limited,
+            sponsorship:allowed, enrollment:allowed, optionalData:false}};
+        },
+        consentStatusKey: async () => signal.ios15 || signal.fakeUnsupported
+          ? {unsupported:true} : {transactionDigest:signal.digest},
         request: async options => {
           requests.push({name, ...options});
           if (options.url.endsWith('/api/store/apple/consent'))
@@ -94,6 +102,9 @@ test('internal iOS uses staging for invites, account cache, pilot preconditions 
   assert.equal(app.requests.length,2);
 });
 
+const cleared = {gameplay:true, accounts:true, purchases:true, ads:true, multiplayer:true,
+  directInvites:true, sponsorship:true, enrollment:true, optionalData:false};
+
 test('App Store iOS locks account, invite and gameplay traffic to production with gated commercial access',async()=>{
   const app = await iosClient('ios','appstore');
   assert.equal(app.internalTestFlight,false);
@@ -103,6 +114,10 @@ test('App Store iOS locks account, invite and gameplay traffic to production wit
   assert.equal(app.apiOrigin,PRODUCTION_BACKEND_ORIGIN);
   assert.equal(app.PLAYER_STORAGE_KEY,'airport-chaos-player-v1');
   assert.equal(app.referralUrl('ABC123'),PRODUCTION_BACKEND_ORIGIN+'/invite/ABC123');
+  await assert.rejects(app.apiFetch('/api/profile'), /Account access/);
+  await assert.rejects(app.realtimeUrl('before-clearance'), /Flight access/);
+  assert.equal(app.requests.length,0);
+  app.setIosAccess({...cleared,ads:false,purchases:false});
   await app.apiFetch('/api/profile',{method:'POST',headers:{'X-Expected-Pilot':'synthetic'},body:'{}'});
   assert.equal(app.requests[0].headers['x-expected-pilot'],'synthetic');
   const ws = await app.realtimeUrl('store-test');
@@ -124,20 +139,28 @@ test('App Store iOS locks account, invite and gameplay traffic to production wit
   await assert.rejects(iosClient('web','appstore'),/requires the iOS bridge/);
 });
 
-test('only age-cleared commercial clients can start offers, recovery stays available',async()=>{
+test('independent commercial permissions gate each offer while recovery stays available',async()=>{
   for (const mode of ['appstore','ios-sandbox']) {
     const app = await iosClient('ios',mode);
     const stage = mode === 'ios-sandbox';
     assert.equal(app.apiOrigin, stage ? STAGING_BACKEND_ORIGIN : PRODUCTION_BACKEND_ORIGIN);
     assert.equal(app.testingBackend,stage);
     await assert.rejects(app.apiFetch((stage ? PRODUCTION_BACKEND_ORIGIN : STAGING_BACKEND_ORIGIN)+'/api/profile'),/origin rejected/);
-    for (const allowed of [undefined, true, false]) {
-      if (allowed !== undefined) app.setCommercialAccess(allowed);
-      assert.equal(await app.iosCommercialAccess(),Boolean(allowed));
-      assert.equal(app.iosSponsorVisible(),Boolean(allowed));
-      for (const path of ['sky-tokens/native/context','rewarded-ads/attempt','rewarded-ads/journey-attempt','sponsorship/waitlist']) {
+    for (const access of [undefined, cleared, {...cleared,ads:false}, {...cleared,purchases:false},
+      {...cleared,enrollment:false}, {...cleared,directInvites:false}, {...cleared,multiplayer:false},
+      {...cleared,sponsorship:false}, {...cleared,optionalData:true}, {...cleared,accounts:false}]) {
+      app.setIosAccess(access);
+      const permitted=access?.accounts && access.optionalData===false ? access : {};
+      assert.equal(await app.iosCommercialAccess('ads'),permitted.ads===true);
+      assert.equal(await app.iosCommercialAccess('purchases'),permitted.purchases===true);
+      assert.equal(app.iosSponsorVisible(),permitted.sponsorship===true);
+      assert.equal(app.iosEnrollmentAllowed(),permitted.enrollment===true);
+      assert.equal(app.multiplayerAllowed(),permitted.multiplayer===true);
+      assert.equal(app.directInvitesAllowed(),permitted.multiplayer===true && permitted.directInvites===true);
+      for (const [path,feature] of [['sky-tokens/native/context','purchases'],['rewarded-ads/attempt','ads'],
+        ['rewarded-ads/journey-attempt','ads'],['sponsorship/waitlist','enrollment']]) {
         const request = app.apiFetch('/api/'+path);
-        if (allowed) assert.equal((await request).status,200);
+        if (permitted[feature]) assert.equal((await request).status,200);
         else await assert.rejects(request,/disabled/);
       }
       for (const path of ['sky-tokens/native/verify','rewarded-ads/journey-continue','rewarded-ads/attempt-status'])
@@ -151,9 +174,10 @@ test('only age-cleared commercial clients can start offers, recovery stays avail
 
 test('commercial startup checks age before networking and rechecks withdrawal without prompting on resume',async t=>{
   const elements = {};
-  let visibility, reloads = 0;
+  let visibility, reloads = 0, catalogChanges = 0;
   globalThis.document = {
     body:{append(){}},
+    dispatchEvent(event) { if (event.type==='airport-store-eligibility') catalogChanges++; },
     createElement(tag) {
       return elements[tag] = {style:{},append(){},addEventListener(){},showModal(){this.open=true;},close(){this.open=false;}};
     },
@@ -161,7 +185,7 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
   };
   globalThis.location = {reload(){reloads++;}};
   t.after(()=>{delete globalThis.document;delete globalThis.location;});
-  for (const age of ['teen','adult']) {
+  for (const age of ['teen','adult','local']) {
     const app = await iosClient('ios','ios-sandbox',age);
     let starts = 0;
     await app.launchIos(async()=>{starts++;});
@@ -173,9 +197,9 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
       assert.equal(starts,0);
       assert.equal(app.requests.length,0);
       assert.equal(app.signal.native === true,false);
-      if (unavailable==='unsupported') assert.equal(elements.button.hidden,true);
+      if (unavailable==='child' || unavailable==='denied') assert.equal(elements.button.hidden,true);
       if (unavailable==='declined') {
-        assert.match(elements.p.textContent,/Sharing is optional/);
+        assert.match(elements.p.textContent,/on this device/);
         const checks=app.signal.calls;
         document.hidden=true; visibility();
         document.hidden=false; visibility();
@@ -185,11 +209,25 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
       if (unavailable==='required') assert.match(elements.p.textContent,/required here/);
     }
     app.signal.age=age;
+    app.signal.limited=age==='teen';
+    app.signal.fakeUnsupported=true;
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(starts,0, 'newer devices must not use an unsupported consent response');
+    app.signal.fakeUnsupported=false;
     elements.button.onclick();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(starts,0);
     assert.equal(app.signal.native === true,false);
+    app.signal.permitted=false;
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(starts,0);
+    assert.equal(elements.button.hidden,true);
+    assert.match(elements.p.textContent,/withdrawn/);
     app.signal.permitted=true;
+    app.signal.ios15=age==='local';
+    const initialRequests=app.requests.length;
     if (age==='adult') {
       app.signal.refuse=true;
       elements.button.onclick();
@@ -202,23 +240,41 @@ test('commercial startup checks age before networking and rechecks withdrawal wi
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(starts,1);
     assert.equal(elements.dialog.open,false);
-    assert.equal(await app.iosCommercialAccess(),age==='adult');
-    assert.equal(app.signal.native,age==='adult');
+    assert.equal(await app.iosCommercialAccess('purchases'),true);
+    assert.equal(await app.iosCommercialAccess('ads'),true);
+    assert.equal(app.multiplayerAllowed(),true);
+    assert.equal(app.directInvitesAllowed(),age!=='teen');
+    assert.equal(app.signal.native,true);
+    if (age==='local') assert.equal(app.requests.length,initialRequests,'iOS 15 never fabricates a transaction');
+    const previousChanges=catalogChanges;
+    app.signal.storeBlocked=true;
+    document.hidden=true;visibility(); document.hidden=false;visibility();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(catalogChanges,previousChanges+1);
+    assert.equal(await app.iosCommercialAccess('purchases'),false);
+    assert.equal(await app.iosCommercialAccess('ads'),true);
+    app.signal.storeBlocked=false;
     const calls = app.signal.calls;
     const before = reloads;
-    for (const lost of [false,true]) {
+    for (const lost of age==='local' ? [false] : [false,true]) {
       document.hidden=true; visibility();
-      assert.equal(await app.iosCommercialAccess(),false);
+      assert.equal(await app.iosCommercialAccess('ads'),false);
       assert.equal(app.signal.native,false);
+      let resolved = false;
+      const callback = app.accountAccessReady().then(allowed => { resolved=true; return allowed; });
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(resolved,false, 'a provider callback waits for the foreground check');
       if (lost && age==='adult') app.signal.permitted=false;
       if (lost && age==='teen') app.signal.digest='b'.repeat(64);
       document.hidden=false; visibility();
       await new Promise(resolve=>setImmediate(resolve));
       assert.equal(starts,1);
       assert.equal(app.signal.calls,calls);
+      assert.equal(await callback,!lost);
       assert.equal(reloads,before+Number(lost));
-      assert.equal(await app.iosCommercialAccess(),!lost && age==='adult');
-      assert.equal(app.signal.native,!lost && age==='adult');
+      assert.equal(await app.iosCommercialAccess('purchases'),!lost);
+      assert.equal(await app.iosCommercialAccess('ads'),!lost);
+      assert.equal(app.signal.native,!lost);
     }
   }
 });

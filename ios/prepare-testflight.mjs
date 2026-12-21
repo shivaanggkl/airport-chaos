@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { constants, cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { prepareLegacyImages } from './legacy-images.mjs';
 import { prepareDeclarations } from './internal-declarations.mjs';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
 
@@ -43,6 +44,7 @@ if (commercial) {
   for (const file of ['NativeRewardedAdPlugin.swift', 'NativePurchasePlugin.swift']) {
     copy('native-auth/ios/Sources/NativeAuthPlugin/' + file, 'native-auth/Sources/' + file);
   }
+  copy('ios/AirportChaosAgePolicy.swift', 'native-auth/Sources/AirportChaosAgePolicy.swift');
   copy('ios/AirportChaosAgePlugin.swift', 'native-auth/Sources/AirportChaosAgePlugin.swift');
 } else copy('ios/testflight-auth/Package.swift', 'native-auth/Package.swift');
 copy('native-auth/ios/Sources/NativeAuthPlugin/NativeAuthPlugin.swift', 'native-auth/Sources/NativeAuthPlugin.swift');
@@ -74,6 +76,7 @@ if (!read(join(app, 'public/index.html')).includes(marker) || config.server?.url
 const allowed = ['AirportChaosNativeAuthPlugin', 'HapticsPlugin', 'CAPNetworkPlugin', 'SharePlugin'];
 if (!allowed.every(name => config.packageClassList.includes(name))) throw new Error('Required iOS plugin missing.');
 if (commercial) {
+  prepareLegacyImages(output);
   allowed.push('AirportChaosNativePurchasePlugin', 'AirportChaosNativeRewardedAdPlugin', 'AirportChaosAgePlugin');
   // GMA uses a separate WebView. Limit the game WebView through the native
   // navigation delegate, a local-only script policy and no subframes instead.
