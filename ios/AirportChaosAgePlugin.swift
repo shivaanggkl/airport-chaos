@@ -3,10 +3,9 @@ import DeclaredAgeRange
 import PermissionKit
 import StoreKit
 import UIKit
-import WebKit
 
-// Generated commercial projects only. Never return the source of the signal,
-// declared bounds, parental controls or region to the web view.
+// Only the commercial projects include this plugin. Return capabilities, never
+// Apple age bounds, family details, the declaration method or region.
 @objc(AirportChaosAgePlugin)
 public final class AirportChaosAgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AirportChaosAgePlugin"
@@ -15,8 +14,12 @@ public final class AirportChaosAgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "check", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setAccess", returnType: CAPPluginReturnPromise)
     ]
-    @MainActor public private(set) static var commercialAccess = false
-    private var adult = false
+    @MainActor public private(set) static var purchaseAccess = false
+    @MainActor public private(set) static var rewardedAdsAllowed = false
+    @MainActor public private(set) static var accessGeneration: UInt = 0
+    private var eligible = false
+    private var communicationLimits = false
+    private var stopped = false
     private var responses: Task<Void, Never>?
     private var pending: UUID?
     private var parentApproved = false
@@ -33,63 +36,109 @@ public final class AirportChaosAgePlugin: CAPPlugin, CAPBridgedPlugin {
         responses?.cancel()
     }
 
-    @MainActor @objc private func suspendAccess() { Self.commercialAccess = false }
+    @MainActor @objc private func suspendAccess() {
+        Self.accessGeneration &+= 1
+        Self.purchaseAccess = false
+        Self.rewardedAdsAllowed = false
+    }
 
-    // The launch coordinator can narrow an existing native decision only.
-    // Keep StoreKit and ads closed until the withdrawal check also succeeds.
     @objc public func setAccess(_ call: CAPPluginCall) {
         Task { @MainActor in
-            Self.commercialAccess = self.adult && call.getBool("permitted") == true &&
-                UIApplication.shared.applicationState != .background
-            call.resolve(["enabled": Self.commercialAccess])
+            self.suspendAccess()
+            let supported: Bool
+            if #available(iOS 16.0, *) { supported = true } else { supported = false }
+            let features = AirportChaosAgePolicy.activation(
+                eligible: self.eligible && !self.stopped, foreground: UIApplication.shared.applicationState != .background,
+                supportsAppTransaction: supported, consent: call.getString("consent"),
+                canPay: AppStore.canMakePayments, communicationLimits: self.communicationLimits)
+            Self.purchaseAccess = features["purchases"] == true
+            Self.rewardedAdsAllowed = features["ads"] == true
+            call.resolve(["features": features])
         }
+    }
+
+    @MainActor private func resolve(_ result: AirportChaosAgePolicy.Decision, _ call: CAPPluginCall) {
+        switch result {
+        case .eligible:
+            eligible = true
+            call.resolve(["access": "eligible"])
+        case .child:
+            stopped = true
+            call.resolve(["access": "child"])
+        case .required: call.resolve(["access": "required"])
+        case .unavailable, .localChoice: call.resolve(["access": "unavailable"])
+        }
+    }
+
+    // A neutral local choice is only for legacy OSes or a known optional
+    // refusal. No default answer, birth date, saved age or underage retry.
+    @MainActor private func localChoice(_ call: CAPPluginCall, in controller: UIViewController) {
+        guard controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil else {
+            resolve(.unavailable, call)
+            return
+        }
+        let sheet = UIAlertController(title: "Which age range are you in?",
+            message: "Your choice stays on this device for this session.", preferredStyle: .alert)
+        for (title, decision) in [("Under 13", AirportChaosAgePolicy.Decision.child),
+                                  ("13–15", .eligible), ("16–17", .eligible), ("18 or older", .eligible)] {
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.resolve(decision, call)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+            call.resolve(["access": "declined"])
+        })
+        controller.present(sheet, animated: true)
     }
 
     @objc public func check(_ call: CAPPluginCall) {
         Task { @MainActor in
-            Self.commercialAccess = false
-            self.adult = false
-            guard #available(iOS 26.0, *) else {
-                call.resolve(["access": "unsupported"])
+            self.suspendAccess()
+            if self.stopped { self.resolve(.child, call); return }
+            self.eligible = false
+            guard let controller = self.bridge?.viewController else {
+                self.resolve(.unavailable, call)
                 return
             }
-            guard let controller = self.bridge?.viewController else {
-                call.resolve(["access": "unavailable"])
+            let change = (Bundle.main.object(forInfoDictionaryKey: "AirportChaosSignificantChange") as? String) ?? ""
+            guard #available(iOS 26.0, *) else {
+                guard change.isEmpty else { self.resolve(.unavailable, call); return }
+                self.localChoice(call, in: controller)
                 return
             }
             do {
                 let service = AgeRangeService.shared
-                // Absence of a regional obligation is not evidence of age.
-                // Older SDK responses cannot establish that sharing is optional.
-                var decline = "unavailable"
+                var sharing = AirportChaosAgePolicy.Sharing.undetermined
+                var needsParent = false, needsAcknowledgment = false
                 if #available(iOS 26.4, *) {
                     let required = try await service.requiredRegulatoryFeatures
-                    decline = required.contains(.declaredAgeRangeRequired) ? "required" : "declined"
-                } else if #available(iOS 26.2, *), try await !service.isEligibleForAgeFeatures {
-                    decline = "declined"
+                    sharing = required.contains(.declaredAgeRangeRequired) ? .required : .optional
+                    needsParent = required.contains(.significantAppChangeRequiresParentalConsent)
+                    needsAcknowledgment = required.contains(.significantAppChangeRequiresAdultNotification)
+                } else if #available(iOS 26.2, *) {
+                    if try await !service.isEligibleForAgeFeatures { sharing = .optional }
                 }
-                guard case .sharing(let range) = try await service.requestAgeRange(ageGates: 13, 16, 18, in: controller) else {
-                    call.resolve(["access": decline])
+                let response = try await service.requestAgeRange(ageGates: 13, 16, 18, in: controller)
+                guard case .sharing(let range) = response else {
+                    guard case .declinedSharing = response else { self.resolve(.unavailable, call); return }
+                    let decision = AirportChaosAgePolicy.declined(sharing, significantChange: !change.isEmpty)
+                    if decision == .localChoice { self.localChoice(call, in: controller) }
+                    else { self.resolve(decision, call) }
                     return
                 }
-                guard let minimum = range.lowerBound, minimum >= 13 else {
-                    call.resolve(["access": range.upperBound != nil ? "child" : "unavailable"])
+                let decision = AirportChaosAgePolicy.shared(lower: range.lowerBound, upper: range.upperBound)
+                guard decision == .eligible, let minimum = range.lowerBound else {
+                    self.resolve(decision, call)
                     return
                 }
-                if minimum < 18 && range.activeParentalControls.contains(.communicationLimits) {
-                    call.resolve(["access": "restricted"])
-                    return
-                }
-                // A first release has no prior public version. Only enable the
-                // update flow for a specifically declared, reviewed change.
-                if let change = Bundle.main.object(forInfoDictionaryKey: "AirportChaosSignificantChange") as? String,
-                   !change.isEmpty {
-                    guard #available(iOS 26.4, *) else {
-                        call.resolve(["access": "unavailable"])
-                        return
+                self.communicationLimits = range.activeParentalControls.contains(.communicationLimits)
+                if !change.isEmpty && (sharing != .optional || needsParent || needsAcknowledgment) {
+                    guard #available(iOS 26.2, *) else { self.resolve(.unavailable, call); return }
+                    if #unavailable(iOS 26.4) {
+                        needsParent = range.activeParentalControls.contains(.significantAppChangeApprovalRequired)
+                        if minimum >= 18 { self.resolve(.unavailable, call); return }
                     }
-                    let required = try await service.requiredRegulatoryFeatures
-                    if minimum < 18 && required.contains(.significantAppChangeRequiresParentalConsent) && !self.parentApproved {
+                    if minimum < 18 && needsParent && !self.parentApproved {
                         if self.denied { call.resolve(["access": "denied"]); return }
                         if self.pending == nil {
                             let topic = SignificantAppUpdateTopic(description: change)
@@ -109,19 +158,18 @@ public final class AirportChaosAgePlugin: CAPPlugin, CAPBridgedPlugin {
                         call.resolve(["access": "pending"])
                         return
                     }
-                    if minimum >= 18 && required.contains(.significantAppChangeRequiresAdultNotification) && !self.acknowledged {
-                        guard let scene = controller.view.window?.windowScene else {
-                            call.resolve(["access": "unavailable"])
+                    if minimum >= 18 && needsAcknowledgment && !self.acknowledged {
+                        guard #available(iOS 26.4, *), let scene = controller.view.window?.windowScene else {
+                            self.resolve(.unavailable, call)
                             return
                         }
                         try await service.showSignificantUpdateAcknowledgment(in: scene, updateDescription: change)
                         self.acknowledged = true
                     }
                 }
-                self.adult = minimum >= 18
-                call.resolve(["access": minimum >= 18 ? "adult" : "teen"])
+                self.resolve(.eligible, call)
             } catch {
-                call.resolve(["access": "unavailable"])
+                self.resolve(.unavailable, call)
             }
         }
     }

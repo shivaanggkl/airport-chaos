@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite';
+import type { Plugin as CssPlugin } from 'postcss';
 import { policyPage } from '../server/src/legal-pages.ts';
 import { readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -31,6 +32,26 @@ const publicPages = (): Plugin => ({
 });
 
 const lightweightIos = (mode: string) => mode === 'testflight' || mode === 'ios-sandbox' || mode === 'appstore';
+const commercialIos = (mode: string) => mode === 'ios-sandbox' || mode === 'appstore';
+
+// CSS variables accept unknown units, so duplicating declarations before the
+// originals would still break layouts on WebKit 15.0–15.3.
+const iosViewportFallback: CssPlugin = {
+  postcssPlugin: 'airport-chaos-ios-viewport',
+  OnceExit(root, { postcss }) {
+    root.walkRules(rule => {
+      const fallback = postcss.rule({ selector: rule.selector });
+      for (const declaration of [...rule.nodes]) {
+        if (declaration.type !== 'decl' || !/\ddvh\b/.test(declaration.value)) continue;
+        const value = declaration.value.replace(/(\d)dvh\b/g, '$1vh');
+        if (rule.parent?.type === 'atrule' && rule.parent.name.endsWith('keyframes')) {
+          declaration.cloneBefore({ value });
+        } else fallback.append(declaration.clone({ value }));
+      }
+      if (fallback.nodes.length) rule.after(postcss.atRule({ name: 'supports', params: 'not (height: 1dvh)' }).append(fallback));
+    });
+  },
+};
 
 const releaseChecks = (): Plugin => ({
   name: 'airport-chaos-release-checks',
@@ -91,7 +112,8 @@ export default defineConfig(({ command, mode }) => ({
     name: 'ios-release-channel',
     transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'airport-chaos-channel', content: mode === 'appstore' ? 'appstore-production' : mode === 'ios-sandbox' ? 'ios-sandbox' : 'testflight-staging' } }],
   }],
-  build: { rollupOptions: { input: {
+  css: commercialIos(mode) ? { postcss: { plugins: [iosViewportFallback] } } : undefined,
+  build: { ...(commercialIos(mode) ? { target: 'ios15' } : {}), rollupOptions: { input: {
     main: resolve(import.meta.dirname, 'index.html'),
     ...(lightweightIos(mode) ? {} : { advertise: resolve(import.meta.dirname, 'advertise.html') }),
   } } },

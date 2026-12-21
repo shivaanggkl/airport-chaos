@@ -1,3 +1,4 @@
+import { clonePlainData } from './ios-compatibility';
 import { fireCrosshairGeometry } from './fire-icon';
 import { arrangeControls, fitControl, type LayoutBox } from './control-layout-geometry';
 import type { FlightAction } from './flight-input';
@@ -68,7 +69,7 @@ const controlActions: Record<'throttle' | 'aim', FlightAction[]> = {
 };
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-const cloneLayout = (layout: MobileControlLayout): MobileControlLayout => structuredClone(layout);
+const cloneLayout = (layout: MobileControlLayout): MobileControlLayout => clonePlainData(layout);
 
 export function safePlacement(control: MobileControlId, value: unknown, fallback: MobileControlPlacement): MobileControlPlacement {
   const stored = value && typeof value === 'object' ? value as Partial<MobileControlPlacement> : {};

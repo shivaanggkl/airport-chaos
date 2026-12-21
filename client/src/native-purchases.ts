@@ -16,7 +16,7 @@ type PurchaseContext = { contextId: string; storeAccountId: string; productId: s
 type StoreOfferCheck = { usdCents?: number; sandboxOnly?: boolean };
 
 const NativePurchase = registerPlugin<{
-  consentStatusKey(): Promise<{ transactionDigest: string }>;
+  consentStatusKey(): Promise<{ transactionDigest?: string; unsupported?: true }>;
   getProduct(options: { productId: string } & StoreOfferCheck): Promise<NativeStoreOffer>;
   purchase(options: { productId: string; accountToken: string; storeAccountId: string } & StoreOfferCheck): Promise<NativeStoreResult>;
   restore(options: { productId: string; excluding?: string[] }): Promise<NativeStoreResult>;
@@ -32,20 +32,24 @@ export const nativePurchaseProvider: NativePurchaseProvider | undefined = !inter
 // Keep only the currently approved app transaction in memory. If the device
 // account changes, require a fresh launch and eligibility check.
 let checkedTransaction: string | undefined;
-// This only rules out a known withdrawal. It never grants age eligibility.
-export async function appleConsentPermitted(): Promise<boolean> {
-  if (!nativeStoreKitBuild || nativePurchaseProvider !== 'apple') return false;
+// Only a native iOS 15 response indicates a missing API. A failed query,
+// changed account or invalid proof can never trigger the older-OS path.
+export async function appleConsentStatus(): Promise<'permitted' | 'denied' | 'unsupported' | 'unavailable'> {
+  if (!nativeStoreKitBuild || nativePurchaseProvider !== 'apple') return 'unavailable';
   try {
-    const { transactionDigest } = await NativePurchase.consentStatusKey();
-    if (!/^[0-9a-f]{64}$/.test(transactionDigest) ||
-        (checkedTransaction && checkedTransaction !== transactionDigest)) return false;
+    const { transactionDigest, unsupported } = await NativePurchase.consentStatusKey();
+    if (unsupported === true && transactionDigest === undefined && !checkedTransaction) return 'unsupported';
+    if (unsupported !== undefined || typeof transactionDigest !== 'string' || !/^[0-9a-f]{64}$/.test(transactionDigest) ||
+        (checkedTransaction && checkedTransaction !== transactionDigest)) return 'unavailable';
     const response = await apiFetch(apiUrl('/api/store/apple/consent'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transactionDigest }),
     });
-    if (!response.ok || (await response.json()).permitted !== true) return false;
+    if (!response.ok) return 'unavailable';
+    const { permitted } = await response.json();
+    if (permitted !== true) return permitted === false ? 'denied' : 'unavailable';
     checkedTransaction = transactionDigest;
-    return true;
-  } catch { return false; }
+    return 'permitted';
+  } catch { return 'unavailable'; }
 }
 
 export function watchNativeSkyTokenUpdates(recover: () => void): void {
@@ -127,7 +131,7 @@ function storeOfferCheck(packId: SkyTokenPackId): StoreOfferCheck {
 }
 
 export async function loadNativeSkyTokenOffers(): Promise<Partial<Record<SkyTokenPackId, NativeStoreOffer>>> {
-  if (!nativePurchaseProvider || (nativeStoreKitBuild && !await iosCommercialAccess())) return {};
+  if (!nativePurchaseProvider || (nativeStoreKitBuild && !await iosCommercialAccess('purchases'))) return {};
   const offers: Partial<Record<SkyTokenPackId, NativeStoreOffer>> = {};
   for (const packId of Object.keys(skyTokenPacks) as SkyTokenPackId[]) {
     const productId = skyTokenProductId(packId);
@@ -136,7 +140,7 @@ export async function loadNativeSkyTokenOffers(): Promise<Partial<Record<SkyToke
       if (offer.productId === productId && offer.localizedPrice?.trim()) offers[packId] = offer;
     } catch { /* A missing storefront product stays unavailable. */ }
   }
-  return offers;
+  return nativeStoreKitBuild && !await iosCommercialAccess('purchases') ? {} : offers;
 }
 
 async function verifySkyTokenPurchase(result: NativeStoreResult, pilotId: string, contextId?: string): Promise<{ profile: unknown; reference: string; applied: boolean }> {
@@ -158,18 +162,21 @@ async function verifySkyTokenPurchase(result: NativeStoreResult, pilotId: string
   return { profile: payload.profile, reference: payload.reference, applied: payload.applied === true };
 }
 
-export async function purchaseNativeSkyTokenPack(packId: SkyTokenPackId, pilotId: string): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown; reference?: string; applied?: boolean }> {
-  if (!nativePurchaseProvider || (nativeStoreKitBuild && !await iosCommercialAccess())) throw new Error('Native store is unavailable.');
+export async function purchaseNativeSkyTokenPack(packId: SkyTokenPackId, pilotId: string, pilotCurrent: () => boolean): Promise<{ state: 'cancelled' | 'pending' | 'completed'; profile?: unknown; reference?: string; applied?: boolean }> {
+  if (!nativePurchaseProvider || (nativeStoreKitBuild && (!await iosCommercialAccess('purchases') || !pilotCurrent()))) throw new Error('Native store is unavailable.');
   const response = await apiFetch(apiUrl('/api/sky-tokens/native/context'), {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Expected-Pilot': pilotId }, body: JSON.stringify({ packId }),
   });
   const context = await response.json() as Partial<PurchaseContext> & { error?: string };
   if (!response.ok || !context.contextId || !context.storeAccountId || context.productId !== skyTokenProductId(packId))
     throw new Error(context.error ?? 'Native store is unavailable.');
+  if (nativeStoreKitBuild && (!await iosCommercialAccess('purchases') || !pilotCurrent())) throw new Error('Native store is unavailable.');
   const result = await NativePurchase.purchase({ productId: context.productId, accountToken: context.contextId,
     storeAccountId: context.storeAccountId, ...storeOfferCheck(packId) });
   if (result.state === 'cancelled' || result.state === 'pending') return { state: result.state };
   if (result.productId !== context.productId) throw new Error('Unexpected store product.');
+  // Leave the signed transaction unfinished for the original pilot to recover.
+  if (nativeStoreKitBuild && !pilotCurrent()) throw new Error('Sign back into the original pilot to verify the purchase.');
   return { state: 'completed', ...await verifySkyTokenPurchase(result, pilotId, context.contextId) };
 }
 

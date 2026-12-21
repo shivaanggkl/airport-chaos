@@ -19,7 +19,7 @@ test('staging only, unique existing credentials and real Duel pairs within the c
     { pilots: [pilots[0], { ...pilots[1], cookie: pilots[0].cookie }] }])
     await assert.rejects(fly({ ...options, ...changes }));
   assert.equal(requests.mock.callCount(), 0);
-  for (const count of [5, 6, 8, 10, 15, 20, 25, 35, 50]) {
+  for (const count of [5, 6, 8, 10, 15, 20, 25, 30, 32, 35, 50]) {
     const modes = plan('mixed', count);
     assert.equal(modes.length, count);
     assert.equal(new Set(modes).size, 4);

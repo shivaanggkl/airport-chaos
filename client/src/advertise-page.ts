@@ -1,4 +1,5 @@
-import { apiFetch, appStoreRelease, iosSponsorVisible } from './transport';
+import { compatibleDialog } from './ios-compatibility';
+import { apiFetch, appStoreRelease, iosEnrollmentAllowed } from './transport';
 import { legalConfig } from '../../shared/legal-config.mjs';
 import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './advertise-page.css';
@@ -18,7 +19,7 @@ const packageName = (item: AdvertisingPackage) =>
 function waitlist(init: RequestInit) {
   const url = sponsorshipApi('/api/sponsorship/waitlist');
   if (!appStoreRelease) return fetch(url, init);
-  if (!iosSponsorVisible()) return Promise.reject(new Error('Waitlist unavailable'));
+  if (!iosEnrollmentAllowed()) return Promise.reject(new Error('Waitlist unavailable'));
   return apiFetch(url, init);
 }
 
@@ -109,7 +110,7 @@ export function mountAdvertiseExperience(root: HTMLElement, options: Options): {
   const form = root.querySelector<HTMLFormElement>('[data-form]')!;
   const status = root.querySelector<HTMLElement>('[data-status]')!;
   const submit = root.querySelector<HTMLButtonElement>('[data-submit]')!;
-  const dialog = root.querySelector<HTMLDialogElement>('.adp-dialog')!;
+  const dialog = compatibleDialog(root.querySelector<HTMLDialogElement>('.adp-dialog')!);
   const dialogTitle = createContextPageTitle('', 2);
   dialogTitle.id = 'adp-dialog-title';
   dialog.querySelector('header')!.prepend(dialogTitle);

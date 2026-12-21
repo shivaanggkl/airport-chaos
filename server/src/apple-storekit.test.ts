@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { skyTokenPacks, type SkyTokenPackId } from '../../shared/sky-token-economy.mjs';
 import { NativePurchaseLedger, NativePurchaseVerifier } from './native-purchases.js';
@@ -9,17 +12,17 @@ import { PilotSessionStore } from './session-auth.js';
 const bundleId = 'com.vadensoftware.airportchaos';
 const envelope = 'signed-fixture-'.repeat(12);
 
-function fixture() {
-  const profiles = new PlayerProfileStore(':memory:');
+function fixture(path = ':memory:') {
+  const profiles = new PlayerProfileStore(path);
   const db = profiles.purchaseDatabase;
   const env = { NODE_ENV: 'test' };
-  const ledger = new NativePurchaseLedger(':memory:', env, db);
+  const ledger = new NativePurchaseLedger(path, env, db);
   const verifier = new NativePurchaseVerifier(env);
   const pilotId = 'synthetic-pilot-a';
   const accountId = 'synthetic-account-a';
   profiles.getOrCreate(pilotId, 'Pilot A');
   profiles.getOrCreate('synthetic-pilot-b', 'Pilot B');
-  new PilotSessionStore(':memory:', db);
+  new PilotSessionStore(path, db);
   db.exec(`INSERT INTO accounts VALUES('synthetic-account-a',1,1),('synthetic-account-b',1,1);
     INSERT INTO account_profile_links VALUES('synthetic-account-a','synthetic-pilot-a',1),('synthetic-account-b','synthetic-pilot-b',1);`);
   let note: Record<string, unknown>;
@@ -42,12 +45,13 @@ function fixture() {
       productId: context.productId, environment: 'sandbox', accountBinding: context.contextId, purchasedAt: signed.purchaseDate };
     return { signed, receipt };
   }
-  async function deliver(notificationUUID: string, notificationType: string, signedDate: number, data: Record<string, unknown>) {
+  async function deliver(notificationUUID: string, notificationType: string, signedDate: number, data: Record<string, unknown>,
+                         target = { ledger, profiles }) {
     transaction = data;
     note = { notificationUUID, notificationType, signedDate, data: { signedTransactionInfo: 'payment' } };
     const event = await verifier.decodeAppleNotification(envelope);
     assert.ok(event.tokenEvent);
-    return ledger.settleAppleTokens(profiles, event.notificationId, event.tokenEvent);
+    return target.ledger.settleAppleTokens(target.profiles, event.notificationId, event.tokenEvent);
   }
   async function withdraw(signedAppTransactionInfo?: string) {
     note = { notificationUUID: 'offline-withdrawal', notificationType: 'RESCIND_CONSENT', appData: { signedAppTransactionInfo } };
@@ -84,6 +88,45 @@ test('all four Apple packs settle once in either device/server order and stay bo
     assert.equal(f.count("wallet_transactions WHERE currency='SKY_TOKENS'"), receipts);
   }
   f.db.close();
+});
+
+test('an Ask to Buy approval after context expiry and restart credits only the original account once', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'airport-chaos-ask-to-buy-'));
+  const path = join(dir, 'synthetic.sqlite');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const f = fixture(path);
+  const { signed, receipt } = f.purchase('SKY_TOKENS_500');
+  // Simulate a parent answering a day after the order. Pending requests
+  // have no receipt, and their local checkout window has long since elapsed.
+  f.db.prepare('UPDATE sky_token_purchase_contexts SET created_at=created_at-86400000, expires_at=expires_at-86400000 WHERE context_id=?')
+    .run(receipt.accountBinding);
+  assert.equal(f.balance(), 0);
+  assert.equal(f.count('sky_token_purchases'), 0);
+  f.db.close();
+
+  const profiles = new PlayerProfileStore(path);
+  const db = profiles.purchaseDatabase;
+  try {
+    const ledger = new NativePurchaseLedger(path, { NODE_ENV: 'test' }, db);
+    assert.throws(() => profiles.recordVerifiedSkyTokenPurchase({ ...receipt,
+      pilotId: 'synthetic-pilot-b', accountId: 'synthetic-account-b' }), /CONTEXT_INVALID/);
+    assert.equal(profiles.walletBalances('synthetic-pilot-b')!.skyTokens, 0);
+    assert.equal(profiles.walletBalances(f.pilotId)!.skyTokens, 0);
+    await f.deliver('approved', 'ONE_TIME_CHARGE', Date.now(), signed, { ledger, profiles });
+    assert.equal(profiles.recordVerifiedSkyTokenPurchase(receipt).applied, false);
+    assert.equal(profiles.walletBalances(f.pilotId)!.skyTokens, 500);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sky_token_purchases').get()!.n, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM wallet_transactions WHERE currency='SKY_TOKENS'").get()!.n, 1);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sky_token_purchase_contexts WHERE consumed_at IS NOT NULL').get()!.n, 1);
+    const revoked = { ...signed, revocationDate: Date.now() };
+    await f.deliver('revoke', 'REVOKE', revoked.revocationDate, revoked, { ledger, profiles });
+    await f.deliver('revoke-retry', 'REVOKE', revoked.revocationDate, revoked, { ledger, profiles });
+    assert.equal(profiles.walletBalances(f.pilotId)!.skyTokens, 0);
+    assert.throws(() => profiles.recordVerifiedSkyTokenPurchase(receipt), /REFUNDED/);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM wallet_transactions WHERE currency='SKY_TOKENS'").get()!.n, 2);
+  } finally {
+    db.close();
+  }
 });
 
 test('verified Apple partial refunds, reversals, repeat refunds and stale delivery never double-adjust', async () => {

@@ -2130,7 +2130,8 @@ async function handleHttpRequest(request: IncomingMessage, response: ServerRespo
       jsonResponse(response, 400, { permitted: false }); return;
     }
     // This endpoint never creates a guest or authenticates a session.
-    const permitted = nativePurchaseVerifier.appleEnabled && !nativePurchaseLedger.appleConsentWithdrawn(digest);
+    if (!nativePurchaseVerifier.appleEnabled) { jsonResponse(response, 503, { permitted: false }); return; }
+    const permitted = !nativePurchaseLedger.appleConsentWithdrawn(digest);
     jsonResponse(response, 200, { permitted }); return;
   }
   if (requestUrl.pathname === '/api/store/apple/notifications') {

@@ -126,7 +126,7 @@ import { combatThreatDirection } from '../../shared/combat-warning.mjs';
 import { killNotice } from '../../shared/kill-notice.mjs';
 import { DESTRUCTION_EFFECT_DURATION_SECONDS, DESTRUCTION_FRAGMENT_COUNT, MAX_DESTRUCTION_EFFECTS, groundContactVisualOffset, runwayVisualSurfaceOffset, smoothAirborneGroundContactOffset } from '../../shared/aircraft-visual-rules.mjs';
 import { admissionClaimed, cancelAdmission, exitDisconnectedFlight, flightTab, requestGameplay } from './gameplay-admission';
-import { apiFetch, apiUrl, appStoreRelease, freeIosBuild, internalTestFlight, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
+import { apiFetch, apiUrl, appStoreRelease, accountAccessReady, directInvitesAllowed, freeIosBuild, internalTestFlight, realtimeUrl, RealtimeSessionExpired, RealtimeServerFull } from './transport';
 import { realtimeClose } from '../../shared/realtime-connection.mjs';
 import { monitorConnectivity } from './connectivity';
 import { reconnectDelay } from '../../shared/native-transport.mjs';
@@ -1658,6 +1658,10 @@ function setAudioLevel(category: keyof AudioLevels, value: number): void {
 }
 let progressSaveTimer: number | undefined;
 let identityTransitionInProgress = false;
+function beginIdentityTransition(): void {
+  if (!identityTransitionInProgress && appStoreRelease) void rewardedAdProvider?.discard().catch(() => undefined);
+  identityTransitionInProgress = true;
+}
 
 function writePlayerProgress(): void {
   if (flightTestMode || identityTransitionInProgress || pendingImport) return;
@@ -4016,6 +4020,8 @@ async function continueJourneyWithAd(): Promise<void> {
       const statusResponse = await apiFetch(apiUrl(`/api/rewarded-ads/attempt-status?attemptId=${encodeURIComponent(ad.attemptId)}`));
       if (!statusResponse.ok) throw new Error('Unable to check video. Try again.');
       const status = await statusResponse.json() as {attemptStatus:string};
+      if (!pilot.current() || journeyAttempt?.attemptId !== failed.attemptId ||
+          journeyAttempt.finishedAt !== failed.finishedAt) throw new Error('Video request cancelled.');
       if (['REWARDED','PENDING_VERIFICATION','AD_STARTED'].includes(status.attemptStatus)) {
         pendingJourneyAd={attemptId:failed.attemptId,failureKey,adAttemptId:ad.attemptId};
       } else if (status.attemptStatus !== 'CREATED') {
@@ -6682,7 +6688,7 @@ flightAccountAvatarElement.addEventListener('error', () => {
 updateAuthHudControl();
 
 function cacheIdentityTransitionProfile(profile: NetworkProfile): void {
-  identityTransitionInProgress = true;
+  beginIdentityTransition();
   window.clearTimeout(progressSaveTimer);
   progressSaveTimer = undefined;
   try {
@@ -6710,7 +6716,7 @@ async function accountRequest(path: 'logout' | 'pilot-name', payload: Record<str
   const rotatesIdentity = path !== 'pilot-name';
   try {
     const pilot = flightPilotGuard();
-    if (rotatesIdentity) identityTransitionInProgress = true;
+    if (rotatesIdentity) beginIdentityTransition();
     const response = await apiFetch(apiUrl(`/api/auth/${path}`), {
       method: 'POST', headers: pilot.headers, body: JSON.stringify(payload),
     });
@@ -6743,6 +6749,7 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
   if (!configuredProviders(clientProviders).includes(provider)) return { ok: false, message: 'THIS PROVIDER IS NOT AVAILABLE ON THIS DEVICE' };
   try {
     if (nativeAuthPlatform) {
+      const pilot = flightPilotGuard();
       const startResponse = await apiFetch(apiUrl('/api/auth/native/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, action, guestSwitchConfirmed: true }),
       });
@@ -6753,6 +6760,7 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
       }
       const credential = await acquireNativeCredential(challenge as NativeAuthChallenge);
       if (credential.cancelled) return { ok: true, message: 'SIGN-IN CANCELLED' };
+      if (appStoreRelease && (!await accountAccessReady() || !pilot.current())) return { ok: false, message: 'SIGN-IN INTERRUPTED' };
       const completionBody = JSON.stringify({
         provider,
         state: challenge.state,
@@ -6760,7 +6768,7 @@ async function providerAccountRequest(provider: 'google' | 'apple', action: 'log
         ...(credential.displayName ? { displayName: credential.displayName } : {}),
       });
       credential.idToken = '';
-      identityTransitionInProgress = true;
+      beginIdentityTransition();
       const completeResponse = await apiFetch(apiUrl('/api/auth/native/complete'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: completionBody,
       });
@@ -8597,8 +8605,8 @@ function pilotMenuData(): PilotMenuData {
           remote.plane.position.z,
           `${remote.displayName} · last reported position`,
         ) : undefined,
-        challenge: cityRules.competitiveEnabled && !remote.isBot && remote.lifeState === 'alive' ? () => socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: remote.playerId, mode: 'dogfight' })) : undefined,
-        sprint: cityRules.competitiveEnabled && !remote.isBot && remote.lifeState === 'alive' ? () => {
+        challenge: cityRules.competitiveEnabled && directInvitesAllowed() && !remote.isBot && remote.lifeState === 'alive' ? () => socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: remote.playerId, mode: 'dogfight' })) : undefined,
+        sprint: cityRules.competitiveEnabled && directInvitesAllowed() && !remote.isBot && remote.lifeState === 'alive' ? () => {
           const destination = airports.filter((airport) => airport.id !== lastSuccessfulAirportId)
             .sort((left, right) => Math.hypot(left.x - airplane.position.x, left.z - airplane.position.z) - Math.hypot(right.x - airplane.position.x, right.z - airplane.position.z))[0];
           if (destination) socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: remote.playerId, mode: 'airportSprint', destinationAirportId: destination.id }));
@@ -8614,8 +8622,8 @@ function pilotMenuData(): PilotMenuData {
       altitudeMeters: player.altitudeMeters,
       ownedTerritories: ownedTerritoriesForPlayer(player.playerId),
       mostWanted: wantedPlayerId === player.playerId, king: kingPlayerId === player.playerId,
-      challenge: cityRules.competitiveEnabled && player.lifeState === 'alive' ? () => socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: player.playerId, mode: 'dogfight' })) : undefined,
-      sprint: cityRules.competitiveEnabled && player.lifeState === 'alive' ? () => {
+      challenge: cityRules.competitiveEnabled && directInvitesAllowed() && player.lifeState === 'alive' ? () => socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: player.playerId, mode: 'dogfight' })) : undefined,
+      sprint: cityRules.competitiveEnabled && directInvitesAllowed() && player.lifeState === 'alive' ? () => {
         const destination = airports.filter((airport) => airport.id !== lastSuccessfulAirportId)
           .sort((left, right) => Math.hypot(left.x - airplane.position.x, left.z - airplane.position.z) - Math.hypot(right.x - airplane.position.x, right.z - airplane.position.z))[0];
         if (destination) socket.send(JSON.stringify({ type: 'pvpChallengeInvite', opponentId: player.playerId, mode: 'airportSprint', destinationAirportId: destination.id }));
@@ -13122,7 +13130,7 @@ function stopRejectedConnection(code: number): void {
   if (protocolBlocked || realtimeStopped || flightExitPending || tutorialExitPending) return;
   // An inactive page must never overwrite the current pilot's local cache.
   if (code !== realtimeClose.trainingExpired) {
-    identityTransitionInProgress = true;
+    beginIdentityTransition();
     window.clearTimeout(progressSaveTimer);
   }
   cancelAdmission();
@@ -14653,7 +14661,7 @@ async function handleServerMessage(message: ServerMessage): Promise<void> {
     queueRewardFeedback(0, message.score);
     recordBestScore(score);
   } else if (message.type === 'pvpChallengeInvite') {
-    if(guidedTutorialActive){socket.send(JSON.stringify({type:'pvpChallengeResponse',challengeId:message.challenge.id,accept:false}));return;}
+    if(guidedTutorialActive || !directInvitesAllowed()){socket.send(JSON.stringify({type:'pvpChallengeResponse',challengeId:message.challenge.id,accept:false}));return;}
     const accepted = window.confirm(`${message.challenge.mode === 'dogfight' ? 'DOGFIGHT' : 'AIRPORT SPRINT'} CHALLENGE\nAccept?`);
     socket.send(JSON.stringify({ type: 'pvpChallengeResponse', challengeId: message.challenge.id, accept: accepted }));
   } else if (message.type === 'pvpChallengeState') {

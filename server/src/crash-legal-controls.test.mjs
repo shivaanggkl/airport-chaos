@@ -93,6 +93,16 @@ test('web privacy choices and family help are available before play without thir
   assert.doesNotMatch(privacy, /if you join the advertising waitlist|may see your pilot name, identifier/i);
 });
 
+test('iOS disclosures distinguish eligibility, family permissions, rewarded videos and email opt-in', () => {
+  const terms = policyPage('/terms');
+  const privacy = policyPage('/privacy');
+  assert.doesNotMatch(terms + privacy, /eligible adults/i);
+  assert.match(terms, /parent or guardian to approve the purchase[\s\S]*verifying the completed purchase/);
+  assert.match(privacy, /optional in some places and required in others/);
+  assert.match(privacy, /non-personalized ads[\s\S]*report an ad/);
+  assert.match(privacy, /separately opt in to receive email[\s\S]*support to withdraw/);
+});
+
 test('desktop controls bar is centered, single-line, gold, and still hidden for touch layouts', () => {
   const bar = css.match(/\.desktop-controls-help\s*\{[^}]+\}/s)?.[0] ?? '';
   assert.match(bar, /left:\s*50%/);

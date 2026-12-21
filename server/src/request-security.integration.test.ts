@@ -169,7 +169,7 @@ test('production enforces session, request and QA boundaries even with tester fl
   assert.equal((await lookup(origin, digest)).status, 403);
   assert.equal((await lookup(iosOrigin, 'malformed')).status, 400);
   const unconfigured = await lookup(iosOrigin, digest);
-  assert.equal(unconfigured.status, 200);
+  assert.equal(unconfigured.status, 503);
   assert.equal(unconfigured.headers.has('set-cookie'), false);
   assert.deepEqual(await unconfigured.json(), { permitted: false });
   const rejectedNotification = await fetch(endpoint + '/api/store/apple/notifications', {

@@ -8,16 +8,16 @@ Ecleva LLC · `com.vadensoftware.airportchaos` · intended free US iPhone and iP
 
 ## In-App Purchases
 
-All four US-only, repeatable Sky Token consumables were created and localized in App Store Connect. Each is in **Prepare for Submission**.
+All four US-only, repeatable Sky Token consumables were created and localized in App Store Connect. Each is in **Prepare for Submission**. Sandbox review instructions were saved for all four drafts. None was submitted.
 
 | Sky Tokens | Verified US price | Review material still needed |
 | ---: | ---: | --- |
-| 100 | $1.00 | Genuine 100-token purchase sheet and review notes |
-| 500 | $5.00 | Genuine 500-token purchase sheet and review notes |
-| 1,200 | $12.00 | Genuine 1,200-token purchase sheet and review notes |
-| 2,400 | $24.00 | Genuine 2,400-token purchase sheet and review notes |
+| 100 | $1.00 | Genuine 100-token purchase screen |
+| 500 | $5.00 | Genuine 500-token purchase screen |
+| 1,200 | $12.00 | Genuine 1,200-token purchase screen |
+| 2,400 | $24.00 | Genuine 2,400-token purchase screen |
 
-Use the matching sandbox StoreKit sheet for each review screenshot, without personal information. Keep these separate from marketing screenshots. Verify the actual localized price, eligible signed-in adult path and server fulfillment for each product. In each product’s review notes identify the exact in-game route, amount, account binding, non-expiring balance and recovery path. Include all four with the first app submission. Follow the [StoreKit checks](native-purchase-setup.md) before claiming completion.
+Show each [purchase in the app](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/) using its sandbox StoreKit price, quantity and Buy button, without personal information. Keep these separate from marketing screenshots. Verify eligible signed-in teen and adult flows, including [Ask to Buy](https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-xcode), account binding, fulfillment, recovery and refunds. Check the saved review notes against the actual sandbox route. Include all four with the first app submission. Follow the [StoreKit checks](native-purchase-setup.md) before claiming completion.
 
 ## English (US) listing
 
@@ -42,7 +42,7 @@ Want a break from combat? Pick Solo Free Fly to explore the city without a missi
 
 Play as a guest or sign in with Apple or Google. Keep your guest session to keep access to guest progress. An internet connection is required, including for solo flights. If all flight spots are taken, you can keep browsing and try again later.
 
-For players aged 13 and older. The app checks the age range shared by your Apple Account before play. Family settings may limit access. Eligible adults can buy Sky Tokens for aircraft and cosmetics. Purchases are optional.
+For players aged 13 and older. The app checks age eligibility before play. Family settings and local rules may limit access to some features. Eligible signed-in players can buy Sky Tokens for aircraft and cosmetics. Purchases are optional and may require a parent or guardian’s approval.
 
 **Before submitting [version information](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)** — Check the final menu routes in `client/src/bootstrap.ts` and mission counts in `shared/journey-categories.mjs`. Keep unavailable modes and offers out of the listing. After the authorized production cutover, open both links above, [Terms](https://fly.vadensoftware.com/terms) and [deletion help](https://fly.vadensoftware.com/support#account-deletion) without a session. Check support@vadensoftware.com is displayed and help works on mobile. Declare third-party content and confirm mobile rights before attesting to permission. For [AdMob verification](ios-admob.md), use the approved developer page as the Marketing URL once verified. Keep the optional preview video blank.
 
@@ -56,7 +56,7 @@ Use [Apple’s definitions](https://developer.apple.com/help/app-store-connect/r
 | Infrequent | Horror or fear (Dr. Boss transformation and monster battles). |
 | None | Realistic or graphic sadistic violence, profanity or crude humor, substance references, mature or suggestive themes, sexual content or nudity including graphic content, medical guidance. |
 | No | Health or wellness advice, unrestricted web access, social media, [shared real-world location, dating and relationships](https://developer.apple.com/news/?id=yxkh08us), real-money gambling, loot boxes. |
-| Yes | Age assurance through Apple’s Declared Age Range. Confirm final signing and behavior. |
+| Yes | Apple includes Declared Age Range under Age Assurance. Confirm final signing and explain any local screening path in review notes. A self-reported band alone does not establish verification. |
 | Check actual controls | Assess parental controls separately from age screening, Screen Time communication limits and approval of significant changes. |
 | Yes if available | Paid advertising, including optional rewarded videos and paid sponsorship placements. Check the final reachable configuration. |
 | No if direct communication is absent | Messaging or chat. No free-form chat identified. Check directed multiplayer challenges for communication between players before filing. |
@@ -71,7 +71,7 @@ The intended audience is 13+ and the app is outside the Kids category. Review th
 
 - **Icon** — `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` is an opaque 1024 × 1024 PNG. The earlier signed build 3 selects [AppIcon](https://developer.apple.com/help/app-store-connect/manage-app-information/add-an-app-icon/) for both iPhone and iPad and includes the corresponding icon files.
 - **[Screenshots](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)** — Supply 1–10 landscape PNG or JPEG images for each required set. Use 2796 × 1290 or 2868 × 1320 for large Dynamic Island iPhone and 2752 × 2064 for 13-inch iPad (2732 × 2048 also accepted). Use genuine gameplay from each matching form factor. Capture a clean Solo Free Fly skyline, Rookie Rush rings and a Coin Hunt if available. Keep controls and required credits visible. Avoid private names, staging markers, locked offers and violent imagery. [Guideline 2.3](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata) requires actual use and 4+ appropriate marketing material. Never stretch a phone image into an iPad capture.
-- **SDK** — The earlier export targeted iOS and iPadOS 15.0 in landscape. The commercial age check needs iOS or iPadOS 26+ and blocks access on older systems. Verify deployment targets, entitlement, device compatibility and listing against the final archive. Resolve any advertised but unusable OS versions before submission. Local Xcode 27.0 and SDK 27.0 meet the [current SDK 26 minimum](https://developer.apple.com/news/upcoming-requirements/). Recheck [submission requirements](https://developer.apple.com/app-store/submitting/) on upload day, including any new device image sizes.
+- **SDK** — The deployment target remains iOS and iPadOS 15.0 in landscape. Local Xcode 27.0 and SDK 27.0 meet the [current SDK 26 minimum](https://developer.apple.com/news/upcoming-requirements/). The build SDK does not set the oldest supported OS. Verify [version-specific eligibility](ios-privacy-release.md#access-family-controls-and-withdrawal), signatures and actual launch on supported devices. Resolve any advertised but unusable OS versions before submission. Recheck [submission requirements](https://developer.apple.com/app-store/submitting/) on upload day, including any new device image sizes.
 - **[Export compliance](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)** — Encryption is used. The app uses system HTTPS, secure WebSockets and Apple/Google authentication. In 1.0 (3) the linked app and Capacitor import system SHA-256, and the app imports system trust evaluation. The packaged JavaScript and inspected binaries showed no additional cipher implementation. Repeat the inventory for build 4, including the new advertising, consent and transaction code. Earlier checks cannot establish the new export classification. Proposed answer is neither additional algorithm type if the publisher confirms only Apple OS encryption is used. Apple requires no encryption documents in that case. Only declare [non-exempt encryption false](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption) after documenting that determination. An absent key is not an exemption. If another implementation is present, complete Apple’s questionnaire for it before submission.
 
 ### Prepared gameplay images
@@ -88,13 +88,13 @@ The previous 1.0 (3) export was 105,145,697 bytes, signed by Apple Distribution 
 
 **Draft notes — verify production routes and complete the purchase instructions before submission**
 
-> Use landscape orientation, an internet connection and an Apple Account that can share an eligible age range. Allow age range sharing when prompted. Guest play also requires this check. Select Play as Guest if prompted. Go to Missions → Brick Shore → Start Training. After training, choose Missions → Sky Plains → View Missions → 1 (Rookie Rush). For exploration, choose Free Fly and an available city. Use Skip Intro to skip a cinematic.
+> Use landscape orientation, an internet connection and an eligible Apple Account. Complete the age and family permission checks presented on the device. Guest play also requires eligibility. Select Play as Guest if prompted. Go to Missions → Brick Shore → Start Training. After training, choose Missions → Sky Plains → View Missions → 1 (Rookie Rush). For exploration, choose Free Fly and an available city. Use Skip Intro to skip a cinematic.
 >
 > Open Collection to equip owned aircraft and appearances. Optional sign-in is available from the pilot profile. Settings → Help opens policies and support. Signed-in players can use Settings → Account → Request Account Deletion, then Send Request and verify with the same provider. If full, use Try Again after the retry interval or Back. No push prompts are planned.
 >
-> Use the adult review account for the optional Sky Token packs. The server verifies each purchase for that pilot. Any outstanding refunded Token deficit is settled before the remaining Tokens become spendable. Review the four consumable items included with the app.
+> Use the eligible signed-in review account for the optional Sky Token packs. Tap the Sky Tokens balance in the Hub and select a pack. Apple may require family approval. The server verifies each completed purchase for that pilot. Any outstanding refunded Token deficit is settled before the remaining Tokens become spendable. Review the four consumable items included with the app.
 
-Provide a reachable review contact’s name, phone and email privately in App Review Information. Verify full access under [guideline 2.1](https://developer.apple.com/app-store/review/guidelines/#app-completeness). Supply the verified tap path to StoreKit and explain which ad placements, privacy choices, ad reporting and sponsor waitlist are reachable. Guest gameplay requires an eligible Apple age signal and successful consent check. Under-13, unavailable, withdrawn or restricted access cannot be bypassed for review. For gated account features, provide a working non-expiring review account with provider instructions in the secure fields, including any additional access needed. If security or legal obligations preclude that, obtain Apple’s prior agreement for a full demo mode. Never include personal credentials, privileged accounts or a login bypass. Keep the backend available through review.
+Provide a reachable review contact’s name, phone and email privately in App Review Information. Verify full access under [guideline 2.1](https://developer.apple.com/app-store/review/guidelines/#app-completeness). Supply the verified tap path to StoreKit and explain which ad placements, privacy choices, ad reporting and sponsor waitlist are reachable. Do not bypass age, family or withdrawal checks for review. Provide a working non-expiring review account with provider instructions in the secure fields. Isolate sandbox settlement and balances from real accounts. If security or legal obligations preclude review access, obtain Apple’s prior agreement for a full demo mode. Never include personal credentials, privileged accounts or a login bypass. Keep the backend available through review.
 
 ## Release controls for the authorized submission
 

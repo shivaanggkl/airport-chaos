@@ -1,3 +1,4 @@
+import { clonePlainData } from './ios-compatibility';
 import {CinematicImpactBlast,cinematicImpactTexture} from './cinematic-impact';
 import {finalWarlordDowntownYaw,pursuitWarlord,pursuitWarlordDowntownYaw} from '../../shared/pursuit-warlord.mjs';
 import {M19_DOWNTOWN} from './m19-intro';
@@ -417,7 +418,7 @@ export class MonsterArrivalView {
     const oldPhase=this.state?.phase,firstTitan=!!state.titan&&!this.state?.titan;
     if(firstTitan){this.creature.root.position.set(state.x,state.y+(state.titan?.poseOffsetY??0),state.z);this.creature.root.rotation.y=state.yaw;}
     this.state=state;
-    if(state.titan){this.renderedTitan??=structuredClone(state.titan);this.creature.setTitanPose(this.renderedTitan);this.setTitanState(state);}this.target.set(state.x,state.y+(state.titan?.poseOffsetY??0),state.z);
+    if(state.titan){this.renderedTitan??=clonePlainData(state.titan);this.creature.setTitanPose(this.renderedTitan);this.setTitanState(state);}this.target.set(state.x,state.y+(state.titan?.poseOffsetY??0),state.z);
     this.swipeAgeMs=state.handSwipe ? state.serverNow-state.handSwipe.startedAt : 0;
     this.creature.setJumpProgress(state.jumpProgress??null);
     this.creature.setMotion(state.velocity?.x??0,state.velocity?.z??0,state.yawVelocity??0,

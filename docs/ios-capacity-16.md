@@ -13,6 +13,17 @@ The optimized staging acceptance run at `e1b1aa1e` used six active synthetic pil
 
 No lost results, rejected movement or errors. Six of 13 public and five of six mixed 10-second windows with overruns also showed throttling. This does not establish causality. Earlier, **before optimization**, public 10 had 25.76 ms p95. Mixed 15 missed 48 and 31 ticks in repeated trials. No optimized 25-player Render result exists. A previous local build (07B.1) reached 16.47 ms public p95 at 25, 20.55 at 35 and 23.36 at 50.
 
+## Latest staging evidence
+
+On December 20, 2026, staging `742fcd4d` (QA `e0ec2bd2`) ran two six-pilot screens with 60 seconds of warm-up and 180 seconds measured per mode. These results predate the revised iOS age checks.
+
+| Workload | Loop p95 | Highest minute CPU / Render RAM | Peak container including cache | Isolated missed ticks |
+|---|---:|---:|---:|---:|
+| Public Free Fly | 12.648 ms | 16.223% / 254.844 MiB | 389.66 MiB | 3 |
+| Mixed | 12.050 ms | 15.788% / 260.305 MiB | 413.195 MiB | 2 |
+
+No unexpected disconnects or lost results. The three duel receipts reconciled to zero net Credits. During mixed play, 390.98–392.03 MiB total usage exceeded the 387 MiB backup preflight ceiling (35.06 MiB database, zero WAL, 72 MiB reserve). No worker started. Keep the existing low-activity schedule, retry and memory guard. Before the next protected run check disk headroom (72.78% used at that observation), backup freshness and cache-inclusive memory. Measure the worker only when preflight permits. A successful idle backup cannot certify a backup during play. Keep six until the ladder and stability test below pass.
+
 ## Local capacity screen
 
 Compiled server at `de184048` on an 8 GB Mac with loopback-only synthetic pilots, disposable SQLite files, no remote traffic. Each screen used 30 s warm-up plus 60 s measurement (90 s during backup). Mixed means public flight, Journey, Air Assault and paired Sky Duel. Percent CPU uses the previous 0.5-CPU normalization. RSS is peak **process** memory sampled every ten seconds. These are short local measurements. Render throttling, total container memory and true available headroom cannot be derived from them.
