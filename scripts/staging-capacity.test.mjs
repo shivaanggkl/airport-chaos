@@ -4,8 +4,13 @@ import { measure, options, review, safety, stagingSSH, usage } from './staging-c
 
 const revision = 'a'.repeat(40);
 const args = ['--staging', revision, 'public', '10'];
+const MiB = 1024 ** 2;
+const starter = { cores: 0.5, memoryBytes: 512 * MiB };
+const standard = { cores: 1, memoryBytes: 2048 * MiB };
 const window = {
   revision, type: 'window', elapsedMs: 10000, players: 10, active: 10, joins: 10,
+  limits: starter, containerCpu: 42, periods: 100, throttledPeriods: 1, throttledMs: 15,
+  peakContainerMemory: 340 * MiB, memory: { container: { current: 320 * MiB, working: 300 * MiB } },
   modes: { 'free-fly': 10 }, matches: 0, db: 1, wal: 0, free: 1000, accepted: 1000, sent: 1,
   bytes: 10, buffered: 0, lost: 0, errors: 0, locks: 0, rejected: 0, overruns: 0, dropped: 0,
   peakRss: 250e6, meanRss: 200e6, cpu: 40, p95: 12, totalResults: 0,
@@ -51,7 +56,7 @@ test('trailing minute and peak differ, and safety stops use consecutive independ
 test('low process RSS and CPU cannot clear a sustained container failure', () => {
   const rows = Array.from({ length: 6 }, () => ({ ...window, containerCpu: 50,
     memory: { container: { working: 384 * 1024 ** 2 } } }));
-  const result = () => review(rows, { elapsedMs: 60000, joins: 0, p50: 10, p95: 12, p99: 16 }, {});
+  const result = () => review(rows, { limits: starter, elapsedMs: 60000, joins: 0, p50: 10, p95: 12, p99: 16 }, {});
   assert.equal(result().exceeded, false);
   for (const row of rows) row.memory.container.working = 396.3125 * 1024 ** 2;
   assert.equal(result().exceeded, true);
@@ -65,15 +70,38 @@ test('low process RSS and CPU cannot clear a sustained container failure', () =>
   assert.throws(result, /Incomplete resource metrics/);
 });
 
-function fixture(change = {}, pilotSample = () => ({})) {
+test('quota-relative limits reject gaps and mixed allocations, preserving the 90% peak and 75% sustained stops', async () => {
+  for (const limits of [starter, standard]) {
+    const peak = limits.memoryBytes * .9;
+    const observe = safety();
+    observe({ ...window, limits, peakContainerMemory: Math.floor(peak) });
+    assert.throws(() => observe({ ...window, limits, peakContainerMemory: Math.ceil(peak) }), /RAM safety stop/);
+    const rows = Array.from({ length: 6 }, () => ({ ...window, limits, memory: { container: { working: limits.memoryBytes * .75 } } }));
+    const result = () => review(rows, { limits, elapsedMs: 60000, joins: 0, p50: 10, p95: 12, p99: 16 }, {});
+    assert.equal(result().exceeded, false);
+    for (const row of rows) row.memory.container.working++;
+    assert.equal(result().exceeded, true);
+  }
+  const upgraded = fixture({}, undefined, standard);
+  await upgraded.run();
+  assert.deepEqual(upgraded.emitted.at(-1).limits, standard);
+  for (const change of [{ limits: null }, { limits: { ...starter, cores: 1 } }, { limits: standard },
+      { peakContainerMemory: null }, { containerCpu: null }, { memory: {} }, { throttledPeriods: null }]) {
+    const invalid = fixture(change);
+    await assert.rejects(invalid.run, /allocation|Missing telemetry|Incomplete container memory/);
+    assert.ok(invalid.cleaned());
+  }
+});
+
+function fixture(change = {}, pilotSample = () => ({}), limits = starter) {
   let at = 0, reset, closed = false, cancelled = false;
   const emitted = [];
   const monitor = { async next(command) {
-    if (!at) return { ...window, type: 'ready', players: 0, at: ++at };
-    if (command === 'reset') return { type: 'reset', revision, at: reset = at, db: 1, wal: 0, joins: 10 };
-    if (command === 'finish') return { type: 'summary', at, elapsedMs: at - reset, p50: 10, p95: 19,
+    if (!at) return { ...window, limits, type: 'ready', players: 0, at: ++at };
+    if (command === 'reset') return { ...window, limits, type: 'reset', at: reset = at };
+    if (command === 'finish') return { type: 'summary', limits, at, elapsedMs: at - reset, p50: 10, p95: 19,
       p99: 26, joins: 10, totalResults: 0, activeSeconds: { 'free-fly': 1800 } };
-    return { ...window, at: at += 10000, ...change };
+    return { ...window, limits, at: at += 10000, ...change };
   } };
   const team = { snapshot: () => ({ ...window, transitions: 0, messages: 1, totalResults: 0,
     boosts: 2, shots: 5, rttP95Ms: 40, jitterMs: 7, driverLagP95Ms: 3, activeSeconds: { 'free-fly': 1800 },
