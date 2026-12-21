@@ -9,8 +9,19 @@ import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { initializeDatabase } from './database-migration.js';
 import { DeploymentDrain } from './deployment-drain.js';
-import { releaseControl } from './release-snapshot.js';
-import { cutoverEvidence } from './staging-cutover.js';
+import { pausePath, releaseControl } from './release-snapshot.js';
+import { cutoverEvidence, handoffLifetime } from './staging-cutover.js';
+import { verifyBackup } from './database-backup.js';
+
+async function requestControl(path: string, command: string) {
+  const socket = connect(path);
+  let data = '';
+  socket.on('data', part => { data += part; });
+  const done = once(socket, 'end');
+  socket.write(command + '\n');
+  await done;
+  return data.trim();
+}
 
 test('the private barrier refuses busy flights and drains requests, scheduled writes and workers before locking', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'drain-'));
@@ -37,15 +48,7 @@ test('the private barrier refuses busy flights and drains requests, scheduled wr
     db.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  async function send(command: string) {
-    const socket = connect(control.path);
-    let data = '';
-    socket.on('data', part => { data += part; });
-    const done = once(socket, 'end');
-    socket.write(command + '\n');
-    await done;
-    return data.trim();
-  }
+  const send = (command: string) => requestControl(control.path, command);
   const request = 'pause ' + runtime + ' ' + candidate;
   const phase = async () => JSON.parse(await send('status ' + runtime)).phase;
   assert.equal(await send(request), 'refused');
@@ -82,6 +85,75 @@ test('the private barrier refuses busy flights and drains requests, scheduled wr
   assert.equal(await send(request), 'refused');
   assert.throws(() => write.run('late'), /locked/);
   assert.equal(db.prepare("SELECT count(*) AS n FROM profile_store_metadata WHERE value='saved'").get()?.n, 2);
+});
+
+test('same-revision staging restart drains, locks and expires without issuing or changing cutover evidence', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'resize-'));
+  const database = join(dir, 'fixture.sqlite');
+  const runtime = 'b'.repeat(40), other = 'c'.repeat(40);
+  initializeDatabase(database);
+  const env = process.env;
+  process.env = { ...env, RENDER_GIT_COMMIT: runtime };
+  const db = new DatabaseSync(database);
+  db.exec('PRAGMA busy_timeout=0');
+  const receipt = 'staging:' + runtime;
+  db.prepare("INSERT INTO profile_store_metadata VALUES ('release_cutover',?)").run(receipt);
+  const evidence = database + '.cutover-' + runtime;
+  const marker = pausePath(database, runtime);
+  const preserved = [evidence + '.json', evidence + '.sealed', pausePath(database, other)];
+  for (const file of preserved) writeFileSync(file, 'previous', { mode: 0o600 });
+  const gate = new DeploymentDrain();
+  let idle = false;
+  let stopped = 0;
+  const control = releaseControl(database, 'staging', runtime, () => idle, () =>
+    gate.stop(async () => { stopped++; }));
+  const production = releaseControl(database, 'production', runtime, () => true, async () => assert.fail());
+  t.after(() => {
+    process.env = env;
+    control.close();
+    production.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const send = (command: string) => requestControl(control.path, command);
+  const status = async () => JSON.parse(await send('status ' + runtime));
+  const request = 'restart ' + runtime + ' ' + runtime;
+  assert.equal(await requestControl(production.path, request), 'refused');
+  assert.equal(await send(request), 'refused');
+  idle = true;
+  assert.equal(await send('restart ' + runtime + ' ' + other), 'refused');
+  assert.equal(await send('pause ' + runtime + ' ' + runtime), 'refused');
+  assert.equal(gate.paused, false);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.equal(JSON.parse(await send(request)).phase, 'draining');
+  for (let i = 0; i < 200 && (await status()).phase === 'draining'; i++) await wait(20);
+  const held = await status();
+  assert.equal(held.phase, 'held');
+  assert.equal(held.runtime, runtime);
+  assert.equal(held.candidate, runtime);
+  assert.equal(stopped, 1);
+  assert.equal(gate.paused, true);
+  assert.throws(() => db.exec('BEGIN IMMEDIATE'), /locked/);
+  const backup = await verifyBackup(join(database + '.backups', held.id));
+  assert.equal(backup.revision, runtime);
+  assert.equal(backup.kind, 'predeploy');
+  assert.equal(held.expires, Date.parse(backup.createdAt) + handoffLifetime);
+  for (const forbidden of [request, 'pause ' + runtime + ' ' + other,
+    'handoff ' + runtime + ' ' + runtime, 'handoff ' + runtime + ' ' + other])
+    assert.equal(await send(forbidden), 'refused');
+  assert.deepEqual(await status(), held);
+  t.mock.timers.tick(handoffLifetime);
+  assert.equal((await status()).phase, 'expired');
+  assert.equal(gate.paused, true);
+  assert.equal(await send(request), 'refused');
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.equal(db.prepare("SELECT value FROM profile_store_metadata WHERE key='release_cutover'").get()?.value, receipt);
+  assert.equal(existsSync(marker), false);
+  for (const file of preserved) assert.equal(readFileSync(file, 'utf8'), 'previous');
+  const replacement = releaseControl(database, 'staging', runtime, () => true, async () => assert.fail());
+  t.after(() => replacement.close());
+  assert.deepEqual(JSON.parse(await requestControl(replacement.path, 'status ' + runtime)),
+    { scope: 'staging', runtime, phase: 'ready' });
 });
 
 test('an interrupted holder withdraws its authorization before serving status', async t => {
