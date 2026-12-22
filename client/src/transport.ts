@@ -70,8 +70,8 @@ let pinnedProof: string | undefined;
 // Only the native bridge can attest a signed AppTransaction. A review result
 // also requires the staging server's independent verification. No JS inputs,
 // persistent settings or fallback routes may select a different environment.
-export async function readAppleStoreProof() {
-  const proof = await NativePurchase.consentStatusKey();
+export async function readAppleStoreProof(refresh = false) {
+  const proof = await NativePurchase.consentStatusKey({ refresh });
   const { transactionDigest, unsupported, reviewSandbox: review } = proof;
   if (review !== undefined && (review !== true || import.meta.env?.MODE !== 'appstore'))
     throw new Error('Unexpected store environment.');

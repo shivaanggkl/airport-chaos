@@ -18,10 +18,10 @@ export const nativePurchaseProvider: NativePurchaseProvider | undefined = !inter
 let checkedTransaction: string | undefined;
 // Only a native iOS 15 response indicates a missing API. A failed query,
 // changed account or invalid proof can never trigger the older-OS path.
-export async function appleConsentStatus(): Promise<'permitted' | 'denied' | 'unsupported' | 'unavailable'> {
+export async function appleConsentStatus(refresh = false): Promise<'permitted' | 'denied' | 'unsupported' | 'unavailable' | 'verify'> {
   if (!nativeStoreKitBuild || nativePurchaseProvider !== 'apple') return 'unavailable';
   try {
-    const { transactionDigest, unsupported } = await readAppleStoreProof();
+    const { transactionDigest, unsupported } = await readAppleStoreProof(refresh);
     if (unsupported === true && transactionDigest === undefined && !checkedTransaction) return 'unsupported';
     if (unsupported !== undefined || typeof transactionDigest !== 'string' || !/^[0-9a-f]{64}$/.test(transactionDigest) ||
         (checkedTransaction && checkedTransaction !== transactionDigest)) return 'unavailable';
@@ -39,7 +39,9 @@ export async function appleConsentStatus(): Promise<'permitted' | 'denied' | 'un
     if (permitted !== true) return permitted === false ? 'denied' : 'unavailable';
     checkedTransaction = transactionDigest;
     return 'permitted';
-  } catch { return 'unavailable'; }
+  } catch (error) {
+    return (error as { code?: string } | null)?.code === 'APP_TRANSACTION_UNAVAILABLE' ? 'verify' : 'unavailable';
+  }
 }
 
 export function watchNativeSkyTokenUpdates(recover: () => void): void {
