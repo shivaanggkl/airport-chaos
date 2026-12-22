@@ -27,6 +27,7 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var updates: Task<Void, Never>?
+    @MainActor private var mayRefreshAppTransaction = false
 
     public override func load() {
 #if AIRPORT_CHAOS_COMMERCIAL && !AIRPORT_CHAOS_AD_TEST
@@ -125,9 +126,22 @@ public final class NativePurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["unsupported": true])
                 return
             }
-            guard let result = try? await AppTransaction.shared,
-                  case .verified(let app) = result, app.bundleID == Bundle.main.bundleIdentifier,
-                  !app.appTransactionID.isEmpty else {
+            // StoreKit refresh can display a system sign-in sheet. Only offer it
+            // after a failed lookup, and only on an explicit verification tap.
+            let refresh = call.getBool("refresh") == true && self.mayRefreshAppTransaction
+            self.mayRefreshAppTransaction = false
+            let result: VerificationResult<AppTransaction>?
+            if refresh {
+                result = try? await AppTransaction.refresh()
+            } else {
+                result = try? await AppTransaction.shared
+            }
+            guard let result, case .verified(let app) = result else {
+                self.mayRefreshAppTransaction = true
+                call.reject("App Store verification required.", "APP_TRANSACTION_UNAVAILABLE")
+                return
+            }
+            guard app.bundleID == Bundle.main.bundleIdentifier, !app.appTransactionID.isEmpty else {
                 call.reject("Unable to verify app access.")
                 return
             }

@@ -11,7 +11,7 @@ export type NativeStoreResult = {
 export type StoreOfferCheck = { usdCents?: number; sandboxOnly?: boolean };
 
 export const NativePurchase = registerPlugin<{
-  consentStatusKey(): Promise<{ transactionDigest?: string; unsupported?: true; reviewSandbox?: true }>;
+  consentStatusKey(options?: { refresh: boolean }): Promise<{ transactionDigest?: string; unsupported?: true; reviewSandbox?: true }>;
   getProduct(options: { productId: string } & StoreOfferCheck): Promise<NativeStoreOffer>;
   purchase(options: { productId: string; accountToken: string; storeAccountId: string } & StoreOfferCheck): Promise<NativeStoreResult>;
   restore(options: { productId: string; excluding?: string[] }): Promise<NativeStoreResult>;

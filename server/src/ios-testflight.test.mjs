@@ -43,7 +43,10 @@ async function iosClient(platform, mode = 'testflight', scenario = '') {
             ads:allowed, multiplayer:allowed, directInvites:allowed && !signal.limited,
             sponsorship:allowed, enrollment:allowed, optionalData:false}};
         },
-        consentStatusKey: async () => {
+        consentStatusKey: async ({refresh}) => {
+          (signal.lookups ??= []).push(refresh);
+          if (signal.noTransaction)
+            throw Object.assign(new Error('Store unavailable'), {code:'APP_TRANSACTION_UNAVAILABLE'});
           if (signal.rejectProof) throw new Error('Rejected native proof');
           const proof = signal.ios15 || signal.fakeUnsupported ? {unsupported:true} : {transactionDigest:signal.digest};
           return {...proof, reviewSandbox:signal.review};
@@ -238,6 +241,44 @@ test('independent commercial permissions gate each offer while recovery stays av
         await assert.rejects(app.apiFetch('/api/'+path),/disabled/);
     }
     assert.ok(app.requests.every(r=>new URL(r.url).origin===app.apiOrigin));
+  }
+});
+
+test('only a verification tap may refresh an unavailable AppTransaction and it cannot override consent',async t=>{
+  const elements = {};
+  let visibility;
+  globalThis.document = {
+    body:{append(){}},
+    createElement(tag) {
+      return elements[tag] = {style:{},append(){},addEventListener(){},showModal(){this.open=true;},close(){this.open=false;}};
+    },
+    addEventListener(name, fn) { if (name === 'visibilitychange') visibility=fn; },
+  };
+  t.after(()=>{delete globalThis.document;});
+  for (const mode of ['ios-sandbox','appstore']) {
+    const app = await iosClient('ios',mode,'retry');
+    Object.assign(app.signal,{age:'adult',noTransaction:true});
+    let starts = 0;
+    await app.launchIos(async()=>{starts++;});
+    assert.equal(elements.button.textContent,'VERIFY WITH APPLE');
+    document.hidden=true; visibility(); document.hidden=false; visibility();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(app.signal.lookups,[false]);
+    elements.button.onclick();
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(app.signal.lookups,[false,true]);
+    assert.equal(app.requests.length,0);
+    assert.equal(starts,0);
+    assert.equal(app.signal.native,false);
+    Object.assign(app.signal,{noTransaction:false,permitted:mode==='ios-sandbox'});
+    elements.button.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(app.signal.lookups,[false,true,true]);
+    assert.deepEqual(app.requests.map(r=>r.url),[app.apiOrigin+'/api/store/apple/consent']);
+    assert.equal(starts,mode==='ios-sandbox'?1:0);
+    assert.equal(app.signal.native,mode==='ios-sandbox');
+    if (mode==='appstore') assert.match(elements.p.textContent,/withdrawn/);
   }
 });
 

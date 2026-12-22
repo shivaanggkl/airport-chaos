@@ -29,6 +29,7 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
   document.body.append(panel);
   let approved: IosFeatures | undefined;
   let checking = false;
+  let offerRefresh = false;
   let backgrounded = false;
   let generation = 0;
   const suspend = (rechecking = false) => {
@@ -39,9 +40,10 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
     message.textContent = text;
     if (!panel.open) panel.showModal();
   };
-  const verify = async () => {
+  const verify = async (refresh = false) => {
     if (checking || document.hidden) return;
     checking = true;
+    offerRefresh = false;
     const attempt = generation;
     retry.disabled = true;
     retry.hidden = false;
@@ -62,11 +64,17 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
           'Apple’s age range check is unavailable. Please try again later.');
         return;
       }
-      const consent = await appleConsentStatus();
+      const consent = await appleConsentStatus(refresh);
       if (document.hidden || attempt !== generation) return;
-      if (consent === 'denied' || consent === 'unavailable') {
+      if (consent === 'denied' || consent === 'unavailable' || consent === 'verify') {
         suspend();
         if (approved) { location.reload(); return; }
+        if (consent === 'verify') {
+          offerRefresh = true;
+          retry.textContent = 'VERIFY WITH APPLE';
+          hold('The App Store could not verify this installation. Apple may ask you to sign in. No purchase is required.');
+          return;
+        }
         retry.hidden = consent === 'denied';
         hold(consent === 'denied' ? 'Permission was withdrawn. Check with your parent or guardian.' :
           'App access could not be verified. Check your connection and Apple Account permissions.');
@@ -103,7 +111,7 @@ export async function launchIos(start: () => Promise<unknown>): Promise<void> {
       if (!document.hidden && approved && generation !== attempt) void verify();
     }
   };
-  retry.onclick = () => void verify();
+  retry.onclick = () => void verify(offerRefresh);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       backgrounded = true;
