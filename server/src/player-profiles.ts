@@ -102,7 +102,7 @@ export type MissionCityState = {
 export type ObjectiveActivity = 'stunt' | 'territoryCapture' | 'event' | 'discovery' | 'kill' | 'heat3' | 'challenge' | 'distance' | 'landing';
 export type ObjectiveItem = { id: string; label: string; activity: ObjectiveActivity; target: number; progress: number; reward: number; completed: boolean; rewarded: boolean };
 export type ObjectiveUpdate = { cycle: ObjectiveCycleState; completed: ObjectiveItem[]; bonusCredits: number };
-export type ObjectiveCycleState = { dailyId: string; weeklyId: string; daily: ObjectiveItem[]; weekly: ObjectiveItem[]; landingAirportIds?: string[]; dailyBonusAwarded: boolean; weeklyBonusAwarded: boolean };
+export type ObjectiveCycleState = { dailyId: string; weeklyId: string; daily: ObjectiveItem[]; weekly: ObjectiveItem[]; landingAirportIds?: string[]; weeklyLandingAirportIds?: string[]; dailyBonusAwarded: boolean; weeklyBonusAwarded: boolean };
 export type CityMastery = { xp: number; level: number; unlockedRewards: string[] };
 
 export type LegacyProfileImport = {
@@ -326,13 +326,23 @@ function freshObjectives(cityId: CityId, discoveredCount = 0, now = new Date()):
   const weeklyPool = ['territoryCapture', 'stunt', 'event', 'discovery', 'kill', 'heat3', 'distance', 'landing'].filter((activity): activity is ObjectiveActivity => supported.has(activity as ObjectiveActivity));
   const salt = (value: string) => value.split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
   const rotate = <T>(items: T[], key: string, count: number) => items.slice(salt(key) % items.length).concat(items.slice(0, salt(key) % items.length)).slice(0, count);
-  return { dailyId: dayId(now), weeklyId: weekId(now), daily: rotate(dailyPool, dayId(now), 3).map((activity) => objectiveItem(activity, false, cityId)), weekly: rotate(weeklyPool, weekId(now), 4).map((activity) => objectiveItem(activity, true, cityId)), landingAirportIds: [], dailyBonusAwarded: false, weeklyBonusAwarded: false };
+  return { dailyId: dayId(now), weeklyId: weekId(now), daily: rotate(dailyPool, dayId(now), 3).map((activity) => objectiveItem(activity, false, cityId)), weekly: rotate(weeklyPool, weekId(now), 4).map((activity) => objectiveItem(activity, true, cityId)), landingAirportIds: [], weeklyLandingAirportIds: [], dailyBonusAwarded: false, weeklyBonusAwarded: false };
 }
 function parseObjectives(value: unknown, cityId: CityId, discoveredCount = 0): ObjectiveCycleState {
   try {
     const parsed = typeof value === 'string' ? JSON.parse(value) : value;
     const state = (parsed?.[cityId] ?? parsed) as ObjectiveCycleState | undefined;
-    if (state && state.dailyId === dayId() && state.weeklyId === weekId() && Array.isArray(state.daily) && Array.isArray(state.weekly)) {
+    const now = new Date();
+    if (state && state.weeklyId === weekId(now) && Array.isArray(state.weekly)) {
+      // Older saves used a single airport list for both periods.
+      state.weeklyLandingAirportIds ??= state.landingAirportIds ?? [];
+      if (state.dailyId !== dayId(now) || !Array.isArray(state.daily)) {
+        const fresh = freshObjectives(cityId, discoveredCount, now);
+        state.landingAirportIds = [];
+        state.dailyId = fresh.dailyId;
+        state.daily = fresh.daily;
+        state.dailyBonusAwarded = false;
+      }
       const capabilities = capabilitiesForCity(cityId);
       for (const item of [...state.daily, ...state.weekly]) item.reward = 0;
       if (discoveredCount < capabilities.discoveryTotal) return state;
@@ -2003,17 +2013,20 @@ export class PlayerProfileStore {
     const all = this.objectiveStates(row);
     const state = parseObjectives(all[cityId], cityId, (rowDiscoveries(row)[cityId] ?? []).length);
     all[cityId] = state;
+    let repeatWeeklyAirport = false;
     if (activity === 'landing') {
       const capabilities = capabilitiesForCity(cityId);
       if (!airportId || !capabilities.landableAirportIds.includes(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
       const landed = new Set(state.landingAirportIds ?? []);
       if (landed.has(airportId)) return { cycle: state, completed: [], bonusCredits: 0 };
-      landed.add(airportId);
-      state.landingAirportIds = [...landed];
+      const weekly = new Set(state.weeklyLandingAirportIds ?? state.landingAirportIds);
+      repeatWeeklyAirport = weekly.has(airportId);
+      state.landingAirportIds = [...landed.add(airportId)];
+      state.weeklyLandingAirportIds = [...weekly.add(airportId)];
       amount = 1;
     }
     const completed: ObjectiveItem[] = [];
-    for (const item of [...state.daily, ...state.weekly]) {
+    for (const item of repeatWeeklyAirport ? state.daily : [...state.daily, ...state.weekly]) {
       if (item.activity !== activity || item.completed) continue;
       item.progress = Math.min(item.target, item.progress + Math.floor(amount));
       if (item.progress >= item.target) {
