@@ -9,9 +9,9 @@ import { journeyDallas01 } from '../../shared/journey-mission.mjs';
 import { JourneyAttemptStore } from './journey-attempts.js';
 import { verifyProviderIdToken } from './oauth-providers.js';
 import { PlayerProfileStore } from './player-profiles.js';
-import { PilotSessionStore, type SessionIdentity } from './session-auth.js';
+import { deletionProofKey, PilotSessionStore, type SessionIdentity } from './session-auth.js';
 
-test('Google web client cutover and rollback preserve the verified subject, pilot, purchases and Journey', t => {
+test('Google web and iOS cutover and rollback preserve the verified subject, pilot, purchases and Journey', t => {
   const dir = mkdtempSync(join(tmpdir(), 'airport-google-cutover-'));
   const path = join(dir, 'profiles.sqlite');
   let db = new DatabaseSync(path);
@@ -26,15 +26,23 @@ test('Google web client cutover and rollback preserve the verified subject, pilo
   const keys = [{ ...publicKey.export({ format: 'jwk' }), kid: 'fixture' }];
   const encode = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
   const callback = 'https://game.example/api/auth/oauth/google/callback';
-  const login = (session: SessionIdentity, clientId: string, sub: string, email: string) => {
-    const { state, nonce } = sessions.beginOAuthFlow(session, 'google', 'login', callback, '/')!;
+  const authorize = (session: SessionIdentity, clientId: string, sub: string, email: string, iosClientId?: string, action: 'login' | 'delete' = 'login') => {
+    const { state, nonce } = sessions.beginOAuthFlow(session, 'google', action,
+      iosClientId ? 'native:ios' : callback, iosClientId ? 'native:ios' : '/')!;
     const flow = sessions.consumeOAuthFlow(state, 'google')!;
+    assert.equal(sessions.consumeOAuthFlow(state, 'google'), undefined);
     const iat = Math.floor(Date.now() / 1000);
-    const body = encode({ iss: 'https://accounts.google.com', aud: clientId, sub, email,
+    const body = encode({ iss: 'https://accounts.google.com', aud: clientId, azp: iosClientId, sub, email,
       email_verified: true, nonce, iat, exp: iat + 300 });
     const payload = encode({ alg: 'RS256', kid: 'fixture' }) + '.' + body;
     const token = payload + '.' + sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url');
-    const verified = verifyProviderIdToken('google', token, { clientId, nonce: flow.nonce }, { keys });
+    const verified = verifyProviderIdToken('google', token, {
+      clientId, platform: iosClientId ? 'ios' : undefined, iosClientId, nonce: flow.nonce,
+    }, { keys });
+    return { flow, verified };
+  };
+  const login = (session: SessionIdentity, clientId: string, sub: string, email: string, iosClientId?: string) => {
+    const { flow, verified } = authorize(session, clientId, sub, email, iosClientId);
     return sessions.completeProviderAuth(flow, verified);
   };
   const resolve = (cookie: string) => sessions.resolveSession('airport_chaos_session=' + cookie);
@@ -84,7 +92,9 @@ test('Google web client cutover and rollback preserve the verified subject, pilo
   assert.equal(before.completions.length, 1);
 
   let cookie = original.cookie!;
-  for (const client of ['isolated-web', 'legacy-web', 'isolated-web']) {
+  for (const [client, ios] of [
+    ['isolated-web'], ['legacy-web'], ['isolated-web'], ['isolated-web', 'isolated-ios'],
+  ] as const) {
     db.close();
     db = new DatabaseSync(path);
     ({ profiles, sessions, journey } = stores());
@@ -94,8 +104,8 @@ test('Google web client cutover and rollback preserve the verified subject, pilo
     const visitor = sessions.signOut(current).identity!;
     assert.equal(resolve(cookie), undefined);
     const untouched = profiles.createFreshGuest(visitor.pilotId);
-    assert.equal(login(visitor, client, 'different-sub', 'ORIGINAL@example.com').collision, true);
-    const returning = login(visitor, client, 'pilot-sub', 'renamed@example.com');
+    assert.equal(login(visitor, client, 'different-sub', 'ORIGINAL@example.com', ios).collision, true);
+    const returning = login(visitor, client, 'pilot-sub', 'renamed@example.com', ios);
     assert.equal(returning.createdAccount, false);
     assert.equal(returning.identity?.accountId, accountId);
     cookie = returning.cookie!;
@@ -117,5 +127,15 @@ test('Google web client cutover and rollback preserve the verified subject, pilo
   assert.equal(resolve(fresh.cookie), undefined);
   assert.equal(profiles.getOrCreate(fresh.pilotId, 'Pilot').credits, 75);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()?.n, 2);
+  assert.deepEqual(snapshot(), before);
+
+  const deletion = (sub: string) => authorize(resolve(cookie)!, 'isolated-web', sub, 'original@example.com', 'isolated-ios', 'delete');
+  const wrong = deletion('new-sub');
+  assert.equal(sessions.requestProviderDeletion(wrong.flow, wrong.verified), false);
+  const same = deletion('pilot-sub');
+  assert.equal(sessions.requestProviderDeletion(same.flow, same.verified), true);
+  assert.equal(sessions.requestProviderDeletion(same.flow, same.verified), false);
+  const proof = db.prepare('SELECT value FROM profile_store_metadata WHERE key=?').get(deletionProofKey(pilotId, accountId));
+  assert.equal(JSON.parse(String(proof?.value)).revocation, 'pending');
   assert.deepEqual(snapshot(), before);
 });

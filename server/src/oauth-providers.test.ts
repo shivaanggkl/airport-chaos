@@ -77,7 +77,7 @@ test('Apple OIDC rejects wrong issuer, audience, expiry, nonce, and signature', 
   ]) assert.throws(() => verifyProviderIdToken('apple', invalid, options, { keys: [jwk] }), /Provider authentication failed/);
 });
 
-test('native provider configuration uses one backend Google audience and the native Apple app ID', () => {
+test('iOS uses the web audience independently of the Android override and retains native Apple sign-in', () => {
   const environment = {
     NODE_ENV: 'development',
     AIRPORT_CHAOS_GOOGLE_CLIENT_ID: 'google-web-client',
@@ -89,6 +89,11 @@ test('native provider configuration uses one backend Google audience and the nat
   assert.deepEqual(nativeProviderConfig('google', 'ios', environment), {
     provider: 'google', platform: 'ios', audience: 'google-web-client', iosClientId: 'google-ios-client', serverClientId: 'google-web-client',
   });
+  const android = { ...environment, AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: 'legacy-android' };
+  assert.equal(nativeProviderConfig('google', 'android', android)?.audience, 'legacy-android');
+  assert.deepEqual(nativeProviderConfig('google', 'ios', android), nativeProviderConfig('google', 'ios', environment));
+  assert.equal(nativeProviderConfig('google', 'ios', { ...android, AIRPORT_CHAOS_GOOGLE_CLIENT_ID: '' }), undefined);
+  assert.equal(nativeProviderConfig('google', 'ios', { ...android, AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID: environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID }), undefined);
   assert.deepEqual(nativeProviderConfig('apple', 'ios', environment), {
     provider: 'apple', platform: 'ios', audience: 'com.vadensoftware.airportchaos',
   });
@@ -112,15 +117,15 @@ test('Google web and native flows accept only their own signed audience in each 
     assert.equal(web?.clientId, stage + '-web');
     assert.equal(web?.dedicatedGoogleProject, false);
     assert.throws(() => checkGoogleDeployment(env), /Google web credentials/, 'unapproved audiences cannot start the server');
-    for (const platform of ['ios', 'android'] as const) {
-      const native = nativeProviderConfig('google', platform, env);
-      assert.equal(native?.serverClientId, stage + '-native');
-      assert.equal(native?.audience, stage + '-native');
-      assert.equal(native?.iosClientId, platform === 'ios' ? 'ios-app' : undefined);
-      assert.equal(nativeProviderConfig('google', platform, { ...env, AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: ' ' }), undefined);
+    assert.equal(nativeProviderConfig('google', 'ios', env), undefined, 'unapproved iOS pair must not be offered');
+    const android = nativeProviderConfig('google', 'android', env);
+    assert.equal(android?.serverClientId, stage + '-native');
+    assert.equal(android?.audience, stage + '-native');
+    assert.equal(android?.iosClientId, undefined);
+    assert.equal(nativeProviderConfig('google', 'android', { ...env, AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: ' ' }), undefined);
+    for (const platform of ['ios', 'android'] as const)
       assert.equal(nativeProviderConfig('google', platform, { ...env, IS_PULL_REQUEST: 'true' }), undefined);
-    }
-    for (const clientId of [web!.clientId, nativeProviderConfig('google', 'ios', env)!.audience]) {
+    for (const clientId of [web!.clientId, android!.audience]) {
       const verify = (aud: string | string[]) => verifyProviderIdToken('google', token('google', { aud, azp: clientId }),
         { clientId, nonce: 'expected-nonce', now }, { keys: [jwk] });
       assert.equal(verify(clientId).subject, 'google-subject');
@@ -129,6 +134,33 @@ test('Google web and native flows accept only their own signed audience in each 
         assert.throws(() => verify([clientId, other]), /Provider authentication failed/);
       }
     }
+  }
+});
+
+test('Google iOS requires its own presenter, exact backend audience and nonce in each environment', async () => {
+  const fetcher = (async () => Response.json({ keys: [jwk] })) as typeof fetch;
+  const iat = Math.floor(Date.now() / 1000) - 1;
+  for (const stage of ['production', 'staging']) {
+    const other = stage === 'production' ? 'staging' : 'production';
+    const aud = stage + '-web', azp = stage + '-ios';
+    const config = nativeProviderConfig('google', 'ios', {
+      NODE_ENV: 'test', AIRPORT_CHAOS_GOOGLE_CLIENT_ID: aud, AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID: azp,
+      AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID: stage + '-android',
+    })!;
+    const signed = (overrides: Record<string, unknown>) => token('google', { aud, azp, iat, exp: iat + 300, ...overrides });
+    const verify = (overrides: Record<string, unknown>) =>
+      verifyNativeProviderToken(config, signed(overrides), 'expected-nonce', fetcher);
+    assert.equal((await verify({})).subject, 'google-subject');
+    for (const invalid of [
+      { azp: undefined }, { azp: aud }, { azp: other + '-ios' }, { azp: [azp] },
+      { aud: stage + '-android' }, { aud: azp }, { aud: other + '-web' },
+      { aud: [aud, other + '-web'] }, { nonce: 'wrong' }, { iss: 'https://invalid.example' }, { exp: iat },
+    ]) await assert.rejects(verify(invalid), /Provider authentication failed/);
+    await assert.rejects(exchangeAndVerifyProviderCode({
+      provider: 'google', clientId: aud, redirectUri: 'https://example.invalid/return',
+    }, { code: 'fixture', nonce: 'expected-nonce', codeVerifier: 'fixture' },
+    async url => String(url).endsWith('/token') ? Response.json({ id_token: signed({}) }) : Response.json({ keys: [jwk] })),
+    /Provider authentication failed/, 'a native token cannot satisfy a web code exchange');
   }
 });
 

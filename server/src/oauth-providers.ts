@@ -64,10 +64,12 @@ function privateKeyEnv(value: string | undefined): string | undefined {
 // alone cannot detect a credential copied from the wrong Render environment.
 const googleAudiences = {
   staging: {
+    ios: '7c8c456de3ca61fb66a463014481aa7f6635c7975c35106feeaf47778a32e9c4',
     legacy: 'dd912afa9be4c2d7667ca34a198f9e310e4cb97d860b351fd75b11f94887e04e',
     web: '8d9b1215a516471f0a2a523fad85f14dcabc41de0e90f3b6612dd137fd6a3de5',
   },
   production: {
+    ios: '9c9ee4a67694297885cec00d8e3fd30b68f4ce0c1ced5c0bf422b563248a23ce',
     legacy: 'd4fe72f51cb06a22bcc34a68cdd54fb70690f9fd2d88e8ebe35c0580990ee066',
     web: '385ac3427e318bd7b2e8d9b5e3e5843865018925952289fcc290f2371d2df86d',
   },
@@ -82,11 +84,13 @@ export function checkGoogleDeployment(env: NodeJS.ProcessEnv = process.env): voi
   if (release !== 'staging' && release !== 'production') return;
   const expected = googleAudiences[release];
   const web = stringEnv(env.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
-  const native = stringEnv(env.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ?? web);
+  const android = stringEnv(env.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ?? web);
+  const ios = stringEnv(env.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
   if ((web && ![expected.legacy, expected.web].includes(fingerprint(web))) ||
-      (native && fingerprint(native) !== expected.legacy) ||
+      (android && fingerprint(android) !== expected.legacy) ||
+      (ios && !nativeProviderConfig('google', 'ios', env)) ||
       (web && !providerConfig('google', env))) {
-    throw new Error('[config] Check Google web credentials, callback and native audience for this environment.');
+    throw new Error('[config] Check Google web credentials, callback, iOS client and Android audience for this environment.');
   }
 }
 
@@ -124,17 +128,22 @@ export function nativeProviderConfig(
     if (platform !== 'ios') return undefined;
     return { provider, platform, audience: 'com.vadensoftware.airportchaos' };
   }
-  if (releaseEnvironment(environment) === 'unknown') return undefined;
-  // Existing native apps may still belong to the previous Google project.
-  // An explicit empty override disables native Google instead of falling back.
+  const release = releaseEnvironment(environment);
+  if (release === 'unknown') return undefined;
+  if (platform === 'ios') {
+    // The same dedicated project issues the iOS client and its backend audience.
+    // Never send the legacy Android audience to an iOS login or deletion request.
+    const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
+    const iosClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
+    if (!serverClientId || !iosClientId || serverClientId === iosClientId) return undefined;
+    if (release !== 'local' && (fingerprint(serverClientId) !== googleAudiences[release].web ||
+        fingerprint(iosClientId) !== googleAudiences[release].ios)) return undefined;
+    return { provider, platform, audience: serverClientId, iosClientId, serverClientId };
+  }
+  // Preserve Android's existing audience and explicit empty disable switch.
   const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ??
     environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
   if (!serverClientId) return undefined;
-  if (platform === 'ios') {
-    const iosClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
-    if (!iosClientId) return undefined;
-    return { provider, platform, audience: serverClientId, iosClientId, serverClientId };
-  }
   return { provider, platform, audience: serverClientId, serverClientId };
 }
 
@@ -174,7 +183,7 @@ function verifiedGoogleAvatar(value: unknown): string | undefined {
 export function verifyProviderIdToken(
   provider: OAuthProvider,
   token: string,
-  expected: { clientId: string; nonce: string; now?: number },
+  expected: { clientId: string; nonce: string; now?: number; platform?: NativeAuthPlatform; iosClientId?: string },
   jwks: Jwks,
 ): VerifiedProviderIdentity {
   const parts = token.split('.');
@@ -193,6 +202,14 @@ export function verifyProviderIdToken(
   const nowSeconds = Math.floor((expected.now ?? Date.now()) / 1_000);
   const issuerValid = provider === 'google' ? typeof claims.iss === 'string' && googleIssuer.has(claims.iss) : claims.iss === 'https://appleid.apple.com';
   if (!issuerValid || !exactAudience(provider, claims, expected.clientId)) throw new Error('Provider authentication failed.');
+  // Google iOS tokens target the web audience but identify the presenting app
+  // separately. A web code exchange may omit azp or name only the web client.
+  if (provider === 'google') {
+    if (expected.platform === 'ios' && (!expected.iosClientId || claims.azp !== expected.iosClientId))
+      throw new Error('Provider authentication failed.');
+    if (!expected.platform && claims.azp !== undefined && claims.azp !== expected.clientId)
+      throw new Error('Provider authentication failed.');
+  }
   if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
       typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 || claims.iat >= claims.exp) throw new Error('Provider authentication failed.');
   if (claims.nonce !== expected.nonce) throw new Error('Provider authentication failed.');
@@ -265,7 +282,7 @@ export async function verifyNativeProviderToken(
     throw new Error('Provider authentication failed.');
   }
   const jwksUri = providerMetadata[config.provider].jwksUri;
-  const expected = { clientId: config.audience, nonce };
+  const expected = { clientId: config.audience, platform: config.platform, iosClientId: config.iosClientId, nonce };
   try {
     return verifyProviderIdToken(config.provider, token, expected, await fetchJwks(jwksUri, fetcher));
   } catch {

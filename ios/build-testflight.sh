@@ -14,9 +14,12 @@ case "${2:-}" in
   appstore) mode=appstore; prefix=AppStore; settings=appstore-production; name=AppStore ;;
   *) echo 'Invalid iOS channel' >&2; exit 1 ;;
 esac
-if [ "$mode" = appstore ]; then
-  node --input-type=module -e "import { commercialIds } from './ios/internal-declarations.mjs'; commercialIds(false)"
-fi
+node --input-type=module -e "
+  import { commercialIds, googleCallbacks } from './ios/internal-declarations.mjs';
+  const store = process.argv[1] === 'appstore';
+  googleCallbacks(store);
+  if (store) commercialIds(false);
+" "$mode"
 packages=${INTERNAL_PACKAGES:-"$PWD/.cache/internal/TestFlightPackages"}
 [ -f "$packages/workspace-state.json" ] || { echo 'Missing isolated offline Swift packages.' >&2; exit 1; }
 [ "$(df -k . | awk 'END {print $4}')" -ge 7340032 ] || { echo 'Need 7 GiB free before starting.' >&2; exit 1; }
@@ -32,6 +35,10 @@ set -- -project "$project/ios/App/App.xcodeproj" -scheme App -configuration Rele
 if [ "$action" = archive ]; then
   archive="$project/AirportChaos-$name.xcarchive"
   /usr/bin/xcodebuild "$@" -archivePath "$archive" archive
+  node --input-type=module -e "
+    import { verifyGoogleCallbacks } from './ios/internal-declarations.mjs';
+    verifyGoogleCallbacks(process.argv[2], process.argv[1] === 'appstore');
+  " "$mode" "$archive/Products/Applications/App.app/Info.plist"
   # Xcode-managed profiles require automatic signing. Distribute locally only.
   if [ "$mode" = appstore ]; then
     /usr/bin/xcodebuild -exportArchive -archivePath "$archive" -exportPath "$project/Distribution" \

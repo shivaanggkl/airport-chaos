@@ -1,7 +1,36 @@
 // Only modify the generated lightweight project's copies. Keep the original
 // Release declarations and all third-party SDK manifests intact.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+// Public iOS client fingerprints. Never use the web client ID as an iOS callback.
+const googleIosPins = {
+  staging: '7c8c456de3ca61fb66a463014481aa7f6635c7975c35106feeaf47778a32e9c4',
+  production: '9c9ee4a67694297885cec00d8e3fd30b68f4ce0c1ced5c0bf422b563248a23ce',
+};
+
+export function googleCallbacks(store, env = process.env) {
+  return (store ? ['staging', 'production'] : ['staging']).map(lane => {
+    const id = env[`AIRPORT_CHAOS_GOOGLE_IOS_${lane.toUpperCase()}_CLIENT_ID`] ?? '';
+    if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(id) ||
+        createHash('sha256').update(id).digest('hex') !== googleIosPins[lane]) {
+      throw new Error(`Expected the dedicated ${lane} Google iOS client.`);
+    }
+    return {
+      CFBundleURLName: 'com.vadensoftware.airportchaos.google.' + lane,
+      CFBundleURLSchemes: [id.split('.').reverse().join('.')],
+    };
+  });
+}
+
+export function verifyGoogleCallbacks(infoFile, store) {
+  const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', infoFile]));
+  if (!isDeepStrictEqual(info.CFBundleURLTypes, googleCallbacks(store))) {
+    throw new Error('Unexpected Google Sign-In callbacks in iOS package.');
+  }
+}
 
 export function commercialIds(sandbox, env = process.env) {
   if (sandbox) return { app: 'ca-app-pub-3940256099942544~1458002511', continuation: 'ca-app-pub-3940256099942544/1712485313' };
@@ -16,7 +45,7 @@ export function commercialIds(sandbox, env = process.env) {
   return { app, credit, continuation };
 }
 
-export function prepareDeclarations(app, { commercial = false, sandbox = false } = {}) {
+export function prepareDeclarations(app, { commercial = false, sandbox = false, callbacks } = {}) {
   function edit(name, transform) {
     const file = join(app, name);
     const plist = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]));
@@ -39,10 +68,12 @@ export function prepareDeclarations(app, { commercial = false, sandbox = false }
       info.UIBackgroundModes = info.UIBackgroundModes.filter(mode => mode !== 'remote-notification');
       if (!info.UIBackgroundModes.length) delete info.UIBackgroundModes;
     }
-    if (!info.CFBundleURLTypes?.some(entry =>
-      entry.CFBundleURLSchemes?.includes('$(AIRPORT_CHAOS_GOOGLE_IOS_REVERSED_CLIENT_ID)'))) {
+    const urls = info.CFBundleURLTypes;
+    if (urls?.length !== 1 || urls[0].CFBundleURLSchemes?.length !== 1 ||
+        urls[0].CFBundleURLSchemes[0] !== '$(AIRPORT_CHAOS_GOOGLE_IOS_REVERSED_CLIENT_ID)') {
       throw new Error('Google Sign-In callback missing.');
     }
+    if (callbacks) info.CFBundleURLTypes = callbacks;
   });
   edit('App.entitlements', entitlements => {
     delete entitlements['aps-environment'];

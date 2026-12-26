@@ -36,6 +36,11 @@ case "${AIRPORT_CHAOS_INTERNAL:-NO}:${AIRPORT_CHAOS_APP_STORE:-NO}:${AIRPORT_CHA
     if grep -Fq 'airport-chaos-channel' "$html" || grep -Eq 'airportChaos(Internal|AppStore|Sandbox)Origin' "$config"; then
       fail 'Dedicated assets require the matching iOS configuration'
     fi
+    # Plain Xcode projects need a private build setting. Never default to a shared account.
+    if grep -Fq '$(AIRPORT_CHAOS_GOOGLE_IOS_REVERSED_CLIENT_ID)' "$app/Info.plist"; then
+      printf '%s\n' "${AIRPORT_CHAOS_GOOGLE_IOS_REVERSED_CLIENT_ID:-}" |
+        grep -Eq '^com\.googleusercontent\.apps\.[0-9]+-[a-z0-9]+$' || fail 'Missing dedicated iOS Google callback'
+    fi
     exit 0 ;;
   *) fail 'Mixed or invalid iOS configurations' ;;
 esac
