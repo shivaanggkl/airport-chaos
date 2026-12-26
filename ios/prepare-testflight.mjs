@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { constants, cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { prepareLegacyImages } from './legacy-images.mjs';
-import { prepareDeclarations } from './internal-declarations.mjs';
+import { googleCallbacks, prepareDeclarations } from './internal-declarations.mjs';
 import { PRODUCTION_BACKEND_ORIGIN, STAGING_BACKEND_ORIGIN } from '../shared/native-transport.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -15,6 +15,7 @@ if (process.argv.length > 3 || ![undefined, 'appstore', 'ios-sandbox'].includes(
 const store = process.argv[2] === 'appstore';
 const sandbox = process.argv[2] === 'ios-sandbox';
 const commercial = store || sandbox;
+const callbacks = googleCallbacks(store);
 const origin = store ? PRODUCTION_BACKEND_ORIGIN : STAGING_BACKEND_ORIGIN;
 const channel = store ? 'appstore-production' : sandbox ? 'ios-sandbox' : 'testflight-staging';
 const marker = `<meta name="airport-chaos-channel" content="${channel}"`;
@@ -82,7 +83,7 @@ if (commercial) {
   // navigation delegate, a local-only script policy and no subframes instead.
   config.ios.limitsNavigationsToAppBoundDomains = false;
 }
-prepareDeclarations(app, { commercial, sandbox });
+prepareDeclarations(app, { commercial, sandbox, callbacks });
 // Limit WebKit fetch, XHR and WebSocket even if a future caller skips the bridge.
 const entry = join(app, 'public/index.html');
 const html = read(entry);
