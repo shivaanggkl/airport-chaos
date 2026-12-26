@@ -1,7 +1,9 @@
+import { cityDiscoveries } from '../../shared/city-discoveries.mjs';
 import * as THREE from 'three';
 import { addSceneryAsset, replaceTreesWithInstancedAsset } from './assets';
 import { addOsmCity, type ImportedRoadSegment } from './city1-osm';
 import { addCloudLayer, createTerrainHeightSampler, createTerrainMesh } from './terrain';
+import { cityPreparationBudget } from './city-preparation';
 import type { StuntZone } from './stunt-combo';
 import type { DiscoveryDefinition } from './discoveries';
 
@@ -52,7 +54,7 @@ export type ObstacleBounds = { x: number; z: number; halfX: number; halfZ: numbe
 export type MountainBounds = { x: number; z: number; radius: number; height: number; baseY?: number };
 export type WaterBounds = { minX: number; maxX: number; minZ: number; maxZ: number; surfaceY: number; polygon?: ReadonlyArray<readonly [number, number]> };
 export type RegionName = string;
-export const regionBounds: ReadonlyArray<{ name: RegionName; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+export const regionBounds: ReadonlyArray<{ name: RegionName; label?: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
   { name: 'CITY', minX: -3100, maxX: 2200, minZ: -4300, maxZ: 1700 },
   { name: 'MOUNTAINS', minX: -6000, maxX: -1500, minZ: -6000, maxZ: -2200 },
   { name: 'COAST', minX: 2200, maxX: 6000, minZ: -2700, maxZ: 5000 },
@@ -64,18 +66,7 @@ export const stuntZones: ReadonlyArray<StuntZone> = [
   { id: 'downtown-skyline', kind: 'landmark', x: -1525, z: -2820, radius: 950, minAltitude: 0, maxAltitude: 280 },
 ];
 
-export const discoveries: ReadonlyArray<DiscoveryDefinition> = [
-  { id: 'central-international', name: 'Central International', type: 'airport', x: 0, z: 0, radius: 820, minAltitude: 0, maxAltitude: 260, credits: 75, setId: 'airport-tour', setBonus: 250 },
-  { id: 'coast-airport', name: 'Coast Airport', type: 'airport', x: 5100, z: 3550, radius: 560, minAltitude: 0, maxAltitude: 220, credits: 75, setId: 'airport-tour', setBonus: 250 },
-  { id: 'mountain-airfield', name: 'Mountain Airfield', type: 'airstrip', x: -2300, z: -5000, radius: 420, minAltitude: 0, maxAltitude: 190, credits: 100, setId: 'airport-tour', setBonus: 250 },
-  { id: 'countryside-airstrip', name: 'Countryside Airstrip', type: 'airstrip', x: -4300, z: 3800, radius: 360, minAltitude: 0, maxAltitude: 170, credits: 125, setId: 'airport-tour', setBonus: 250 },
-  { id: 'downtown-landmark-a', name: 'Downtown Tower', type: 'downtown', x: -1525, z: -2820, radius: 210, minAltitude: 90, maxAltitude: 460, credits: 100, setId: 'skyline-tour', setBonus: 225 },
-  { id: 'downtown-landmark-b', name: 'Riverfront Tower', type: 'landmark', x: -1778, z: -2400, radius: 220, minAltitude: 100, maxAltitude: 460, credits: 100, setId: 'skyline-tour', setBonus: 225 },
-  { id: 'downtown-landmark-c', name: 'Civic Spire', type: 'rooftop', x: -895, z: -2400, radius: 170, minAltitude: 100, maxAltitude: 410, credits: 125, setId: 'skyline-tour', setBonus: 225 },
-  { id: 'coast-highway-bridge', name: 'Coast Highway Bridge', type: 'bridge', x: 3500, z: 500, radius: 240, minAltitude: 10, maxAltitude: 100, credits: 125 },
-  { id: 'coast-lake', name: 'Coast Lake', type: 'water', x: 3500, z: 0, radius: 700, minAltitude: 20, maxAltitude: 280, credits: 75 },
-  { id: 'mountain-ridge', name: 'Mountain Ridge', type: 'secret', x: -4300, z: -4300, radius: 300, minAltitude: 300, maxAltitude: 950, credits: 300, mapVisible: false },
-];
+export const discoveries: ReadonlyArray<DiscoveryDefinition> = cityDiscoveries.milwaukee;
 
 type BoxPlacement = { x: number; y: number; z: number; width: number; height: number; depth: number; rotation?: number; color?: number };
 const placementColor = new THREE.Color();
@@ -299,11 +290,24 @@ function createReliefGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
-  obstacleBounds: ObstacleBounds[];
-  mountainBounds: MountainBounds[];
-  waterBounds: WaterBounds[];
-} {
+// Index the clearance envelopes once. A tree only needs exact checks against
+// the strips it touches, rather than every road and building in the city.
+const treeStrip = (z: number): number => Math.floor(z / 200);
+function indexTreeClearance<T>(items: readonly T[], minZ: (item: T) => number, maxZ: (item: T) => number) {
+  const strips = new Map<number, T[]>();
+  for (const item of items) {
+    const end = treeStrip(maxZ(item));
+    for (let strip = treeStrip(minZ(item)); strip <= end; strip++) {
+      const list = strips.get(strip);
+      if (list) list.push(item);
+      else strips.set(strip, [item]);
+    }
+  }
+  return strips;
+}
+
+export async function createWorld(scene: THREE.Scene, depthOffsetDirection = -1, signal?: AbortSignal) {
+  const checkpoint = cityPreparationBudget(signal);
   const obstacleBounds: ObstacleBounds[] = [];
   const mountainBounds: MountainBounds[] = [];
   const waterBounds: WaterBounds[] = [];
@@ -350,7 +354,8 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
   horizonGround.renderOrder = -3;
   scene.add(horizonGround);
 
-  scene.add(createTerrainMesh(getTerrainHeight, new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 })));
+  scene.add(await createTerrainMesh(getTerrainHeight, new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 }), checkpoint));
+  await checkpoint();
   addCloudLayer(scene);
 
   addBoxes(scene, unitBox, new THREE.MeshStandardMaterial({ color: 0xffffff, map: developedTexture, roughness: 1 }), [
@@ -523,14 +528,14 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
     });
   }
 
-  const importedCity = addOsmCity(scene, {
+  const importedCity = await addOsmCity(scene, {
     roadMaterial: osmRoadMaterial,
     buildingMaterials: osmBuildingMaterials,
     waterMaterial: osmWaterMaterial,
     landMaterials: osmLandMaterials,
     isExcluded: isNearAirport,
     heightAt: getTerrainHeight,
-  });
+  }, checkpoint);
   obstacleBounds.push(...importedCity.obstacleBounds);
   waterBounds.push(...importedCity.waterBounds);
   const roadSegments: ImportedRoadSegment[] = importedCity.roadSegments;
@@ -1049,18 +1054,28 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): {
   scene.add(silos);
 
   const treePlacements: Array<{ x: number; z: number; height: number; radius: number }> = [];
+  await checkpoint();
+  const roadStrips = indexTreeClearance(roadSegments,
+    road => Math.min(road.z1, road.z2) - road.width / 2 - 3,
+    road => Math.max(road.z1, road.z2) + road.width / 2 + 3);
+  const obstacleStrips = indexTreeClearance(obstacleBounds,
+    obstacle => obstacle.z - obstacle.halfZ - 2,
+    obstacle => obstacle.z + obstacle.halfZ + 2);
   const treePositionIsClear = (x: number, z: number, radius: number): boolean => {
     if (isNearAirport(x, z, radius + 24)) return false;
-    for (const road of roadSegments) {
-      const clearance = road.width / 2 + radius + 3;
-      if (distanceToSegmentSquared(x, z, road.x1, road.z1, road.x2, road.z2) <= clearance * clearance) return false;
-    }
-    for (const obstacle of obstacleBounds) {
-      if (Math.abs(x - obstacle.x) <= obstacle.halfX + radius + 2 && Math.abs(z - obstacle.z) <= obstacle.halfZ + radius + 2) return false;
+    for (let strip = treeStrip(z - radius); strip <= treeStrip(z + radius); strip++) {
+      for (const road of roadStrips.get(strip) ?? []) {
+        const clearance = road.width / 2 + radius + 3;
+        if (distanceToSegmentSquared(x, z, road.x1, road.z1, road.x2, road.z2) <= clearance * clearance) return false;
+      }
+      for (const obstacle of obstacleStrips.get(strip) ?? []) {
+        if (Math.abs(x - obstacle.x) <= obstacle.halfX + radius + 2 && Math.abs(z - obstacle.z) <= obstacle.halfZ + radius + 2) return false;
+      }
     }
     return true;
   };
   for (let index = 0; index < 880 && treePlacements.length < 560; index += 1) {
+    if (index % 128 === 0) await checkpoint();
     const x = -5850 + ((index * 977) % 8200);
     const z = 1550 + ((index * 613) % 4200);
     const height = 9 + (index % 7) * 1.25;

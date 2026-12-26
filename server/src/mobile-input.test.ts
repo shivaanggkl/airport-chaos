@@ -1,22 +1,62 @@
 import assert from'node:assert/strict';import{readFileSync}from'node:fs';import test from'node:test';
-import{joystickInput,joystickKnobPosition,joystickTenEdgeInput,mobileControlStyle,mobileIdleBrakeRequested,normalizeGraphicsQuality,normalizeTouchMode,pinchZoomFactor,resolvedGraphicsQuality,throttleLeverState,touchControlsEnabled}from'../../shared/mobile-input-rules.mjs';
+import{joystickInput,joystickKnobPosition,joystickTenEdgeInput,mobileControlStyle,mobileIdleBrakeRequested,normalizeGraphicsQuality,normalizeTouchMode,pinchZoomFactor,resolvedGraphicsQuality,mobileThrottleSelection,mobileThrottleStops,throttleLeverState,touchControlsEnabled}from'../../shared/mobile-input-rules.mjs';
 import{MOBILE_BANK_CAP,MOBILE_BANK_STRONG_TARGET,MOBILE_STICK_X_SMOOTH_SECONDS,MOBILE_STICK_Y_SMOOTH_SECONDS,mobileBankTarget,smoothMobileSteering,stepMobileBank,throttleSpeedTarget,throttleTargetDeceleration}from'../../shared/flight-control-rules.mjs';
-import{aircraftFlightEnvelope}from'../../shared/aircraft-flight-envelope.mjs';
+import{playerFlightEnvelope}from'../../shared/aircraft-flight-envelope.mjs';
 import{AIM_ENVELOPE,stepAim}from'../../shared/protocol.mjs';
 test('touch joystick keeps analog center, cardinal directions, dead zone, and smooth diagonals',()=>{assert.deepEqual(joystickInput(0,0),{x:0,y:0});assert.deepEqual(joystickInput(.1,-.1),{x:0,y:0});assert.deepEqual(joystickInput(.18,0),{x:0,y:0});assert.deepEqual(joystickInput(-1,0),{x:-1,y:0});assert.deepEqual(joystickInput(1,0),{x:1,y:0});assert.deepEqual(joystickInput(0,-1),{x:0,y:-1});assert.deepEqual(joystickInput(0,1),{x:0,y:1});const gentle=joystickInput(.3,0);const medium=joystickInput(.6,0);assert.ok(gentle.x>0&&gentle.x<medium.x&&medium.x<1);assert.ok(gentle.x<.08);const diagonal=joystickInput(1,-1);assert.ok(diagonal.x>0&&diagonal.y<0);assert.ok(diagonal.x<joystickInput(1,0).x*.65);assert.ok(Math.abs(diagonal.y)>.7);assert.ok(Math.hypot(diagonal.x,diagonal.y)<=1);});
 test('joystick maps every ten-edge boundary face to full analog travel without direction snapping',()=>{const vertices=[[0,-1],[.5,-.8],[.9,-.36],[.9,.36],[.5,.8],[0,1],[-.5,.8],[-.9,.36],[-.9,-.36],[-.5,-.8]];for(let index=0;index<vertices.length;index+=1){const current=vertices[index],next=vertices[(index+1)%vertices.length],edgeMidpoint={x:(current[0]+next[0])/2,y:(current[1]+next[1])/2},input=joystickTenEdgeInput(edgeMidpoint.x,edgeMidpoint.y);assert.ok(Math.abs(Math.hypot(input.x,input.y)-1)<1e-12,`edge ${index+1} did not reach full travel`);assert.ok(Math.sign(input.x)===Math.sign(edgeMidpoint.x)&&Math.sign(input.y)===Math.sign(edgeMidpoint.y),`edge ${index+1} changed direction`);}assert.deepEqual(joystickTenEdgeInput(0,0),{x:0,y:0});assert.deepEqual(joystickTenEdgeInput(0,-2),{x:0,y:-1});assert.deepEqual(joystickTenEdgeInput(2,0),{x:1,y:0});const source=readFileSync(new URL('../../client/src/mobile-input.ts',import.meta.url),'utf8');assert.match(source,/rect\.width \* 0\.48[\s\S]*rect\.height \* 0\.48[\s\S]*joystickTenEdgeInput\(x, y\)[\s\S]*joystickInput\(tenEdgeInput\.x, tenEdgeInput\.y\)/);});
 test('joystick knob stays centered and clamps smoothly to the matching ten-edge plate',()=>{assert.deepEqual(joystickKnobPosition(0,0),{x:0,y:0});assert.deepEqual(joystickKnobPosition(1,0),{x:27,y:0});assert.deepEqual(joystickKnobPosition(0,-1),{x:0,y:-30});const upperShoulder=joystickKnobPosition(.5,-.8);assert.ok(Math.abs(upperShoulder.x-15)<1e-12&&Math.abs(upperShoulder.y+24)<1e-12);const diagonal=joystickKnobPosition(1,1);assert.ok(Math.abs(diagonal.x-diagonal.y)<1e-12);assert.ok(diagonal.x<30&&diagonal.x>19);const partial=joystickKnobPosition(.25,-.5);assert.deepEqual(partial,{x:7.5,y:-15});});
-test('mobile steering smooths horizontal input over 275ms while pitch remains at 200ms',()=>{assert.equal(MOBILE_STICK_X_SMOOTH_SECONDS,.275);assert.equal(MOBILE_STICK_Y_SMOOTH_SECONDS,.2);let current={x:0,y:0};current=smoothMobileSteering(current,{x:1,y:-1},.025);assert.ok(Math.abs(current.x-1/11)<1e-12&&Math.abs(current.y+.125)<1e-12);for(let index=0;index<7;index+=1)current=smoothMobileSteering(current,{x:1,y:-1},.025);assert.equal(current.y,-1);assert.ok(current.x<1);for(let index=0;index<3;index+=1)current=smoothMobileSteering(current,{x:1,y:-1},.025);assert.equal(current.x,1);});
-test('mobile turn intent uses a 48-degree normal target, settles at the 70-degree cap, and levels on release',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=aircraftFlightEnvelope[type];let bank=0;for(let index=0;index<600;index+=1){bank=stepMobileBank(bank,1,1/60,envelope);assert.ok(Math.abs(bank)<=MOBILE_BANK_CAP+1e-12);}assert.ok(Math.abs(bank-MOBILE_BANK_CAP)<1e-6);const turnAuthority=Math.sin(bank)*envelope.bankTurn;assert.ok(turnAuthority>0);for(let index=0;index<600;index+=1)bank=stepMobileBank(bank,0,1/60,envelope);assert.ok(Math.abs(bank)<1e-6);}assert.ok(Math.abs(mobileBankTarget(.9)-MOBILE_BANK_STRONG_TARGET)<1e-12);assert.ok(Math.abs(MOBILE_BANK_STRONG_TARGET-48*Math.PI/180)<1e-12);});
-test('aircraft retain distinct mobile bank response',()=>{const bankAfter=(type:'trainer'|'cargo'|'fighter')=>{let bank=0;for(let index=0;index<30;index+=1)bank=stepMobileBank(bank,1,1/60,aircraftFlightEnvelope[type]);return bank;};assert.ok(bankAfter('fighter')>bankAfter('trainer'));assert.ok(bankAfter('trainer')>bankAfter('cargo'));});
-test('continuous throttle targets make medium and slow meaningful without an instant clamp',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=aircraftFlightEnvelope[type];const idle=throttleSpeedTarget(0,envelope),slow=throttleSpeedTarget(.2,envelope),medium=throttleSpeedTarget(.5,envelope),fast=throttleSpeedTarget(.8,envelope),maximum=throttleSpeedTarget(1,envelope);assert.ok(idle<slow&&slow<medium&&medium<fast&&fast<maximum);assert.ok(slow<=envelope.safeLandingSpeed*1.051);const start=envelope.maxSpeed*.9;const mediumDeceleration=throttleTargetDeceleration(start,.5,envelope);const slowDeceleration=throttleTargetDeceleration(start,.2,envelope);assert.ok(mediumDeceleration>0);assert.ok(slowDeceleration>mediumDeceleration);const oneFrame=start-mediumDeceleration/60;assert.ok(oneFrame<start&&oneFrame>throttleSpeedTarget(.5,envelope));}});
-test('FAST to MEDIUM produces measurable deceleration within 250ms for every aircraft',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=aircraftFlightEnvelope[type];const start=envelope.maxSpeed*.9;let speed=start;let elapsed=0;while(elapsed<.25&&speed>start-envelope.maxSpeed*.01){speed-=throttleTargetDeceleration(speed,.5,envelope)/60;elapsed+=1/60;}assert.ok(speed<=start-envelope.maxSpeed*.01,`${type} did not slow perceptibly in ${elapsed}s`);assert.ok(speed>throttleSpeedTarget(.5,envelope));}});
-test('Mammoth decelerates more heavily than Bluejay while Firehawk remains quickest',()=>{const ratio=.9;const medium=(type:'trainer'|'cargo'|'fighter')=>{const envelope=aircraftFlightEnvelope[type];return throttleTargetDeceleration(envelope.maxSpeed*ratio,.5,envelope)/envelope.maxSpeed;};assert.ok(medium('fighter')>medium('trainer'));assert.ok(medium('trainer')>medium('cargo'));});
-test('persistent throttle lever maps idle through normal maximum and a separate boost zone',()=>{assert.deepEqual(throttleLeverState(100,0,100),{throttle:0,boost:false,handlePercent:100});assert.deepEqual(throttleLeverState(59,0,100),{throttle:.5,boost:false,handlePercent:59});assert.deepEqual(throttleLeverState(18,0,100),{throttle:1,boost:false,handlePercent:18});assert.deepEqual(throttleLeverState(8,0,100),{throttle:1,boost:true,handlePercent:8});});
-test('landing throttle range is continuous and the handle exactly follows each requested value',()=>{const samples=Array.from({length:83},(_,index)=>throttleLeverState(18+index,0,100));assert.equal(new Set(samples.map(sample=>sample.throttle)).size,samples.length);for(let index=1;index<samples.length;index+=1){assert.ok(samples[index]!.throttle<samples[index-1]!.throttle);assert.ok(Math.abs(samples[index]!.handlePercent-(18+index))<1e-9);}const slow=throttleLeverState(72,0,100);const nearIdle=throttleLeverState(90,0,100);assert.ok(slow.throttle>.3&&slow.throttle<.35);assert.ok(nearIdle.throttle>.1&&nearIdle.throttle<.13);});
-test('mobile IDLE requests the existing airborne brake without affecting SLOW',()=>{assert.equal(mobileIdleBrakeRequested(undefined),false);assert.equal(mobileIdleBrakeRequested(.25),false);assert.equal(mobileIdleBrakeRequested(.081),false);assert.equal(mobileIdleBrakeRequested(.08),true);assert.equal(mobileIdleBrakeRequested(0),true);});
+test('mobile steering smooths horizontal input over 330ms and pitch over 240ms',()=>{
+ assert.equal(MOBILE_STICK_X_SMOOTH_SECONDS,.33);assert.equal(MOBILE_STICK_Y_SMOOTH_SECONDS,.24);
+ let current=smoothMobileSteering({x:0,y:0},{x:1,y:-1},.025);
+ assert.ok(Math.abs(current.x-.025/.33)<1e-12&&Math.abs(current.y+.025/.24)<1e-12);
+ for(let index=1;index<10;index++)current=smoothMobileSteering(current,{x:1,y:-1},.025);
+ assert.equal(current.y,-1);assert.ok(current.x<1);
+ for(let index=0;index<4;index++)current=smoothMobileSteering(current,{x:1,y:-1},.025);
+ assert.equal(current.x,1);
+});
+test('mobile turn intent uses a 48-degree normal target, settles at the 70-degree cap, and levels on release',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=playerFlightEnvelope[type];let bank=0;for(let index=0;index<600;index+=1){bank=stepMobileBank(bank,1,1/60,envelope);assert.ok(Math.abs(bank)<=MOBILE_BANK_CAP+1e-12);}assert.ok(Math.abs(bank-MOBILE_BANK_CAP)<1e-6);const turnAuthority=Math.sin(bank)*envelope.bankTurn;assert.ok(turnAuthority>0);for(let index=0;index<600;index+=1)bank=stepMobileBank(bank,0,1/60,envelope);assert.ok(Math.abs(bank)<1e-6);}assert.ok(Math.abs(mobileBankTarget(.9)-MOBILE_BANK_STRONG_TARGET)<1e-12);assert.ok(Math.abs(MOBILE_BANK_STRONG_TARGET-48*Math.PI/180)<1e-12);});
+test('aircraft retain distinct mobile bank response',()=>{const bankAfter=(type:'trainer'|'cargo'|'fighter')=>{let bank=0;for(let index=0;index<30;index+=1)bank=stepMobileBank(bank,1,1/60,playerFlightEnvelope[type]);return bank;};assert.ok(bankAfter('fighter')>bankAfter('trainer'));assert.ok(bankAfter('trainer')>bankAfter('cargo'));});
+test('continuous throttle targets make medium and slow meaningful without an instant clamp',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=playerFlightEnvelope[type];const idle=throttleSpeedTarget(0,envelope),slow=throttleSpeedTarget(.2,envelope),medium=throttleSpeedTarget(.5,envelope),fast=throttleSpeedTarget(.8,envelope),maximum=throttleSpeedTarget(1,envelope);assert.ok(idle<slow&&slow<medium&&medium<fast&&fast<maximum);assert.ok(throttleSpeedTarget(.08,envelope)<=envelope.safeLandingSpeed*1.051);const start=envelope.maxSpeed*.9;const mediumDeceleration=throttleTargetDeceleration(start,.5,envelope);const slowDeceleration=throttleTargetDeceleration(start,.2,envelope);assert.ok(mediumDeceleration>0);assert.ok(slowDeceleration>=mediumDeceleration);
+  // Both lever positions may first shed excess speed at the Cruise correction rate.
+  const atCruise=throttleSpeedTarget(mobileThrottleStops[2],envelope);
+  assert.ok(throttleTargetDeceleration(atCruise,.2,envelope)>throttleTargetDeceleration(atCruise,.5,envelope));
+  const oneFrame=start-mediumDeceleration/60;assert.ok(oneFrame<start&&oneFrame>throttleSpeedTarget(.5,envelope));}});
+test('FAST to MEDIUM produces measurable deceleration within 250ms for every aircraft',()=>{for(const type of ['trainer','privateJet','cargo','fighter']as const){const envelope=playerFlightEnvelope[type];const start=envelope.maxSpeed*.9;let speed=start;let elapsed=0;while(elapsed<.25&&speed>start-envelope.maxSpeed*.01){speed-=throttleTargetDeceleration(speed,.5,envelope)/60;elapsed+=1/60;}assert.ok(speed<=start-envelope.maxSpeed*.01,`${type} did not slow perceptibly in ${elapsed}s`);assert.ok(speed>throttleSpeedTarget(.5,envelope));}});
+test('Mammoth decelerates more heavily than Bluejay while Firehawk remains quickest',()=>{const ratio=.9;const medium=(type:'trainer'|'cargo'|'fighter')=>{const envelope=playerFlightEnvelope[type];return throttleTargetDeceleration(envelope.maxSpeed*ratio,.5,envelope)/envelope.maxSpeed;};assert.ok(medium('fighter')>medium('trainer'));assert.ok(medium('trainer')>medium('cargo'));});
+test('speed lever has four fixed stops, reaches normal maximum and never activates Boost',()=>{
+  for(const [position,index] of [[100,0],[200/3,1],[100/3,2],[0,3]]){
+    const state=throttleLeverState(position,0,100);
+    assert.equal(state.throttle,mobileThrottleStops[index]);assert.equal(state.boost,false);
+    assert.ok(Math.abs(state.handlePercent-position)<1e-10);
+  }
+  assert.equal(throttleLeverState(-50,0,100).throttle,1);
+  assert.equal(throttleLeverState(150,0,100).throttle,0);
+  for(const envelope of Object.values(playerFlightEnvelope)){
+    const speeds=mobileThrottleStops.map(throttle=>throttleSpeedTarget(throttle,envelope));
+    assert.ok(speeds.every((speed,index)=>index===0||speed>speeds[index-1]));
+    assert.equal(speeds[3],envelope.maxSpeed);
+  }
+});
+test('speed detents resist boundary jitter and remain stable when selected again',()=>{
+  const cruise=mobileThrottleStops[2];
+  assert.equal(throttleLeverState(49,0,100,cruise).throttle,cruise);
+  assert.equal(throttleLeverState(51,0,100,cruise).throttle,cruise);
+  assert.equal(throttleLeverState(55,0,100,cruise).throttle,mobileThrottleStops[1]);
+  for(const stop of mobileThrottleStops)assert.equal(mobileThrottleSelection(stop),stop);
+  assert.equal(mobileThrottleSelection(Number.NaN),0);
+});
+test('mobile IDLE requests the existing airborne brake without affecting SLOW',()=>{assert.equal(mobileIdleBrakeRequested(undefined),false);assert.equal(mobileIdleBrakeRequested(.25),false);assert.equal(mobileIdleBrakeRequested(.081),false);assert.equal(mobileIdleBrakeRequested(.08),true);assert.equal(mobileIdleBrakeRequested(0),true);assert.equal(mobileIdleBrakeRequested(0,true),false);assert.equal(mobileIdleBrakeRequested(0,false),true);});
 test('mobile markup contains one throttle lever and no obsolete speed or altitude buttons',()=>{const html=readFileSync(new URL('../../client/index.html',import.meta.url),'utf8');assert.equal(html.match(/data-touch-throttle/g)?.length,1);assert.match(html,/data-touch-control="throttle"/);assert.doesNotMatch(html,/data-hold="(?:throttleUp|throttleDown)"|data-touch-control="altitude"/);});
-test('short-screen throttle labels use five separated ticks and cannot be covered by the handle',()=>{const html=readFileSync(new URL('../../client/index.html',import.meta.url),'utf8');const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');assert.match(html,/touch-boost-zone">BOOST<[\s\S]*touch-throttle-fast">FAST<[\s\S]*touch-throttle-medium">MED<[\s\S]*touch-throttle-slow">SLOW<[\s\S]*touch-throttle-idle">IDLE</);for(const [selector,position]of[['touch-boost-zone',10],['touch-throttle-fast',30],['touch-throttle-medium',50],['touch-throttle-slow',70],['touch-throttle-idle',90]]as const)assert.match(css,new RegExp(`\\.${selector}\\{top:${position}%`));assert.match(css,/\.touch-throttle-track > span\{[^}]*left:41px;right:4px/);assert.match(css,/\.touch-throttle-handle\{[^}]*left:21px;width:30px;height:12px/);});
+test('touch speed control separates Boost and exposes four clear settings',()=>{
+ const html=readFileSync(new URL('../../client/index.html',import.meta.url),'utf8');
+ assert.equal(html.match(/data-touch-boost/g)?.length,1);
+ assert.match(html,/touch-throttle-medium" data-throttle-stop="2">CRUISE</);
+ assert.match(html,/touch-throttle-idle" data-throttle-stop="0">IDLE</);
+ assert.doesNotMatch(html,/touch-boost-zone|touch-boost-ready|VERY SLOW/);
+ const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
+ assert.doesNotMatch(css,/touch-boost-ready-wave/);
+});
 test('touch aim continues to use the existing bounded aim step',()=>{const aim={x:0,y:0};for(let index=0;index<100;index+=1)stepAim(aim,{x:10,y:-10},1,AIM_ENVELOPE);assert.ok(Math.hypot(aim.x,aim.y)<=Math.tan(AIM_ENVELOPE)+Number.EPSILON);assert.ok(aim.x>0);assert.ok(aim.y<0);});
 test('pinch zoom follows finger distance and clamps each update',()=>{assert.equal(pinchZoomFactor(100,0),1);assert.equal(pinchZoomFactor(100,200),.84);assert.equal(pinchZoomFactor(200,100),1.16);assert.equal(pinchZoomFactor(100,110),100/110);assert.equal(pinchZoomFactor(100,80),1.16);});
 test('touch and quality settings reject unknown persisted values safely',()=>{assert.equal(normalizeTouchMode('on'),'on');assert.equal(normalizeTouchMode('bad'),'auto');assert.equal(normalizeGraphicsQuality('low'),'low');assert.equal(normalizeGraphicsQuality('bad'),'auto');});
@@ -30,14 +70,12 @@ test('every mobile Controls preference changes its supported behavior',()=>{
   assert.deepEqual(mobileControlStyle(25,61,.85),{left:'25%',top:'61%',scale:'0.85'});
   const input=readFileSync(new URL('../../client/src/mobile-input.ts',import.meta.url),'utf8');
   const menu=readFileSync(new URL('../../client/src/pilot-menu.ts',import.meta.url),'utf8');
-  assert.match(input,/localStorage\.setItem\(TOUCH_KEY, this\.mode\)[\s\S]*this\.reset\(\);[\s\S]*this\.refresh\(\)/);
   assert.match(input,/supportsTouchControls\(\) \{ return matchMedia\('\(pointer: coarse\)'\)\.matches \|\| innerWidth <= 900; \}/);
   assert.match(input,/localStorage\.setItem\(LAYOUT_KEY, JSON\.stringify\(this\.layout\)\)/);
-  assert.match(input,/mobileControlStyle\(placement\.x, placement\.y, placement\.scale\)[\s\S]*--touch-left[\s\S]*--touch-top[\s\S]*--touch-scale/);
-  assert.match(menu,/\[\['x','Horizontal'\],\['y','Vertical'\],\['scale','Size'\]\]/);
+  assert.match(input,/mobileControlStyle\(fitted\.x, fitted\.y, fitted\.scale\)[\s\S]*--touch-left[\s\S]*--touch-top[\s\S]*--touch-scale/);
+  assert.match(menu,/openControlLayoutEditor\(data.preferences.mobileLayout/);
   assert.doesNotMatch(menu,/JOYSTICK SENSITIVITY|JOYSTICK DEAD.?ZONE|INVERT (?:X|Y|PITCH|TURN)/i);
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
-  assert.match(main,/touchLayout:mobileInput\.supportsTouchControls\(\)[\s\S]*setTouchMode:[\s\S]*mobileInput\.setMode\(mode\)[\s\S]*renderPilotMenu\(\)/);
 });
 test('auto quality is balanced on coarse or narrow screens and high on desktop',()=>{assert.equal(resolvedGraphicsQuality('auto',false,false),'high');assert.equal(resolvedGraphicsQuality('auto',true,false),'balanced');assert.equal(resolvedGraphicsQuality('auto',false,true),'balanced');assert.equal(resolvedGraphicsQuality('low',false,false),'low');});
 
@@ -46,34 +84,106 @@ test('mobile radar stays available and shares the existing map action',()=>{
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
   assert.match(html,/id="radar-panel" role="button" tabindex="0"/);
-  assert.match(main,/flightMapButtonElement\.addEventListener\('click', toggleWorldMapFromHud\);/);
-  assert.match(main,/radarPanelElement\.addEventListener\('click', openTutorialMapFromRadar\);/);
+  assert.match(main,/bindGameplayTap\(flightMapButtonElement, toggleWorldMapFromHud\);/);
+  assert.match(main,/bindGameplayTap\(radarPanelElement, openTutorialMapFromRadar\);/);
+  assert.match(main,/const toggleWorldMapFromHud = \(\) => \{[\s\S]*?if \(!worldMap\.isOpen\(\)\) \{\s*mobileInput\.reset\(\);\s*resetCameraPointers\(\);\s*\}\s*worldMap\.toggle\(\);/);
+  assert.match(main,/if \(event\.code === menuBindings\.map\) \{\s*event\.preventDefault\(\);\s*toggleWorldMapFromHud\(\);/);
   assert.doesNotMatch(css,/\.touch-controls-active :is\([^)]*#radar-panel/);
   assert.match(css,/\.touch-controls-active #right-flight-stack\{[^}]*top:[^;}]+;right:max\(8px,env\(safe-area-inset-right\)\);width:124px;/);
   assert.match(css,/\.touch-controls-active #radar-panel\{[^}]*width:88px;/);
 });
 
-test('default mobile controls align Fire below throttle with a clear gap and preserve its size',()=>{
-  const input=readFileSync(new URL('../../client/src/mobile-input.ts',import.meta.url),'utf8');
-  const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
-  assert.match(input,/throttle: \{ x: 75, y: 40, scale: 0\.95 \}/);
-  assert.match(input,/fire: \{ x: 75, y: 78, scale: 1 \}/);
-  assert.match(input,/previousDefaultLayout[\s\S]*fire: \{ x: 72, y: 82, scale: 1 \}/);
-  assert.match(input,/\[legacy, previous\]\.some/);
-  assert.match(input,/classList\.toggle\('uses-default-placement'/);
-  assert.match(css,/\[data-touch-control="throttle"\]\.uses-default-placement\{left:calc\(100% - 174px\)\}/);
-  assert.match(css,/\[data-touch-control="fire"\]\.uses-default-placement\{left:calc\(100% - 194px\)\}/);
-  const throttleBottom = 390 * .40 + 150 * .95 / 2;
-  const fireTop = 390 * .78 - 116 / 2;
-  assert.ok(fireTop - throttleBottom >= 18);
-  const rightPanelLeft = 844 - 8 - 124;
-  const fireRight = 844 - 194 + 116 / 2;
-  assert.ok(rightPanelLeft - fireRight >= 4);
-  assert.match(css,/\.touch-stick\{width:116px;height:116px/);
-  assert.match(css,/\.touch-stick-frame\{[^}]*width:100%;height:100%/);
-  assert.match(css,/\.touch-stick i\{[^}]*border-radius:50%/);
-  assert.match(css,/\.touch-fire\{width:116px;height:116px!important/);
-  assert.match(css,/@media\(max-width:700px\)[^{]*\{[^}]*[\s\S]*?\.touch-stick,\.touch-fire\{width:104px;height:104px!important\}/);
+test('a captured joystick touch stays finite when the map hides the control', async () => {
+  const { MobileInputControls } = await import('../../client/src/mobile-input.ts');
+  const handlers = new Map<string, (event: PointerEvent) => void>();
+  const captured = new Set<number>();
+  let size = 100;
+  const stick = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: size, height: size }),
+    addEventListener: (type: string, handler: (event: PointerEvent) => void) => handlers.set(type, handler),
+    setPointerCapture: (id: number) => captured.add(id),
+    hasPointerCapture: (id: number) => captured.has(id),
+    releasePointerCapture: (id: number) => captured.delete(id),
+    classList: { add() {}, remove() {} },
+    style: { setProperty() {}, removeProperty() {} },
+  };
+  const controls = Object.assign(Object.create(MobileInputControls.prototype), {
+    root: { hidden: false },
+    steeringInput: { x: 0, y: 0 },
+  }) as MobileInputControls;
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+  try {
+    (controls as unknown as { bindStick(element: typeof stick): void }).bindStick(stick);
+    const move = (type: string, pointerId: number) => handlers.get(type)!({
+      pointerId, clientX: 80, clientY: 35, preventDefault() {},
+    } as PointerEvent);
+    move('pointerdown', 1);
+    assert.ok(controls.getSteeringInput().x > 0);
+    assert.ok(captured.has(1));
+
+    size = 0;
+    move('pointermove', 1);
+    const steering = controls.getSteeringInput();
+    assert.deepEqual(steering, { x: 0, y: 0 });
+    assert.deepEqual(smoothMobileSteering({ x: 0, y: 0 }, steering, 1 / 60), { x: 0, y: 0 });
+    assert.equal(captured.size, 0);
+
+    size = 100;
+    move('pointerdown', 2);
+    assert.ok(controls.getSteeringInput().x > 0);
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('default mobile controls fit the compact lower-right cluster in landscape', async () => {
+  const { defaultLayout } = await import('../../client/src/mobile-input.ts');
+  const { arrangeControls, controlsOverlap } = await import('../../client/src/control-layout-geometry.ts');
+  const ids = Object.keys(defaultLayout) as Array<keyof typeof defaultLayout>;
+  const area = { width: 852, height: 393, left: 55, right: 55, top: 60, bottom: 18 };
+  const boxes = {
+    stick: { width: 119, height: 119 }, throttle: { width: 82, height: 222 },
+    fire: { width: 120, height: 120 }, radar: { width: 108, height: 108 },
+  };
+  const layout = arrangeControls(ids, defaultLayout, boxes, area);
+  assert.ok(layout);
+  assert.ok(Math.abs(layout.stick.x - 14.5) < 1e-9);
+  assert.equal(layout.throttle.scale, 0.65);
+  assert.equal(layout.radar.scale, 0.8);
+  assert.ok(layout.throttle.x < layout.fire.x && layout.throttle.y > 70);
+  for (const [index, control] of ids.entries()) {
+    for (const other of ids.slice(index + 1)) {
+      assert.equal(controlsOverlap(layout[control], boxes[control], layout[other], boxes[other], area), false);
+    }
+  }
+});
+
+test('untouched layouts adopt the new defaults while saved custom controls retain their positions', async () => {
+  const { defaultLayout, preferredMobileControlLayout, resetPreferredMobileControlLayout } = await import('../../client/src/mobile-input.ts');
+  const storage = new Map<string, string>();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+  try {
+    const saved = { ...defaultLayout, throttle: { x: 75, y: 40, scale: 0.95 }, fire: { x: 72, y: 82, scale: 1 } };
+    storage.set('airport-chaos-mobile-layout-v1', JSON.stringify(saved));
+    assert.deepEqual(preferredMobileControlLayout(), defaultLayout);
+    storage.set('airport-chaos-custom-controls-v1', 'true');
+    assert.deepEqual(preferredMobileControlLayout(), saved);
+    assert.deepEqual(resetPreferredMobileControlLayout(), defaultLayout);
+    assert.deepEqual(preferredMobileControlLayout(), defaultLayout);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });
 
 test('mobile joystick renders one rounded ten-edge SVG base with distinct top and bottom sections',()=>{
@@ -111,7 +221,18 @@ test('mobile pilot menu protects active taps and uses a vertical content layout'
   const main=readFileSync(new URL('../../client/src/main.ts',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../client/src/style.css',import.meta.url),'utf8');
   assert.match(menu,/this\.pointerActive = true;[\s\S]*window\.addEventListener\('pointerup', releasePointer/);
-  assert.match(menu,/!this\.openState \|\| this\.pointerActive \|\| this\.isActivelyScrolling\(\)/);
+  assert.match(menu,/!this\.openState \|\| \(!force && \(this\.pointerActive \|\| this\.isActivelyScrolling\(\)\)\)/);
   assert.match(main,/message\.ok && pilotMenu\.isOpen\(\)\) pilotMenu\.close\(\)/);
   assert.match(css,/\.pilot-menu-navigation\{grid-area:navigation;display:flex;flex-direction:column;/);
+});
+
+test('all menus use automatic touch detection without a user mode override',()=>{
+ const input=readFileSync(new URL('../../client/src/mobile-input.ts',import.meta.url),'utf8');
+ const menu=readFileSync(new URL('../../client/src/pilot-menu.ts',import.meta.url),'utf8');
+ const hub=readFileSync(new URL('../../client/src/bootstrap.ts',import.meta.url),'utf8');
+ assert.match(input,/touchControlsEnabled\('auto', matchMedia/);
+ assert.doesNotMatch(input,/TOUCH_KEY|preferredTouchMode|persistTouchMode|this\.mode/);
+ assert.doesNotMatch(menu,/setTouchMode|touchMode|TURN TOUCH CONTROLS OFF|settingsChoice\('TOUCH CONTROLS'|selectRow\('TOUCH CONTROLS'/);
+ assert.doesNotMatch(hub,/setTouchMode|hubTouchMode/);
+ assert.match(menu,/CUSTOMIZE/);
 });

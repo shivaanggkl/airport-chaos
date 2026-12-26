@@ -34,6 +34,7 @@ repositories {
 
 dependencies {
     implementation project(':capacitor-android')
+    implementation 'com.google.firebase:firebase-messaging:25.0.1'
     implementation "androidx.appcompat:appcompat:${project.hasProperty('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.1'}"
     implementation "androidx.credentials:credentials:1.6.0"
     implementation "androidx.credentials:credentials-play-services-auth:1.6.0"

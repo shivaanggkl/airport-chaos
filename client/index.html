@@ -5,53 +5,130 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Airport Chaos</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='27'%3E%E2%9C%88%3C/text%3E%3C/svg%3E" />
-    <link rel="preload" as="image" href="/media/launch/airport-chaos-loading.avif" type="image/avif" />
+    <link rel="preload" as="image" href="/media/menu/airport-runway.jpg" fetchpriority="high" />
+    <style>
+      html, body { margin: 0; }
+      .brand-loading { position: fixed; z-index: 100; inset: 0; overflow: hidden; color: #fff; background: #1b407c url('/media/menu/airport-runway.jpg') center / cover no-repeat; opacity: 1; transition: opacity 300ms ease, visibility 300ms ease; }
+      .brand-loading-logo { position: absolute; top: 44%; left: 50%; width: min(36vw, 550px); max-height: 52%; object-fit: contain; transform: translate(-50%, -50%); }
+      .brand-loading[hidden] { display: none; }
+      .web-policy-links { position: absolute; z-index: 2; display: flex; background: #071c3ce6; border-radius: 12px; font: 700 clamp(12px, 1.5vw, 16px)/1.2 system-ui, sans-serif; }
+      .web-policy-links a { padding: 9px 12px; color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+      .brand-loading .web-policy-links { top: max(8px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+      .native-shell .web-policy-links { display: none; }
+      .brand-loading.is-leaving { visibility: hidden; opacity: 0; pointer-events: none; }
+      .brand-loading-progress { position: absolute; top: 78.5%; left: 50%; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: clamp(10px,2.5vw,42px); row-gap: clamp(8px,1.2dvh,14px); width: min(44vw,810px); max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 32px); transform: translateX(-50%); text-shadow: 0 2px 8px rgb(8 22 54 / 70%); }
+      .brand-loading-progress > span { grid-column: 1 / -1; color: #f6fbff; font: 700 clamp(11px,1.2vw,20px)/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; letter-spacing: .16em; text-align: center; white-space: nowrap; }
+      .brand-loading-progress progress { width: 100%; height: clamp(6px,.8dvh,9px); overflow: hidden; border: 1px solid rgb(127 214 255 / 40%); border-radius: 99px; background: rgb(7 33 70 / 82%); appearance: none; }
+      .brand-loading-progress progress::-webkit-progress-bar { background: rgb(7 33 70 / 82%); }
+      .brand-loading-progress progress::-webkit-progress-value { border-radius: 99px; background: linear-gradient(90deg,#05bded,#70e8ff); box-shadow: 0 0 13px rgb(60 213 255 / 55%); transition: width 180ms ease; }
+      .brand-loading-progress progress::-moz-progress-bar { border-radius: 99px; background: linear-gradient(90deg,#05bded,#70e8ff); }
+      .brand-loading-progress small { min-width: 3ch; color: #f6fbff; font: 700 clamp(12px,1.2vw,20px)/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-align: right; font-variant-numeric: tabular-nums; }
+      .brand-loading-studio { grid-column: 1 / -1; justify-self: center; display: flex; align-items: center; gap: 8px; margin-top: clamp(16px,5dvh,48px); color: #f6fbff; font: 500 clamp(12px,1.1vw,17px)/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; white-space: nowrap; }
+      .brand-loading-studio i { color: #8e63ff; font: 900 clamp(17px,1.6vw,24px)/1 system-ui,sans-serif; font-style: normal; text-shadow: -3px 3px #1678ee, 2px -2px #cb72fa; }
+      .brand-loading.is-complete .brand-loading-progress > span { color: #bdf4ff; }
+      @media (max-height: 500px) {
+        .brand-loading-progress { top: 76%; column-gap: 10px; row-gap: 5px; width: min(45vw,380px); }
+        .brand-loading-progress > span { font-size: clamp(10px,1.5vw,12px); letter-spacing: .12em; }
+        .brand-loading-progress small { font-size: 12px; }
+        .brand-loading-studio { margin-top: clamp(9px,3dvh,16px); font-size: 12px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .brand-loading { transition: none; }
+        .brand-loading-progress progress::-webkit-progress-value { transition: none; }
+      }
+    </style>
   </head>
   <body>
     <header id="app-shell-header" class="app-shell-header" aria-label="Airport Chaos navigation" hidden></header>
     <main id="brand-loading" class="brand-loading" aria-label="Loading Airport Chaos">
+      <nav class="web-policy-links" aria-label="Game information">
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+        <a href="/support" target="_blank" rel="noopener noreferrer">Support</a>
+      </nav>
+      <img class="brand-loading-logo" src="/brand/airport-chaos-logo-transparent.avif" alt="Airport Chaos" />
       <div class="brand-loading-progress">
         <span>LOADING FLIGHT SYSTEMS...</span>
         <progress data-startup-progress max="1" value="0" aria-label="Startup progress"></progress>
         <small data-startup-progress-text>0%</small>
+        <div class="brand-loading-studio"><i aria-hidden="true">V</i>Vaden Software</div>
       </div>
     </main>
+    <template id="music-toggle-icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5 6 9H3v6h3l5 4z"/>
+        <path class="music-toggle-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+        <path class="music-toggle-off" d="m16 9 6 6m0-6-6 6"/>
+      </svg>
+    </template>
     <main id="home-hangar" class="home-hangar" aria-label="Airport Chaos Pilot Hub" hidden>
       <div class="home-hangar-stage" data-home-hangar-stage aria-label="Equipped aircraft showcase"></div>
       <div class="home-hangar-aircraft-name" data-home-aircraft-name>BLUEJAY TRAINER</div>
-      <div class="home-hangar-contextual">
-        <button class="entry-button entry-button-primary home-hangar-fly" type="button" data-home-fly>FLY</button>
+      <div class="home-hangar-contextual" aria-label="Choose how to fly">
+        <div class="home-mode-track" data-home-modes></div>
+        <button class="city-journey-arrow home-mode-previous" type="button" data-home-mode-previous aria-label="Previous game mode" hidden>‹</button>
+        <button class="city-journey-arrow home-mode-next" type="button" data-home-mode-next aria-label="Next game mode" hidden>›</button>
       </div>
-      <div id="home-brand-signature" class="home-brand-signature"></div>
+      <button class="home-hangar-store" type="button" data-home-store aria-label="Open Store">
+        <img src="/media/hub/store.png" alt="" aria-hidden="true" />
+        <span>STORE</span>
+      </button>
+      <template data-home-promotion>
+        <button class="home-hangar-sponsor" type="button" data-home-sponsor aria-label="Advertise in Airport Chaos">
+          <img src="/media/hub/advertise.avif" alt="" aria-hidden="true" />
+          <span><small>SPONSORSHIP AVAILABLE</small><strong>YOUR BRAND HERE</strong></span>
+        </button>
+      </template>
+      <div class="home-hangar-utilities">
+        <button id="hub-music-toggle" class="music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music"></button>
+        <button class="home-hangar-settings" type="button" data-home-settings aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <defs><linearGradient id="home-settings-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#edf0f1"/><stop offset=".55" stop-color="#aeb8bf"/><stop offset="1" stop-color="#78858f"/></linearGradient></defs>
+            <path d="M10 2h4l.45 2.3 1.75.72 1.95-1.32 2.83 2.83-1.32 1.95.72 1.75L22 10v4l-2.3.45-.72 1.75 1.32 1.95-2.83 2.83-1.95-1.32-1.75.72L14 22h-4l-.45-2.3-1.75-.72-1.95 1.32-2.83-2.83 1.32-1.95-.72-1.75L2 14v-4l2.3-.45.72-1.75L3.7 5.85l2.83-2.83 1.95 1.32 1.75-.72L10 2Z" fill="url(#home-settings-metal)" stroke="#65717b" stroke-width=".4"/>
+            <circle cx="12" cy="12" r="3.3" fill="#344658" stroke="#d9e0e4" stroke-width=".6"/>
+          </svg>
+        </button>
+      </div>
     </main>
-    <main id="game-store" class="game-store" aria-label="Airport Chaos Store" hidden></main>
-    <main id="mission-journey" class="mission-journey" aria-label="Dallas Mission Journey" hidden></main>
+    <main id="game-store" class="game-store context-fullscreen-page" aria-label="Airport Chaos Store" hidden></main>
+    <main id="mission-journey" class="mission-journey" aria-label="Mission Journey" hidden></main>
     <main id="city-selector" class="city-selector" hidden>
-      <button id="city-back" class="entry-button entry-button-secondary city-context-back" type="button">BACK TO PILOT HUB</button>
+      <button id="city-back" class="context-back page-back city-context-back" type="button">BACK TO PILOT HUB</button>
       <section class="entry-content-panel app-shell-panel city-select-card">
-        <div class="city-select-heading">
+        <div class="city-select-heading context-page-heading menu-page-heading">
           <div class="city-select-tagline">FLY • FIGHT • EXPLORE</div>
-          <h1 class="entry-page-title" id="city-select-title">CITY JOURNEY</h1>
+          <h1 class="context-winged-title" id="city-select-title">CHOOSE CITY</h1>
           <p id="city-select-description">Choose your city.</p>
         </div>
-        <div id="city-options" class="city-journey" role="listbox" aria-label="City Journey" tabindex="0">
-          <div class="city-journey-track" data-city-journey-track></div>
-          <div class="city-journey-dots" data-city-journey-dots aria-label="City position"></div>
-          <div class="city-journey-hint" data-city-journey-hint>SWIPE TO EXPLORE</div>
+        <div id="city-options" class="city-journey menu-card-carousel" role="listbox" aria-label="City Journey" tabindex="0">
+          <div class="city-journey-track menu-card-carousel-track" data-city-journey-track></div>
+          <button class="city-journey-arrow city-journey-arrow-previous" type="button" data-city-previous aria-label="Previous city">‹</button>
+          <button class="city-journey-arrow city-journey-arrow-next" type="button" data-city-next aria-label="Next city">›</button>
         </div>
         <div id="time-options" class="city-options" hidden></div>
+        <button id="multiplayer-free-fly" class="multiplayer-free-fly entry-button" type="button" hidden>FREE FLY · CHOOSE TIME</button>
         <div id="city-selection-error" class="city-selection-error" hidden></div>
       </section>
+      <button id="city-help" class="city-help" type="button" aria-label="City Journey help">?</button>
+      <div id="city-help-dialog" class="city-help-dialog" role="dialog" aria-modal="true" aria-labelledby="city-help-title" hidden>
+        <section class="city-help-card">
+          <button type="button" data-city-help-close aria-label="Close help">×</button>
+          <h2 id="city-help-title">CITY JOURNEY</h2>
+          <p id="city-help-copy"></p>
+        </section>
+      </div>
     </main>
     <div id="game-root" hidden>
-    <nav id="unified-flight-hud" class="unified-flight-hud" aria-label="Flight status and navigation">
+    <nav id="unified-flight-hud" class="unified-flight-hud flight-game-hud" aria-label="Flight status and navigation">
       <div class="flight-hud-left">
         <button id="flight-menu-button" type="button" aria-label="Open pilot menu">☰</button>
-        <button id="flight-exit-button" class="flight-exit-button" type="button">EXIT TO HUB</button>
+        <button id="journey-pause-button" type="button" aria-label="Pause mission" hidden>Ⅱ</button>
+        <button id="flight-music-toggle" class="music-toggle" type="button" aria-label="Mute background music" aria-pressed="false" title="Mute background music" hidden></button>
       </div>
       <div class="flight-hud-center" aria-label="Flight status">
         <div class="flight-hud-panel flight-hud-rewards">
           <div class="flight-hud-reward-anchor">
+            <img class="flight-hud-art flight-hud-coin-art" src="/media/hub/credits.avif" alt="" />
             <span id="hud-credits" class="flight-hud-stat flight-hud-credits flight-header-credits">
               <span class="flight-header-credit-copy"><small>CREDITS</small><strong id="credits">0</strong></span>
             </span>
@@ -59,16 +136,16 @@
           </div>
         </div>
         <div class="flight-hud-panel flight-hud-vitals">
-          <span class="flight-hud-stat flight-hud-health" aria-label="Aircraft health"><small>HEALTH</small><span class="flight-hud-value"><b>♥</b><strong id="health">100</strong></span></span>
-          <span id="heat-row" class="flight-hud-stat flight-hud-danger" title="Wanted level"><small>HEAT</small><span class="flight-hud-value"><b>⚠</b><strong id="heat-level">0</strong></span></span>
+          <span class="flight-hud-stat flight-hud-health" aria-label="Aircraft health"><small>HEALTH</small><span class="flight-hud-value"><img class="flight-hud-art flight-hud-gauge-art flight-hud-health-art" loading="lazy" src="/media/hud/health.png" alt="" /><strong id="health">100</strong></span></span>
+          <span id="heat-row" class="flight-hud-stat flight-hud-danger" data-level="0" title="Wanted level"><small>HEAT</small><span class="flight-hud-value"><b>⚠</b><strong id="heat-level">0</strong></span></span>
         </div>
         <div class="flight-hud-panel flight-hud-motion">
-          <span class="flight-hud-stat"><small>SPEED</small><strong id="speed">0</strong></span>
-          <span class="flight-hud-stat"><small>ALT</small><span class="flight-hud-value"><strong id="altitude">0</strong><i>FT</i></span></span>
+          <span class="flight-hud-stat flight-hud-speed"><img class="flight-hud-art flight-hud-gauge-art" loading="lazy" src="/media/hud/speed.png" alt="" /><span class="flight-hud-stat-copy"><small>SPEED</small><span class="flight-hud-value"><strong id="speed">0</strong><i>MPH</i></span></span></span>
+          <span class="flight-hud-stat flight-hud-altitude"><img class="flight-hud-art flight-hud-gauge-art" loading="lazy" src="/media/hud/altitude.png" alt="" /><span class="flight-hud-stat-copy"><small>ALT</small><span class="flight-hud-value"><strong id="altitude">0</strong><i>FT</i></span></span></span>
         </div>
       </div>
       <div class="flight-hud-utilities">
-        <button id="flight-map-button" type="button">MAP</button>
+        <button id="flight-map-button" type="button"><svg class="flight-hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7 7-13a7 7 0 1 0-14 0c0 6 7 13 7 13Z"/><circle cx="12" cy="9" r="2"/></svg><span>MAP</span></button>
         <button id="flight-garage-button" class="flight-header-control flight-header-garage" type="button" aria-label="Aircrafts">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c1 0 1.6 1 1.6 2.2v5.7l7.1 4.1v2.3l-7.1-2.2v3.6l2.1 1.6v1.6L12 20.2l-3.7 1.2v-1.6l2.1-1.6v-3.6l-7.1 2.2v-2.3l7.1-4.1V4.7c0-1.2.6-2.2 1.6-2.2Z"/></svg><span>AIRCRAFTS</span>
         </button>
@@ -78,18 +155,12 @@
         </button>
       </div>
     </nav>
-    <aside id="practice-mode-label" class="practice-mode-label" hidden>MILWAUKEE — PRACTICE MODE <small>NO REWARDS</small></aside>
+    <aside id="practice-mode-label" class="practice-mode-label" hidden><span data-practice-mode-city></span> — PRACTICE MODE <small>NO REWARDS</small></aside>
     <aside id="dallas-practice-suggestion" class="dallas-practice-suggestion" hidden aria-live="polite">
-      <span>New to Airport Chaos? Try Milwaukee Practice Mode to learn flying and combat.</span>
-      <div><button type="button" data-practice-city>Practice in Milwaukee</button><button type="button" data-continue-dallas>Continue in Dallas</button></div>
-    </aside>
-    <aside id="mission-reminder" class="mission-reminder" hidden aria-live="polite">
-      <div><strong>No mission active</strong><span id="mission-reminder-copy">Start a mission to earn rewards and progress.</span></div>
-      <button type="button" data-mission-reminder-open>MISSIONS</button>
-      <button type="button" data-mission-reminder-dismiss aria-label="Dismiss mission reminder">×</button>
+      <span>New to Airport Chaos? Try Practice Mode to learn flying and combat.</span>
+      <div><button type="button" data-practice-city>Start Practice</button><button type="button" data-continue-dallas>Continue to the City</button></div>
     </aside>
     <div id="flight-hud" aria-label="Flight instruments">
-      <div id="flight-reference" aria-hidden="true"><span></span><i></i><span></span></div>
       <div id="acquisition-circle" aria-hidden="true"></div>
       <div id="landing-speed-cue" class="landing-speed-cue hidden" role="status"></div>
       <span id="repair-feedback" class="repair-feedback" role="status" aria-live="polite">♥ FULL REPAIR · 100%</span>
@@ -105,7 +176,7 @@
         <progress id="active-mission-bar" max="1" value="0" aria-label="Mission progress" hidden></progress>
       </aside>
       <div id="flight-notifications" class="flight-notifications" aria-live="polite">
-        <div id="connection-status" class="connection-status hidden" role="status">Connection lost — reconnecting…</div>
+        <div id="connection-status" class="connection-status hidden" role="status">Connection lost. Reconnecting…</div>
         <div id="world-status" class="world-status hidden">Leaving City 1</div>
         <div id="progress-message" class="hidden"></div>
         <div id="territory-defense-alert" class="territory-defense-alert hidden" role="status"><span id="territory-defense-text"></span><button id="territory-defense-waypoint" type="button">Set Waypoint</button></div>
@@ -118,22 +189,17 @@
         <canvas id="radar" width="180" height="180"></canvas>
         <div class="radar-legend" id="radar-legend"></div>
       </aside>
-      <div id="right-hud-stack">
-        <aside id="real-players" aria-label="Human players"></aside>
-        <aside id="city-territories" aria-label="City territories"></aside>
-      </div>
     </div>
     <aside id="desktop-controls-help" class="desktop-controls-help" hidden aria-hidden="true" aria-label="Desktop flight controls">
       <button id="desktop-controls-help-toggle" type="button" aria-controls="desktop-controls-help-items" aria-expanded="true" title="Collapse controls reference">◀</button>
       <div id="desktop-controls-help-items" class="desktop-controls-help-items">
         <span><kbd>W/S</kbd> Speed</span><span><kbd>A/D or ←/→</kbd> Turn</span><span><kbd>↑/↓</kbd> Pitch</span>
-        <span><kbd>SPACE</kbd> Fire</span><span><kbd>SHIFT</kbd> Boost</span>
+        <span data-desktop-control="fire"><kbd>SPACE</kbd> Fire</span><span><kbd>SHIFT</kbd> Boost</span>
         <span class="desktop-controls-help-camera"><kbd>Mouse Drag</kbd> Camera</span><span class="desktop-controls-help-camera"><kbd>Mouse Wheel</kbd> Zoom</span>
         <span><kbd>H</kbd> Controls</span>
       </div>
     </aside>
     <aside id="flight-recap" class="flight-recap" hidden aria-live="polite"><strong data-recap-title>FLIGHT COMPLETE</strong><div data-recap-stats></div><button type="button" data-recap-fly>FLY AGAIN</button><button type="button" data-recap-close>CONTINUE</button></aside>
-    <div id="gameplay-feedback" hidden aria-live="polite"></div>
     <aside id="contextual-hint" class="contextual-hint hidden" aria-live="polite">
       <strong id="contextual-hint-title"></strong>
       <span id="contextual-hint-body"></span>
@@ -141,23 +207,15 @@
     </aside>
     <section id="world-map-overlay" class="world-map-overlay hidden" aria-label="World map">
       <div class="world-map-card">
-        <header><button id="world-map-close" type="button">← GAME</button><strong id="world-map-title">CITY MAP</strong><span>M close · drag to move · scroll to zoom · click to Set Waypoint</span><button id="world-map-recenter" type="button">RECENTER</button></header>
+        <header><button id="world-map-close" class="context-back" type="button">← GAME</button><strong id="world-map-title">CITY MAP</strong><span>M close · drag to move · pinch or scroll to zoom · tap to Set Waypoint</span><button id="world-map-recenter" type="button">RECENTER</button></header>
         <div class="world-map-view">
-          <div id="map-legend" class="map-legend"></div>
+          <div class="world-map-zoom" role="group" aria-label="Map zoom"><button type="button" data-map-zoom="in" aria-label="Zoom in">+</button><button type="button" data-map-zoom="out" aria-label="Zoom out">−</button></div>
           <canvas id="world-map-canvas" aria-label="Interactive world map"></canvas>
           <a id="osm-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         </div>
-        <section class="map-intelligence" aria-label="Current mission, players, and territories">
-          <article class="map-intelligence-mission"><strong>MISSION:</strong><div id="map-mission-summary">No active mission</div></article>
-          <section class="map-intelligence-panel"><h2>PLAYERS <span id="map-player-count">0</span></h2><div id="map-player-list"></div></section>
-          <section class="map-intelligence-panel"><h2>TERRITORIES <span id="map-territory-count">0</span></h2><div id="map-territory-list"></div></section>
-        </section>
+        <div class="map-symbol-key" role="list" aria-label="Map symbols"></div>
       </div>
     </section>
-    <aside id="visual-qa-panel" class="visual-qa-panel" hidden>
-      <strong>VISUAL QA</strong>
-      <div id="visual-qa-presets"></div>
-    </aside>
     <details id="contract-panel" class="hidden">
       <summary class="contract-label">AVAILABLE CONTRACT</summary>
       <strong id="contract-type">SIGHTSEEING</strong>
@@ -221,18 +279,19 @@
         <span class="touch-stick-marker touch-stick-left" aria-hidden="true"></span>
         <i aria-hidden="true"></i>
       </div>
-      <div class="touch-throttle-lever" data-touch-throttle data-touch-control="throttle" role="slider" aria-label="Throttle" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <span class="touch-boost-ready">BOOST READY</span>
-        <div class="touch-throttle-track">
-          <span class="touch-boost-zone">BOOST</span>
-          <span class="touch-throttle-fast">FAST</span>
-          <span class="touch-throttle-medium">MED</span>
-          <span class="touch-throttle-slow">SLOW</span>
-          <span class="touch-throttle-idle">IDLE</span>
-          <i class="touch-throttle-handle"></i>
+      <div class="touch-throttle-control" data-touch-control="throttle">
+        <button class="touch-boost-button" type="button" data-touch-boost aria-label="Hold for Boost">BOOST</button>
+        <div class="touch-throttle-lever" data-touch-throttle role="slider" tabindex="0" aria-label="Speed setting" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-valuetext="IDLE">
+          <div class="touch-throttle-track">
+            <span class="touch-throttle-fast" data-throttle-stop="3">FAST</span>
+            <span class="touch-throttle-medium" data-throttle-stop="2">CRUISE</span>
+            <span class="touch-throttle-slow" data-throttle-stop="1">SLOW</span>
+            <span class="touch-throttle-idle" data-throttle-stop="0">IDLE</span>
+            <i class="touch-throttle-handle"></i>
+          </div>
         </div>
       </div>
-      <button class="touch-fire" type="button" data-touch-control="fire" data-hold="fire">FIRE</button>
+      <button class="touch-fire" type="button" data-touch-control="fire" data-hold="fire"><svg viewBox="0 0 48 48" aria-hidden="true"></svg><span>FIRE</span></button>
     </section>
     <div class="portrait-guidance" aria-hidden="true">ROTATE DEVICE FOR FLIGHT</div>
     </div>

@@ -1,14 +1,28 @@
+import { legalPolicyHref } from './brand';
 import { applyAircraftCosmetics } from './aircraft-cosmetics';
-import { aircraftRoles, identityText } from './visual-language';
+import { isMetallicNightowlPaint } from './aircraft-paint-material';
+import { internalTestFlight, testingBackend } from './transport';
+import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
+import { aircraftRoles } from './visual-language';
 import * as THREE from 'three';
+import { ownRenderer } from './renderer-lifetime';
 import { closeTopUiLayer, registerUiBackLayer, uiBackPriority } from './ui-back-navigation';
-import { aircraftDefinitions, aircraftDisplayName, garageStats, type AircraftType } from './aircraft';
+import { createContextBackButton, createContextPageTitle } from './context-page-shell';
+import { aircraftDefinitions, aircraftDisplayName, aircraftPresentationDimensions, garageStats, type AircraftType } from './aircraft';
 import { attachAircraftAsset } from './assets';
+import { aircraftPresentationScale } from '../../shared/aircraft-presentation-scale.mjs';
+import { createDetailShadow, measureDetailOrbit } from './aircraft-detail-frame';
+import { AircraftDetailView } from './aircraft-detail-view';
 import { firehawkProduct, aircraftDisplayOrder } from '../../shared/aircraft-economy.mjs';
 import { aircraftSkyTokenPrice } from '../../shared/sky-token-economy.mjs';
 import { legalConfig } from '../../shared/legal-config.mjs';
 import { recordProductIntent } from './product-analytics';
-import { cosmeticCatalog, defaultCosmeticIds, fallbackLiveryIds, includedCosmeticIds } from '../../shared/cosmetics.mjs';
+import { hapticsManager } from './haptics-manager';
+import { createLockIcon } from './lock-icon';
+import { cosmeticCatalog, cosmeticUnlockPrice, fallbackLiveryIds, isBluejaySkyDuelPaint, isWithdrawnAppearance } from '../../shared/cosmetics.mjs';
+import { confirmCatalogPurchase } from './purchase-confirmation';
+import { showFlightDialog } from './flight-dialog';
+import { createAircraftDetailPanel, renderAircraftDetailPanel } from './aircraft-detail-panel';
 
 export type GarageProfile = {
   credits: number;
@@ -18,12 +32,27 @@ export type GarageProfile = {
   economyVersion?: number;
   aircraftEntitlements?: string[];
   testerCodeEnabled?: boolean;
+  firehawkTrialEnabled?: boolean;
   fighterTrial?: { status: 'available' | 'pending' | 'active' | 'consumed'; startedAt?: number; expiresAt?: number; completedReportedAt?: number };
   cosmetics?: { ownedIds: string[]; equipped: Record<string, string> };
 };
 
 export class AircraftGarage {
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly lifetime = new AbortController();
+  private previewRenderer?: THREE.WebGLRenderer;
+
+  // The flight garage is usually never opened. Its hidden canvas should not
+  // allocate a WebGL context and backing buffers during flight startup.
+  private get renderer(): THREE.WebGLRenderer {
+    if (!this.previewRenderer) {
+      const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.lifetime.signal.addEventListener('abort', ownRenderer(renderer), { once: true });
+      this.previewRenderer = renderer;
+    }
+    return this.previewRenderer;
+  }
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
   private readonly aircraftPresentation = new THREE.Group();
@@ -32,7 +61,7 @@ export class AircraftGarage {
   private readonly ambientLight = new THREE.HemisphereLight(0xffe5c2, 0x23313a, 2.35);
   private readonly keyLight = new THREE.DirectionalLight(0xffd6a0, 3.05);
   private readonly rimLight = new THREE.DirectionalLight(0x8ddfff, 1.15);
-  private readonly showcaseWarmLight = new THREE.DirectionalLight(0xffb347, 1.05);
+  private readonly showcaseWarmLight = new THREE.DirectionalLight(0xffb347, 1.25);
   private readonly showcaseShadow = new THREE.Mesh(
     new THREE.CircleGeometry(1, 48),
     new THREE.MeshBasicMaterial({ color: 0x0b2235, transparent: true, opacity: 0.48, depthWrite: false }),
@@ -45,14 +74,16 @@ export class AircraftGarage {
     new THREE.CircleGeometry(1, 40),
     new THREE.MeshBasicMaterial({ color: 0x0b2235, transparent: true, opacity: 0.09, depthWrite: false }),
   );
+  private detailShadow?: THREE.Mesh;
+  private detailView?: AircraftDetailView;
   private readonly showcaseSet = new THREE.Group();
   private readonly backgroundAircraftSet = new THREE.Group();
   private readonly garageGuideMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, toneMapped: false });
   private readonly showcaseCameraDistance = 18;
   private readonly showcaseCameraYaw = Math.PI / 2;
   private readonly showcaseCameraPitch = THREE.MathUtils.degToRad(4);
-  private readonly showcaseAircraftYawOffset = THREE.MathUtils.degToRad(35);
-  private readonly showcaseCameraFocus = new THREE.Vector3(0, 1.5, 0);
+  private readonly showcaseAircraftYawOffset = THREE.MathUtils.degToRad(75);
+  private readonly showcaseCameraFocus = new THREE.Vector3(0, 2.5, 0);
   // Display order is Bluejay, Mammoth, Nightowl, Firehawk: the outer pair
   // sits forward at showroom scale while the inner pair recedes to the wall.
   private readonly showroomAircraftPlacements = [
@@ -62,16 +93,20 @@ export class AircraftGarage {
     { x: -2.0, z: -11.0, yaw: Math.PI, scale: 1.18 },
   ] as const;
   private readonly garagePreviewHost: HTMLElement;
+  private readonly equippedPanel: HTMLElement;
+  private equippedPreviewPaint?: string;
   private showcaseHost: HTMLElement | undefined;
   private backgroundAircraftHero?: AircraftType;
   private backgroundAircraftGeneration = 0;
-  private readonly cards = new Map<AircraftType, HTMLButtonElement>();
+  private readonly cards = new Map<AircraftType, HTMLDivElement>();
   private profile: GarageProfile = { credits: 0, selectedAircraft: 'trainer', unlockedAircraft: ['trainer'] };
   private selected: AircraftType = 'trainer';
   private previewCosmetic?: string;
   private readonly viewedCosmetics = new Set<string>();
   private pendingTimer = 0;
   private dragging = false;
+  private readonly activePointers = new Map<number, { x: number; y: number }>();
+  private pinchDistance = 0;
   private pointerX = 0;
   private pointerY = 0;
   private distance = 14;
@@ -84,10 +119,16 @@ export class AircraftGarage {
   private idleOrbitAnchor = 1.98;
   private idleOrbitStartedAt = performance.now();
   private windowBlurred = false;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private headerRotationStartedAt = performance.now();
+  private readonly headerFallback = document.createElement('img');
+  private headerFallbackPending = false;
   private userAdjustedZoom = false;
   private raf = 0;
   private loadingProfile = false;
+  private profileUnavailable = false;
   private actionPending = false;
+  private pendingAircraftAfterCosmetic?: { aircraft: AircraftType; cosmeticId: string };
   private actionMessage = '';
   private testerOpen = false;
   private readonly previewBounds = new THREE.Box3();
@@ -102,19 +143,17 @@ export class AircraftGarage {
   private previewWidth = 0;
   private previewHeight = 0;
   private lastTrialSecond = -1;
+  private recoveryEnabled = false;
   private nativeStore = false;
   private nativeStorePrice?: string;
-  private tokenCommerceReady = false;
-  private tokenCommerceEnabled = false;
-  private tokenCommercePreview = false;
-  private tokenStoreUnavailable = false;
+  private tokenSpendingEnabled = false;
+  private tokenCheckoutEnabled = false;
 
   constructor(
     private readonly element: HTMLElement,
     private readonly onEquip: (type: AircraftType) => void,
     private readonly decoratePreview?: (plane: THREE.Group, type: AircraftType) => void,
     private readonly onClose?: () => void,
-    private readonly onPurchase?: (type: AircraftType) => void,
     private readonly onRedeemTesterCode?: (code: string) => void,
     private readonly onStartFighterTrial?: () => void,
     private readonly onPremiumPurchase?: () => void,
@@ -124,21 +163,42 @@ export class AircraftGarage {
     private readonly onEquipCosmetic?: (id: string) => void,
     private readonly onTokenPurchase?: (type: AircraftType) => void,
     private readonly onGetTokens?: (missing: number) => void,
+    private readonly onOpenStore?: () => void,
   ) {
-    registerUiBackLayer({
+    const { signal } = this.lifetime;
+    const unregister = registerUiBackLayer({
       id: `aircraft-garage-${++AircraftGarage.instanceCount}`,
       priority: uiBackPriority.menu,
       isActive: () => this.isOpen(),
       close: () => this.close(),
-      containsTarget: (target) => target instanceof Node && Boolean(this.element.querySelector('.garage-card')?.contains(target)),
     });
-    element.innerHTML = `<section class="garage-card app-shell-panel"><header><div><span>HANGAR</span><h1>AIRCRAFTS</h1><p>Choose, compare and equip aircraft.</p></div><div class="garage-balance"><button type="button" data-garage-close>Close</button></div></header><div class="garage-layout"><div class="garage-preview"><canvas></canvas><div class="garage-preview-hint">DRAG ROTATE · WHEEL ZOOM</div></div><div class="garage-details" data-garage-details><div class="garage-statuses" data-garage-status aria-label="Aircraft status"></div><h2 data-garage-name></h2><p data-garage-pitch></p><div data-garage-stats class="garage-stats"></div><div class="garage-actions"><div class="garage-premium" data-garage-premium hidden><div class="garage-trial-row"><p class="garage-trial-summary" data-garage-trial-summary>Trial: 5 minutes</p><button type="button" data-garage-restore>RESTORE PURCHASE</button></div><button type="button" data-garage-trial>START FREE TRIAL</button><button type="button" data-garage-premium-buy>UNLOCK FOREVER — ${firehawkProduct.displayPrice}</button><p class="garage-purchase-disclosure">Sold by ${legalConfig.legalEntityName} · By purchasing, you agree to <a href="${legalConfig.policyRoutes.terms}" target="_blank" rel="noopener noreferrer">Terms</a> · <a href="${legalConfig.policyRoutes.refund}" target="_blank" rel="noopener noreferrer">Refund Policy</a> · <a href="${legalConfig.policyRoutes.privacy}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p></div><button type="button" data-garage-equip></button><div class="garage-token-choice" data-garage-token-choice hidden><span>OR</span><button type="button" data-garage-token-buy></button></div><p class="garage-action-note" data-garage-action-note></p><button type="button" data-garage-redeem-open hidden>Redeem Access Code</button><div class="garage-tester" data-garage-tester hidden><input type="password" autocomplete="off" maxlength="96" placeholder="Access Code" aria-label="Access Code"><button type="button">Redeem</button></div><small data-garage-message></small></div></div></div><section class="garage-selector-section" aria-labelledby="garage-aircraft-heading"><h2 id="garage-aircraft-heading">AIRCRAFT</h2><div class="garage-list"></div></section></section>`;
-    const cosmetics = document.createElement('section'); cosmetics.className = 'garage-cosmetics'; cosmetics.dataset.garageCosmetics = '';
-    element.querySelector('.garage-card')!.append(cosmetics);
+    signal.addEventListener('abort', unregister, { once: true });
+    element.innerHTML = `<section class="garage-card app-shell-panel"><header class="garage-heading context-page-heading"><div class="garage-balance"></div></header><div class="garage-layout"><div class="garage-preview"><canvas></canvas><div class="garage-preview-hint">DRAG TO ROTATE • PINCH TO ZOOM</div></div><div class="garage-details" data-garage-details><div class="garage-status-row"><span data-garage-price></span><div class="garage-status-actions"><div class="garage-statuses" data-garage-status aria-label="Aircraft status"></div><button type="button" data-garage-cosmetic-get hidden>GET</button><button type="button" data-garage-equip hidden>USE APPEARANCE</button><button type="button" data-garage-trial hidden>START FREE TRIAL</button></div></div><h2 data-garage-name></h2><p data-garage-pitch></p><div data-garage-stats class="garage-stats"></div><section class="garage-cosmetics" data-garage-cosmetics></section><div class="garage-actions"><div class="garage-premium" data-garage-premium hidden><div class="garage-trial-row"><p class="garage-trial-summary" data-garage-trial-summary>Trial: 5 minutes</p><button type="button" data-garage-restore>RESTORE PURCHASE</button><button type="button" data-garage-premium-buy>UNLOCK — 2,400 SKY TOKENS</button><p class="garage-purchase-disclosure">Sold by ${legalConfig.legalEntityName} · By purchasing, you agree to <a href="${legalPolicyHref(legalConfig.policyRoutes.terms)}" target="_blank" rel="noopener noreferrer">Terms</a> · <a href="${legalPolicyHref(legalConfig.policyRoutes.refund)}" target="_blank" rel="noopener noreferrer">Refund Policy</a> · <a href="${legalPolicyHref(legalConfig.policyRoutes.privacy)}" target="_blank" rel="noopener noreferrer">Privacy Notice</a></p></div><div class="garage-token-choice" data-garage-token-choice hidden><span>OR</span><button type="button" data-garage-token-buy></button></div><p class="garage-action-note" data-garage-action-note></p><button type="button" data-garage-redeem-open hidden>Redeem Access Code</button><div class="garage-tester" data-garage-tester hidden><input type="password" autocomplete="off" maxlength="96" placeholder="Access Code" aria-label="Access Code"><button type="button">Redeem</button></div><small data-garage-message></small></div></div></div><section class="garage-selector-section" aria-label="Choose aircraft"><div class="garage-list"></div></section></section>`;
+    const equippedPage = document.createElement('div');
+    equippedPage.className = 'garage-equipped-page';
+    this.equippedPanel = createAircraftDetailPanel(closeTopUiLayer, this.onOpenStore);
+    equippedPage.append(this.equippedPanel);
+    element.append(equippedPage);
+    const statusRow = element.querySelector<HTMLElement>('.garage-status-row')!;
+    const walletRow = document.createElement('div'); walletRow.className = 'garage-wallet-row';
+    const walletLabel = document.createElement('span'); walletLabel.textContent = 'YOUR BALANCE';
+    const walletAmount = (currency: 'credits' | 'sky-tokens') => {
+      const amount = document.createElement('span'); amount.className = 'garage-currency-amount';
+      const icon = document.createElement('img'); icon.src = `/media/hub/${currency}.avif`; icon.alt = '';
+      const value = document.createElement('strong'); value.dataset.garageBalance = currency;
+      amount.append(icon, value); return amount;
+    };
+    walletRow.append(walletLabel, walletAmount('credits'), walletAmount('sky-tokens'));
+    const priceRow = document.createElement('div'); priceRow.className = 'garage-price-row'; priceRow.hidden = true;
+    const priceLabel = document.createElement('span'); priceLabel.textContent = 'UNLOCK PRICE';
+    priceRow.append(priceLabel, element.querySelector<HTMLElement>('[data-garage-price]')!);
+    const summary = document.createElement('div'); summary.className = 'garage-summary';
+    statusRow.before(summary);
+    summary.append(walletRow, priceRow, statusRow);
+    element.querySelector('[data-garage-premium]')!.after(element.querySelector('[data-garage-token-choice]')!);
     const canvas = element.querySelector<HTMLCanvasElement>('canvas')!;
+    this.canvas = canvas;
     this.garagePreviewHost = canvas.parentElement!;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.preview.add(this.previewContent);
     this.aircraftPresentation.add(this.preview, this.showcaseShadowOuter, this.showcaseShadowMid, this.showcaseShadow);
     this.showcaseShadow.rotation.x = -Math.PI / 2;
@@ -148,7 +208,7 @@ export class AircraftGarage {
     this.showcaseShadowMid.visible = false;
     this.showcaseShadowOuter.visible = false;
     this.showcaseSet.visible = false;
-    this.buildShowcaseSet();
+    // Menus use the shared runway artwork; do not allocate the old hangar.
     this.keyLight.position.set(-7, 8, 6);
     this.rimLight.position.set(7, 3, -5);
     this.showcaseWarmLight.position.set(-4, 4, -6);
@@ -156,60 +216,99 @@ export class AircraftGarage {
     this.scene.add(this.ambientLight, this.keyLight, this.rimLight, this.showcaseWarmLight, this.showcaseSet, this.aircraftPresentation);
     this.camera.position.set(0, 2.2, this.distance); this.camera.lookAt(0, 0, 0);
     for (const type of aircraftDisplayOrder) {
-      const card = document.createElement('button'); card.type = 'button'; card.className = 'garage-aircraft';
-      card.addEventListener('click', () => { if (this.selected !== type) { recordProductIntent('aircraft_selected', { aircraftType: type }); recordProductIntent('aircraft_viewed', { aircraftType: type }); } this.selected = type; this.previewCosmetic = undefined; this.testerOpen = false; this.actionMessage = ''; this.renderDetails(); this.loadPreview(); if (type === 'fighter' && !this.profile.unlockedAircraft.includes('fighter')) this.onFighterModalViewed?.(); });
+      const card = document.createElement('div'); card.className = 'garage-aircraft';
+      const previewButton = document.createElement('button'); previewButton.type = 'button'; previewButton.className = 'garage-aircraft-preview-button';
+      previewButton.addEventListener('click', () => { if (this.selected !== type) { hapticsManager.emit('selection'); recordProductIntent('aircraft_selected', { aircraftType: type }); recordProductIntent('aircraft_viewed', { aircraftType: type }); } this.selected = type; this.previewCosmetic = undefined; this.testerOpen = false; this.actionMessage = ''; this.renderDetails(); this.loadPreview(); if (type === 'fighter' && !this.profile.unlockedAircraft.includes('fighter')) this.onFighterModalViewed?.(); });
+      card.append(previewButton);
       this.cards.set(type, card); element.querySelector('.garage-list')!.append(card);
     }
-    element.querySelector('[data-garage-close]')!.addEventListener('click', closeTopUiLayer);
+    const garageBack = createContextBackButton('BACK TO PILOT HUB', closeTopUiLayer);
+    garageBack.dataset.garageClose = '';
+    element.querySelector('.garage-balance')!.append(garageBack);
+    element.querySelector('.garage-heading')!.append(createContextPageTitle('AIRCRAFT HANGAR'));
     element.querySelector('[data-garage-equip]')!.addEventListener('click', () => {
       if (this.actionPending) return;
-      if (this.profile.unlockedAircraft.includes(this.selected)) this.onEquip(this.selected);
-      else if (aircraftDefinitions[this.selected].access === 'credits') {
-        this.actionPending = true; this.actionMessage = 'PURCHASE PENDING…'; this.renderDetails(); this.onPurchase?.(this.selected);
-      }
+      const appearance = this.selectedAppearance();
+      const equippedId = this.profile.cosmetics?.equipped?.[`livery:${this.selected}`];
+      if (appearance && appearance.id !== equippedId && this.profile.cosmetics?.ownedIds.includes(appearance.id)) {
+        if (this.selected !== this.profile.selectedAircraft) this.pendingAircraftAfterCosmetic = { aircraft: this.selected, cosmeticId: appearance.id };
+        this.beginCosmeticAction(appearance.id);
+      } else if (this.profile.unlockedAircraft.includes(this.selected)) this.onEquip(this.selected);
     });
-    element.querySelector('[data-garage-token-buy]')!.addEventListener('click', () => this.requestTokenUnlock());
     const tester = element.querySelector<HTMLElement>('[data-garage-tester]')!;
     const testerInput = tester.querySelector<HTMLInputElement>('input')!;
     element.querySelector('[data-garage-redeem-open]')!.addEventListener('click', () => {
+      if (!this.profile.testerCodeEnabled) return;
       this.testerOpen = true; this.renderDetails(); testerInput.focus();
     });
     tester.querySelector('button')!.addEventListener('click', () => {
+      if (!this.profile.testerCodeEnabled) return;
       const code = testerInput.value.trim(); if (!code || this.actionPending) return;
       this.actionPending = true; this.actionMessage = 'CHECKING CODE…'; this.renderDetails(); this.onRedeemTesterCode?.(code); testerInput.value = '';
     });
-    element.querySelector('[data-garage-trial]')!.addEventListener('click', () => { if (!this.actionPending) { this.actionPending = true; this.actionMessage = 'STARTING TEST FLIGHT…'; this.renderDetails(); this.onStartFighterTrial?.(); } });
+    element.querySelector('[data-garage-trial]')!.addEventListener('click', () => { if (this.profile.firehawkTrialEnabled && !this.actionPending) { this.actionPending = true; this.actionMessage = 'STARTING TEST FLIGHT…'; this.renderDetails(); this.onStartFighterTrial?.(); } });
     element.querySelector('[data-garage-premium-buy]')!.addEventListener('click', () => {
-      if (this.actionPending || this.tokenCommercePreview) return;
-      if (this.tokenCommerceEnabled) { this.requestTokenUnlock(); return; }
-      this.actionPending = true; this.actionMessage = 'OPENING SECURE CHECKOUT…'; this.renderDetails(); this.onPremiumPurchase?.();
+      this.requestTokenUnlock();
     });
     element.querySelector('[data-garage-restore]')!.addEventListener('click', () => {
+      if (!this.recoveryEnabled) return;
       if (this.nativeStore) { this.onRestorePurchase?.(); return; }
       const code = window.prompt('Enter your Firehawk purchase recovery code');
       if (code?.trim()) this.onRestorePurchase?.(code.trim());
     });
-    canvas.addEventListener('pointerdown', (event) => { this.dragging = true; this.pointerX = event.clientX; this.pointerY = event.clientY; canvas.setPointerCapture(event.pointerId); });
+    canvas.addEventListener('pointerdown', (event) => {
+      if (this.detailView) return;
+      this.activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      this.dragging = this.activePointers.size === 1;
+      this.pointerX = event.clientX; this.pointerY = event.clientY;
+      if (this.activePointers.size === 2) this.pinchDistance = this.pointerSeparation();
+      canvas.setPointerCapture(event.pointerId);
+    });
     canvas.addEventListener('pointermove', (event) => {
+      if (this.activePointers.has(event.pointerId)) this.activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.activePointers.size >= 2) {
+        const separation = this.pointerSeparation();
+        if (this.pinchDistance > 0 && separation > 0) {
+          this.userAdjustedZoom = true;
+          this.targetDistance = THREE.MathUtils.clamp(this.targetDistance * this.pinchDistance / separation, this.defaultDistance * 0.38, this.defaultDistance * 2.5);
+        }
+        this.pinchDistance = separation;
+        return;
+      }
       if (!this.dragging) return;
       this.targetOrbitYaw -= (event.clientX - this.pointerX) * 0.012;
       this.targetOrbitPitch = THREE.MathUtils.clamp(this.targetOrbitPitch + (event.clientY - this.pointerY) * 0.009, -1.22, 1.22);
       this.pointerX = event.clientX;
       this.pointerY = event.clientY;
     });
-    const release = () => {
-      this.dragging = false;
+    const release = (event: PointerEvent) => {
+      if (!this.activePointers.delete(event.pointerId)) return;
+      this.pinchDistance = this.activePointers.size >= 2 ? this.pointerSeparation() : 0;
+      this.dragging = this.activePointers.size === 1;
+      if (this.dragging) {
+        const remaining = this.activePointers.values().next().value!;
+        this.pointerX = remaining.x; this.pointerY = remaining.y;
+      }
       this.idleOrbitAnchor = this.targetOrbitYaw;
       this.idleOrbitStartedAt = performance.now();
     };
     canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('wheel', (event) => {
+      if (this.detailView) return;
       event.preventDefault();
       this.userAdjustedZoom = true;
       this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + event.deltaY * 0.012, this.defaultDistance * 0.38, this.defaultDistance * 2.5);
     }, { passive: false });
-    window.addEventListener('resize', () => this.resize());
-    new ResizeObserver(() => this.resize()).observe(canvas);
+    canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      cancelAnimationFrame(this.raf); this.raf = 0;
+      if (this.showcaseHost && this.headerFallback.src) { canvas.hidden = true; this.headerFallback.hidden = false; }
+    }, { signal });
+    canvas.addEventListener('webglcontextrestored', () => { canvas.hidden = false; this.headerFallback.hidden = true; this.startAnimation(); }, { signal });
+    window.addEventListener('resize', () => this.resize(), { signal });
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(canvas);
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
     const pause = (): void => { cancelAnimationFrame(this.raf); this.raf = 0; };
     const resume = (): void => {
       if (document.hidden || this.windowBlurred || !this.isPreviewActive()) return;
@@ -220,44 +319,66 @@ export class AircraftGarage {
       }
       this.startAnimation();
     };
-    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else resume(); });
-    window.addEventListener('blur', () => { this.windowBlurred = true; pause(); });
-    window.addEventListener('focus', () => { this.windowBlurred = false; resume(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else resume(); }, { signal });
+    window.addEventListener('blur', () => { this.windowBlurred = true; pause(); }, { signal });
+    window.addEventListener('focus', () => { this.windowBlurred = false; resume(); }, { signal });
   }
 
   private static instanceCount = 0;
 
+  dispose(): void {
+    if (this.lifetime.signal.aborted) return;
+    window.clearTimeout(this.pendingTimer);
+    cancelAnimationFrame(this.raf);
+    this.showcaseHost = undefined;
+    this.headerFallback.removeAttribute('src');
+    this.activePointers.clear();
+    this.closeDetailView();
+    this.clearPreview();
+    this.lifetime.abort();
+    this.previewRenderer = undefined;
+  }
+
   open(profile: GarageProfile, loadingProfile = false): void {
+    if (this.lifetime.signal.aborted) return;
     // Profile hydration may reopen the already-visible Garage. Keep exactly
     // one preview loop so a late profile response cannot create competing
     // render callbacks or make the first open appear unreliable.
     this.hideShowcase();
-    this.garagePreviewHost.prepend(this.renderer.domElement);
     this.profile = this.normalizeProfile(profile);
     this.loadingProfile = loadingProfile;
+    this.profileUnavailable = false;
     this.actionPending = false;
+    this.pendingAircraftAfterCosmetic = undefined;
     this.actionMessage = '';
     this.testerOpen = false;
     this.selected = this.profile.selectedAircraft;
     this.previewCosmetic = undefined;
     this.viewedCosmetics.clear();
     this.element.hidden = false;
-    this.resize();
-    this.renderDetails();
-    this.loadPreview();
-    this.startAnimation();
+    this.element.classList.add('is-equipped-page');
+    this.renderEquippedPage();
   }
   close(): void {
-    if (this.element.hidden) return;
+    if (!this.isOpen()) return;
+    this.pendingAircraftAfterCosmetic = undefined;
     this.element.hidden = true;
+    this.element.classList.remove('is-equipped-page');
+    this.closeDetailView();
+    this.garagePreviewHost.prepend(this.renderer.domElement);
+    this.activePointers.clear();
+    this.dragging = false;
+    this.pinchDistance = 0;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.onClose?.();
   }
-  isOpen(): boolean { return !this.element.hidden; }
+  isOpen(): boolean { return !this.lifetime.signal.aborted && !this.element.hidden; }
 
   focusAircraft(type: AircraftType): void {
+    if (this.element.classList.contains('is-equipped-page')) return;
     if (!this.isOpen() || !this.cards.has(type)) return;
+    this.pendingAircraftAfterCosmetic = undefined;
     this.selected = type;
     this.previewCosmetic = undefined;
     this.testerOpen = false;
@@ -268,29 +389,44 @@ export class AircraftGarage {
   }
 
   focusCosmetic(id: string): void {
+    if (this.element.classList.contains('is-equipped-page')) return;
     const item = cosmeticCatalog.find(entry => entry.id === id);
     if (!item || !this.isOpen()) return;
     this.focusAircraft(item.aircraftRestriction as AircraftType);
     this.previewCosmetic = id;
     this.paintPreview();
-    this.renderCosmetics();
+    this.renderDetails();
   }
 
   showcase(host: HTMLElement, profile: GarageProfile): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
+    if (this.showcaseHost === host && this.selected === profile.selectedAircraft) {
+      this.profile = this.normalizeProfile(profile);
+      this.resize(); this.startAnimation();
+      return Promise.resolve();
+    }
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.element.hidden = true;
+    this.closeDetailView();
     this.showcaseHost = host;
     host.prepend(this.renderer.domElement);
     this.profile = this.normalizeProfile(profile);
     this.selected = this.profile.selectedAircraft;
     this.previewCosmetic = undefined;
     this.setShowcaseLighting(true);
-    this.showcaseSet.visible = true;
-    this.showcaseShadow.visible = true;
-    this.showcaseShadowMid.visible = true;
-    this.showcaseShadowOuter.visible = true;
-    this.loadBackgroundAircraft();
+    this.showcaseSet.visible = false;
+    const headerIcon = host.classList.contains('app-shell-aircraft-preview');
+    this.showcaseShadow.visible = !headerIcon;
+    this.showcaseShadowMid.visible = !headerIcon;
+    this.showcaseShadowOuter.visible = !headerIcon;
+    // Only the selected foreground aircraft is needed.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.headerFallback.hidden = true;
+    this.headerFallback.className = 'app-shell-aircraft-fallback';
+    host.append(this.headerFallback);
+    this.headerRotationStartedAt = performance.now();
+    this.headerFallbackPending = true;
     const previewReady = this.loadPreview();
     this.resize();
     this.startAnimation();
@@ -301,7 +437,18 @@ export class AircraftGarage {
     if (!this.showcaseHost) return;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    const previousHost = this.showcaseHost;
     this.showcaseHost = undefined;
+    const headerIcon = previousHost.classList.contains('app-shell-aircraft-preview');
+    if (headerIcon && !this.renderer.domElement.hidden) {
+      // Capture at the current canvas size before moving it into the Hangar.
+      this.renderer.render(this.scene, this.camera);
+      this.headerFallback.src = this.renderer.domElement.toDataURL('image/png');
+    }
+    if (headerIcon && this.headerFallback.src) this.headerFallback.hidden = false;
+    else this.headerFallback.remove();
+    this.renderer.domElement.hidden = false;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.setShowcaseLighting(false);
     this.showcaseSet.visible = false;
     this.showcaseShadow.visible = false;
@@ -314,16 +461,44 @@ export class AircraftGarage {
   }
 
   updateProfile(profile: GarageProfile): void {
+    if (this.lifetime.signal.aborted) return;
     this.profile = this.normalizeProfile(profile);
+    if (this.element.classList.contains('is-equipped-page')) {
+      this.renderEquippedPage();
+      return;
+    }
     this.paintPreview();
     this.loadingProfile = false;
+    this.profileUnavailable = false;
     window.clearTimeout(this.pendingTimer);
     this.actionPending = false;
     this.actionMessage = '';
     this.renderDetails();
+    const pending = this.pendingAircraftAfterCosmetic;
+    if (pending && this.isOpen() && this.selected === pending.aircraft
+      && this.profile.cosmetics?.equipped?.[`livery:${pending.aircraft}`] === pending.cosmeticId) {
+      this.pendingAircraftAfterCosmetic = undefined;
+      this.onEquip(pending.aircraft);
+    }
+  }
+
+  showProfileUnavailable(): void {
+    if (this.element.classList.contains('is-equipped-page')) {
+      this.showActionResult('PROFILE UNAVAILABLE — TRY AGAIN LATER');
+      return;
+    }
+    this.loadingProfile = false;
+    this.profileUnavailable = true;
+    this.actionMessage = 'REOPEN AIRCRAFTS TO RETRY';
+    this.renderDetails();
   }
 
   showActionResult(message: string): void {
+    if (this.element.classList.contains('is-equipped-page')) {
+      this.equippedPanel.setAttribute('aria-description', message);
+      return;
+    }
+    this.pendingAircraftAfterCosmetic = undefined;
     window.clearTimeout(this.pendingTimer);
     this.actionPending = false;
     this.actionMessage = message;
@@ -336,33 +511,76 @@ export class AircraftGarage {
     if (this.isOpen()) this.renderDetails();
   }
 
-  setTokenCommerce(enabled: boolean, previewOnly = false): void {
-    this.tokenCommerceReady = true;
-    this.tokenCommerceEnabled = enabled;
-    this.tokenCommercePreview = previewOnly;
-    this.tokenStoreUnavailable = false;
+  setPurchaseRecoveryEnabled(enabled: boolean): void {
+    this.recoveryEnabled = enabled;
     if (this.isOpen()) this.renderDetails();
   }
 
-  setTokenStoreUnavailable(): void {
-    this.tokenCommerceReady = false;
-    this.tokenStoreUnavailable = true;
+  setTokenCommerce(spending: boolean, checkout: boolean): void {
+    this.tokenSpendingEnabled = spending;
+    this.tokenCheckoutEnabled = checkout;
     if (this.isOpen()) this.renderDetails();
+  }
+
+  private canPayTokens(price: number | undefined): boolean {
+    return !internalTestFlight && price !== undefined && this.tokenSpendingEnabled &&
+      ((this.profile.skyTokens ?? 0) >= price || this.tokenCheckoutEnabled);
+  }
+
+  private closeDetailView(): void {
+    this.detailView?.dispose();
+    this.detailView = undefined;
+    this.detailShadow?.removeFromParent();
+    this.detailShadow = undefined;
+  }
+
+  private renderEquippedPage(): void {
+    const qaPaint = selectedFirehawkQaPaint();
+    const type = qaPaint?.aircraftType ?? this.profile.selectedAircraft;
+    this.selected = type;
+    renderAircraftDetailPanel(this.equippedPanel, type);
+    const preview = this.equippedPanel.querySelector<HTMLElement>('.store-detail-preview')!;
+    const equippedPaint = qaPaint?.id ?? this.profile.cosmetics?.equipped?.[`livery:${type}`];
+    const newView = this.detailView?.type !== type;
+    if (newView) {
+      this.closeDetailView();
+      this.equippedPanel.classList.remove('has-rotated');
+      this.detailView = new AircraftDetailView(preview, type);
+      preview.prepend(this.renderer.domElement);
+      this.resize();
+    }
+    if (newView || this.equippedPreviewPaint !== equippedPaint) {
+      this.equippedPreviewPaint = equippedPaint;
+      this.previewCosmetic = undefined;
+      void this.loadPreview();
+    }
+    this.startAnimation();
   }
 
   private requestTokenUnlock(): void {
-    if (this.actionPending || !this.tokenCommerceEnabled || this.tokenCommercePreview) return;
+    if (this.actionPending || !this.tokenSpendingEnabled) return;
+    if (this.selected !== 'fighter') return;
     const price = aircraftSkyTokenPrice(this.selected);
-    if (!price) return;
+    if (!price || !this.canPayTokens(price)) return;
     const missing = Math.max(0, price - (this.profile.skyTokens ?? 0));
     if (missing) { this.onGetTokens?.(missing); return; }
-    this.actionPending = true; this.actionMessage = 'UNLOCKING AIRCRAFT…'; this.renderDetails();
-    this.onTokenPurchase?.(this.selected);
+    const aircraft = this.selected;
+    confirmCatalogPurchase('FIREHAWK + STEALTH GRAY', 'SKY_TOKENS', price, this.profile.skyTokens ?? 0, () => {
+      if (this.actionPending || this.isPermanentlyOwned(aircraft)) return;
+      this.actionPending = true; this.actionMessage = 'UNLOCKING AIRCRAFT…'; this.renderDetails();
+      this.onTokenPurchase?.(aircraft);
+    });
   }
 
   private premiumPrice(): string { return this.nativeStore ? this.nativeStorePrice ?? 'STORE PRICE' : firehawkProduct.displayPrice; }
 
-  private loadPreview(): Promise<void> {
+  private pointerSeparation(): number {
+    const pointers = this.activePointers.values();
+    const a = pointers.next().value, b = pointers.next().value;
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
+
+  private clearPreview(): void {
     this.previewContent.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       if (object.userData.cosmeticMaterialsCloned || !object.userData.sharedAsset) {
@@ -371,19 +589,25 @@ export class AircraftGarage {
       if (!object.userData.sharedAsset) object.geometry.dispose();
     });
     this.previewContent.clear();
+  }
+
+  private loadPreview(): Promise<void> {
+    this.clearPreview();
     this.previewContent.position.set(0, 0, 0);
     this.userAdjustedZoom = false;
     const definition = aircraftDefinitions[this.selected];
+    const dimensions = aircraftPresentationDimensions[this.selected];
     const plane = new THREE.Group();
     const fallback = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(definition.bodyRadius, definition.bodyRadius, definition.bodyLength, 12), new THREE.MeshStandardMaterial({ color: definition.bodyColor, roughness: 0.45 }));
     body.material.name = 'AC_LIVERY_BASE';
-    body.rotation.x = Math.PI / 2; fallback.add(body); plane.add(fallback); this.previewContent.add(plane);
+    body.rotation.x = Math.PI / 2; fallback.add(body); fallback.scale.setScalar(aircraftPresentationScale[this.selected]); plane.add(fallback); this.previewContent.add(plane);
     this.framePreview(true);
-    const assetReady = attachAircraftAsset(plane, fallback, this.selected, definition.bodyLength + definition.noseLength, definition.wingSpan, () => {
+    this.headerFallbackPending = true;
+    const assetReady = attachAircraftAsset(plane, fallback, this.selected, dimensions.length, dimensions.span, () => {
       // A cached GLB can resolve after the player chose another card.  Only
       // reframe if this plane is still the active preview.
-      if (this.previewContent.children.includes(plane)) this.framePreview(false);
+      if (this.previewContent.children.includes(plane)) { this.headerFallbackPending = true; this.framePreview(false); }
     });
     this.decoratePreview?.(plane, this.selected);
     this.paintPreview();
@@ -392,24 +616,30 @@ export class AircraftGarage {
 
   private renderDetails(): void {
     const definition = aircraftDefinitions[this.selected];
+    const profileReady = !this.loadingProfile && !this.profileUnavailable;
     const owned = this.isPermanentlyOwned(this.selected);
-    const trialUsable = this.selected === 'fighter' && this.isTrialUsable();
-    const price = definition.access === 'credits' ? definition.creditsRequired : undefined;
     const equipped = this.selected === this.profile.selectedAircraft;
+    const appearanceEquipped = this.selectedAppearance()?.id === this.profile.cosmetics?.equipped?.[`livery:${this.selected}`];
     const statusRoot = this.element.querySelector<HTMLElement>('[data-garage-status]')!;
     const statuses: Array<{ label: string; kind: string }> = [];
     if (this.loadingProfile) statuses.push({ label: 'SYNCING PROFILE…', kind: 'syncing' });
-    else {
-      if (owned) statuses.push({ label: 'OWNED', kind: 'owned' });
-      if (equipped) statuses.push({ label: 'EQUIPPED', kind: 'equipped' });
-      if (!owned && definition.access === 'credits') statuses.push({ label: 'LOCKED', kind: 'locked' });
-      if (!owned && definition.access === 'premium') statuses.push({ label: 'PREMIUM', kind: 'premium' });
-      if (trialUsable) statuses.push({ label: this.trialStatusText(), kind: 'trial' });
-      else if (!owned && this.selected === 'fighter' && this.profile.fighterTrial?.status === 'available') statuses.push({ label: 'TRIAL AVAILABLE', kind: 'trial' });
-    }
+    else if (this.profileUnavailable) statuses.push({ label: 'PROFILE UNAVAILABLE', kind: 'syncing' });
+    else if (owned && equipped && appearanceEquipped) statuses.push({ label: 'CURRENT', kind: 'current' });
     statusRoot.replaceChildren(...statuses.map(({ label, kind }) => {
-      const chip = document.createElement('span'); chip.className = `garage-status garage-status-${kind}`; chip.textContent = label; return chip;
+      const chip = document.createElement('span'); chip.className = `garage-status garage-status-${kind}`;
+      if (kind === 'current') {
+        const check = document.createElement('span'); check.className = 'garage-current-check'; check.setAttribute('aria-hidden', 'true'); check.textContent = '✓';
+        chip.append(check, document.createTextNode(label));
+      } else chip.textContent = label;
+      return chip;
     }));
+    const price = this.element.querySelector<HTMLElement>('[data-garage-price]')!;
+    price.textContent = '';
+    price.removeAttribute('aria-label');
+    this.element.querySelector<HTMLElement>('.garage-price-row')!.hidden = true;
+    this.element.querySelector<HTMLElement>('.garage-wallet-row')!.hidden = !profileReady;
+    this.element.querySelector<HTMLElement>('[data-garage-balance="credits"]')!.textContent = this.profile.credits.toLocaleString();
+    this.element.querySelector<HTMLElement>('[data-garage-balance="sky-tokens"]')!.textContent = (this.profile.skyTokens ?? 0).toLocaleString();
     this.element.querySelector('[data-garage-details]')!.classList.toggle('is-firehawk', this.selected === 'fighter');
     this.element.querySelector('.garage-card')!.classList.toggle('is-firehawk', this.selected === 'fighter');
     this.element.querySelector('[data-garage-name]')!.textContent = aircraftDisplayName(this.selected);
@@ -421,63 +651,53 @@ export class AircraftGarage {
       for (let index = 0; index < 5; index += 1) { const block = document.createElement('i'); block.classList.toggle('active', index < value); bars.append(block); }
       row.append(name, bars); return row;
     }));
-    const equip = this.element.querySelector<HTMLButtonElement>('[data-garage-equip]')!;
-    const insufficient = price !== undefined && this.profile.credits < price;
-    equip.dataset.state = equipped ? 'equipped' : insufficient ? 'unaffordable' : owned ? 'equip' : 'unlock';
-    equip.disabled = this.loadingProfile || this.actionPending || this.selected === this.profile.selectedAircraft || (!owned && (definition.access === 'premium' || insufficient));
-    equip.textContent = this.selected === this.profile.selectedAircraft ? 'EQUIPPED' : owned ? 'EQUIP' : definition.access === 'premium' ? 'UNLOCK FIREHAWK' : `UNLOCK — ${price!.toLocaleString()} CREDITS`;
-    equip.hidden = definition.access === 'premium' && !owned;
+    this.element.querySelector<HTMLElement>('[data-garage-details]')!.classList.toggle('is-unavailable', !owned);
     const tokenPrice = aircraftSkyTokenPrice(this.selected);
     const tokenChoice = this.element.querySelector<HTMLElement>('[data-garage-token-choice]')!;
-    tokenChoice.hidden = !(this.tokenCommerceEnabled || this.tokenCommercePreview) || owned || definition.access !== 'credits';
+    tokenChoice.hidden = true;
     const tokenBuy = this.element.querySelector<HTMLButtonElement>('[data-garage-token-buy]')!;
     const tokenMissing = Math.max(0, (tokenPrice ?? 0) - (this.profile.skyTokens ?? 0));
     tokenBuy.textContent = tokenMissing ? `GET SKY TOKENS · ${tokenPrice?.toLocaleString()} TO UNLOCK` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`;
-    tokenBuy.disabled = this.loadingProfile || this.actionPending || this.tokenCommercePreview;
-    this.element.querySelector<HTMLElement>('[data-garage-action-note]')!.textContent = insufficient ? `Need ${(price! - this.profile.credits).toLocaleString()} more Credits` : '';
+    tokenBuy.disabled = this.loadingProfile || this.actionPending || !this.canPayTokens(tokenPrice);
+    tokenBuy.onclick = () => this.requestTokenUnlock();
+    this.element.querySelector<HTMLElement>('[data-garage-action-note]')!.textContent = this.selected === 'fighter' && !owned
+      ? 'STEALTH GRAY INCLUDED' : '';
     this.element.querySelector('[data-garage-message]')!.textContent = this.actionMessage;
     const tester = this.element.querySelector<HTMLElement>('[data-garage-tester]')!;
     const premium = this.element.querySelector<HTMLElement>('[data-garage-premium]')!;
-    premium.hidden = this.selected !== 'fighter' || (owned && !this.nativeStore);
+    premium.hidden = internalTestFlight || !profileReady || this.selected !== 'fighter' || owned;
     const buy = this.element.querySelector<HTMLButtonElement>('[data-garage-premium-buy]')!;
-    buy.textContent = !this.tokenCommerceReady ? this.tokenStoreUnavailable ? 'STORE UNAVAILABLE' : 'CHECKING STORE…' : this.tokenCommerceEnabled || this.tokenCommercePreview
-      ? tokenMissing ? `GET SKY TOKENS · NEED ${tokenMissing.toLocaleString()} MORE` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`
-      : this.nativeStore
-        ? this.nativeStorePrice ? `UNLOCK FOREVER — ${this.nativeStorePrice}` : 'STORE UNAVAILABLE'
-        : `${firehawkProduct.displayPrice} — PERMANENT UNLOCK`;
-    buy.disabled = !this.tokenCommerceReady || this.loadingProfile || this.actionPending || this.tokenCommercePreview || (!this.tokenCommerceEnabled && this.nativeStore && !this.nativeStorePrice);
-    buy.hidden = owned;
+    buy.textContent = !this.canPayTokens(tokenPrice) ? 'SKY TOKEN UNLOCK UNAVAILABLE'
+      : tokenMissing ? `GET SKY TOKENS · NEED ${tokenMissing.toLocaleString()} MORE` : `UNLOCK — ${tokenPrice?.toLocaleString()} SKY TOKENS`;
+    buy.disabled = !this.canPayTokens(tokenPrice) || this.loadingProfile || this.actionPending;
+    buy.hidden = owned || !this.canPayTokens(tokenPrice);
     const restore = this.element.querySelector<HTMLButtonElement>('[data-garage-restore]')!;
+    restore.hidden = !this.recoveryEnabled;
     restore.textContent = this.nativeStore ? 'RESTORE PURCHASES' : 'RESTORE PURCHASE';
-    this.element.querySelector<HTMLElement>('.garage-purchase-disclosure')!.hidden = this.nativeStore || this.tokenCommerceEnabled || this.tokenCommercePreview;
+    this.element.querySelector<HTMLElement>('.garage-purchase-disclosure')!.hidden = true;
     const trialState = this.profile.fighterTrial?.status ?? 'available';
     const remaining = this.trialRemainingSeconds();
     const trialSummary = this.element.querySelector<HTMLElement>('[data-garage-trial-summary]')!;
-    trialSummary.hidden = owned;
+    trialSummary.hidden = !profileReady || owned || (trialState === 'available' && !this.profile.firehawkTrialEnabled);
     trialSummary.textContent = trialState === 'available'
       ? 'Trial: 5 minutes'
       : trialState === 'pending'
         ? 'Trial: ready on next flight'
-        : trialState === 'active'
+        : trialState === 'active' && remaining > 0
           ? `Trial: ${String(Math.floor(Math.max(0, remaining) / 60)).padStart(2, '0')}:${String(Math.max(0, remaining) % 60).padStart(2, '0')} remaining`
-          : 'Trial: already used';
-    this.element.querySelector<HTMLElement>('[data-garage-trial]')!.hidden = owned || this.profile.fighterTrial?.status !== 'available';
-    const canRedeem = this.selected === 'fighter' && !owned && this.profile.testerCodeEnabled === true;
+          : trialState === 'active' ? 'Trial ended' : 'Free trial used';
+    this.element.querySelector<HTMLElement>('[data-garage-trial]')!.hidden = !profileReady || owned || this.selected !== 'fighter' || !this.profile.firehawkTrialEnabled || this.profile.fighterTrial?.status !== 'available';
+    const canRedeem = profileReady && this.selected === 'fighter' && !owned && this.profile.testerCodeEnabled === true;
     this.element.querySelector<HTMLElement>('[data-garage-redeem-open]')!.hidden = !canRedeem || this.testerOpen;
     tester.hidden = !canRedeem || !this.testerOpen;
     for (const [type, card] of this.cards) {
-      const data = aircraftDefinitions[type]; const typeOwned = this.isPermanentlyOwned(type);
-      const access = type === this.profile.selectedAircraft ? 'EQUIPPED'
-        : type === 'fighter' && this.isTrialUsable() ? this.trialStatusText()
-        : typeOwned ? 'OWNED'
-        : data.access === 'premium' ? this.tokenCommerceEnabled || this.tokenCommercePreview ? `${aircraftSkyTokenPrice(type)!.toLocaleString()} SKY TOKENS` : 'PREMIUM'
-        : data.access === 'free' ? 'FREE' : `${data.creditsRequired.toLocaleString()} ${identityText('credits')}`;
+      const data = aircraftDefinitions[type];
       const name = document.createElement('strong'); name.textContent = data.callsign;
-      const state = document.createElement('small'); state.textContent = access;
-      card.replaceChildren(name, state);
+      const previewButton = card.querySelector<HTMLButtonElement>('.garage-aircraft-preview-button')!;
+      previewButton.replaceChildren(name);
       card.classList.toggle('selected', type === this.selected);
-      card.setAttribute('aria-label', `${aircraftDisplayName(type)} — ${access}`);
-      card.setAttribute('aria-pressed', String(type === this.selected));
+      previewButton.setAttribute('aria-label', `Preview ${aircraftDisplayName(type)}`);
+      previewButton.setAttribute('aria-pressed', String(type === this.selected));
     }
     this.lastTrialSecond = this.trialRemainingSeconds();
     this.renderCosmetics();
@@ -485,92 +705,175 @@ export class AircraftGarage {
 
   private paintPreview(): void {
     const equipped = { ...this.profile.cosmetics?.equipped };
-    const item = cosmeticCatalog.find(entry => entry.id === this.previewCosmetic);
-    if (item?.aircraftRestriction === this.selected) equipped[`livery:${this.selected}`] = item.id;
+    const item = this.previewAppearance();
+    const qaPaint = this.previewCosmetic ? undefined : selectedFirehawkQaPaint();
+    const paint = qaPaint?.aircraftType === this.selected ? qaPaint : item;
+    if (paint) equipped[`livery:${this.selected}`] = paint.id;
+    if (!this.showcaseHost) {
+      const neutralLighting = qaPaint?.aircraftType === this.selected || isBluejaySkyDuelPaint(item?.id)
+        || isMetallicNightowlPaint(item?.id) || item?.id === 'firehawk-stealth-gray';
+      this.ambientLight.color.setHex(neutralLighting ? 0xe7f2ff : 0xffe5c2);
+      this.ambientLight.groundColor.setHex(neutralLighting ? 0x798898 : 0x23313a);
+      this.keyLight.color.setHex(neutralLighting ? 0xfff4e3 : 0xffd6a0);
+    }
     for (const plane of this.previewContent.children) applyAircraftCosmetics(plane, this.selected, equipped);
+  }
+
+  private previewAppearance() {
+    const selected = this.selectedAppearance();
+    if (selected || this.isPermanentlyOwned(this.selected)) return selected;
+    return cosmeticCatalog.find(item => item.aircraftRestriction === this.selected && !item.retired);
+  }
+
+  private selectedAppearance() {
+    const appearances = cosmeticCatalog.filter(item => item.aircraftRestriction === this.selected &&
+      !isWithdrawnAppearance(item.id) && (!item.retired || this.profile.cosmetics?.ownedIds.includes(item.id)));
+    const equippedId = this.profile.cosmetics?.equipped?.[`livery:${this.selected}`];
+    return appearances.find(item => item.id === this.previewCosmetic)
+      ?? appearances.find(item => item.id === equippedId)
+      ?? appearances.find(item => this.profile.cosmetics?.ownedIds.includes(item.id));
+  }
+
+  private beginCosmeticAction(id: string, currency?: 'CREDITS' | 'SKY_TOKENS'): void {
+    if (this.actionPending) return;
+    if (currency) {
+      const item = cosmeticCatalog.find(entry => entry.id === id);
+      const price = item && cosmeticUnlockPrice(item, currency);
+      const balance = currency === 'CREDITS' ? this.profile.credits : this.profile.skyTokens ?? 0;
+      if (!item || price === undefined) return;
+      if (balance < price) { if (currency === 'SKY_TOKENS' && this.tokenCheckoutEnabled) this.onGetTokens?.(price - balance); return; }
+      const name = item.aircraftRestriction === 'trainer' ? item.displayName
+        : item.aircraftRestriction === 'fighter' ? 'FIREHAWK + STEALTH GRAY'
+          : `${aircraftDefinitions[item.aircraftRestriction as AircraftType].callsign} + ${item.displayName}`;
+      confirmCatalogPurchase(name, currency, price, balance, () => this.submitCosmeticAction(id, currency));
+      return;
+    }
+    this.submitCosmeticAction(id);
+  }
+
+  private chooseCosmeticPayment(id: string, name: string, creditPrice: number, tokenPrice: number): void {
+    const credits = this.profile.credits;
+    const tokens = this.profile.skyTokens ?? 0;
+    const canSpendTokens = this.canPayTokens(tokenPrice);
+    const creditSummary = credits >= creditPrice
+      ? `${creditPrice.toLocaleString()} Credits · ${(credits - creditPrice).toLocaleString()} left`
+      : `${creditPrice.toLocaleString()} Credits · ${(creditPrice - credits).toLocaleString()} more needed`;
+    const tokenSummary = canSpendTokens
+      ? tokens >= tokenPrice ? `${tokenPrice.toLocaleString()} Sky Tokens · ${(tokens - tokenPrice).toLocaleString()} left`
+        : `${tokenPrice.toLocaleString()} Sky Tokens · ${(tokenPrice - tokens).toLocaleString()} more needed`
+      : `${tokenPrice.toLocaleString()} Sky Tokens · currently unavailable`;
+    showFlightDialog('CHOOSE PAYMENT', `${name}\n${creditSummary}\n${tokenSummary}`, [
+      { label: 'CANCEL', secondary: true, run: () => undefined },
+      { label: credits < creditPrice ? `NEED ${(creditPrice - credits).toLocaleString()} CREDITS` : `UNLOCK · ${creditPrice.toLocaleString()} CREDITS`,
+        run: () => { if (credits >= creditPrice) this.submitCosmeticAction(id, 'CREDITS'); else this.showActionResult('NOT ENOUGH CREDITS'); } },
+      { label: !canSpendTokens ? 'SKY TOKENS UNAVAILABLE'
+        : tokens < tokenPrice ? `GET SKY TOKENS · NEED ${(tokenPrice - tokens).toLocaleString()}` : `UNLOCK · ${tokenPrice.toLocaleString()} SKY TOKENS`,
+        run: () => {
+          if (!canSpendTokens) { this.showActionResult('SKY TOKEN UNLOCKS ARE UNAVAILABLE'); return; }
+          if (tokens < tokenPrice) this.onGetTokens?.(tokenPrice - tokens);
+          else this.submitCosmeticAction(id, 'SKY_TOKENS');
+        } },
+    ]);
+  }
+
+  private submitCosmeticAction(id: string, currency?: 'CREDITS' | 'SKY_TOKENS'): void {
+    if (this.actionPending || (currency && this.profile.cosmetics?.ownedIds.includes(id) && this.isPermanentlyOwned(this.selected))) return;
+    if (currency) recordProductIntent('cosmetic_unlock_started', { cosmeticId: id, aircraftType: this.selected, currency: currency === 'CREDITS' ? 'credits' : 'sky_tokens' });
+    this.actionPending = true; this.actionMessage = 'WAITING FOR SERVER…'; this.renderDetails();
+    window.clearTimeout(this.pendingTimer);
+    this.pendingTimer = window.setTimeout(() => this.showActionResult('SERVER DID NOT RESPOND — REOPEN AIRCRAFTS TO SYNC'), 8000);
+    if (currency) this.onPurchaseCosmetic?.(id, currency);
+    else this.onEquipCosmetic?.(id);
   }
 
   private renderCosmetics(): void {
     const root = this.element.querySelector<HTMLElement>('[data-garage-cosmetics]')!;
-    const previousScroll = root.querySelector<HTMLElement>('.garage-cosmetic-list')?.scrollLeft ?? 0;
     root.replaceChildren();
     const heading = document.createElement('h2'); heading.textContent = 'APPEARANCE';
-    const help = document.createElement('p'); help.textContent = 'Select a finish to preview it.';
     const list = document.createElement('div'); list.className = 'garage-cosmetic-list';
-    root.append(heading, help, list);
+    root.append(heading, list);
+    const appearances = cosmeticCatalog.filter(entry => entry.aircraftRestriction === this.selected &&
+      !isWithdrawnAppearance(entry.id) && (!entry.retired || this.profile.cosmetics?.ownedIds.includes(entry.id)));
+    if (appearances.length > 3) {
+      list.classList.add('is-many');
+      list.style.setProperty('--garage-cosmetic-count', String(appearances.length));
+    }
     const owned = new Set(this.profile.cosmetics?.ownedIds ?? []);
     const ownsAircraft = this.isPermanentlyOwned(this.selected);
-    for (const item of cosmeticCatalog.filter(entry => entry.aircraftRestriction === this.selected)) {
-      const slot = `livery:${this.selected}`;
-      const equipped = this.profile.cosmetics?.equipped?.[slot] === item.id;
-      const selected = this.previewCosmetic ? this.previewCosmetic === item.id : equipped;
+    const profileReady = !this.loadingProfile && !this.profileUnavailable;
+    const equippedId = this.profile.cosmetics?.equipped?.[`livery:${this.selected}`];
+    const selectedItem = this.previewAppearance();
+    const previewItem = selectedItem;
+    for (const item of appearances) {
+      const selected = previewItem?.id === item.id;
+      const locked = profileReady && (!ownsAircraft || !owned.has(item.id));
+      const lockDescription = locked ? (item.unlockType === 'included' ? ', locked until Firehawk is unlocked' : ', locked') : '';
       if (selected && !this.viewedCosmetics.has(item.id)) {
         this.viewedCosmetics.add(item.id);
         recordProductIntent('cosmetic_viewed', { cosmeticId: item.id, aircraftType: this.selected });
       }
-      const access = item.unlockType === 'included' ? (equipped ? 'EQUIPPED' : 'INCLUDED WITH FIREHAWK')
-        : equipped ? 'EQUIPPED' : owned.has(item.id) ? 'OWNED'
-        : !ownsAircraft && this.selected !== 'trainer' ? 'AIRCRAFT REQUIRED'
-        : `${item.creditPrice.toLocaleString()} CREDITS · ${item.skyTokenPrice.toLocaleString()} SKY TOKENS`;
       const card = document.createElement('article'); card.className = 'garage-cosmetic-card';
       const button = document.createElement('button'); button.type = 'button'; button.className = 'garage-cosmetic';
       const name = document.createElement('strong'); name.textContent = item.displayName;
       const swatches = document.createElement('span'); swatches.className = 'garage-cosmetic-swatches'; swatches.setAttribute('aria-hidden', 'true');
-      for (const color of [item.visualConfig.base, item.visualConfig.primary, item.visualConfig.accent]) {
-        const swatch = document.createElement('i'); swatch.style.backgroundColor = `#${color.toString(16).padStart(6, '0')}`; swatches.append(swatch);
-      }
-      const state = document.createElement('small'); state.textContent = access;
-      button.append(name, swatches, state);
+      const bodyColor = item.visualConfig.base;
+      const swatch = document.createElement('i'); swatch.style.backgroundColor = `#${bodyColor.toString(16).padStart(6, '0')}`; swatches.append(swatch);
+      button.append(name, swatches);
       button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-label', `Preview ${item.displayName} appearance${lockDescription}`);
       button.onclick = () => {
         if (this.previewCosmetic !== item.id) recordProductIntent('cosmetic_previewed', { cosmeticId: item.id, aircraftType: this.selected });
-        this.previewCosmetic = item.id; this.paintPreview(); this.renderCosmetics();
-        root.querySelector<HTMLElement>('.garage-cosmetic[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+        this.previewCosmetic = item.id; this.paintPreview(); this.renderDetails();
       };
       card.append(button);
-      if (selected && !equipped && item.unlockType !== 'included') {
-        const beginAction = (currency?: 'CREDITS' | 'SKY_TOKENS'): void => {
-          if (currency) recordProductIntent('cosmetic_unlock_started', { cosmeticId: item.id, aircraftType: this.selected, currency: currency === 'CREDITS' ? 'credits' : 'sky_tokens' });
-          this.actionPending = true; this.actionMessage = 'WAITING FOR SERVER…'; this.renderDetails();
-          window.clearTimeout(this.pendingTimer);
-          this.pendingTimer = window.setTimeout(() => this.showActionResult('SERVER DID NOT RESPOND — REOPEN AIRCRAFTS TO SYNC'), 8000);
-          if (currency) this.onPurchaseCosmetic?.(item.id, currency);
-          else this.onEquipCosmetic?.(item.id);
-        };
-        if (owned.has(item.id)) {
-          const action = document.createElement('button'); action.type = 'button'; action.className = 'garage-cosmetic-action';
-          action.textContent = 'EQUIP'; action.disabled = this.loadingProfile || this.actionPending || !ownsAircraft;
-          action.onclick = () => beginAction(); card.append(action);
-        } else if (item.unlockType === 'credits') {
-          const options = document.createElement('div'); options.className = 'garage-cosmetic-options';
-          const credits = document.createElement('button'); credits.type = 'button'; credits.className = 'garage-cosmetic-action';
-          credits.textContent = `UNLOCK · ${item.creditPrice.toLocaleString()} CREDITS`;
-          credits.disabled = this.loadingProfile || this.actionPending || !ownsAircraft || this.profile.credits < item.creditPrice;
-          credits.onclick = () => beginAction('CREDITS');
-          options.append(credits);
-          if (ownsAircraft && this.profile.credits < item.creditPrice) {
-            const need = document.createElement('small'); need.className = 'garage-cosmetic-note';
-            need.textContent = `Have ${this.profile.credits.toLocaleString()} · Need ${(item.creditPrice - this.profile.credits).toLocaleString()} more Credits`;
-            options.append(need);
-          }
-          const or = document.createElement('span'); or.className = 'garage-cosmetic-or'; or.textContent = 'OR'; options.append(or);
-          const tokens = document.createElement('button'); tokens.type = 'button'; tokens.className = 'garage-cosmetic-action garage-cosmetic-token-action';
-          const missing = Math.max(0, item.skyTokenPrice - (this.profile.skyTokens ?? 0));
-          tokens.textContent = missing && (this.tokenCommerceEnabled || this.tokenCommercePreview) ? `GET SKY TOKENS · ${item.skyTokenPrice}` : `UNLOCK · ${item.skyTokenPrice} SKY TOKENS`;
-          tokens.disabled = this.loadingProfile || this.actionPending || this.tokenCommercePreview || !ownsAircraft || (missing > 0 && !this.tokenCommerceEnabled);
-          tokens.onclick = () => { if (!this.tokenCommercePreview) { if (missing) this.onGetTokens?.(missing); else beginAction('SKY_TOKENS'); } };
-          options.append(tokens);
-          if (ownsAircraft && missing) {
-            const need = document.createElement('small'); need.className = 'garage-cosmetic-note';
-            need.textContent = `Have ${(this.profile.skyTokens ?? 0).toLocaleString()} · Need ${missing.toLocaleString()} more Sky Tokens`;
-            options.append(need);
-          }
-          card.append(options);
-        }
+      if (locked) {
+        const lock = document.createElement('span'); lock.className = 'garage-cosmetic-lock';
+        lock.append(createLockIcon(), document.createTextNode('LOCKED'));
+        card.append(lock);
       }
       list.append(card);
     }
-    list.scrollLeft = previousScroll;
+    const get = this.element.querySelector<HTMLButtonElement>('[data-garage-cosmetic-get]')!;
+    const lockedAppearance = !internalTestFlight && profileReady && selectedItem && (!ownsAircraft || !owned.has(selectedItem.id)) ? selectedItem : undefined;
+    const creditPrice = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance) : undefined;
+    const tokenCost = lockedAppearance ? cosmeticUnlockPrice(lockedAppearance, 'SKY_TOKENS') : undefined;
+    const tokenPrice = this.canPayTokens(tokenCost) ? tokenCost : undefined;
+    get.hidden = creditPrice === undefined;
+    if (creditPrice !== undefined || tokenPrice !== undefined) {
+      const price = this.element.querySelector<HTMLElement>('[data-garage-price]')!;
+      const currencyAmount = (currency: 'credits' | 'sky-tokens', amount: number) => {
+        const group = document.createElement('span'); group.className = 'garage-currency-amount'; group.dataset.currency = currency;
+        const icon = document.createElement('img'); icon.src = `/media/hub/${currency}.avif`; icon.alt = '';
+        const value = document.createElement('strong'); value.textContent = amount.toLocaleString();
+        group.append(icon, value); return group;
+      };
+      const amounts: HTMLElement[] = [];
+      if (creditPrice !== undefined) amounts.push(currencyAmount('credits', creditPrice));
+      if (creditPrice !== undefined && tokenPrice !== undefined) {
+        const or = document.createElement('span'); or.className = 'garage-price-or'; or.textContent = 'OR'; amounts.push(or);
+      }
+      if (tokenPrice !== undefined) amounts.push(currencyAmount('sky-tokens', tokenPrice));
+      price.replaceChildren(...amounts);
+      price.setAttribute('aria-label', [creditPrice === undefined ? '' : `${creditPrice.toLocaleString()} Credits`, tokenPrice === undefined ? '' : `${tokenPrice.toLocaleString()} Sky Tokens`].filter(Boolean).join(' or '));
+      this.element.querySelector<HTMLElement>('.garage-price-row')!.hidden = false;
+      if (creditPrice !== undefined) {
+        get.textContent = this.selected === 'trainer' ? 'UNLOCK PAINT' : `UNLOCK ${aircraftDefinitions[this.selected].callsign} + ${lockedAppearance!.displayName}`;
+        get.setAttribute('aria-label', tokenPrice === undefined ? `${get.textContent}, ${creditPrice.toLocaleString()} Credits` : `Choose payment to ${get.textContent.toLowerCase()}`);
+        get.disabled = this.actionPending || (this.profile.credits < creditPrice && tokenPrice === undefined);
+        get.onclick = () => {
+          const name = this.selected === 'trainer' ? lockedAppearance!.displayName
+            : `${aircraftDefinitions[this.selected].callsign} + ${lockedAppearance!.displayName}`;
+          if (tokenPrice !== undefined && this.selected !== 'fighter') this.chooseCosmeticPayment(lockedAppearance!.id, name, creditPrice, tokenPrice);
+          else this.beginCosmeticAction(lockedAppearance!.id, 'CREDITS');
+        };
+      }
+    }
+    const aircraftUse = this.element.querySelector<HTMLButtonElement>('[data-garage-equip]')!;
+    aircraftUse.hidden = !profileReady || !ownsAircraft || (!!selectedItem && !owned.has(selectedItem.id))
+      || (this.selected === this.profile.selectedAircraft && (!selectedItem || selectedItem.id === equippedId));
+    aircraftUse.disabled = this.actionPending;
+    aircraftUse.textContent = selectedItem && owned.has(selectedItem.id) ? 'USE APPEARANCE' : 'USE AIRCRAFT';
+    aircraftUse.setAttribute('aria-label', selectedItem ? `Use ${selectedItem.displayName} appearance` : 'Use aircraft');
   }
 
   private isPermanentlyOwned(type: AircraftType): boolean {
@@ -606,15 +909,20 @@ export class AircraftGarage {
       ? profile.aircraftEntitlements?.includes(firehawkProduct.entitlement) === true
       : unlockedAircraft.includes(type);
     const ownedIds = new Set((profile.cosmetics?.ownedIds ?? []).filter(id => cosmeticCatalog.some(item => item.id === id)));
-    for (const id of defaultCosmeticIds) ownedIds.add(id);
-    if (permanentlyOwned('fighter')) ownedIds.add(includedCosmeticIds.fighter); else ownedIds.delete(includedCosmeticIds.fighter);
+    ownedIds.add(fallbackLiveryIds.trainer);
     const equipped: Record<string, string> = {};
     for (const type of aircraftDisplayOrder) {
+      if (!permanentlyOwned(type)) continue;
       const slot = `livery:${type}`;
       const current = profile.cosmetics?.equipped?.[slot];
-      const valid = cosmeticCatalog.some(item => item.id === current && item.aircraftRestriction === type) && current !== undefined && ownedIds.has(current);
-      if (valid && (type === 'trainer' || permanentlyOwned(type))) equipped[slot] = current;
-      else if ((type === 'trainer' || permanentlyOwned(type)) && fallbackLiveryIds[type] && ownedIds.has(fallbackLiveryIds[type])) equipped[slot] = fallbackLiveryIds[type];
+      const valid = current !== undefined && ownedIds.has(current) && !isWithdrawnAppearance(current) &&
+        cosmeticCatalog.some(item => item.id === current && item.aircraftRestriction === type);
+      if (valid) equipped[slot] = current;
+      else {
+        const fallback = fallbackLiveryIds[type] ??
+          cosmeticCatalog.find(item => item.aircraftRestriction === type && !isWithdrawnAppearance(item.id) && ownedIds.has(item.id))?.id;
+        if (fallback && ownedIds.has(fallback)) equipped[slot] = fallback;
+      }
     }
     return {
       credits: Number.isFinite(profile.credits) ? Math.max(0, profile.credits) : 0,
@@ -623,7 +931,8 @@ export class AircraftGarage {
       unlockedAircraft,
       economyVersion: profile.economyVersion,
       aircraftEntitlements: Array.isArray(profile.aircraftEntitlements) ? profile.aircraftEntitlements.filter((value): value is string => typeof value === 'string') : [],
-      testerCodeEnabled: profile.testerCodeEnabled === true,
+      testerCodeEnabled: testingBackend && profile.testerCodeEnabled === true,
+      firehawkTrialEnabled: !internalTestFlight && profile.firehawkTrialEnabled === true,
       fighterTrial: profile.fighterTrial ?? { status: 'available' },
       cosmetics: { ownedIds: [...ownedIds], equipped },
     };
@@ -646,8 +955,8 @@ export class AircraftGarage {
       this.showcaseSet.add(mesh);
     };
 
-    const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x4779ab, roughness: 0.27, metalness: 0.3, emissive: steel, emissiveIntensity: 0.24 });
-    const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x2b5789, roughness: 0.47, metalness: 0.36, emissive: steel, emissiveIntensity: 0.38 });
+    const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x4478ac, roughness: 0.3, metalness: 0.28, emissive: steel, emissiveIntensity: 0.24 });
+    const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x356a9a, roughness: 0.47, metalness: 0.36, emissive: steel, emissiveIntensity: 0.43 });
     const ceilingMaterial = new THREE.MeshStandardMaterial({ color: steel, roughness: 0.4, metalness: 0.55, emissive: graphiteBlue, emissiveIntensity: 0.42 });
     const floor = new THREE.Mesh(new THREE.BoxGeometry(32, 0.18, 32), floorMaterial);
     floor.position.set(-0.1, -0.09, 0);
@@ -674,14 +983,16 @@ export class AircraftGarage {
       };
       const floorSheen = reflectionContext.createLinearGradient(80, 0, 512, 0);
       floorSheen.addColorStop(0, 'transparent');
-      floorSheen.addColorStop(0.5, 'rgba(53, 214, 255, 0.08)');
-      floorSheen.addColorStop(0.78, 'rgba(171, 225, 255, 0.24)');
-      floorSheen.addColorStop(1, 'rgba(142, 99, 255, 0.1)');
+      floorSheen.addColorStop(0.5, 'rgba(53, 214, 255, 0.12)');
+      floorSheen.addColorStop(0.78, 'rgba(171, 225, 255, 0.29)');
+      floorSheen.addColorStop(1, 'rgba(142, 99, 255, 0.15)');
       reflectionContext.fillStyle = floorSheen; reflectionContext.fillRect(0, 0, 512, 512);
       reflectedGlow(250, 255, 182, 'rgba(53, 214, 255, 0.42)');
-      reflectedGlow(212, 258, 94, 'rgba(246, 196, 69, 0.32)');
-      reflectedGlow(332, 120, 102, 'rgba(142, 99, 255, 0.28)');
-      reflectedGlow(332, 392, 102, 'rgba(142, 99, 255, 0.28)');
+      reflectedGlow(212, 258, 94, 'rgba(246, 196, 69, 0.43)');
+      reflectedGlow(78, 258, 116, 'rgba(255, 179, 71, 0.3)');
+      reflectedGlow(440, 258, 116, 'rgba(255, 179, 71, 0.3)');
+      reflectedGlow(332, 120, 102, 'rgba(142, 99, 255, 0.34)');
+      reflectedGlow(332, 392, 102, 'rgba(142, 99, 255, 0.34)');
       reflectedGlow(410, 255, 180, 'rgba(111, 230, 255, 0.16)');
       for (const side of [-1, 1]) {
         const y = 256 + side * 176;
@@ -713,42 +1024,16 @@ export class AircraftGarage {
       this.showcaseSet.add(floorReflections);
     }
 
-    // The side bays retain the same walls and frames, with a painted sunset
-    // visible through their rear openings as in the approved reference.
-    const vistaCanvas = document.createElement('canvas');
-    vistaCanvas.width = vistaCanvas.height = 512;
-    const vistaContext = vistaCanvas.getContext('2d');
-    if (vistaContext) {
-      const sky = vistaContext.createLinearGradient(0, 0, 0, 512);
-      sky.addColorStop(0, '#7856C8'); sky.addColorStop(0.45, '#D98BB3');
-      sky.addColorStop(0.69, '#FFBC72'); sky.addColorStop(1, '#37558C');
-      vistaContext.fillStyle = sky; vistaContext.fillRect(0, 0, 512, 512);
-      for (const [x, y, radius] of [[90, 292, 96], [364, 310, 140]] as const) {
-        const haze = vistaContext.createRadialGradient(x, y, 0, x, y, radius);
-        haze.addColorStop(0, 'rgba(255, 221, 156, 0.56)'); haze.addColorStop(1, 'transparent');
-        vistaContext.fillStyle = haze; vistaContext.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-      }
-      vistaContext.fillStyle = '#2F4674';
-      vistaContext.fillRect(0, 399, 512, 113);
-      for (const [x, width, height] of [[18, 53, 40], [89, 82, 23], [214, 74, 34], [322, 92, 48], [442, 70, 28]] as const) {
-        vistaContext.fillRect(x, 399 - height, width, height);
-      }
-      vistaContext.fillRect(168, 270, 17, 130);
-      vistaContext.fillRect(146, 274, 61, 9);
-      vistaContext.beginPath(); vistaContext.moveTo(176, 210); vistaContext.lineTo(164, 270); vistaContext.lineTo(188, 270); vistaContext.fill();
-      vistaContext.strokeStyle = '#FFCE8D'; vistaContext.lineWidth = 8; vistaContext.strokeRect(8, 8, 496, 496);
-      const vistaTexture = new THREE.CanvasTexture(vistaCanvas);
-      vistaTexture.colorSpace = THREE.SRGBColorSpace; vistaTexture.generateMipmaps = false;
-      for (const side of [-1, 1]) {
-        for (const [x, width] of [[-13.75, 3.64], [0.7, 8.4]] as const) {
-          const vista = new THREE.Mesh(
-            new THREE.PlaneGeometry(width, 5.6),
-            new THREE.MeshBasicMaterial({ map: vistaTexture, side: THREE.DoubleSide, toneMapped: false }),
-          );
-          vista.position.set(x, 3.55, side * 15.44);
-          vista.rotation.y = side === -1 ? 0 : Math.PI;
-          this.showcaseSet.add(vista);
-        }
+    // One compressed painted Dallas vista is shared by the four existing side openings.
+    const vistaTexture = new THREE.TextureLoader().load('/media/hub/dallas-sunset.avif');
+    vistaTexture.colorSpace = THREE.SRGBColorSpace;
+    const vistaMaterial = new THREE.MeshBasicMaterial({ map: vistaTexture, side: THREE.DoubleSide, toneMapped: false });
+    for (const side of [-1, 1]) {
+      for (const [x, width] of [[-13.75, 3.64], [0.7, 8.4]] as const) {
+        const vista = new THREE.Mesh(new THREE.PlaneGeometry(width, 5.6), vistaMaterial);
+        vista.position.set(x, 3.55, side * 15.44);
+        vista.rotation.y = side === -1 ? 0 : Math.PI;
+        this.showcaseSet.add(vista);
       }
     }
 
@@ -812,7 +1097,7 @@ export class AircraftGarage {
     wallGlowCanvas.width = 512; wallGlowCanvas.height = 128;
     const wallGlowContext = wallGlowCanvas.getContext('2d');
     if (wallGlowContext) {
-      for (const [x, color] of [[94, 'rgba(142, 99, 255, 0.27)'], [255, 'rgba(53, 214, 255, 0.16)'], [420, 'rgba(142, 99, 255, 0.27)']] as const) {
+      for (const [x, color] of [[94, 'rgba(142, 99, 255, 0.36)'], [255, 'rgba(53, 214, 255, 0.23)'], [420, 'rgba(142, 99, 255, 0.36)']] as const) {
         const glow = wallGlowContext.createRadialGradient(x, 58, 0, x, 58, 100);
         glow.addColorStop(0, color); glow.addColorStop(1, 'transparent');
         wallGlowContext.fillStyle = glow; wallGlowContext.fillRect(x - 100, 0, 200, 128);
@@ -1123,7 +1408,7 @@ export class AircraftGarage {
     if (active) {
       this.ambientLight.color.setHex(0xd9edff);
       this.ambientLight.groundColor.setHex(0x1e4d7a);
-      this.ambientLight.intensity = 2.05;
+      this.ambientLight.intensity = 1.85;
       this.keyLight.color.setHex(0xfff1da);
       this.keyLight.intensity = 3.45;
       this.keyLight.position.set(5, 9, 3);
@@ -1163,6 +1448,15 @@ export class AircraftGarage {
       }
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       if (!materials.some(material => material.visible && material.opacity > 0)) return;
+      if (!this.showcaseHost) {
+        // Mesh boxes include empty corners around aircraft parts. Frame the
+        // visible vertices in the Hangar so each aircraft fills the stage.
+        const positions = object.geometry.getAttribute('position');
+        if (!positions) return;
+        for (let index = 0; index < positions.count; index += 1)
+          visitor(this.previewCorner.fromBufferAttribute(positions, index).applyMatrix4(object.matrixWorld));
+        return;
+      }
       if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
       const bounds = object.geometry.boundingBox;
       if (!bounds || bounds.isEmpty()) return;
@@ -1181,6 +1475,19 @@ export class AircraftGarage {
     this.previewBounds.makeEmpty();
     this.forEachVisualCorner(corner => this.previewBounds.expandByPoint(corner));
     return !this.previewBounds.isEmpty();
+  }
+
+  private frameEquippedAircraft(view: AircraftDetailView): void {
+    const orbit = measureDetailOrbit(this.previewContent);
+    if (!orbit.radius) return;
+    this.previewContent.position.copy(orbit.center).negate();
+    this.previewFocus.set(0, 0, 0);
+    this.detailShadow?.removeFromParent();
+    if (this.previewContent.children[0]?.userData.assetStatus === 'loaded') {
+      this.detailShadow = createDetailShadow(this.selected, orbit);
+      this.aircraftPresentation.add(this.detailShadow);
+    }
+    view.frame(orbit.radius, this.camera.aspect, orbit.profile);
   }
 
   private showcaseFitDistance(rotation: number, tilt: number): number {
@@ -1214,10 +1521,12 @@ export class AircraftGarage {
   }
 
   private framePreview(resetView: boolean): void {
+    const headerIcon = this.showcaseHost?.classList.contains('app-shell-aircraft-preview') === true;
+    const showcaseCamera = this.showcaseHost !== undefined && !headerIcon;
     this.showcaseVisualCorners.length = 0;
-    if (resetView) {
-      this.targetOrbitYaw = this.showcaseHost ? this.showcaseCameraYaw + this.showcaseAircraftYawOffset : 1.98;
-      this.targetOrbitPitch = -0.01;
+    if (resetView && !this.detailView) {
+      this.targetOrbitYaw = showcaseCamera ? this.showcaseCameraYaw + this.showcaseAircraftYawOffset : 1.98;
+      this.targetOrbitPitch = headerIcon ? 0.45 : -0.01;
       this.idleOrbitAnchor = this.targetOrbitYaw;
       this.idleOrbitStartedAt = performance.now();
       this.orbitYaw = this.targetOrbitYaw;
@@ -1229,16 +1538,17 @@ export class AircraftGarage {
     this.aircraftPresentation.scale.setScalar(1);
     this.preview.rotation.set(0, 0, 0);
     this.previewContent.position.set(0, 0, 0);
+    if (this.detailView) return this.frameEquippedAircraft(this.detailView);
     this.aircraftPresentation.updateMatrixWorld(true);
     this.previewContent.updateMatrixWorld(true);
     if (!this.measureVisualBounds()) return;
     this.previewBounds.getCenter(this.previewCenter);
-    if (this.showcaseHost) {
+    if (showcaseCamera) {
       this.previewContent.position.set(-this.previewCenter.x, -this.previewBounds.min.y + 0.035, -this.previewCenter.z);
     } else this.previewContent.position.copy(this.previewCenter).multiplyScalar(-1);
     this.previewContent.updateMatrixWorld(true);
     if (!this.measureVisualBounds()) return;
-    if (this.showcaseHost) this.forEachVisualCorner(corner => this.showcaseVisualCorners.push(corner.clone()));
+    if (showcaseCamera) this.forEachVisualCorner(corner => this.showcaseVisualCorners.push(corner.clone()));
     this.previewBounds.getSize(this.previewSize);
     this.showcaseSet.position.set(0, 0, 0);
     this.showcaseShadow.position.y = 0.032;
@@ -1249,8 +1559,8 @@ export class AircraftGarage {
     this.showcaseShadowOuter.scale.copy(this.showcaseShadow.scale).multiplyScalar(1.34);
     this.previewFocus.set(0, 0, 0);
 
-    const yaw = this.showcaseHost ? this.showcaseCameraYaw : this.targetOrbitYaw;
-    const pitch = this.showcaseHost ? this.showcaseCameraPitch : this.targetOrbitPitch;
+    const yaw = showcaseCamera ? this.showcaseCameraYaw : this.targetOrbitYaw;
+    const pitch = showcaseCamera ? this.showcaseCameraPitch : this.targetOrbitPitch;
     const cosPitch = Math.cos(pitch);
     this.viewDirection.set(Math.sin(yaw) * cosPitch, Math.sin(pitch), Math.cos(yaw) * cosPitch).normalize();
     this.viewRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
@@ -1259,7 +1569,8 @@ export class AircraftGarage {
     const horizontalTan = verticalTan * this.camera.aspect;
     // Mesh bounds include depth that is not all silhouette at once; 90% of
     // the mathematical frame leaves roughly 10–15% visible-model breathing room.
-    const usableFrame = 0.94;
+    const exactHangarFrame = !this.showcaseHost;
+    const usableFrame = exactHangarFrame ? THREE.MathUtils.clamp(this.previewWidth / 560, 0.9, 1) : 0.94;
     let framedDistance = 0;
     this.forEachVisualCorner(corner => {
       const towardCamera = corner.dot(this.viewDirection);
@@ -1269,23 +1580,41 @@ export class AircraftGarage {
         towardCamera + Math.abs(corner.dot(this.viewUp)) / Math.max(0.001, verticalTan * usableFrame),
       );
     });
-    const wideShowcase = this.showcaseHost && this.camera.aspect > 2.55;
-    const showcaseDistanceScale = this.showcaseHost ? (wideShowcase ? 0.6 : 0.88) : 1;
-    this.defaultDistance = Math.max(1, framedDistance * (this.selected === 'fighter' ? 0.9 : 1) * showcaseDistanceScale);
-    if (this.showcaseHost) {
+    const hangarScale = exactHangarFrame && this.selected === 'trainer' ? 0.97 :
+      exactHangarFrame && this.selected === 'fighter' ? 0.9 :
+        exactHangarFrame && this.selected === 'privateJet' ? 1.1 : 1;
+    this.defaultDistance = Math.max(1, framedDistance * hangarScale);
+    if (showcaseCamera) {
       // Fit the full orbit once so the Hub aircraft never changes size as it turns.
       for (const tilt of [-0.28, 0, 0.28]) {
         for (let step = 0; step < 72; step += 1) {
           this.defaultDistance = Math.max(this.defaultDistance, this.showcaseFitDistance(step * Math.PI / 36, tilt));
         }
       }
-      // Keep the fixed-orbit framing while using the extra width on landscape screens.
-      this.defaultDistance *= this.camera.aspect > 2.55 ? 0.68 : this.camera.aspect > 1.3 ? 0.8 : 0.86;
+    }
+    if (headerIcon) {
+      // Fit every turn at a fixed camera angle, including gear and propeller bounds.
+      const corners: THREE.Vector3[] = [];
+      this.forEachVisualCorner(corner => corners.push(corner.clone()));
+      for (let step = 0; step < 72; step += 1) {
+        const yaw = step * Math.PI / 36, cosine = Math.cos(yaw), sine = Math.sin(yaw);
+        for (const corner of corners) {
+          this.previewCorner.set(corner.x * cosine + corner.z * sine, corner.y, corner.z * cosine - corner.x * sine);
+          const depth = this.previewCorner.dot(this.viewDirection);
+          this.defaultDistance = Math.max(this.defaultDistance,
+            depth + Math.abs(this.previewCorner.dot(this.viewRight)) / (horizontalTan * .98),
+            depth + Math.abs(this.previewCorner.dot(this.viewUp)) / (verticalTan * .98));
+        }
+      }
+      this.previewFocus.set(0, 0, 0);
+      this.targetDistance = this.defaultDistance; this.distance = this.defaultDistance;
+      this.camera.far = Math.max(140, this.defaultDistance * 6); this.camera.updateProjectionMatrix();
+      return;
     }
     if (resetView || !this.userAdjustedZoom) this.targetDistance = this.defaultDistance;
     else this.targetDistance = THREE.MathUtils.clamp(this.targetDistance, this.defaultDistance * 0.38, this.defaultDistance * 2.5);
     if (resetView) this.distance = this.targetDistance;
-    if (this.showcaseHost) {
+    if (showcaseCamera) {
       this.distance = this.targetDistance;
       this.camera.far = 120;
       this.camera.updateProjectionMatrix();
@@ -1293,24 +1622,28 @@ export class AircraftGarage {
       return;
     }
 
-    let minProjectedX = Infinity, maxProjectedX = -Infinity, minProjectedY = Infinity, maxProjectedY = -Infinity;
-    this.forEachVisualCorner(corner => {
-      const depth = Math.max(0.001, this.defaultDistance - corner.dot(this.viewDirection));
-      const projectedX = corner.dot(this.viewRight) / (depth * horizontalTan);
-      const projectedY = corner.dot(this.viewUp) / (depth * verticalTan);
-      minProjectedX = Math.min(minProjectedX, projectedX); maxProjectedX = Math.max(maxProjectedX, projectedX);
-      minProjectedY = Math.min(minProjectedY, projectedY); maxProjectedY = Math.max(maxProjectedY, projectedY);
-    });
-    // Correct the small perspective shift from long noses/tails so the visual
-    // silhouette—not merely its world-space origin—is centered in the canvas.
-    this.previewFocus.copy(this.viewRight).multiplyScalar((minProjectedX + maxProjectedX) * 0.5 * this.defaultDistance * horizontalTan)
-      .addScaledVector(this.viewUp, (minProjectedY + maxProjectedY) * 0.5 * this.defaultDistance * verticalTan);
+    let focusRight = 0, focusUp = 0;
+    for (let pass = 0; pass < (exactHangarFrame ? 4 : 1); pass += 1) {
+      let minProjectedX = Infinity, maxProjectedX = -Infinity, minProjectedY = Infinity, maxProjectedY = -Infinity;
+      this.forEachVisualCorner(corner => {
+        const depth = Math.max(0.001, this.defaultDistance - corner.dot(this.viewDirection));
+        const projectedX = (corner.dot(this.viewRight) - focusRight) / (depth * horizontalTan);
+        const projectedY = (corner.dot(this.viewUp) - focusUp) / (depth * verticalTan);
+        minProjectedX = Math.min(minProjectedX, projectedX); maxProjectedX = Math.max(maxProjectedX, projectedX);
+        minProjectedY = Math.min(minProjectedY, projectedY); maxProjectedY = Math.max(maxProjectedY, projectedY);
+      });
+      const correction = exactHangarFrame ? 0.25 : 0.5;
+      focusRight += (minProjectedX + maxProjectedX) * correction * this.defaultDistance * horizontalTan;
+      focusUp += (minProjectedY + maxProjectedY) * correction * this.defaultDistance * verticalTan;
+    }
+    this.previewFocus.copy(this.viewRight).multiplyScalar(focusRight).addScaledVector(this.viewUp, focusUp);
     this.camera.far = Math.max(140, this.defaultDistance * 6);
     this.camera.updateProjectionMatrix();
   }
 
   private resize(): void {
-    const canvas = this.renderer.domElement;
+    if (!this.isPreviewActive()) return;
+    const canvas = this.canvas;
     const width = canvas.clientWidth || 520;
     const height = canvas.clientHeight || 340;
     if (width === this.previewWidth && height === this.previewHeight) return;
@@ -1319,17 +1652,21 @@ export class AircraftGarage {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    if (this.isPreviewActive()) this.framePreview(false);
+    this.framePreview(false);
   }
 
   private animate = (): void => {
     if (!this.isPreviewActive() || document.hidden || this.windowBlurred) { this.raf = 0; return; }
+    const headerIcon = this.showcaseHost?.classList.contains('app-shell-aircraft-preview') === true;
     const trialSecond = this.trialRemainingSeconds();
     if (!this.showcaseHost && trialSecond !== this.lastTrialSecond) this.renderDetails();
-    if (!this.dragging) {
-      if (this.showcaseHost) this.targetOrbitYaw = this.idleOrbitAnchor + (performance.now() - this.idleOrbitStartedAt) * 0.00022;
-      else this.targetOrbitYaw += 0.002;
+    if (this.detailView) {
+      this.renderer.render(this.scene, this.detailView.camera);
+      this.raf = requestAnimationFrame(this.animate);
+      return;
     }
+    if (!this.dragging && this.showcaseHost && !headerIcon)
+      this.targetOrbitYaw = this.idleOrbitAnchor + (performance.now() - this.idleOrbitStartedAt) * 0.00022;
     if (this.showcaseHost) {
       const pulse = Math.sin((performance.now() - this.idleOrbitStartedAt) * 0.0011);
       this.garageGuideMaterial.opacity = 0.32 + pulse * 0.025;
@@ -1337,14 +1674,14 @@ export class AircraftGarage {
     this.orbitYaw = THREE.MathUtils.lerp(this.orbitYaw, this.targetOrbitYaw, 0.12);
     this.orbitPitch = THREE.MathUtils.lerp(this.orbitPitch, this.targetOrbitPitch, 0.14);
     this.distance = THREE.MathUtils.lerp(this.distance, this.targetDistance, 0.14);
-    if (this.showcaseHost) {
+    if (this.showcaseHost && !headerIcon) {
       const presentationScale = this.showcaseCameraDistance / Math.max(0.001, this.distance);
       this.aircraftPresentation.scale.setScalar(presentationScale);
       this.preview.rotation.y = this.showcaseCameraYaw - this.orbitYaw;
       this.preview.rotation.z = THREE.MathUtils.clamp((this.orbitPitch - this.showcaseCameraPitch) * 0.35, -0.28, 0.28);
     } else {
       this.aircraftPresentation.scale.setScalar(1);
-      this.preview.rotation.set(0, 0, 0);
+      this.preview.rotation.set(0, headerIcon && !this.reducedMotion.matches ? -(performance.now() - this.headerRotationStartedAt) * Math.PI * 2 / 5250 : 0, 0);
       const horizontal = this.distance * Math.cos(this.orbitPitch);
       this.camera.position.set(
         this.previewFocus.x + Math.sin(this.orbitYaw) * horizontal,
@@ -1354,10 +1691,16 @@ export class AircraftGarage {
       this.camera.lookAt(this.previewFocus);
     }
     this.renderer.render(this.scene, this.camera);
+    if (headerIcon && this.headerFallbackPending) {
+      this.headerFallbackPending = false;
+      this.headerFallback.src = this.renderer.domElement.toDataURL('image/png');
+    }
     this.raf = requestAnimationFrame(this.animate);
   };
 
-  private isPreviewActive(): boolean { return !this.element.hidden || this.showcaseHost !== undefined; }
+  private isPreviewActive(): boolean {
+    return !this.lifetime.signal.aborted && (!this.element.hidden || (this.showcaseHost !== undefined && this.showcaseHost.getClientRects().length > 0));
+  }
 
   private startAnimation(): void {
     cancelAnimationFrame(this.raf);

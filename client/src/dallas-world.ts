@@ -1,21 +1,27 @@
-import { addDowntownDistrict } from './dallas-skyline';
+import { dallasLandmarks, landmarkBounds } from '../../shared/dallas-landmarks.mjs';
+import { cityDiscoveries } from '../../shared/city-discoveries.mjs';
+import { addDowntownDistrict, DALLAS_DOWNTOWN_GROUP } from './dallas-skyline';
 import { inDallasCore } from '../../shared/dallas-skyline.mjs';
 import * as THREE from 'three';
-import dallasElevationJson from './data/dallas-elevation.json';
+import { dallasElevation, createDallasTerrain, createDallasExclusion } from './dallas-terrain';
 import dallasSourceJson from './data/dallas-source.json';
 import { addSceneryAsset } from './assets';
 import { resolveAdPlacement, type AdPlacement, type AdPlacementSpec } from './ad-placement';
 import type { AmbientTrafficConfig } from './ambient-traffic';
 import type { SkyChallengeDefinition } from './sky-challenges';
-import type { StuntZone } from './stunt-combo';
 import type { DiscoveryDefinition } from './discoveries';
 import { DallasChunkStreamer } from './dallas-streamer';
 import type { ImportedObstacle, ImportedRoadSegment, ImportedWater } from './osm-city';
 import type { WorldMapLayer } from './world-map';
 import type { NavigationDestination } from './navigation-beacons';
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
-import { dfwSpeedGates } from '../../shared/city-challenges.mjs';
+import { dfwSpeedGates, whiteRockLowGates, downtownPrecisionGates, lasColinasFlybyGates, addisonClimbGates,
+  bankRunId, riverBendBankGates, trinityDiveGates, downtownCorkscrewGates } from '../../shared/city-challenges.mjs';
+import { airborneAdVisibilityMultiplier } from '../../shared/ad-placement-rules.mjs';
 import { CityVisualLayer, type CityVisualConfig, type CityVisualQuality, type CityTimeOfDay } from './city-visuals';
+import { DallasScenery } from './dallas-scenery';
+import { cityPreparationBudget, terrainGridIndices } from './city-preparation';
 
 export const WORLD_METERS_PER_UNIT = 1;
 export const WORLD_SIZE = 50_000;
@@ -40,9 +46,30 @@ export type WaterBounds = ImportedWater;
 
 let dallasStreamer: DallasChunkStreamer | undefined;
 let cityVisualLayer: CityVisualLayer | undefined;
+let dallasScenery: DallasScenery | undefined;
 let visualQuality: CityVisualQuality = 'high';
 let timeOfDay: CityTimeOfDay = 'day';
 let horizonMaterial: THREE.MeshStandardMaterial | undefined;
+let terrainMaterial: THREE.MeshStandardMaterial | undefined;
+let streamedBuildingMaterials: THREE.MeshStandardMaterial[] = [];
+let streamedWaterMaterial: THREE.MeshStandardMaterial | undefined;
+let streamedLandMaterials: THREE.MeshStandardMaterial[] = [];
+let streamedRoadMaterial: THREE.MeshStandardMaterial | undefined;
+let streamedRoofMaterial: THREE.MeshStandardMaterial | undefined;
+let streamedTreeCrownMaterial: THREE.MeshStandardMaterial | undefined;
+let streamedDetailMaterials: THREE.Material[] = [];
+function disposeStreamedMaterials(): void {
+  for (const material of [...streamedBuildingMaterials, ...streamedLandMaterials, ...streamedDetailMaterials]) material.dispose();
+  streamedWaterMaterial?.dispose();
+  streamedRoadMaterial?.dispose();
+  streamedDetailMaterials = [];
+}
+const streamedLandColors = [0x3d8a51, 0x256a48, 0x4a565a, 0x82916e, 0x917760, 0xaa8f50, 0x708653, 0x3c5059] as const;
+const streamedBuildingColors = {
+  day: [0xd0b69a, 0xa7bbc0, 0xb8b6ae, 0x3589aa, 0x8b998c],
+  dusk: [0xa79488, 0x829ba4, 0x8f9394, 0x2e6681, 0x7c8178],
+  evening: [0xa98b73, 0x536e73, 0x476c52, 0x30718b, 0x71806d],
+} as const;
 export function configureWorldVisuals(options: { quality: CityVisualQuality; timeOfDay: CityTimeOfDay }): void {
   visualQuality = options.quality;
   timeOfDay = options.timeOfDay;
@@ -56,22 +83,29 @@ export function setTimeOfDay(preset: CityTimeOfDay): void {
     glass.emissive.setHex(dusk ? 0x315063 : 0x000000);
     glass.emissiveIntensity = dusk ? 0.2 : 0;
   }
-  landmarkMaterials.river.color.setHex(dusk ? 0x173c6a : 0x075e96);
-  horizonMaterial?.color.setHex(dusk ? 0x3d5147 : 0x4c7847);
+  landmarkMaterials.river.color.setHex(dusk ? 0x173c6a : preset === 'evening' ? 0x176b94 : 0x075e96);
+  airportMaterials.runway.color.setHex(preset === 'evening' ? 0x737b79 : 0x18252b);
+  airportMaterials.taxiway.color.setHex(preset === 'evening' ? 0x566260 : 0x34454c);
+  horizonMaterial?.color.setHex(dusk ? 0x3d5147 : preset === 'evening' ? 0x41694a : 0x4c7847);
+  terrainMaterial?.color.setHex(preset === 'evening' ? 0xbcd0ac : 0xffffff);
+  streamedRoadMaterial?.color.setHex(0xffffff);
+  streamedRoofMaterial?.color.setHex(0xffffff);
+  streamedTreeCrownMaterial?.color.setHex(0x9ac18d);
+  streamedLandMaterials.forEach((material, index) => material.color.setHex(streamedLandColors[index]!));
+  streamedBuildingMaterials.forEach((material, index) => {
+    material.color.setHex(streamedBuildingColors[preset][index]!);
+    if (index === 3) {
+      material.emissive.setHex(dusk ? 0x102b3c : 0x000000);
+      material.emissiveIntensity = dusk ? 0.18 : 0;
+    }
+  });
+  if (streamedWaterMaterial) {
+    streamedWaterMaterial.color.setHex(dusk ? 0x173e6f : preset === 'evening' ? 0x146d96 : 0x075f99);
+    streamedWaterMaterial.emissive.setHex(dusk ? 0x241f40 : 0x043950);
+    streamedWaterMaterial.emissiveIntensity = dusk ? 0.2 : 0.24;
+  }
   cityVisualLayer?.setDusk(dusk);
 }
-type CompactElevationData = {
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  width: number;
-  height: number;
-  baseElevation: number;
-  scale: number;
-  elevations: string;
-};
-const dallasElevation = dallasElevationJson as CompactElevationData;
-const elevationBytes = Uint8Array.from(atob(dallasElevation.elevations), (character) => character.charCodeAt(0));
-const elevationSamples = new Uint16Array(elevationBytes.buffer, elevationBytes.byteOffset, elevationBytes.byteLength / 2);
-const airportSafetyWidth: Record<string, number> = { dfw: 1500, love: 700, addison: 600, executive: 560 };
 
 export const airports: ReadonlyArray<AirportDefinition> = [
   { id: 'dfw', name: place.dfw, x: -22_800, z: -13_600, heading: 0, runwayWidth: 60, runwayLength: 4100, spawnOffset: 1300, accentColor: 0x31566b },
@@ -115,36 +149,28 @@ export const navigationDestinations: readonly NavigationDestination[] = [
   { id: 'reunion', label: place.reunion, ...dallasLocations.reunionTower, kind: 'landmark' },
   { id: 'metro-arena', label: 'METRO ARENA', ...dallasLocations.metroArena, kind: 'landmark' },
 ];
-export const stuntZones: ReadonlyArray<StuntZone> = [
-  { id: 'trinity-crossing', kind: 'bridge', ...dallasLocations.trinity, radius: 165, minAltitude: 16, maxAltitude: 92 },
-  { id: 'downtown-dallas', kind: 'landmark', ...dallasLocations.downtown, radius: 900, minAltitude: 0, maxAltitude: 360 },
-  { id: 'las-colinas', kind: 'landmark', ...dallasLocations.lasColinas, radius: 760, minAltitude: 0, maxAltitude: 300 },
-];
-export const discoveries: ReadonlyArray<DiscoveryDefinition> = [
-  // Airport radii deliberately remain inside the associated spawn offset:
-  // taking off cannot instantly discover the airport the player spawned at.
-  { id: 'dfw-international', name: place.dfw, type: 'airport', ...dallasLocations.dfw, radius: 700, minAltitude: 0, maxAltitude: 280, credits: 75, setId: 'airport-tour', setBonus: 300 },
-  { id: 'love-field', name: place.love, type: 'airport', ...dallasLocations.loveField, radius: 460, minAltitude: 0, maxAltitude: 240, credits: 100, setId: 'airport-tour', setBonus: 300 },
-  { id: 'addison-airport', name: place.addison, type: 'airport', ...dallasLocations.addison, radius: 380, minAltitude: 0, maxAltitude: 220, credits: 100, setId: 'airport-tour', setBonus: 300 },
-  { id: 'dallas-executive', name: place.executive, type: 'airstrip', ...dallasLocations.dallasExecutive, radius: 320, minAltitude: 0, maxAltitude: 210, credits: 125, setId: 'airport-tour', setBonus: 300 },
-  { id: 'reunion-tower', name: place.reunion, type: 'downtown', ...dallasLocations.reunionTower, radius: 120, minAltitude: 110, maxAltitude: 300, credits: 125, setId: 'downtown-icons', setBonus: 275 },
-  { id: 'downtown-plaza', name: 'Central Plaza', type: 'landmark', ...dallasLocations.downtownPlaza, radius: 130, minAltitude: 130, maxAltitude: 400, credits: 100, setId: 'downtown-icons', setBonus: 275 },
-  { id: 'fountain-district', name: 'Fountain District', type: 'rooftop', ...dallasLocations.fountainDistrict, radius: 120, minAltitude: 110, maxAltitude: 340, credits: 125, setId: 'downtown-icons', setBonus: 275 },
-  { id: 'las-colinas', name: place.lasColinas, type: 'landmark', ...dallasLocations.lasColinas, radius: 340, minAltitude: 80, maxAltitude: 360, credits: 100 },
-  { id: 'white-rock-lake', name: 'White Rock Lake', type: 'water', ...dallasLocations.whiteRock, radius: 560, minAltitude: 20, maxAltitude: 350, credits: 100 },
-  { id: 'trinity-corridor', name: 'Trinity River Corridor', type: 'water', ...dallasLocations.trinityNorth, radius: 320, minAltitude: 20, maxAltitude: 260, credits: 100 },
-  { id: 'trinity-crossing', name: 'Trinity Crossing', type: 'bridge', ...dallasLocations.trinity, radius: 130, minAltitude: 18, maxAltitude: 105, credits: 150 },
-  { id: 'i35e-overlook', name: 'I-35E Overlook', type: 'bridge', ...dallasLocations.i35eCrossing, radius: 220, minAltitude: 35, maxAltitude: 210, credits: 125 },
-  { id: 'secret-ghost-strip', name: 'GHOST STRIP', type: 'secret', x: -18_900, z: 7_800, radius: 180, minAltitude: 0, maxAltitude: 120, credits: 100, setId: 'dallas-secrets', setBonus: 300, mapVisible: false },
-  { id: 'secret-skyline-gap', name: 'SKYLINE GAP', type: 'secret', x: -520, z: -485, radius: 75, minAltitude: 105, maxAltitude: 245, credits: 100, setId: 'dallas-secrets', setBonus: 300, mapVisible: false },
-  { id: 'secret-under-bridge', name: 'UNDER THE BRIDGE', type: 'secret', ...dallasLocations.trinity, radius: 85, minAltitude: 8, maxAltitude: 55, credits: 100, setId: 'dallas-secrets', setBonus: 300, mapVisible: false },
-  { id: 'secret-hangar-9', name: 'HANGAR 9', type: 'secret', x: -6_180, z: 10_560, radius: 110, minAltitude: 0, maxAltitude: 100, credits: 100, setId: 'dallas-secrets', setBonus: 300, mapVisible: false },
-  { id: 'secret-midnight-signal', name: 'MIDNIGHT SIGNAL', type: 'secret', x: 3_900, z: -13_200, radius: 120, minAltitude: 60, maxAltitude: 260, credits: 100, setId: 'dallas-secrets', setBonus: 300, mapVisible: false, timePreset: 'dusk' },
-];
+export { dallasStuntZones as stuntZones } from '../../shared/stunt-rules.mjs';
+export const discoveries: ReadonlyArray<DiscoveryDefinition> = cityDiscoveries.dallas;
 // Ambient-only routes stay deliberately clear of runway surfaces. They use the
 // same city coordinates as the flight world and can later be promoted into
 // scripted traffic events without entering player/network combat state.
+// World heights are meters above local terrain; the HUD shows feet. These
+// extra layers cover roughly 21k–50k ft without removing existing low clouds.
+const upperDallasClouds: NonNullable<AmbientTrafficConfig['clouds']> = [6_400, 9_200, 12_100, 15_240].flatMap((altitude, band) =>
+  [-19_000, -6_000, 7_000, 20_000].flatMap((x, column) =>
+    [-19_000, -6_000, 7_000, 20_000].map((z, row) => ({
+      x: x + (band % 2 ? 1_300 : -1_300),
+      z: z + (band % 2 ? -1_100 : 1_100),
+      altitude,
+      width: 1_750 + ((column + row + band) % 3) * 230,
+      depth: 760 + ((column * 2 + row + band) % 3) * 110,
+    })),
+  ),
+);
+
 export const ambientTrafficConfig: AmbientTrafficConfig = {
+  maxVisibleCloudClusters: 9,
+  prioritizeVisibleClouds: true,
   routes: [
     {
       id: 'civilian-dfw-love', kind: 'civilian', aircraftType: 'trainer', speed: 58,
@@ -455,6 +481,29 @@ export const ambientTrafficConfig: AmbientTrafficConfig = {
     { x: 21_000, z: -5_200, altitude: 2_420, width: 1_560, depth: 830 },
     { x: 9_300, z: -16_800, altitude: 2_380, width: 1_860, depth: 930 },
     { x: -8_400, z: -20_400, altitude: 2_360, width: 1_460, depth: 770 },
+    // A second high layer follows the whole map, not just the western ad
+    // corridor. The ambient system still renders only the nearest clusters.
+    { x: -20_500, z: -18_000, altitude: 4_600, width: 2_100, depth: 880 },
+    { x: -11_000, z: -18_500, altitude: 5_100, width: 1_800, depth: 760 },
+    { x: -1_000, z: -18_000, altitude: 4_850, width: 2_250, depth: 920 },
+    { x: 9_000, z: -18_000, altitude: 5_600, width: 1_950, depth: 810 },
+    { x: 19_000, z: -18_000, altitude: 4_950, width: 2_300, depth: 940 },
+    { x: -19_000, z: -8_000, altitude: 5_700, width: 2_100, depth: 890 },
+    { x: -9_000, z: -8_000, altitude: 4_450, width: 1_950, depth: 800 },
+    { x: 1_000, z: -8_000, altitude: 5_250, width: 2_200, depth: 900 },
+    { x: 11_000, z: -8_000, altitude: 4_650, width: 1_850, depth: 780 },
+    { x: 21_000, z: -8_000, altitude: 5_400, width: 2_150, depth: 870 },
+    { x: -20_000, z: 3_000, altitude: 4_900, width: 2_200, depth: 910 },
+    { x: -10_000, z: 3_000, altitude: 5_500, width: 1_900, depth: 810 },
+    { x: 0, z: 3_000, altitude: 4_700, width: 2_100, depth: 880 },
+    { x: 10_000, z: 3_000, altitude: 5_850, width: 2_250, depth: 900 },
+    { x: 20_000, z: 3_000, altitude: 4_500, width: 1_900, depth: 800 },
+    { x: -19_000, z: 15_000, altitude: 5_300, width: 2_150, depth: 870 },
+    { x: -9_000, z: 15_000, altitude: 4_550, width: 1_850, depth: 790 },
+    { x: 1_000, z: 15_000, altitude: 5_750, width: 2_300, depth: 920 },
+    { x: 11_000, z: 15_000, altitude: 4_850, width: 2_000, depth: 820 },
+    { x: 21_000, z: 15_000, altitude: 5_450, width: 2_200, depth: 900 },
+    ...upperDallasClouds,
   ],
   atmosphereZones: [
     { id: 'white-rock-storm', type: 'storm', x: 6_400, z: -8_900, radius: 1_050, altitude: 2_200, strength: 0.42, active: false },
@@ -472,64 +521,32 @@ export const skyChallenges: ReadonlyArray<SkyChallengeDefinition> = [
   },
   {
     id: 'downtown-precision', name: `${place.downtown} PRECISION`, type: 'precision', reward: 280, timeLimit: 72, sponsor: { type: 'RING_SPONSOR', campaignId: 'airport-chaos' },
-    gates: [
-      { x: -2_400, z: -1_700, altitude: 390, radius: 42 },
-      { x: -980, z: -720, altitude: 470, radius: 38 },
-      { x: 640, z: -1_160, altitude: 420, radius: 38 },
-      { x: 1_100, z: 480, altitude: 500, radius: 42 },
-    ],
+    gates: downtownPrecisionGates,
   },
   {
-    id: 'trinity-inverted', name: 'TRINITY INVERTED', type: 'inverted', reward: 340, timeLimit: 54,
-    gates: [
-      { x: -4_100, z: 2_300, altitude: 460, radius: 56, inverted: true },
-      { x: -2_250, z: 1_050, altitude: 510, radius: 52, inverted: true },
-      { x: -420, z: 1_600, altitude: 470, radius: 56, inverted: true },
-    ],
+    id: bankRunId, name: `${place.riverBend} BANK RUN`, type: 'bank', reward: 340, timeLimit: 54,
+    instruction: 'Turn left or right while flying through each ring.',
+    gates: riverBendBankGates,
   },
   {
-    id: 'white-rock-low', name: 'WHITE ROCK LOW RUN', type: 'lowAltitude', reward: 240, timeLimit: 64,
-    gates: [
-      { x: 2_900, z: -7_100, altitude: 145, radius: 68, maxAltitude: 290 },
-      { x: 4_550, z: -8_080, altitude: 135, radius: 64, maxAltitude: 275 },
-      { x: 6_450, z: -9_050, altitude: 150, radius: 64, maxAltitude: 290 },
-      { x: 7_950, z: -8_000, altitude: 165, radius: 68, maxAltitude: 310 },
-    ],
+    id: 'white-rock-low', name: `${place.eastLake} LOW RUN`, type: 'lowAltitude', reward: 240, timeLimit: 64,
+    gates: whiteRockLowGates,
   },
   {
-    id: 'trinity-dive', name: 'TRINITY DIVE RECOVERY', type: 'dive', reward: 310, timeLimit: 58,
-    gates: [
-      { x: -5_000, z: 2_900, altitude: 1_050, radius: 78, minDescentRate: -3 },
-      { x: dallasLocations.trinityNorth.x, z: dallasLocations.trinityNorth.z, altitude: 690, radius: 72, minDescentRate: -3 },
-      { x: dallasLocations.trinity.x, z: dallasLocations.trinity.z, altitude: 360, radius: 76, minDescentRate: -2 },
-    ],
+    id: 'trinity-dive', name: `${place.riverBend} DIVE RECOVERY`, type: 'dive', reward: 310, timeLimit: 58,
+    gates: trinityDiveGates,
   },
   {
     id: 'addison-climb', name: `${place.addison} DEPARTURE CLIMB`, type: 'climb', reward: 280, timeLimit: 66,
-    gates: [
-      { x: dallasLocations.addison.x - 180, z: dallasLocations.addison.z + 1_550, altitude: 310, radius: 76 },
-      { x: dallasLocations.addison.x - 80, z: dallasLocations.addison.z + 3_100, altitude: 680, radius: 72 },
-      { x: dallasLocations.addison.x + 120, z: dallasLocations.addison.z + 4_600, altitude: 1_080, radius: 70 },
-      { x: dallasLocations.addison.x + 260, z: dallasLocations.addison.z + 6_100, altitude: 1_460, radius: 72 },
-    ],
+    gates: addisonClimbGates,
   },
   {
     id: 'downtown-corkscrew', name: 'SKYLINE CORKSCREW', type: 'corkscrew', reward: 360, timeLimit: 70,
-    gates: [
-      { x: -1_850, z: -1_500, altitude: 430, radius: 52 },
-      { x: -420, z: -1_900, altitude: 620, radius: 48 },
-      { x: 740, z: -650, altitude: 790, radius: 46 },
-      { x: -310, z: 810, altitude: 960, radius: 48 },
-      { x: -1_700, z: 140, altitude: 1_110, radius: 52 },
-    ],
+    gates: downtownCorkscrewGates,
   },
   {
     id: 'las-colinas-flyby', name: `${place.lasColinas} FLYBY`, type: 'flyby', reward: 230, timeLimit: 64,
-    gates: [
-      { x: -15_400, z: -10_200, altitude: 330, radius: 70 },
-      { x: -13_700, z: -9_400, altitude: 360, radius: 68 },
-      { x: -12_100, z: -8_500, altitude: 340, radius: 70 },
-    ],
+    gates: lasColinasFlybyGates,
   },
 ];
 export const mapLayer: WorldMapLayer = {
@@ -538,8 +555,8 @@ export const mapLayer: WorldMapLayer = {
   landmarks: [
     { id: 'downtown', label: place.downtown, ...dallasLocations.downtown },
     { id: 'las-colinas', label: place.lasColinas, ...dallasLocations.lasColinas },
-    { id: 'white-rock', label: 'WHITE ROCK LAKE', ...dallasLocations.whiteRock },
-    { id: 'trinity', label: 'TRINITY CORRIDOR', ...dallasLocations.trinity },
+    { id: 'white-rock', label: place.eastLake, ...dallasLocations.whiteRock },
+    { id: 'trinity', label: place.riverBend, ...dallasLocations.trinity },
     { id: 'metro-arena', label: 'METRO ARENA', ...dallasLocations.metroArena },
   ],
 };
@@ -547,15 +564,15 @@ function qaFlightLeg(id: string, label: string, from: { x: number; z: number }, 
   return { id, label, x: from.x, z: from.z, altitude: 1_150, heading: Math.atan2(from.x - to.x, from.z - to.z), speed };
 }
 
-export const visualQaPresets = [
-  // Localhost-only production soak launch points. The aircraft then moves
+export const visualQaPresets = import.meta.env?.PROD ? [] : [
+  // Development-only soak launch points. The aircraft then moves
   // under normal flight physics and streamer updates between each waypoint.
-  qaFlightLeg('SOAK_DFW_CANAL', 'SOAK DFW → CANAL', centralAirport, dallasLocations.lasColinas, 1_035),
-  qaFlightLeg('SOAK_CANAL_CENTRAL', 'SOAK CANAL → CENTRAL', dallasLocations.lasColinas, dallasLocations.downtown, 1_420),
-  qaFlightLeg('SOAK_CENTRAL_LOVE', 'SOAK CENTRAL → LOVE', dallasLocations.downtown, airports[1], 1_035),
-  qaFlightLeg('SOAK_LOVE_ADDISON', 'SOAK LOVE → ADDISON', airports[1], airports[2], 1_420),
-  qaFlightLeg('SOAK_ADDISON_EXECUTIVE', 'SOAK ADDISON → EXECUTIVE', airports[2], airports[3], 1_035),
-  qaFlightLeg('SOAK_EXECUTIVE_DFW', 'SOAK EXECUTIVE → DFW', airports[3], centralAirport, 1_420),
+  qaFlightLeg('SOAK_DFW_CANAL', `SOAK ${place.airportDistrict} → ${place.lasColinas}`, centralAirport, dallasLocations.lasColinas, 1_035),
+  qaFlightLeg('SOAK_CANAL_CENTRAL', `SOAK ${place.lasColinas} → ${place.downtown}`, dallasLocations.lasColinas, dallasLocations.downtown, 1_420),
+  qaFlightLeg('SOAK_CENTRAL_LOVE', `SOAK ${place.downtown} → ${place.love}`, dallasLocations.downtown, airports[1], 1_035),
+  qaFlightLeg('SOAK_LOVE_ADDISON', `SOAK ${place.love} → ${place.addison}`, airports[1], airports[2], 1_420),
+  qaFlightLeg('SOAK_ADDISON_EXECUTIVE', `SOAK ${place.addison} → ${place.executive}`, airports[2], airports[3], 1_035),
+  qaFlightLeg('SOAK_EXECUTIVE_DFW', `SOAK ${place.executive} → ${place.airportDistrict}`, airports[3], centralAirport, 1_420),
   { id: 'DFW_RUNWAY', label: `${place.dfw} RUNWAY`, x: centralAirport.x, z: centralAirport.z + centralAirport.spawnOffset, altitude: 0, heading: centralAirport.heading, onGround: true },
   { id: 'DFW_500M', label: `${place.dfw} 500M`, x: centralAirport.x - 260, z: centralAirport.z, altitude: 500, heading: -Math.PI / 2 },
   { id: 'DOWNTOWN_300M', label: `${place.downtown} 300M`, x: dallasLocations.downtown.x + 520, z: dallasLocations.downtown.z + 420, altitude: 300, heading: 0.89 },
@@ -563,96 +580,72 @@ export const visualQaPresets = [
   { id: 'DOWNTOWN_CACHE_STATIC', label: 'CENTRAL CACHE STATIC', x: dallasLocations.downtown.x + 700, z: dallasLocations.downtown.z + 560, altitude: 800, heading: 0.89, speed: 0 },
   { id: 'CENTRAL_SILHOUETTE', label: 'CENTRAL SILHOUETTE', x: -3_100, z: -3_750, altitude: 160, heading: -2.48 },
   { id: 'REDSPEAR_BOOST_STREAM', label: 'REDSPEAR BOOST STREAM', x: -18_000, z: -10_500, altitude: 900, heading: -2.08, speed: 1_420 },
-  { id: 'DALLAS_1500M', label: 'DALLAS 1500M', x: dallasLocations.lasColinas.x + 1800, z: dallasLocations.lasColinas.z + 1200, altitude: 1500, heading: 0.98 },
-  { id: 'WHITE_ROCK_500M', label: 'WHITE ROCK 500M', x: dallasLocations.whiteRock.x - 350, z: dallasLocations.whiteRock.z + 300, altitude: 500, heading: -0.86 },
-  { id: 'TRINITY_500M', label: 'TRINITY 500M', x: dallasLocations.trinity.x - 350, z: dallasLocations.trinity.z + 480, altitude: 500, heading: -0.63 },
+  { id: 'DALLAS_1500M', label: `${cityDisplayNames.dallas.toUpperCase()} 1500M`, x: dallasLocations.lasColinas.x + 1800, z: dallasLocations.lasColinas.z + 1200, altitude: 1500, heading: 0.98 },
+  { id: 'WHITE_ROCK_500M', label: `${place.eastLake} 500M`, x: dallasLocations.whiteRock.x - 350, z: dallasLocations.whiteRock.z + 300, altitude: 500, heading: -0.86 },
+  { id: 'TRINITY_500M', label: `${place.riverBend} 500M`, x: dallasLocations.trinity.x - 350, z: dallasLocations.trinity.z + 480, altitude: 500, heading: -0.63 },
   { id: 'LAS_COLINAS_500M', label: `${place.lasColinas} 500M`, x: dallasLocations.lasColinas.x + 360, z: dallasLocations.lasColinas.z + 420, altitude: 500, heading: 0.71 },
   { id: 'METRO_ARENA_300M', label: 'METRO ARENA 300M', x: dallasLocations.metroArena.x + 650, z: dallasLocations.metroArena.z + 520, altitude: 300, heading: 0.92, pitch: -0.12 },
-  { id: 'ADS_DFW_RING', label: 'ADS DFW RING', x: -21_400, z: -10_420, altitude: 380, heading: -1.88 },
-  { id: 'ADS_I35E_SIGN', label: 'ADS I-35E SIGN', x: -9_145, z: -6_560, altitude: 100, heading: 0 },
-  { id: 'ADS_DFW_TERMINAL', label: 'ADS DFW TERMINAL', x: -22_650, z: -13_600, altitude: 20, heading: -Math.PI / 2 },
-  { id: 'QA_LOGO_DFW_TERMINAL', label: 'QA LOGO DFW TERMINAL', x: -22_520, z: -14_095, altitude: 27, heading: -Math.PI / 2, speed: 0 },
-  { id: 'ADS_LOVE_TERMINAL', label: 'ADS LOVE TERMINAL', x: -5_400, z: -7_780, altitude: 50, heading: -Math.PI / 2 },
-  { id: 'ADS_ADDISON_TERMINAL', label: 'ADS ADDISON TERMINAL', x: -3_950, z: -21_100, altitude: 45, heading: -Math.PI / 2 },
-  { id: 'ADS_EXECUTIVE_TERMINAL', label: 'ADS EXECUTIVE TERMINAL', x: -6_950, z: 10_600, altitude: 45, heading: -Math.PI / 2 },
-  { id: 'ADS_LAS_WRAP', label: 'ADS LAS WRAP', x: -13_353, z: -9_200, altitude: 120, heading: 0 },
+  { id: 'ADS_DFW_RING', label: `ADS ${place.airportDistrict} RING`, x: -21_400, z: -10_420, altitude: 380, heading: -1.88 },
+  { id: 'ADS_I35E_SIGN', label: `ADS ${place.westOverlook} SIGN`, x: -9_145, z: -6_560, altitude: 100, heading: 0 },
+  { id: 'ADS_DFW_TERMINAL', label: `ADS ${place.airportDistrict} TERMINAL`, x: -22_650, z: -13_600, altitude: 20, heading: -Math.PI / 2 },
+  { id: 'P1_DFW_NEAR', label: `P1 ${place.airportDistrict} SIGN NEAR`, x: -22_360, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_MEDIUM', label: `P1 ${place.airportDistrict} SIGN MEDIUM`, x: -22_650, z: -13_495, altitude: 20, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_FAR', label: `P1 ${place.airportDistrict} SIGN FAR`, x: -23_600, z: -13_495, altitude: 60, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_DFW_OBLIQUE', label: `P1 ${place.airportDistrict} SIGN ANGLE`, x: -22_360, z: -13_570, altitude: 25, heading: -1.89, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_NEAR', label: `P1 ${place.airportDistrict} ARRIVAL NEAR`, x: -20_950, z: -11_350, altitude: 35, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_MEDIUM', label: `P1 ${place.airportDistrict} ARRIVAL MEDIUM`, x: -20_950, z: -11_750, altitude: 35, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_FAR', label: `P1 ${place.airportDistrict} ARRIVAL FAR`, x: -20_950, z: -12_630, altitude: 70, heading: Math.PI, speed: 0 },
+  { id: 'P1_DFW_ARRIVAL_OBLIQUE', label: `P1 ${place.airportDistrict} ARRIVAL ANGLE`, x: -20_850, z: -11_350, altitude: 35, heading: 2.72, speed: 0 },
+  { id: 'QA_LOGO_DFW_TERMINAL', label: `QA LOGO ${place.airportDistrict} TERMINAL`, x: -22_520, z: -14_095, altitude: 27, heading: -Math.PI / 2, speed: 0 },
+  { id: 'ADS_LOVE_TERMINAL', label: `ADS ${place.love} TERMINAL`, x: -5_400, z: -7_780, altitude: 50, heading: -Math.PI / 2 },
+  { id: 'P1_LOVE_NEAR', label: `P1 ${place.love} SIGN NEAR`, x: -5_210, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_MEDIUM', label: `P1 ${place.love} SIGN MEDIUM`, x: -5_400, z: -7_780, altitude: 30, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_FAR', label: `P1 ${place.love} SIGN FAR`, x: -6_500, z: -7_780, altitude: 80, heading: -Math.PI / 2, speed: 0 },
+  { id: 'P1_LOVE_OBLIQUE', label: `P1 ${place.love} SIGN ANGLE`, x: -5_210, z: -7_710, altitude: 30, heading: -1.24, speed: 0 },
+  { id: 'ADS_ADDISON_TERMINAL', label: `ADS ${place.addison} TERMINAL`, x: -3_950, z: -21_100, altitude: 45, heading: -Math.PI / 2 },
+  { id: 'ADS_EXECUTIVE_TERMINAL', label: `ADS ${place.executive} TERMINAL`, x: -6_950, z: 10_600, altitude: 45, heading: -Math.PI / 2 },
+  { id: 'ADS_LAS_WRAP', label: `ADS ${place.lasColinas} WRAP`, x: -13_353, z: -9_200, altitude: 120, heading: 0 },
   { id: 'ADS_DOWNTOWN_ROOF', label: 'ADS DOWNTOWN ROOF', x: -650, z: -150, altitude: 145, heading: -0.64 },
   { id: 'QA_LOGO_ROOFTOP', label: 'QA LOGO ROOFTOP', x: -420, z: 360, altitude: 330, heading: 0, speed: 0 },
   { id: 'ADS_HERO_CORNER', label: 'ADS HERO CORNER', x: -610, z: -655, altitude: 250, heading: -2.32 },
-  { id: 'ADS_LAS_GROUND', label: 'ADS LAS GROUND', x: -13_255, z: -9_950, altitude: 360, heading: 0, pitch: -0.16 },
-  { id: 'ADS_DFW_GROUND', label: 'ADS DFW GROUND', x: -23_320, z: -12_350, altitude: 330, heading: 0, pitch: -0.14 },
-  { id: 'ADS_EXEC_GROUND', label: 'ADS EXEC GROUND', x: -6_845, z: 11_250, altitude: 310, heading: 0, pitch: -0.14 },
-  { id: 'ADS_I35_ROOF', label: 'ADS I-35 ROOF', x: -9_480, z: -6_560, altitude: 240, heading: -0.35 },
-  { id: 'ADS_DFW_RING_ENTRY', label: 'ADS DFW RING ENTRY', x: -20_600, z: -10_160, altitude: 380, heading: -1.88 },
-  { id: 'ADS_SKYBOARD_DFW_LAS', label: 'ADS SKYBOARD DFW-LAS', x: -19_750, z: -11_750, altitude: 780, heading: -1.88 },
+  { id: 'P1_TOWER_NEAR', label: 'P1 TOWER SOUTH NEAR', x: -610, z: -655, altitude: 250, heading: -2.32, speed: 0 },
+  { id: 'P1_TOWER_MEDIUM', label: 'P1 TOWER SOUTH MEDIUM', x: -850, z: -850, altitude: 300, heading: -2.2, speed: 0 },
+  { id: 'ADS_LAS_GROUND', label: `ADS ${place.lasColinas} GROUND`, x: -13_255, z: -9_950, altitude: 360, heading: 0, pitch: -0.16 },
+  { id: 'ADS_DFW_GROUND', label: `ADS ${place.airportDistrict} GROUND`, x: -23_320, z: -12_350, altitude: 330, heading: 0, pitch: -0.14 },
+  { id: 'ADS_EXEC_GROUND', label: `ADS ${place.executive} GROUND`, x: -6_845, z: 11_250, altitude: 310, heading: 0, pitch: -0.14 },
+  { id: 'ADS_I35_ROOF', label: `ADS ${place.westOverlook} ROOF`, x: -9_480, z: -6_560, altitude: 240, heading: -0.35 },
+  { id: 'ADS_DFW_RING_ENTRY', label: `ADS ${place.airportDistrict} RING ENTRY`, x: -20_600, z: -10_160, altitude: 380, heading: -1.88 },
+  { id: 'ADS_SKYBOARD_DFW_LAS', label: `ADS SKYBOARD ${place.airportDistrict}–CANAL`, x: -19_750, z: -11_750, altitude: 780, heading: -1.88 },
   { id: 'QA_LOGO_SKYBOARD', label: 'QA LOGO SKYBOARD', x: -24_150, z: -10_000, altitude: 850, heading: 1.08, speed: 0 },
-  { id: 'ADS_SKYGATE_DFW_LAS', label: 'ADS SKYGATE DFW-LAS', x: -17_550, z: -9_900, altitude: 650, heading: -2.12 },
+  { id: 'ADS_SKYGATE_DFW_LAS', label: `ADS SKYGATE ${place.airportDistrict}–CANAL`, x: -17_550, z: -9_900, altitude: 650, heading: -2.12 },
   { id: 'ADS_SKYBOARD_DOWNTOWN', label: 'ADS SKYBOARD DOWNTOWN', x: -4_600, z: -3_300, altitude: 1_200, heading: -2.19 },
-  { id: 'ADS_BLIMP_LAS', label: 'ADS BLIMP LAS', x: -7_500, z: -8_100, altitude: 1_180, heading: Math.PI },
-  { id: 'ADS_SKYBOARD_EXEC', label: 'ADS SKYBOARD EXEC', x: -9_100, z: 6_300, altitude: 780, heading: -2.14 },
+  { id: 'ADS_BLIMP_LAS', label: `ADS BLIMP ${place.lasColinas}`, x: -7_500, z: -8_100, altitude: 1_180, heading: Math.PI },
+  { id: 'ADS_SKYBOARD_EXEC', label: `ADS SKYBOARD ${place.executive}`, x: -9_100, z: 6_300, altitude: 780, heading: -2.14 },
 ] as const;
-export const regionBounds: ReadonlyArray<{ name: RegionName; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+export const regionBounds: ReadonlyArray<{ name: RegionName; label?: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+  // Region names are saved exploration identifiers; visible territory labels come from shared territory data.
   // These areas drive exploration credits and sightseeing contracts.  They
   // intentionally exclude DFW's spawn corridor; an airport takeoff is not a
   // discovery of an unrelated fictional biome.
-  { name: place.downtown, minX: -3_500, maxX: 1_800, minZ: -3_100, maxZ: 2_500 },
-  { name: place.lasColinas, minX: -17_000, maxX: -10_000, minZ: -12_000, maxZ: -5_000 },
-  { name: 'WHITE ROCK LAKE', minX: 3_000, maxX: 8_500, minZ: -11_500, maxZ: -5_000 },
-  { name: 'TRINITY CORRIDOR', minX: -6_000, maxX: 1_500, minZ: 0, maxZ: 4_500 },
-  { name: place.executive, minX: -9_500, maxX: -4_000, minZ: 7_000, maxZ: 13_500 },
+  { name: 'CENTRAL DISTRICT', minX: -3_500, maxX: 1_800, minZ: -3_100, maxZ: 2_500 },
+  { name: 'CANAL DISTRICT', minX: -17_000, maxX: -10_000, minZ: -12_000, maxZ: -5_000 },
+  { name: 'WHITE ROCK LAKE', label: place.eastLake, minX: 3_000, maxX: 8_500, minZ: -11_500, maxZ: -5_000 },
+  { name: 'TRINITY CORRIDOR', label: place.riverBend, minX: -6_000, maxX: 1_500, minZ: 0, maxZ: 4_500 },
+  { name: 'DALLAS EXECUTIVE AIRPORT', label: place.executive, minX: -9_500, maxX: -4_000, minZ: 7_000, maxZ: 13_500 },
 ];
 
-function smoothstep(edge0: number, edge1: number, value: number): number {
-  const t = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function rawHeight(x: number, z: number): number {
-  const normalizedX = THREE.MathUtils.clamp((x - dallasElevation.bounds.minX) / (dallasElevation.bounds.maxX - dallasElevation.bounds.minX), 0, 1) * (dallasElevation.width - 1);
-  const normalizedZ = THREE.MathUtils.clamp((z - dallasElevation.bounds.minZ) / (dallasElevation.bounds.maxZ - dallasElevation.bounds.minZ), 0, 1) * (dallasElevation.height - 1);
-  const x0 = Math.floor(normalizedX);
-  const z0 = Math.floor(normalizedZ);
-  const x1 = Math.min(dallasElevation.width - 1, x0 + 1);
-  const z1 = Math.min(dallasElevation.height - 1, z0 + 1);
-  const blendX = normalizedX - x0;
-  const blendZ = normalizedZ - z0;
-  const sample = (sampleX: number, sampleZ: number): number => dallasElevation.baseElevation + elevationSamples[sampleZ * dallasElevation.width + sampleX] * dallasElevation.scale;
-  return THREE.MathUtils.lerp(
-    THREE.MathUtils.lerp(sample(x0, z0), sample(x1, z0), blendX),
-    THREE.MathUtils.lerp(sample(x0, z1), sample(x1, z1), blendX),
-    blendZ,
-  );
-}
-
-const airportRunwayElevations = new Map(airports.map((airport) => [airport.id, rawHeight(airport.x, airport.z)]));
-
-function airportFlattening(x: number, z: number, airport: AirportDefinition): number {
-  const dx = x - airport.x;
-  const dz = z - airport.z;
-  const c = Math.cos(airport.heading);
-  const s = Math.sin(airport.heading);
-  const localX = dx * c - dz * s;
-  const localZ = dx * s + dz * c;
-  const beyondX = Math.max(0, Math.abs(localX) - airportSafetyWidth[airport.id]);
-  const beyondZ = Math.max(0, Math.abs(localZ) - airport.runwayLength / 2 - 300);
-  return 1 - smoothstep(0, 500, Math.hypot(beyondX, beyondZ));
-}
-
-export function getTerrainHeight(x: number, z: number): number {
-  const raw = rawHeight(x, z);
-  let flatten = 0;
-  for (const airport of airports) flatten = Math.max(flatten, airportFlattening(x, z, airport));
-  const nearestAirportElevation = airports.reduce((elevation, airport) => {
-    const influence = airportFlattening(x, z, airport);
-    return influence > flatten - 0.0001 ? airportRunwayElevations.get(airport.id)! : elevation;
-  }, raw);
-  return raw * (1 - flatten) + nearestAirportElevation * flatten;
-}
+export const getTerrainHeight = createDallasTerrain(airports);
 
 const adPosition = (x: number, z: number, height: number): { x: number; y: number; z: number } => ({
   x,
   y: getTerrainHeight(x, z) + height,
   z,
+});
+// Airborne ads are enlarged and moved upward by the shared presentation rule.
+// Author new upper-sky sites in actual AGL meters so the rendered height still
+// matches the flight HUD's requested 5k–45k ft bands.
+const upperSkyAdPosition = (x: number, z: number, altitude: number) => ({
+  x, y: (getTerrainHeight(x, z) + altitude) / airborneAdVisibilityMultiplier, z,
 });
 const adRotation = (y: number): { x: number; y: number; z: number } => ({ x: 0, y, z: 0 });
 const terminalWallSign = (airportId: AirportId, lateral: number, height: number, longitudinal = 0): { x: number; y: number; z: number } => {
@@ -678,9 +671,26 @@ const airportGroundAd = (airportId: AirportId, lateral: number, longitudinal: nu
 };
 const groundAdRotation = { x: -Math.PI / 2, y: 0, z: 0 };
 const highwayAdSize = { x: 68, y: 21, z: 1 };
-const skyboardSize = { x: 380, y: 115, z: 0.4 };
-const skyGateSize = { x: 230, y: 150, z: 1 };
-const sponsorBlimpSize = { x: 310, y: 88, z: 82 };
+// Dallas-only 2× enlargement; positions and the separate DFW spawn-brand stay unchanged.
+const skyboardSize = { x: 760, y: 230, z: 0.8 };
+const skyGateSize = { x: 460, y: 300, z: 2 };
+const sponsorBlimpSize = { x: 620, y: 176, z: 164 };
+// A sparse 4×4 map grid at three heights gives every Dallas region a nearby
+// sky banner from roughly 5k–45k ft. Existing ad LOD and impression rules apply.
+const upperDallasSkyboards: AdPlacementSpec[] = [1_650, 7_700, 13_716].flatMap((altitude, band) =>
+  [-19_000, -6_000, 7_000, 20_000].flatMap((x, column) =>
+    [-19_000, -6_000, 7_000, 20_000].map((z, row) => ({
+      id: `dallas-skyboard-upper-${band}-${column}-${row}`,
+      cityId: 'dallas',
+      type: 'SKYBOARD' as const,
+      position: upperSkyAdPosition(x, z, altitude),
+      rotation: adRotation((column + row) % 2 ? 0.35 : 1.45),
+      cameraFacing: true,
+      size: skyboardSize,
+      campaignId: (['airport-chaos', 'vaden-software', 'available-standard'] as const)[(column + row + band) % 3],
+    })),
+  ),
+);
 // Endpoints are measured OSM wall edges, not bounding-box approximations.
 // The normal is chosen away from the footprint center so the impression
 // facing test and the visible creative agree on angled buildings.
@@ -715,13 +725,13 @@ function heroWall(
 // checked against these mounts. Facade/screen Y values are absolute world Y,
 // not terrain-relative "height above ground" (which floated the old screens).
 export const adPlacements: ReadonlyArray<AdPlacement> = ([
-  { id: 'dallas-dfw-north-arrival', cityId: 'dallas', type: 'HIGHWAY_BILLBOARD', position: adPosition(-20_950, -11_130, 31), rotation: adRotation(Math.PI), size: highwayAdSize, campaignId: 'available-standard' },
+  { id: 'dallas-dfw-north-arrival', cityId: 'dallas', type: 'HIGHWAY_BILLBOARD', position: adPosition(-20_950, -11_130, 31), rotation: adRotation(Math.PI), size: highwayAdSize, campaignId: 'airport-chaos' },
   { id: 'dallas-dfw-west-corridor', cityId: 'dallas', type: 'HIGHWAY_BILLBOARD', position: adPosition(-24_830, -13_160, 31), rotation: adRotation(Math.PI / 2), size: highwayAdSize, campaignId: 'airport-chaos' },
   // DFW's separate glass strip sits in front of the terminal box; mount on
   // that outward face or the upper creative is hidden behind the glass mesh.
-  { id: 'dallas-dfw-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('dfw', 664, 23, 105), rotation: adRotation(-Math.PI / 2), size: { x: 130, y: 16, z: 0.5 }, campaignId: 'available-premium' },
+  { id: 'dallas-dfw-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('dfw', 664, 23, 105), rotation: adRotation(-Math.PI / 2), size: { x: 130, y: 16, z: 0.5 }, campaignId: 'airport-chaos' },
   { id: 'dallas-dfw-airport-chaos-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('dfw', 664, 23, -495), rotation: adRotation(-Math.PI / 2), size: { x: 155, y: 19, z: 0.5 }, campaignId: 'airport-chaos' },
-  { id: 'dallas-love-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('love', 132, 12), rotation: adRotation(-Math.PI / 2), size: { x: 78, y: 16, z: 0.5 }, campaignId: 'available-premium' },
+  { id: 'dallas-love-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('love', 132, 12), rotation: adRotation(-Math.PI / 2), size: { x: 78, y: 16, z: 0.5 }, campaignId: 'airport-chaos' },
   { id: 'dallas-addison-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('addison', 130, 8.5), rotation: adRotation(-Math.PI / 2), size: { x: 58, y: 12, z: 0.5 }, campaignId: 'vaden-software' },
   { id: 'dallas-executive-terminal-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: terminalWallSign('executive', 130, 8.5), rotation: adRotation(-Math.PI / 2), size: { x: 58, y: 12, z: 0.5 }, campaignId: 'airport-chaos' },
   { id: 'dallas-dfw-approach-sign', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: approachSign('dfw', -1_720, 1_000, 29), rotation: adRotation(0), size: { x: 64, y: 20, z: 1 }, freestanding: true, campaignId: 'vaden-software' },
@@ -734,8 +744,8 @@ export const adPlacements: ReadonlyArray<AdPlacement> = ([
   // previous axis-aligned bounding-box planes floated off angled facades.
   { id: 'dallas-downtown-plaza-wrap-south', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-454, -414], [-498, -424], [-419, -444], 130.6, 136, 0.84, 0.76), streamedMount: true, campaignId: 'airport-chaos' },
   { id: 'dallas-downtown-plaza-wrap-west', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-454, -414], [-487, -384], [-498, -424], 130.6, 136, 0.82, 0.76), streamedMount: true, campaignId: 'vaden-software' },
-  { id: 'dallas-downtown-tower-wrap-south', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-452, -508], [-487, -529], [-432, -543], 132.1, 270, 0.84, 0.78), streamedMount: true, campaignId: 'available-premium' },
-  { id: 'dallas-downtown-tower-wrap-west', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-452, -508], [-473, -474], [-487, -529], 132.1, 270, 0.84, 0.78), streamedMount: true, campaignId: 'available-premium' },
+  { id: 'dallas-downtown-tower-wrap-south', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-452, -508], [-487, -529], [-432, -543], 132.1, 270, 0.84, 0.78), streamedMount: true, campaignId: 'airport-chaos' },
+  { id: 'dallas-downtown-tower-wrap-west', cityId: 'dallas', type: 'PREMIUM_BUILDING_WRAP', ...heroWall([-452, -508], [-473, -474], [-487, -529], 132.1, 270, 0.84, 0.78), streamedMount: true, campaignId: 'airport-chaos' },
   { id: 'dallas-downtown-rooftop', cityId: 'dallas', type: 'ROOFTOP_BILLBOARD', position: { x: -454, y: 283, z: -414 }, rotation: adRotation(0.5), size: { x: 72, y: 22, z: 0.4 }, supportBaseY: 266.6, streamedMount: true, campaignId: 'available-standard' },
   { id: 'dallas-airport-chaos-rooftop', cityId: 'dallas', type: 'ROOFTOP_BILLBOARD', position: adPosition(-420, 20, 344), rotation: adRotation(0.4), size: { x: 80, y: 22, z: 0.4 }, supportBaseY: getTerrainHeight(-420, 20) + 330, campaignId: 'airport-chaos' },
   { id: 'dallas-metro-arena-facade', cityId: 'dallas', type: 'AIRPORT_SPONSOR', position: adPosition(dallasLocations.metroArena.x + 221, dallasLocations.metroArena.z, 36), rotation: adRotation(Math.PI / 2), size: { x: 100, y: 25, z: 0.5 }, campaignId: 'available-premium' },
@@ -808,6 +818,21 @@ export const adPlacements: ReadonlyArray<AdPlacement> = ([
   { id: 'dallas-skyboard-addison-west', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-6_100, -18_100, 920), rotation: adRotation(-2.75), size: skyboardSize, campaignId: 'available-premium' },
   { id: 'dallas-skyboard-executive-north', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-8_000, 7_000, 800), rotation: adRotation(2.9), size: skyboardSize, campaignId: 'airport-chaos' },
   { id: 'dallas-skyboard-executive-trinity', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-4_700, 3_800, 1_060), rotation: adRotation(-0.58), size: skyboardSize, campaignId: 'available-premium' },
+  // Sparse high/outer corridors keep a visible destination during climbs and
+  // travel away from the original west-Dallas cluster. Existing LOD handles culling.
+  { id: 'dallas-skyboard-dfw-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-19_500, -18_700, 2_350), rotation: adRotation(0.8), size: skyboardSize, campaignId: 'airport-chaos' },
+  { id: 'dallas-skyboard-las-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-12_000, -15_000, 3_150), rotation: adRotation(1.1), size: skyboardSize, campaignId: 'vaden-software' },
+  { id: 'dallas-skyboard-northwest', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-18_000, 3_500, 2_100), rotation: adRotation(0.45), size: skyboardSize, campaignId: 'available-standard' },
+  { id: 'dallas-skyboard-north-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-9_500, 16_500, 3_650), rotation: adRotation(-0.3), size: skyboardSize, campaignId: 'airport-chaos' },
+  { id: 'dallas-skyboard-executive-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-3_000, 9_000, 2_650), rotation: adRotation(-0.5), size: skyboardSize, campaignId: 'vaden-software' },
+  { id: 'dallas-skyboard-downtown-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(3_000, 3_500, 3_950), rotation: adRotation(0.5), size: skyboardSize, campaignId: 'airport-chaos' },
+  { id: 'dallas-skyboard-white-rock', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(8_000, -9_500, 1_650), rotation: adRotation(-0.9), size: skyboardSize, campaignId: 'available-standard' },
+  { id: 'dallas-skyboard-white-rock-high', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(11_500, -15_000, 3_500), rotation: adRotation(-1.1), size: skyboardSize, campaignId: 'airport-chaos' },
+  { id: 'dallas-skyboard-east', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(16_000, -2_000, 2_400), rotation: adRotation(1.6), size: skyboardSize, campaignId: 'vaden-software' },
+  { id: 'dallas-skyboard-far-east', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(20_000, 13_000, 3_850), rotation: adRotation(1.4), size: skyboardSize, campaignId: 'available-standard' },
+  { id: 'dallas-skyboard-southwest', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(-15_000, 18_000, 1_900), rotation: adRotation(0.2), size: skyboardSize, campaignId: 'airport-chaos' },
+  { id: 'dallas-skyboard-southeast', cityId: 'dallas', type: 'SKYBOARD', position: adPosition(7_500, 18_000, 2_850), rotation: adRotation(-0.7), size: skyboardSize, campaignId: 'available-standard' },
+  ...upperDallasSkyboards,
   { id: 'dallas-skygate-dfw-las', cityId: 'dallas', type: 'SKY_GATE', position: adPosition(-16_650, -9_350, 670), rotation: adRotation(1.18), size: skyGateSize, campaignId: 'available-premium' },
   { id: 'dallas-skygate-las-east', cityId: 'dallas', type: 'SKY_GATE', position: adPosition(-11_250, -10_200, 720), rotation: adRotation(1.05), size: skyGateSize, campaignId: 'vaden-software' },
   { id: 'dallas-skygate-downtown-west', cityId: 'dallas', type: 'SKY_GATE', position: adPosition(-2_450, -1_800, 720), rotation: adRotation(0.86), size: skyGateSize, campaignId: 'available-standard' },
@@ -818,32 +843,51 @@ export const adPlacements: ReadonlyArray<AdPlacement> = ([
   // no AI, transform stream, combat presence, or blimp-vs-aircraft collision.
   { id: 'dallas-blimp-las-downtown', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(-7_500, -5_850, 1_250), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 850, radiusZ: 430, periodSeconds: 900 }, campaignId: 'available-premium' },
   { id: 'dallas-blimp-love-addison', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(-4_700, -15_600, 1_180), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 470, radiusZ: 1_050, periodSeconds: 1_050, phase: 0.31 }, campaignId: 'airport-chaos' },
+  { id: 'dallas-blimp-dfw-north', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(-19_000, -2_000, 1_750), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 650, radiusZ: 450, periodSeconds: 1_000, phase: 0.18 }, campaignId: 'airport-chaos' },
+  { id: 'dallas-blimp-white-rock', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(7_500, -7_000, 1_950), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 600, radiusZ: 720, periodSeconds: 1_100, phase: 0.42 }, campaignId: 'vaden-software' },
+  { id: 'dallas-blimp-east', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(17_000, 7_000, 2_500), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 780, radiusZ: 520, periodSeconds: 1_200, phase: 0.64 }, campaignId: 'available-premium' },
+  { id: 'dallas-blimp-south', cityId: 'dallas', type: 'SPONSOR_BLIMP', position: adPosition(1_000, 15_000, 2_100), rotation: adRotation(0), size: sponsorBlimpSize, blimpOrbit: { radiusX: 520, radiusZ: 760, periodSeconds: 1_060, phase: 0.81 }, campaignId: 'airport-chaos' },
   { id: 'dallas-trainer-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'airport-chaos', targetAircraftType: 'trainer' },
   { id: 'dallas-private-jet-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'vaden-software', targetAircraftType: 'privateJet' },
   { id: 'dallas-cargo-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'airport-chaos', targetAircraftType: 'cargo' },
   { id: 'dallas-fighter-livery', cityId: 'dallas', type: 'AIRCRAFT_LIVERY', position: adPosition(centralAirport.x - 1_900, centralAirport.z, 4), rotation: adRotation(0), size: { x: 2.2, y: 0.58, z: 0.1 }, campaignId: 'vaden-software', targetAircraftType: 'fighter' },
 ] satisfies AdPlacementSpec[]).map(resolveAdPlacement);
 
-function makeTerrain(): THREE.Mesh {
-  const geometry = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, dallasElevation.width - 1, dallasElevation.height - 1);
-  geometry.rotateX(-Math.PI / 2);
-  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
-  const colors: number[] = [];
-  const terrainColor = new THREE.Color();
-  for (let index = 0; index < positions.count; index += 1) {
-    const x = positions.getX(index);
-    const z = positions.getZ(index);
-    positions.setY(index, getTerrainHeight(x, z));
+async function makeTerrain(checkpoint: () => Promise<void>): Promise<THREE.Mesh> {
+  const { width, height } = dallasElevation;
+  const count = width * height;
+  const dx = WORLD_SIZE / (width - 1), dz = WORLD_SIZE / (height - 1);
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  for (let index = 0; index < count; index += 1) {
+    if (index % 4096 === 0) await checkpoint();
+    const column = index % width, row = Math.floor(index / width);
+    // Sample the same float32 coordinates as the original rotated plane.
+    const x = Math.fround(column * dx - WORLD_SIZE / 2);
+    const z = Math.fround(row * dz - WORLD_SIZE / 2);
+    positions[index * 3] = x;
+    positions[index * 3 + 1] = getTerrainHeight(x, z);
+    positions[index * 3 + 2] = z;
+    uvs[index * 2] = column / (width - 1);
+    uvs[index * 2 + 1] = 1 - row / (height - 1);
     const variation = Math.sin(x * 0.0017 + z * 0.0009) * 0.024 + Math.cos(z * 0.0023) * 0.015;
     // Land-use polygons from the offline OSM dataset add the actual developed, airport,
     // park, industrial, and farm surfaces. This is only an unobtrusive base for gaps.
-    terrainColor.setRGB(0.34 + variation, 0.5 + variation, 0.27 + variation * 0.75);
-    colors.push(terrainColor.r, terrainColor.g, terrainColor.b);
+    colors[index * 3] = 0.34 + variation;
+    colors[index * 3 + 1] = 0.5 + variation;
+    colors[index * 3 + 2] = 0.27 + variation * 0.75;
   }
-  positions.needsUpdate = true;
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(terrainGridIndices(width, height, 'bottomLeft'), 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  await checkpoint();
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  return new THREE.Mesh(geometry, terrainMaterial);
 }
 
 const airportMaterials = {
@@ -889,19 +933,28 @@ function addAirportBox(
 
 function addRunway(scene: THREE.Scene, airport: AirportDefinition, lateral: number, length = airport.runwayLength, width = airport.runwayWidth): void {
   addAirportBox(scene, airport, lateral, 0, width, 0.18, length, airportMaterials.runway, 0.03);
+  // Keep each strip in runway-local coordinates, so distant airports retain
+  // sub-metre marking precision and each runway can still be culled separately.
+  const markings: THREE.Matrix4[] = [];
+  const stripe = (x: number, z: number, w: number, depth: number, y: number) => {
+    markings.push(new THREE.Matrix4().makeScale(w, 0.025, depth).setPosition(x, y + 0.025 / 2, z));
+  };
   for (let longitudinal = -length * 0.34; longitudinal <= length * 0.34; longitudinal += 120) {
-    addAirportBox(scene, airport, lateral, longitudinal, 0.95, 0.025, 48, airportMaterials.marking, 0.215);
+    stripe(0, longitudinal, 0.95, 48, 0.215);
   }
-  for (const edge of [-1, 1]) {
-    addAirportBox(scene, airport, lateral + edge * (width / 2 - 1.25), 0, 0.4, 0.025, length * 0.94, airportMaterials.marking, 0.215);
-  }
+  for (const edge of [-1, 1]) stripe(edge * (width / 2 - 1.25), 0, 0.4, length * 0.94, 0.215);
   const thresholdOffset = length * 0.42;
   for (const side of [-1, 1]) {
-    addAirportBox(scene, airport, lateral, side * thresholdOffset, width * 0.78, 0.025, 2.8, airportMaterials.marking, 0.217);
-    for (let stripe = -4; stripe <= 4; stripe += 1) {
-      addAirportBox(scene, airport, lateral + stripe * (width * 0.07), side * (thresholdOffset - 22), width * 0.036, 0.025, 28, airportMaterials.marking, 0.217);
+    stripe(0, side * thresholdOffset, width * 0.78, 2.8, 0.217);
+    for (let index = -4; index <= 4; index += 1) {
+      stripe(index * (width * 0.07), side * (thresholdOffset - 22), width * 0.036, 28, 0.217);
     }
   }
+  const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(), airportMaterials.marking, markings.length);
+  paint.position.copy(localPosition(airport, lateral, 0));
+  paint.rotation.y = airport.heading;
+  markings.forEach((matrix, index) => paint.setMatrixAt(index, matrix));
+  scene.add(paint);
   // The matching edge/approach lights are batched by CityVisualLayer.
 }
 
@@ -1021,7 +1074,7 @@ function enhanceWaterMaterial(material: THREE.MeshStandardMaterial): THREE.MeshS
 }
 
 function addCityBox(
-  scene: THREE.Scene,
+  scene: THREE.Object3D,
   obstacles: ObstacleBounds[],
   x: number,
   z: number,
@@ -1042,43 +1095,70 @@ function addCityBox(
   return mesh;
 }
 
-function addSteppedTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0): void {
+const towerFacadeStrip = new THREE.PlaneGeometry(1, 1);
+function addSteppedTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, material: THREE.Material, rotation = 0, districtBays?: THREE.InstancedMesh): void {
   const podiumHeight = Math.min(28, height * 0.14);
   const shaftHeight = (height - podiumHeight) * 0.8;
   const crownHeight = height - podiumHeight - shaftHeight;
-  addCityBox(scene, obstacles, x, z, width * 1.2, podiumHeight, depth * 1.2, landmarkMaterials.concrete, rotation);
-  addCityBox(scene, obstacles, x, z, width, shaftHeight, depth, material, rotation, true, podiumHeight);
-  addCityBox(scene, obstacles, x, z, width * 0.72, crownHeight, depth * 0.72, material, rotation, true, podiumHeight + shaftHeight);
+  addCityBox(scene, obstacles, x, z, width * 1.2, podiumHeight, depth * 1.2, landmarkMaterials.concrete, rotation, false);
+  addCityBox(scene, obstacles, x, z, width, shaftHeight, depth, material, rotation, false, podiumHeight);
+  addCityBox(scene, obstacles, x, z, width * 0.72, crownHeight, depth * 0.72, material, rotation, false, podiumHeight + shaftHeight);
+  obstacles.push(...landmarkBounds({kind:'stepped',x,z,width,depth,height},getTerrainHeight));
+  // Thin face markings give existing Downtown and Las Colinas glass shafts
+  // readable vertical bays. Only nearby towers sharing the same district visibility are grouped.
+  const strips = districtBays ?? new THREE.InstancedMesh(towerFacadeStrip, landmarkMaterials.steel, 8);
+  const dummy = new THREE.Object3D();
+  const baseY = getTerrainHeight(x, z);
+  let index = districtBays?.count ?? 0;
+  for (const side of [-1, 1]) for (const offset of [-0.24, 0.24]) {
+    for (const [localX, localZ, faceRotation] of [
+      [offset * width, side * depth * 0.501, side > 0 ? 0 : Math.PI],
+      [side * width * 0.501, offset * depth, side > 0 ? Math.PI / 2 : -Math.PI / 2],
+    ]) {
+      dummy.position.set(x + localX * Math.cos(rotation) + localZ * Math.sin(rotation),
+        baseY + podiumHeight + shaftHeight * 0.5,
+        z - localX * Math.sin(rotation) + localZ * Math.cos(rotation));
+      dummy.rotation.set(0, rotation + faceRotation, 0);
+      dummy.scale.set(1.15, shaftHeight * 0.96, 1);
+      dummy.updateMatrix();
+      strips.setMatrixAt(index++, dummy.matrix);
+    }
+  }
+  strips.count = index;
+  if (!strips.parent) {
+    strips.name = 'dallas-office-facade-bays';
+    scene.add(strips);
+  }
 }
 
 const signaturePrism = new THREE.CylinderGeometry(1, 1, 1, 6);
 const signatureTaper = new THREE.CylinderGeometry(0.58, 1, 1, 5);
 const signatureNeedle = new THREE.CylinderGeometry(0.25, 0.45, 1, 6);
-function addSignatureTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, style: number): void {
+function addSignatureTower(scene: THREE.Object3D, obstacles: ObstacleBounds[], x: number, z: number, width: number, depth: number, height: number, style: number): void {
   const material = [landmarkMaterials.glassDark, landmarkMaterials.glassBlue, landmarkMaterials.glassGreen, landmarkMaterials.steel][style % 4];
   const baseY = getTerrainHeight(x, z);
-  const plinth = addCityBox(scene, obstacles, x, z, width * 1.08, 15, depth * 1.08, landmarkMaterials.concrete, style * 0.09);
+  const plinth = addCityBox(scene, obstacles, x, z, width * 1.08, 15, depth * 1.08, landmarkMaterials.concrete, style * 0.09, false);
   if (style % 4 === 0) {
     const shaft = new THREE.Mesh(signaturePrism, material);
     shaft.scale.set(width * 0.48, height - 30, depth * 0.48);
     shaft.position.set(x, baseY + 15 + (height - 30) * 0.5, z);
     shaft.rotation.y = Math.PI / 6;
     scene.add(shaft);
-    addCityBox(scene, obstacles, x, z, width * 0.5, 15, depth * 0.5, landmarkMaterials.steel, 0, true, height - 15);
+    addCityBox(scene, obstacles, x, z, width * 0.5, 15, depth * 0.5, landmarkMaterials.steel, 0, false, height - 15);
   } else if (style % 4 === 1) {
-    addCityBox(scene, obstacles, x - width * 0.18, z, width * 0.47, height - 24, depth * 0.82, material, 0.07, true, 15);
-    addCityBox(scene, obstacles, x + width * 0.19, z, width * 0.42, height - 45, depth * 0.78, material, -0.07, true, 15);
+    addCityBox(scene, obstacles, x - width * 0.18, z, width * 0.47, height - 24, depth * 0.82, material, 0.07, false, 15);
+    addCityBox(scene, obstacles, x + width * 0.19, z, width * 0.42, height - 45, depth * 0.78, material, -0.07, false, 15);
     addCityBox(scene, obstacles, x, z, width * 0.88, 9, depth * 0.72, landmarkMaterials.steel, 0, false, height - 60);
   } else if (style % 4 === 2) {
-    addCityBox(scene, obstacles, x, z, width * 0.88, height * 0.72, depth * 0.88, material, style * 0.06, true, 15);
+    addCityBox(scene, obstacles, x, z, width * 0.88, height * 0.72, depth * 0.88, material, style * 0.06, false, 15);
     const crown = new THREE.Mesh(signatureTaper, material);
     crown.scale.set(width * 0.43, height * 0.28, depth * 0.43);
     crown.position.set(x, baseY + height * 0.86, z);
     crown.rotation.y = Math.PI / 5;
     scene.add(crown);
   } else {
-    addCityBox(scene, obstacles, x, z, width * 0.94, height * 0.57, depth * 0.92, material, style * 0.05, true, 15);
-    addCityBox(scene, obstacles, x + width * 0.14, z - depth * 0.08, width * 0.58, height * 0.3, depth * 0.68, material, style * 0.05, true, height * 0.57 + 15);
+    addCityBox(scene, obstacles, x, z, width * 0.94, height * 0.57, depth * 0.92, material, style * 0.05, false, 15);
+    addCityBox(scene, obstacles, x + width * 0.14, z - depth * 0.08, width * 0.58, height * 0.3, depth * 0.68, material, style * 0.05, false, height * 0.57 + 15);
     const needle = new THREE.Mesh(signatureNeedle, landmarkMaterials.steel);
     needle.scale.set(2.3, 27, 2.3);
     needle.position.set(x + width * 0.14, baseY + height + 16, z - depth * 0.08);
@@ -1086,14 +1166,13 @@ function addSignatureTower(scene: THREE.Scene, obstacles: ObstacleBounds[], x: n
   }
   // One simple collision envelope covers faceted/tapered shapes without tiny
   // collider fragments. The plinth already retains a ground obstruction.
-  obstacles.push({ x, z, halfX: width * 0.5, halfZ: depth * 0.5, height, baseY, polygon: [] });
+  obstacles.push(...landmarkBounds({kind:'signature',x,z,width,depth,height,style},getTerrainHeight));
   void plinth;
 }
 
-function addReunionTower(scene: THREE.Scene, obstacles: ObstacleBounds[]): void {
+function addReunionTower(scene: THREE.Object3D, obstacles: ObstacleBounds[]): void {
   // Reunion Tower's real downtown location, represented with original primitive geometry.
-  const x = -1120;
-  const z = 130;
+  const {x,z} = dallasLandmarks.find(b=>b.kind==='reunion')!;
   const baseY = getTerrainHeight(x, z);
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(6, 9, 134, 10), landmarkMaterials.steel);
   shaft.position.set(x, baseY + 67, z);
@@ -1103,38 +1182,25 @@ function addReunionTower(scene: THREE.Scene, obstacles: ObstacleBounds[]): void 
   ring.position.copy(globe.position);
   ring.rotation.x = Math.PI / 2;
   scene.add(shaft, globe, ring);
-  obstacles.push({ x, z, halfX: 28, halfZ: 28, height: 171, baseY, polygon: [] });
+  obstacles.push(...landmarkBounds(dallasLandmarks.find(b=>b.kind==='reunion')!,getTerrainHeight));
 }
 
-function addDallasSkyline(scene: THREE.Scene, obstacles: ObstacleBounds[]): void {
-  addReunionTower(scene, obstacles);
-  // Tallest and faceted landmark masses sit at their real downtown coordinates, using non-trademarked proportions.
-  addSteppedTower(scene, obstacles, -330, -360, 58, 72, 282, landmarkMaterials.glassDark, 0.05);
-  const facetedBaseY = getTerrainHeight(-780, -230);
-  const faceted = new THREE.Mesh(new THREE.CylinderGeometry(32, 47, 224, 4), landmarkMaterials.glassBlue);
-  faceted.position.set(-780, facetedBaseY + 112, -230);
-  faceted.rotation.y = Math.PI / 4;
-  scene.add(faceted);
-  obstacles.push({ x: -780, z: -230, halfX: 50, halfZ: 50, height: 224, baseY: facetedBaseY, polygon: [] });
-  addSteppedTower(scene, obstacles, -600, -610, 54, 52, 205, landmarkMaterials.glassBlue, -0.15);
-  addSteppedTower(scene, obstacles, -170, -700, 48, 58, 186, landmarkMaterials.glassDark, 0.18);
-  addSteppedTower(scene, obstacles, -1050, -580, 52, 48, 164, landmarkMaterials.steel, -0.1);
-  addSteppedTower(scene, obstacles, -1230, -370, 44, 50, 150, landmarkMaterials.glassBlue, 0.22);
-  // Eight different crown/shaft combinations replace the old repetitive box
-  // cores at the same city anchors. They are original silhouettes, not copies.
-  const signatures: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-420, 20, 48, 66, 330], [-650, 50, 40, 45, 275], [-900, 120, 45, 48, 300],
-    [-250, 150, 38, 42, 235], [-1340, 10, 42, 46, 260], [-940, -790, 44, 50, 310],
-    [-420, -980, 52, 48, 285], [-1280, -760, 46, 44, 245],
-  ];
-  signatures.forEach(([x, z, width, depth, height], index) => addSignatureTower(scene, obstacles, x, z, width, depth, height, index));
-
-  // Las Colinas/Irving's lower but visible business cluster anchors the DFW-to-downtown route.
-  const lasColinas: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [dallasLocations.lasColinas.x, dallasLocations.lasColinas.z, 68, 62, 138], [-13270, -9180, 55, 48, 112], [-13740, -8990, 52, 48, 94],
-    [-13080, -9570, 46, 48, 82], [-14000, -9560, 48, 44, 78],
-  ];
-  lasColinas.forEach(([x, z, width, depth, height], index) => addSteppedTower(scene, obstacles, x, z, width, depth, height, index % 2 ? landmarkMaterials.glassGreen : landmarkMaterials.glassBlue, 0.12));
+function addDallasSkyline(world: THREE.Scene, downtown: THREE.Group, obstacles: ObstacleBounds[], districtBays?: THREE.InstancedMesh): void {
+  const materials = [landmarkMaterials.glassDark, landmarkMaterials.glassBlue, landmarkMaterials.glassGreen, landmarkMaterials.steel];
+  for (const b of dallasLandmarks) {
+    const scene = inDallasCore(b.x, b.z) ? downtown : world;
+    if (b.kind === 'reunion') addReunionTower(scene, obstacles);
+    else if (b.kind === 'stepped') addSteppedTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, materials[b.material!], b.rotation, scene === downtown ? districtBays : undefined);
+    else if (b.kind === 'signature') addSignatureTower(scene, obstacles, b.x, b.z, b.width, b.depth, b.height, b.style!);
+    else {
+      const baseY = getTerrainHeight(b.x,b.z);
+      const faceted = new THREE.Mesh(new THREE.CylinderGeometry(32, 47, b.height, 4), landmarkMaterials.glassBlue);
+      faceted.position.set(b.x, baseY + b.height / 2, b.z);
+      faceted.rotation.y = Math.PI / 4;
+      scene.add(faceted);
+      obstacles.push(...landmarkBounds(b,getTerrainHeight));
+    }
+  }
 }
 
 function addTrinityRiver(scene: THREE.Scene, waterBounds: WaterBounds[]): void {
@@ -1221,7 +1287,8 @@ const cityVisualConfig: CityVisualConfig = {
   ],
 };
 
-export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { obstacleBounds: ObstacleBounds[]; mountainBounds: MountainBounds[]; waterBounds: WaterBounds[] } {
+export async function createWorld(scene: THREE.Scene, depthOffsetDirection = -1, signal?: AbortSignal) {
+  const checkpoint = cityPreparationBudget(signal);
   const obstacleBounds: ObstacleBounds[] = [];
   const mountainBounds: MountainBounds[] = [];
   const waterBounds: WaterBounds[] = [];
@@ -1239,12 +1306,23 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { ob
   horizon.rotation.x = -Math.PI / 2;
   horizon.position.y = dallasElevation.baseElevation - 8;
   horizon.renderOrder = -3;
-  scene.add(horizon, makeTerrain());
+  scene.add(horizon, await makeTerrain(checkpoint));
+  await checkpoint();
 
   for (const airport of airports) addAirport(scene, airport, obstacleBounds);
-  addDallasSkyline(scene, obstacleBounds);
-  addDowntownDistrict(scene, obstacleBounds, airports, getTerrainHeight);
+  await checkpoint();
+  const downtown = new THREE.Group();
+  downtown.name = DALLAS_DOWNTOWN_GROUP;
+  scene.add(downtown);
+  const coreTowers = dallasLandmarks.filter(b => b.kind === 'stepped' && inDallasCore(b.x, b.z));
+  const districtBays = new THREE.InstancedMesh(towerFacadeStrip, landmarkMaterials.steel, coreTowers.length * 8);
+  districtBays.count = 0;
+  addDallasSkyline(scene, downtown, obstacleBounds, districtBays);
+  addDowntownDistrict(scene, downtown, obstacleBounds, airports, getTerrainHeight);
+  await checkpoint();
   addTrinityRiver(scene, waterBounds);
+  dallasScenery?.dispose();
+  dallasScenery = new DallasScenery(scene, waterBounds, getTerrainHeight, visualQuality);
   cityVisualLayer?.dispose();
   cityVisualLayer = new CityVisualLayer(scene, cityVisualConfig, getTerrainHeight, visualQuality, timeOfDay === 'dusk');
   const arena = cityVisualConfig.arena!;
@@ -1253,51 +1331,78 @@ export function createWorld(scene: THREE.Scene, depthOffsetDirection = -1): { ob
     obstacleBounds.push({ x: site.x, z: site.z, halfX: site.kind === 'crane' ? 70 : 20, halfZ: 20, height: 92, baseY: getTerrainHeight(site.x, site.z), polygon: [] });
   }
   dallasStreamer?.dispose();
+  disposeStreamedMaterials();
+  streamedBuildingMaterials = streamedBuildingColors[timeOfDay].map((color, index) => {
+    const material = new THREE.MeshStandardMaterial({
+      color, roughness: [0.88, 0.72, 0.6, 0.22, 0.8][index],
+      metalness: [0, 0, 0.07, 0.3, 0.1][index],
+      emissive: dusk && index === 3 ? 0x102b3c : 0x000000,
+      emissiveIntensity: dusk && index === 3 ? 0.18 : 0,
+    });
+    return material;
+  });
+  streamedWaterMaterial = enhanceWaterMaterial(new THREE.MeshStandardMaterial({ color: dusk ? 0x173e6f : timeOfDay === 'evening' ? 0x146d96 : 0x075f99, emissive: dusk ? 0x241f40 : 0x043950, emissiveIntensity: dusk ? 0.2 : 0.24, roughness: 0.2, metalness: 0.24 }));
+  streamedRoadMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, polygonOffset: true, polygonOffsetFactor: depthOffsetDirection, polygonOffsetUnits: depthOffsetDirection });
+  streamedLandMaterials = streamedLandColors.map((color, index) => new THREE.MeshStandardMaterial({ color, roughness: [1, 1, 0.94, 1, 0.94, 1, 1, 0.94][index] }));
+  streamedRoofMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92, side: THREE.DoubleSide });
+  streamedTreeCrownMaterial = new THREE.MeshStandardMaterial({ color: 0x9ac18d, roughness: 1, side: THREE.DoubleSide });
+  const drivewayMaterial = new THREE.MeshStandardMaterial({ color: 0x72777a, roughness: 1, side: THREE.DoubleSide });
+  const bridgeTrimMaterial = new THREE.MeshStandardMaterial({ color: 0xbcc2bd, roughness: 0.95, side: THREE.DoubleSide });
+  const shorelineMaterial = new THREE.MeshStandardMaterial({ color: 0x9dbbaa, roughness: 0.96, side: THREE.DoubleSide });
+  const treeTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0x665843, roughness: 1, side: THREE.DoubleSide });
+  const highwayAccentMaterial = new THREE.MeshBasicMaterial({ color: 0xffe3a0, depthWrite: false, toneMapped: false });
+  streamedDetailMaterials = [streamedRoofMaterial, streamedTreeCrownMaterial, drivewayMaterial, bridgeTrimMaterial, shorelineMaterial, treeTrunkMaterial, highwayAccentMaterial];
   dallasStreamer = new DallasChunkStreamer(scene, {
     // The runtime chunks are already LOD-specific and collision grids are
     // static gameplay data. Avoid building throwaway duplicate arrays while
     // parsing a streamed render chunk.
     collectCollisionData: false,
     isBuildingExcluded: inDallasCore,
-    roadMaterial: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, polygonOffset: true, polygonOffsetFactor: depthOffsetDirection, polygonOffsetUnits: depthOffsetDirection }),
-    buildingMaterials: [
-      new THREE.MeshStandardMaterial({ color: dusk ? 0xa79488 : 0xd0b69a, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ color: dusk ? 0x829ba4 : 0xa7bbc0, roughness: 0.72 }),
-      new THREE.MeshStandardMaterial({ color: dusk ? 0x8f9394 : 0xb8b6ae, roughness: 0.6, metalness: 0.07 }),
-      new THREE.MeshStandardMaterial({ color: dusk ? 0x2e6681 : 0x3589aa, roughness: 0.22, metalness: 0.3, emissive: dusk ? 0x102b3c : 0x000000, emissiveIntensity: dusk ? 0.18 : 0 }),
-      new THREE.MeshStandardMaterial({ color: dusk ? 0x7c8178 : 0x8b998c, roughness: 0.8, metalness: 0.1 }),
-    ],
-    waterMaterial: enhanceWaterMaterial(new THREE.MeshStandardMaterial({ color: dusk ? 0x173e6f : 0x075f99, emissive: dusk ? 0x241f40 : 0x043950, emissiveIntensity: dusk ? 0.2 : 0.24, roughness: 0.2, metalness: 0.24 })),
-    landMaterials: [
-      new THREE.MeshStandardMaterial({ color: 0x3d8a51, roughness: 1 }), // parks/open green
-      new THREE.MeshStandardMaterial({ color: 0x256a48, roughness: 1 }), // woodland
-      new THREE.MeshStandardMaterial({ color: 0x4a565a, roughness: 0.94 }), // industrial
-      new THREE.MeshStandardMaterial({ color: 0x82916e, roughness: 1 }), // warmer, greener suburbs
-      new THREE.MeshStandardMaterial({ color: 0x917760, roughness: 0.94 }), // tan commercial
-      new THREE.MeshStandardMaterial({ color: 0xaa8f50, roughness: 1 }), // farmland
-      new THREE.MeshStandardMaterial({ color: 0x708653, roughness: 1 }), // airport/open transport
-      new THREE.MeshStandardMaterial({ color: 0x3c5059, roughness: 0.94 }), // apron
-    ],
+    monsterDamageTargets: true,
+    roadMaterial: streamedRoadMaterial,
+    roofMaterial: streamedRoofMaterial,
+    drivewayMaterial,
+    bridgeTrimMaterial,
+    shorelineMaterial,
+    treeTrunkMaterial,
+    treeCrownMaterial: streamedTreeCrownMaterial,
+    buildingMaterials: streamedBuildingMaterials,
+    waterMaterial: streamedWaterMaterial,
+    landMaterials: streamedLandMaterials,
     aerowayMaterials: [airportMaterials.runway, airportMaterials.taxiway],
     majorHighwayWidth: 38,
-    highwayAccentMaterial: new THREE.MeshBasicMaterial({ color: 0xffe3a0, depthWrite: false, toneMapped: false }),
+    highwayAccentMaterial,
     heightAt: getTerrainHeight,
-    isExcluded: (x, z, padding) => airports.some((airport) => Math.abs(x - airport.x) < airportSafetyWidth[airport.id] + padding && Math.abs(z - airport.z) < airport.runwayLength / 2 + 500 + padding)
-      || (Math.abs(x - arena.x) < arena.radiusX + 35 + padding && Math.abs(z - arena.z) < arena.radiusZ + 35 + padding),
-  });
+    isExcluded: createDallasExclusion({ airports, arena }),
+  }, { airports, arena });
+  setTimeOfDay(timeOfDay);
   return { obstacleBounds, mountainBounds, waterBounds };
 }
 
 export function updateWorldStreaming(position: THREE.Vector3, velocity?: THREE.Vector3): void { dallasStreamer?.update(position, velocity); }
-export function updateWorldVisuals(delta: number): void {
+export function updateWorldVisuals(delta: number, playerPosition?: THREE.Vector3): void {
   waterTimeUniform.value += delta;
   cityVisualLayer?.update(delta);
+  if (playerPosition) dallasScenery?.update(delta, playerPosition);
 }
 export function hasWorldBuildingDetailAt(x: number, z: number): boolean { return dallasStreamer?.hasNearDetailAt(x, z) ?? false; }
 export function getWorldStreamingStats(): import('./dallas-streamer').DallasStreamingStats | undefined { return dallasStreamer?.getStats(); }
 export function getWorldStreamingVisualDebug(position: THREE.Vector3, camera: THREE.Camera): import('./dallas-streamer').DallasChunkVisualDebug[] | undefined {
   return dallasStreamer?.getVisualDebug(position, camera);
 }
-export function disposeWorldStreaming(): void { dallasStreamer?.dispose(); dallasStreamer = undefined; }
+export function disposeWorldStreaming(): void {
+  cityVisualLayer?.dispose(); cityVisualLayer = undefined;
+  dallasStreamer?.dispose(); dallasStreamer = undefined;
+  disposeStreamedMaterials();
+  terrainMaterial = undefined;
+  horizonMaterial = undefined;
+  streamedRoofMaterial = undefined;
+  streamedTreeCrownMaterial = undefined;
+  streamedBuildingMaterials = [];
+  streamedWaterMaterial = undefined;
+  streamedLandMaterials = [];
+  streamedRoadMaterial = undefined;
+  dallasScenery?.dispose(); dallasScenery = undefined;
+}
 
 export type { ImportedRoadSegment };

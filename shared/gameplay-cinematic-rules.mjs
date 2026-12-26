@@ -1,3 +1,7 @@
+import { cityDisplayNames } from './city-display-names.mjs';
+import { dallasDisplayNames as place } from './dallas-display-names.mjs';
+import { territoriesForCity } from './city-territories.mjs';
+
 export const GAMEPLAY_CINEMATIC_PRIORITY = Object.freeze({
   TAKEOFF: 1,
   REGION_ENTRY: 2,
@@ -13,14 +17,14 @@ export const CINEMATIC_EVENT_DEBOUNCE_MS = 750;
 
 export const REGION_CINEMATIC_CONFIG = Object.freeze({
   dallas: Object.freeze({
-    Metroplex: Object.freeze({ title: 'DOWNTOWN DALLAS', subtitle: 'URBAN FLIGHT ZONE' }),
-    'Central District': Object.freeze({ title: 'CENTRAL DISTRICT', subtitle: 'DALLAS AIRSPACE' }),
-    'Canal District': Object.freeze({ title: 'CANAL DISTRICT', subtitle: 'WATERFRONT FLIGHT ZONE' }),
-    'North Metro': Object.freeze({ title: 'NORTH METRO', subtitle: 'DALLAS AIRSPACE' }),
-    'South Metro': Object.freeze({ title: 'SOUTH METRO', subtitle: 'DALLAS AIRSPACE' }),
+    Metroplex: Object.freeze({ title: place.downtown, subtitle: 'URBAN FLIGHT ZONE' }),
+    'Central District': Object.freeze({ title: territoriesForCity('dallas').find(territory => territory.id === 'downtown').displayName, subtitle: `${cityDisplayNames.dallas.toUpperCase()} AIRSPACE` }),
+    'Canal District': Object.freeze({ title: territoriesForCity('dallas').find(territory => territory.id === 'las-colinas').displayName, subtitle: 'WATERFRONT FLIGHT ZONE' }),
+    'North Metro': Object.freeze({ title: 'NORTH METRO', subtitle: `${cityDisplayNames.dallas.toUpperCase()} AIRSPACE` }),
+    'South Metro': Object.freeze({ title: 'SOUTH METRO', subtitle: `${cityDisplayNames.dallas.toUpperCase()} AIRSPACE` }),
   }),
   milwaukee: Object.freeze({
-    Central: Object.freeze({ title: 'CENTRAL MILWAUKEE', subtitle: 'URBAN FLIGHT ZONE' }),
+    Central: Object.freeze({ title: `CENTRAL ${cityDisplayNames.milwaukee.toUpperCase()}`, subtitle: 'URBAN FLIGHT ZONE' }),
     'Lake Coast': Object.freeze({ title: 'LAKE COAST', subtitle: 'COASTAL FLIGHT ZONE' }),
     'Mountain Ridge': Object.freeze({ title: 'MOUNTAIN RIDGE', subtitle: 'HIGH TERRAIN ZONE' }),
     Countryside: Object.freeze({ title: 'COUNTRYSIDE', subtitle: 'OPEN FLIGHT ZONE' }),
@@ -43,7 +47,10 @@ export function cinematicProgress(elapsedMs, durationMs) {
 }
 
 export function regionCinematicPresentation(cityId, regionName) {
-  return REGION_CINEMATIC_CONFIG[cityId]?.[regionName];
+  const regions = REGION_CINEMATIC_CONFIG[cityId];
+  const savedRegionName = cityId === 'dallas' && regionName === 'CANAL DISTRICT' ? 'Canal District'
+    : cityId === 'dallas' && regionName === 'CENTRAL DISTRICT' ? 'Central District' : regionName;
+  return regions?.[savedRegionName];
 }
 
 export function isPerfectLandingGrade(grade) {

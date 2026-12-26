@@ -26,7 +26,7 @@ test('gameplay cinematic timing and priority are bounded and deterministic', () 
 
 test('region presentations are configured per city and perfect tiers are explicit', () => {
   assert.deepEqual(regionCinematicPresentation('dallas', 'Metroplex'), {
-    title: 'DOWNTOWN DALLAS', subtitle: 'URBAN FLIGHT ZONE',
+    title: 'DOWNTOWN', subtitle: 'URBAN FLIGHT ZONE',
   });
   assert.equal(regionCinematicPresentation('milwaukee', 'Lake Coast')?.title, 'LAKE COAST');
   assert.equal(regionCinematicPresentation('dallas', 'unknown'), undefined);
@@ -46,7 +46,7 @@ test('client uses one director and server owns presentation-trigger facts', () =
   assert.match(main, /message\.type === 'landingScored'[\s\S]*requestPerfectLanding/);
   assert.match(main, /lockingThreatIds\.size > 0[\s\S]*flightLaunchState === 'pending'/);
   assert.match(main, /kind !== 'PERFECT_LANDING'\) return;[\s\S]*clearHeldActions/);
-  assert.match(main, /cinematicFrame\?\.kind === 'TAKEOFF'[\s\S]*defaultChaseDistance \* 0\.1/);
+  assert.doesNotMatch(main, /cinematicFrame\?\.kind === 'TAKEOFF'/);
   assert.match(main, /cinematicFrame\?\.kind === 'PERFECT_LANDING'[\s\S]*cameraFrameSize/);
   assert.match(main, /visibilitychange[\s\S]*cinematicDirector\.clearPresentation/);
   assert.match(main, /airport-chaos-city-exit[\s\S]*cinematicDirector\.dispose/);

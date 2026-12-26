@@ -1,6 +1,7 @@
+import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import { shouldOfferTutorial } from '../../shared/tutorial-flight-rules.mjs';
 import { actionKeyLabel, desktopTurnKeyLabel, menuKeyLabel } from './flight-input';
-import { targetBracketMarkup, identityMarkup, visualLanguage, type VisualIdentity } from './visual-language';
+import { identityMarkup, visualLanguage, type VisualIdentity } from './visual-language';
 import { dallasDisplayNames as place } from '../../shared/dallas-display-names.mjs';
 import runwayImage from './help-assets/runway.avif';
 import { mountAirportChaosLogo } from './brand';
@@ -40,8 +41,8 @@ const pages: Array<{ nav: string; icon: VisualIdentity; title: string; visual: s
   },
   {
     nav: 'Fight', icon: 'player', title: 'FIGHT',
-    visual: `<div class="help-combat-scene">${shot(runwayImage, 'Target near the aiming circle')}<div class="help-combat-example"><div class="acquisition-circle locked"></div><span class="help-enemy-brackets">${targetBracketMarkup()}<i>◆</i></span><strong class="help-locked">LOCKED</strong></div></div>` + legend(['player', 'ai']),
-    instructions: steps('Put the target near the aiming circle', 'GET CLOSER means it is out of range', `Press <kbd>${actionKeyLabel('fire')}</kbd> to shoot`),
+    visual: `<div class="help-combat-scene">${shot(runwayImage, 'Target inside a red locked aiming circle')}<div class="help-combat-example"><div class="acquisition-circle locked"></div><strong class="help-locked">LOCKED</strong></div></div>` + legend(['player', 'ai']),
+    instructions: steps('Keep the target inside the circle', 'Red circle and LOCKED mean ready to fire', 'GET CLOSER means it is out of range', `Press <kbd>${actionKeyLabel('fire')}</kbd> to shoot`),
   },
   {
     nav: 'Repair', icon: 'repairHeart', title: 'REPAIR YOUR PLANE',
@@ -51,7 +52,7 @@ const pages: Array<{ nav: string; icon: VisualIdentity; title: string; visual: s
   {
     nav: 'Missions', icon: 'mission', title: 'MISSIONS',
     visual: `<div class="help-mission-visual"><b>PRACTICE</b><strong>FIRST FLIGHT</strong><span>Stay in the air</span><i>No rewards</i></div>`,
-    instructions: steps(`Open <kbd>${menuKeyLabel('menu')}</kbd> → Missions`, 'Pick one practice task', 'Follow the objective to build your skills', 'Milwaukee Practice Mode does not change Credits, Score, or XP.'),
+    instructions: steps(`Open <kbd>${menuKeyLabel('menu')}</kbd> → Missions`, 'Pick one practice task', 'Follow the objective to build your skills', `${cityDisplayNames.milwaukee} Practice Mode does not change Credits, Score, or XP.`),
   },
 ];
 
@@ -79,14 +80,13 @@ class FlightTutorial {
       priority: uiBackPriority.blockingModal,
       isActive: () => this.isOpen(),
       close: () => this.close('skipped'),
-      containsTarget: (target) => target instanceof Node && this.root.querySelector('.tutorial-card')?.contains(target) === true,
     });
     this.root.className = 'flight-tutorial';
     this.root.hidden = true;
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'tutorial-title');
-    this.root.innerHTML = '<section class="tutorial-card"><header><span>AIRPORT CHAOS</span><span>PILOT GUIDE</span><button type="button" data-home>ALL TOPICS</button><button type="button" data-skip>SKIP</button></header><div class="tutorial-content"></div><footer><button type="button" data-back>BACK</button><div class="tutorial-dots"></div><button type="button" data-next>NEXT</button></footer></section>';
+    this.root.innerHTML = '<section class="tutorial-card"><header><span>AIRPORT CHAOS</span><span>PILOT GUIDE</span><button type="button" data-home>ALL TOPICS</button><button type="button" data-skip>SKIP</button></header><div class="tutorial-content"></div><footer><button type="button" class="context-back" data-back>BACK</button><div class="tutorial-dots"></div><button type="button" data-next>NEXT</button></footer></section>';
     document.body.append(this.root);
     void mountAirportChaosLogo(this.root.querySelector<HTMLElement>('.tutorial-card header > span')!, 'brand-logo-help');
     document.querySelector<HTMLButtonElement>('#tutorial-help')!.onclick = () => this.helpAction ? this.helpAction() : this.open();
@@ -163,7 +163,7 @@ class FlightTutorial {
   }
   private render(): void {
     if(this.onboarding){
-      this.content.innerHTML='<div class="tutorial-welcome"><h1 id="tutorial-title">MILWAUKEE PRACTICE MODE</h1><p>Learn to fly, land, aim, and fight without changing Credits, Score, or XP.</p><small>You can replay the tutorial anytime in Milwaukee.</small></div>';
+      this.content.innerHTML=`<div class="tutorial-welcome"><h1 id="tutorial-title">${cityDisplayNames.milwaukee.toUpperCase()} PRACTICE MODE</h1><p>Learn to fly, land, aim, and fight without changing Credits, Score, or XP.</p><small>You can replay the tutorial anytime in ${cityDisplayNames.milwaukee}.</small></div>`;
       this.back.hidden=true;this.dots.innerHTML='';this.next.textContent='START TUTORIAL FLIGHT';this.skip.textContent='FREE FLY';return;
     }
     this.back.hidden=false;

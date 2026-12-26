@@ -7,6 +7,7 @@ import {
   AIM_MAX_OFFSET,
   BASE_PROJECTILE_SPEED,
   COMBAT_RANGE,
+  LOCK_ANGLE,
   aimGoal,
   biasAim,
   insideDynamicLock,
@@ -15,15 +16,18 @@ import {
 
 const EPSILON = 1e-10;
 
-test('shared angular aim limits are exactly twice their previous values', () => {
-  assert.equal(AIM_ENVELOPE, 0.40);
-  assert.equal(AIM_MAX_OFFSET, 0.23);
-  assert.equal(AIM_MANUAL_OFFSET, 0.20);
-  assert.equal(COMBAT_RANGE, 4_500);
+test('shared angular aim limits project to 100px travel and 200px search', () => {
+  const pixelsAtChaseFov = (angle: number): number => Math.tan(angle) * 590 /
+    (2 * Math.tan(58 * Math.PI / 360));
+  assert.ok(Math.abs(pixelsAtChaseFov(AIM_MAX_OFFSET) - 100) < EPSILON);
+  assert.ok(Math.abs(pixelsAtChaseFov(AIM_ENVELOPE) - 200) < EPSILON);
+  assert.equal(Math.round(pixelsAtChaseFov(LOCK_ANGLE)), 32);
+  assert.ok(AIM_MANUAL_OFFSET < AIM_MAX_OFFSET);
+  assert.equal(COMBAT_RANGE, 9_000);
   assert.equal(BASE_PROJECTILE_SPEED, 520);
 });
 
-test('horizontal, vertical, and diagonal manual aim use the expanded envelope', () => {
+test('horizontal, vertical, and diagonal manual aim stay inside the shared envelope', () => {
   const horizontal = { x: 0, y: 0 };
   const vertical = { x: 0, y: 0 };
   const diagonal = { x: 0, y: 0 };
@@ -37,27 +41,37 @@ test('horizontal, vertical, and diagonal manual aim use the expanded envelope', 
   assert.ok(Math.atan(Math.hypot(diagonal.x, diagonal.y)) < AIM_ENVELOPE);
 });
 
-test('targets beyond the previous envelope are acquired and validated against the same aim', () => {
-  const targetAngle = 0.30;
+test('targets beyond automatic travel can be found but require manual aim or steering to lock', () => {
   const depth = 1_000;
+  const focalLength = 590 / (2 * Math.tan(58 * Math.PI / 360));
+  const targetAngle = Math.atan(150 / focalLength);
   const targetX = Math.tan(targetAngle) * depth;
   const goal = { x: 0, y: 0 };
 
+  for (const [x, y] of [[100, 0], [-100, 0], [0, 100], [0, -100]] as const) {
+    const atEdge = { x: 0, y: 0 };
+    assert.equal(aimGoal(x * depth / focalLength, y * depth / focalLength, -depth, atEdge), true);
+    assert.ok(Math.abs(Math.hypot(atEdge.x, atEdge.y) - Math.tan(AIM_MAX_OFFSET)) < EPSILON);
+  }
   assert.equal(aimGoal(targetX, 0, -depth, goal), true);
   assert.ok(Math.abs(Math.atan(goal.x) - AIM_MAX_OFFSET) < EPSILON);
+  assert.equal(insideDynamicLock(targetX, 0, -depth, goal), false);
   assert.equal(insideDynamicLock(targetX, 0, -depth, { x: Math.tan(targetAngle), y: 0 }), true);
 });
 
-test('center, former limits, expanded horizontal/vertical limits, and diagonals validate', () => {
+test('center, horizontal, vertical, and diagonal targets obey the 200px search boundary', () => {
   const depth = 1_000;
   const cases = [
     { angle: 0, azimuth: 0 },
     { angle: 0.10, azimuth: 0 },
     { angle: 0.20, azimuth: 0 },
     { angle: 0.30, azimuth: 0 },
-    { angle: 0.399, azimuth: 0 },
+    { angle: 0.323, azimuth: 0 },
     { angle: 0.20, azimuth: Math.PI / 2 },
-    { angle: 0.399, azimuth: Math.PI / 4 },
+    { angle: 0.323, azimuth: Math.PI / 4 },
+    { angle: AIM_ENVELOPE - 0.001, azimuth: Math.PI },
+    { angle: AIM_ENVELOPE - 0.001, azimuth: -Math.PI / 2 },
+    { angle: AIM_ENVELOPE - 0.001, azimuth: Math.PI / 4 },
   ];
 
   for (const { angle, azimuth } of cases) {
@@ -77,7 +91,7 @@ test('center, former limits, expanded horizontal/vertical limits, and diagonals 
   assert.equal(aimGoal(outside, 0, -depth, { x: 0, y: 0 }), false);
 });
 
-test('expanded travel retains the existing per-frame aim speed', () => {
+test('updated travel retains the existing per-frame aim speed', () => {
   const oldRangeStep = { x: 0, y: 0 };
   const newRangeStep = { x: 0, y: 0 };
   const delta = 1 / 60;
@@ -89,10 +103,10 @@ test('expanded travel retains the existing per-frame aim speed', () => {
 test('client prediction and server projectiles both derive direction from the shared aim sample', () => {
   const client = readFileSync(new URL('../../client/src/main.ts', import.meta.url), 'utf8');
   const server = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
-  assert.match(client, /projectileDirection\.set\(visualAim\.x, visualAim\.y, -1\)\.normalize\(\)/);
-  assert.match(client, /aimSample: \{ from: previousAimId, to: serverAimId, blend: visualAimBlend \}/);
+  assert.match(client, /localFiringDirection\(soloExploreMode \? neutralAim : visualAim, direction\)\.applyQuaternion/);
+  assert.match(client, /aimSample: visualAimToId \? combatShotAimSample\(visualAimFromId, visualAimToId, visualAimBlend\)/);
   assert.match(server, /const shotAim = validatedShotAim\(player, message\.aimSample, now\)/);
-  assert.match(server, /rotateLocalYxz\(\{ x: aim\.x, y: aim\.y, z: -1 \}, transform\.rotation\)/);
+  assert.match(server, /rotateLocalYxz\(aim \? localFiringDirection\(aim, .* : socket\.forward, transform\.rotation\)/);
   assert.match(client, /if \(distance > COMBAT_RANGE\)/);
   assert.match(client, /maxAuthoritativeProjectileAgeMs = \(COMBAT_RANGE \/ BASE_PROJECTILE_SPEED \+ 1\) \* 1_000/);
   assert.match(server, /Math\.hypot\(local\.x, local\.y, local\.z\) > COMBAT_RANGE/);

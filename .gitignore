@@ -6,6 +6,14 @@ dist/
 server/data/
 *.zip
 .env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.pem
+*.key
 *.p8
 *.p12
 *.jks
@@ -13,3 +21,20 @@ server/data/
 *.mobileprovision
 android/key.properties
 native-auth/android/build/
+
+native-auth/android/.gradle/
+
+# Deterministic server collision packages are rebuilt from tracked city sources.
+server/collision-data/*.bin
+server/collision-data/*.tmp
+
+# Reference recordings; only selected compressed clips ship.
+/deletelater/
+
+# Native Firebase project configuration
+google-services.json
+GoogleService-Info.plist
+
+# Private database operations
+*.backups/
+*.sqlite.*

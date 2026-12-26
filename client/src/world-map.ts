@@ -12,6 +12,7 @@ export type WorldMapLandmark = {
 export type WorldMapLayer = {
   bounds: WorldMapBounds;
   staticUrl?: string;
+  sourceScale?: number;
   landmarks?: readonly WorldMapLandmark[];
 };
 
@@ -25,7 +26,9 @@ type MapAirport = {
   runwayLength: number;
 };
 
-type MapPlayer = { id: string; x: number; z: number; king?: boolean; heatLevel?: number; isBot?: boolean; ownershipAccent?: string; missionTarget?: boolean };
+const giantMapOutline = [[-.18,-.25],[-1,.1],[-1,.3],[-.18,.18],[-.18,.65],[-.5,.9],[-.5,1],[0,.8],[.5,1],[.5,.9],[.18,.65],[.18,.18],[1,.3],[1,.1],[.18,-.25]] as const;
+
+export type MapPlayer = { id: string; label?:string; heading?:number; x: number; z: number; king?: boolean; heatLevel?: number; isBot?: boolean; ownershipAccent?: string; missionTarget?: boolean };
 type MapTarget = { x: number; z: number; label?: string };
 export type MapMissionSummary = { name: string; objective: string; progress: string; compactProgress: string; credits: number; score: number };
 export type MapRosterEntry = { id: string; name: string; status: string; isLocal?: boolean };
@@ -45,6 +48,7 @@ export type MapTerritory = {
   captureProgress: number;
   contested: boolean;
 };
+export type MapObjective = {id:string;kind:'target'|'giant'|'monster'|'gate'|'coins'|'airport'|'health';label:string;x:number;z:number;heading?:number};
 type StaticMapData = { roads?: number[]; water?: number[][]; land?: number[][] };
 
 export type WorldMapState = {
@@ -52,6 +56,7 @@ export type WorldMapState = {
   forward: { x: number; z: number };
   king?: boolean;
   players: readonly MapPlayer[];
+  objectives?:readonly MapObjective[];
   roster: readonly MapRosterEntry[];
   mission?: MapMissionSummary;
   waypoint: MapTarget | null;
@@ -63,6 +68,34 @@ export type WorldMapState = {
   territories?: readonly MapTerritory[];
   repairs?: readonly MapRepair[];
 };
+
+// Map-only colors keep the light cartography readable without changing the gameplay HUD.
+export const worldMapIdentity = {
+  ...visualLanguage,
+  you: {...visualLanguage.you,color:'#087fc4'},
+  player: {...visualLanguage.player,icon:'▲',color:'#cf3548'},
+  ai: {...visualLanguage.ai,icon:'▲',color:'#1489b6'},
+  airport: {...visualLanguage.airport,color:'#1375b9'},
+  territory: {...visualLanguage.territory,color:'#5798c8'},
+  waypoint: {...visualLanguage.waypoint,color:'#15994f'},
+  mission: {...visualLanguage.mission,color:'#ce233d'},
+  event: {...visualLanguage.event,color:'#ac760e'},
+  challenge: {...visualLanguage.challenge,color:'#087fa4'},
+  discovery: {...visualLanguage.discovery,color:'#18796c'},
+  repair: {...visualLanguage.repair,color:'#1b8e67'},
+  target:{icon:'🎯',color:'#ce233d'}, giant:{icon:'✈',color:'#b62e48'}, monster:{icon:'👹',color:'#9b3268'},
+  gate:{icon:'◎',color:'#a87b08'}, coins:{icon:'🪙',color:'#a87b08'},
+
+};
+
+const mapLegend = [
+  {kind:'you',label:'You'}, {kind:'player',label:'Player'}, {kind:'ai',label:'AI pilot'},
+  {kind:'mission',label:'Mission'}, {kind:'target',label:'Target'}, {kind:'giant',label:'Giant'},
+  {kind:'monster',label:'Monster'}, {kind:'gate',label:'Ring / gate'}, {kind:'coins',label:'Coins'}, {kind:'airport',label:'Airport'}, {kind:'territory',label:'Territory'},
+  {kind:'event',label:'Event'}, {kind:'waypoint',label:'Waypoint'}, {kind:'repairHeart',label:'Health'},
+  {kind:'repair',label:'Repair spot'}, {kind:'challenge',label:'Challenge'}, {kind:'discovery',label:'Discovery'},
+  {kind:'heat',label:'Danger'}, {kind:'credits',label:'Top pilot',icon:'♛'},
+] as const;
 
 const CLICK_DISTANCE = 18;
 const MIN_SCALE = 0.01;
@@ -78,34 +111,31 @@ export class WorldMap {
   private readonly geographyContext: CanvasRenderingContext2D;
   private centerX: number;
   private centerZ: number;
-  private scale: number;
-  private dragging = false;
+  private scale = MIN_SCALE;
   private moved = false;
-  private dragX = 0;
-  private dragY = 0;
+  private readonly pointers = new Map<number,{x:number;y:number}>();
+  private gesture?: {x:number;y:number;distance:number};
+  private pressX = 0;
+  private pressY = 0;
   private state: WorldMapState | undefined;
-  private staticData: StaticMapData = {};
   private openState = false;
   private openedBefore = false;
-  private staticLoading = false;
+  private staticLoading?: AbortController;
   private staticLoaded = false;
   private embeddedHost: HTMLElement | undefined;
+  private readonly legendElement:HTMLElement;
+  private legendSignature='';
   private readonly roadPaths = new Map<number, Path2D>();
   private labelCount = 0;
   private readonly labels: Array<{ x: number; y: number; w: number; h: number }> = [];
-  private readonly missionSummary: HTMLElement;
-  private readonly playerCount: HTMLElement;
-  private readonly playerList: HTMLElement;
-  private readonly territoryCount: HTMLElement;
-  private readonly territoryList: HTMLElement;
-  private intelligenceSignature = '';
+
 
   constructor(
     private readonly element: HTMLElement,
     private readonly canvas: HTMLCanvasElement,
     private readonly recenterButton: HTMLButtonElement,
-    private readonly layer: WorldMapLayer,
-    private readonly airports: readonly MapAirport[],
+    private layer: WorldMapLayer,
+    private airports: readonly MapAirport[],
     private readonly onWaypoint: (position: MapTarget | null) => void,
     private readonly onChallenge?: (challengeId: string) => void,
   ) {
@@ -114,30 +144,39 @@ export class WorldMap {
       priority: uiBackPriority.surface,
       isActive: () => this.isOpen(),
       close: () => this.setOpen(false),
-      containsTarget: (target) => target instanceof Node && this.card.contains(target),
     });
     this.context = canvas.getContext('2d')!;
     this.card = element.querySelector<HTMLElement>('.world-map-card')!;
     this.standaloneParent = this.card.parentElement!;
+    this.legendElement=element.querySelector('.map-symbol-key')!;
+    this.renderLegend();
     this.staticContext = this.staticCanvas.getContext('2d')!;
     this.geographyContext = this.geographyCanvas.getContext('2d')!;
-    this.missionSummary = element.querySelector<HTMLElement>('#map-mission-summary')!;
-    this.playerCount = element.querySelector<HTMLElement>('#map-player-count')!;
-    this.playerList = element.querySelector<HTMLElement>('#map-player-list')!;
-    this.territoryCount = element.querySelector<HTMLElement>('#map-territory-count')!;
-    this.territoryList = element.querySelector<HTMLElement>('#map-territory-list')!;
     this.geographyCanvas.width = 0;
     this.geographyCanvas.height = 0;
     this.centerX = (layer.bounds.minX + layer.bounds.maxX) / 2;
     this.centerZ = (layer.bounds.minZ + layer.bounds.maxZ) / 2;
-    this.scale = this.defaultScale();
-    this.resizeCanvas();
     this.bindEvents();
-    this.drawStatic();
   }
 
+  setCity(layer:WorldMapLayer,airports:readonly MapAirport[]):void {
+    this.resetGesture();
+    this.staticLoading?.abort();
+    this.staticLoading = undefined;
+    this.layer=layer;this.airports=airports;this.roadPaths.clear();
+    this.staticLoaded=false;this.openedBefore=false;
+    this.geographyCanvas.width=this.geographyCanvas.height=0;
+    this.centerX=(layer.bounds.minX+layer.bounds.maxX)/2;this.centerZ=(layer.bounds.minZ+layer.bounds.maxZ)/2;
+    this.state = undefined;
+    if (this.isVisible()) this.present();
+    else this.canvas.width = this.staticCanvas.width = 0;
+  }
   isOpen(): boolean {
     return this.openState;
+  }
+
+  isVisible(): boolean {
+    return this.openState || Boolean(this.embeddedHost);
   }
 
   toggle(): void {
@@ -146,6 +185,7 @@ export class WorldMap {
 
   setOpen(open: boolean): void {
     if (open) this.unmountEmbedded();
+    if(!open)this.resetGesture();
     this.openState = open;
     this.element.classList.toggle('hidden', !open);
     if (open) this.present();
@@ -164,13 +204,12 @@ export class WorldMap {
       this.clampCenter();
       this.drawStatic();
       this.draw();
-      this.renderIntelligence();
     });
   }
 
   unmountEmbedded(): void {
     if (!this.embeddedHost) return;
-    this.dragging = false;
+    this.resetGesture();
     this.embeddedHost = undefined;
     this.card.classList.remove('world-map-card-embedded');
     this.standaloneParent.append(this.card);
@@ -190,90 +229,147 @@ export class WorldMap {
     this.clampCenter();
     this.drawStatic();
     this.draw();
-    this.renderIntelligence();
+    this.renderLegend();
     if (this.layer.staticUrl && !this.staticLoading && !this.staticLoaded) void this.loadStaticLayer(this.layer.staticUrl);
   }
 
   update(state: WorldMapState): void {
     this.state = state;
-    if (this.openState || this.embeddedHost) {
+    if (this.isVisible()) {
       this.draw();
-      this.renderIntelligence();
+      this.renderLegend();
     }
   }
 
   resize(): void {
-    this.resizeCanvas();
+    this.resetGesture();
+    if (!this.isVisible()) return;
     this.drawStatic();
-    if (this.openState || this.embeddedHost) this.draw();
+    this.draw();
   }
 
   private defaultScale(): number {
     const width = this.layer.bounds.maxX - this.layer.bounds.minX;
     const height = this.layer.bounds.maxZ - this.layer.bounds.minZ;
-    return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min((this.canvas.clientWidth || 960) / width, (this.canvas.clientHeight || 640) / height) * 0.92));
+    return Math.min(MAX_SCALE, Math.max(this.minimumScale(), Math.min((this.canvas.clientWidth || 960) / width, (this.canvas.clientHeight || 640) / height) * 0.92));
+  }
+
+  private minimumScale(): number {
+    const width = this.layer.bounds.maxX - this.layer.bounds.minX;
+    const height = this.layer.bounds.maxZ - this.layer.bounds.minZ;
+    return Math.min(MIN_SCALE, Math.min((this.canvas.clientWidth || 960) / width, (this.canvas.clientHeight || 640) / height) * 0.92);
   }
 
   private async loadStaticLayer(url: string): Promise<void> {
-    this.staticLoading = true;
+    const loading = this.staticLoading = new AbortController();
+    let data: StaticMapData;
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: loading.signal });
       if (!response.ok) throw new Error(`Map layer failed: ${response.status}`);
-      this.staticData = await response.json() as StaticMapData;
+      data = await response.json() as StaticMapData;
     } catch {
-      this.staticData = {};
+      data = {};
     }
-    this.staticLoading = false;
+    if (loading.signal.aborted) return;
+    this.staticLoading = undefined;
     this.staticLoaded = true;
-    this.buildGeographyCache();
+    // The canvas and road paths replace the raw city coordinates.
+    this.buildGeographyCache(data);
+    if (!this.isVisible()) return;
     this.drawStatic();
-    if (this.openState || this.embeddedHost) this.draw();
+    this.draw();
+  }
+
+  private renderLegend(): void {
+    const state=this.state,kinds=new Set<string>(['you','airport']);
+    if(state){
+      if(state.players.some(p=>p.isBot))kinds.add('ai');
+      if(state.players.some(p=>!p.isBot))kinds.add('player');
+      if(state.players.some(p=>p.missionTarget))kinds.add('mission');
+      if(state.territories?.length)kinds.add('territory');
+      if(state.waypoint)kinds.add('waypoint');
+      if(state.challenges?.length)kinds.add('challenge');
+      if(state.events?.some(e=>e.lifecycle==='available'||e.lifecycle==='active'))kinds.add('event');
+      if(state.events?.some(e=>e.missionTarget))kinds.add('mission');
+      if(state.discoveries?.length)kinds.add('discovery');
+      if(state.repairs?.some(r=>r.kind==='heart'))kinds.add('repairHeart');
+      if(state.repairs?.some(r=>r.kind!=='heart'))kinds.add('repair');
+      if(state.players.some(p=>(p.heatLevel??0)>=4)||state.events?.some(e=>e.mostWanted))kinds.add('heat');
+      if(state.king||state.players.some(p=>p.king))kinds.add('credits');
+      for(const objective of state.objectives??[])kinds.add(objective.kind==='health'?'repairHeart':objective.kind);
+    }
+    const entries=mapLegend.filter(entry=>kinds.has(entry.kind)),signature=entries.map(entry=>entry.kind).join(',');
+    if(signature===this.legendSignature)return;
+    this.legendSignature=signature;
+    this.legendElement.replaceChildren(...entries.map(entry=>{
+      const item=document.createElement('span'),icon=document.createElement('b');
+      item.setAttribute('role','listitem');icon.setAttribute('aria-hidden','true');
+      icon.textContent='icon' in entry?entry.icon:worldMapIdentity[entry.kind].icon;
+      icon.style.color=worldMapIdentity[entry.kind].color;
+      item.append(icon,document.createTextNode(entry.label));return item;
+    }));
+  }
+
+  private pointerGesture(): {x:number;y:number;distance:number} | undefined {
+    const points=this.pointers.values(),a=points.next().value,b=points.next().value;
+    if(!a)return undefined;
+    return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.hypot(b.x-a.x,b.y-a.y)}:{...a,distance:0};
+  }
+
+  private resetGesture(): void {
+    for(const id of this.pointers.keys())if(this.canvas.hasPointerCapture(id))this.canvas.releasePointerCapture(id);
+    this.pointers.clear();this.gesture=undefined;this.moved=false;
+  }
+
+  private transformView(from:{x:number;y:number},to:{x:number;y:number},factor=1): void {
+    const before=this.screenToWorld(from.x,from.y);
+    this.scale=Math.min(MAX_SCALE,Math.max(this.minimumScale(),this.scale*factor));
+    const after=this.screenToWorld(to.x,to.y);
+    this.centerX+=before.x-after.x;this.centerZ+=before.z-after.z;
+    this.clampCenter();this.drawStatic();this.draw();
   }
 
   private bindEvents(): void {
     this.recenterButton.addEventListener('click', () => this.recenter());
+    for(const button of this.card.querySelectorAll<HTMLButtonElement>('[data-map-zoom]'))button.addEventListener('click',()=>{
+      const center={x:this.canvas.width/2,y:this.canvas.height/2};
+      this.transformView(center,center,button.dataset.mapZoom==='in'?1.5:1/1.5);
+    });
     this.canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      this.dragging = true;
-      this.moved = false;
-      this.dragX = event.clientX;
-      this.dragY = event.clientY;
+      const point=this.eventToCanvas(event);
+      if(!this.pointers.size){this.moved=false;this.pressX=point.x;this.pressY=point.y;}
+      this.pointers.set(event.pointerId,point);
+      if(this.pointers.size>1)this.moved=true;
+      this.gesture=this.pointerGesture();
       this.canvas.setPointerCapture(event.pointerId);
     });
     this.canvas.addEventListener('pointermove', (event) => {
-      if (!this.dragging) return;
+      if(!this.pointers.has(event.pointerId)||!this.gesture)return;
       event.preventDefault();
-      const dx = event.clientX - this.dragX;
-      const dy = event.clientY - this.dragY;
-      if (Math.abs(dx) + Math.abs(dy) > 3) this.moved = true;
-      this.centerX -= dx / this.scale;
-      this.centerZ -= dy / this.scale;
-      this.dragX = event.clientX;
-      this.dragY = event.clientY;
-      this.clampCenter();
-      this.drawStatic();
-      this.draw();
+      const before=this.gesture;
+      this.pointers.set(event.pointerId,this.eventToCanvas(event));
+      const next=this.pointerGesture()!;
+      if(this.pointers.size>1||Math.hypot(next.x-this.pressX,next.y-this.pressY)>5)this.moved=true;
+      this.transformView(before,next,before.distance>0&&next.distance>0?next.distance/before.distance:1);
+      this.gesture=next;
     });
-    this.canvas.addEventListener('pointerup', (event) => {
-      if (!this.dragging) return;
+    const finish=(event:PointerEvent,cancelled=false):void=>{
+      if(!this.pointers.has(event.pointerId))return;
       event.preventDefault();
-      this.dragging = false;
-      if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
-      if (!this.moved) this.click(event);
-    });
-    this.canvas.addEventListener('pointercancel', () => { this.dragging = false; });
+      this.pointers.delete(event.pointerId);this.gesture=this.pointerGesture();
+      if(cancelled)this.moved=true;
+      if(this.canvas.hasPointerCapture(event.pointerId))this.canvas.releasePointerCapture(event.pointerId);
+      if(!this.pointers.size&&!cancelled&&!this.moved)this.click(event);
+    };
+    this.canvas.addEventListener('pointerup',event=>finish(event));
+    this.canvas.addEventListener('pointercancel',event=>finish(event,true));
+    this.canvas.addEventListener('lostpointercapture',event=>finish(event,true));
     this.canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
-      const pointer = this.eventToCanvas(event);
-      const before = this.screenToWorld(pointer.x, pointer.y);
-      this.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, this.scale * Math.exp(-event.deltaY * 0.0015)));
-      const after = this.screenToWorld(pointer.x, pointer.y);
-      this.centerX += before.x - after.x;
-      this.centerZ += before.z - after.z;
-      this.clampCenter();
-      this.drawStatic();
-      this.draw();
+      const pointer=this.eventToCanvas(event);
+      this.transformView(pointer,pointer,Math.exp(-event.deltaY*0.0015));
     }, { passive: false });
   }
 
@@ -348,18 +444,12 @@ export class WorldMap {
   }
 
   private clampCenter(): void {
-    const halfWidth = this.canvas.width / this.scale / 2;
-    const halfHeight = this.canvas.height / this.scale / 2;
-    const minCenterX = this.layer.bounds.minX + halfWidth;
-    const maxCenterX = this.layer.bounds.maxX - halfWidth;
-    const minCenterZ = this.layer.bounds.minZ + halfHeight;
-    const maxCenterZ = this.layer.bounds.maxZ - halfHeight;
-    this.centerX = minCenterX <= maxCenterX
-      ? Math.min(maxCenterX, Math.max(minCenterX, this.centerX))
-      : (this.layer.bounds.minX + this.layer.bounds.maxX) / 2;
-    this.centerZ = minCenterZ <= maxCenterZ
-      ? Math.min(maxCenterZ, Math.max(minCenterZ, this.centerZ))
-      : (this.layer.bounds.minZ + this.layer.bounds.maxZ) / 2;
+    // Allow the city edges to reach the center of the view. Requiring the
+    // entire viewport to stay inside the data bounds traps wide mobile maps
+    // near edge airports and can snap a recentered view on its first drag.
+    const { minX, maxX, minZ, maxZ } = this.layer.bounds;
+    this.centerX = Math.min(maxX, Math.max(minX, this.centerX));
+    this.centerZ = Math.min(maxZ, Math.max(minZ, this.centerZ));
   }
 
   private worldToScreen(x: number, z: number): { x: number; y: number } {
@@ -376,7 +466,7 @@ export class WorldMap {
     };
   }
 
-  private buildGeographyCache(): void {
+  private buildGeographyCache(data: StaticMapData): void {
     const worldWidth = this.layer.bounds.maxX - this.layer.bounds.minX;
     const worldHeight = this.layer.bounds.maxZ - this.layer.bounds.minZ;
     const maxDimension = 2048;
@@ -384,12 +474,13 @@ export class WorldMap {
     this.geographyCanvas.height = Math.round(maxDimension * worldHeight / Math.max(worldWidth, worldHeight));
     const context = this.geographyContext;
     context.clearRect(0, 0, this.geographyCanvas.width, this.geographyCanvas.height);
+    const sourceScale = this.layer.sourceScale ?? 1;
     const toCache = (x: number, z: number) => ({
-      x: (x - this.layer.bounds.minX) / worldWidth * this.geographyCanvas.width,
-      y: (z - this.layer.bounds.minZ) / worldHeight * this.geographyCanvas.height,
+      x: (x * sourceScale - this.layer.bounds.minX) / worldWidth * this.geographyCanvas.width,
+      y: (z * sourceScale - this.layer.bounds.minZ) / worldHeight * this.geographyCanvas.height,
     });
-    for (const polygon of this.staticData.land ?? []) {
-      context.fillStyle = polygon[0] === 1 ? '#17372e' : '#203c32';
+    for (const polygon of data.land ?? []) {
+      context.fillStyle = polygon[0] === 1 ? '#e5f0e9' : '#edf4ee';
       context.beginPath();
       for (let i = 1; i < polygon.length; i += 2) {
         const p = toCache(polygon[i], polygon[i + 1]);
@@ -397,8 +488,8 @@ export class WorldMap {
       }
       context.closePath(); context.fill();
     }
-    context.fillStyle = '#176185';
-    for (const polygon of this.staticData.water ?? []) {
+    context.fillStyle = '#a9d9ef';
+    for (const polygon of data.water ?? []) {
       if (polygon.length < 6) continue;
       context.beginPath();
       for (let index = 0; index < polygon.length; index += 2) {
@@ -408,13 +499,14 @@ export class WorldMap {
       context.closePath();
       context.fill();
     }
-    const roads = this.staticData.roads ?? [];
+    const roads = data.roads ?? [];
     this.roadPaths.clear();
     for (let index = 0; index < roads.length; index += 5) {
       const roadClass = roads[index];
       let path = this.roadPaths.get(roadClass);
       if (!path) { path = new Path2D(); this.roadPaths.set(roadClass, path); }
-      path.moveTo(roads[index + 1], roads[index + 2]); path.lineTo(roads[index + 3], roads[index + 4]);
+      path.moveTo(roads[index + 1] * sourceScale, roads[index + 2] * sourceScale);
+      path.lineTo(roads[index + 3] * sourceScale, roads[index + 4] * sourceScale);
     }
   }
 
@@ -423,10 +515,10 @@ export class WorldMap {
     const context = this.staticContext;
     const { width, height } = this.canvas;
     context.clearRect(0, 0, width, height);
-    context.fillStyle = '#101e29';
+    context.fillStyle = '#f7fafc';
     context.fillRect(0, 0, width, height);
     const gridMeters = this.scale > 0.035 ? 2_000 : this.scale > 0.014 ? 5_000 : 10_000;
-    context.strokeStyle = 'rgba(131, 177, 187, 0.045)';
+    context.strokeStyle = 'rgba(132, 163, 180, 0.045)';
     context.lineWidth = 1;
     const min = this.screenToWorld(0, 0);
     const max = this.screenToWorld(width, height);
@@ -457,7 +549,7 @@ export class WorldMap {
       if (classification < 2 && this.scale < 0.08 || classification === 2 && this.scale < 0.045 || classification === 3 && this.scale < 0.02 || classification === 5 && this.scale < 0.065) continue;
       const path = this.roadPaths.get(classification);
       if (!path) continue;
-      context.strokeStyle = classification === 4 ? '#b8ad86' : classification === 3 ? '#6f8692' : '#344d5d';
+      context.strokeStyle = classification === 4 ? '#f1ca58' : classification === 3 ? '#eadb9d' : '#ffffff';
       context.lineWidth = (classification === 4 ? 1.7 : classification === 3 ? 1.1 : 0.7) / this.scale;
       context.stroke(path);
     }
@@ -471,11 +563,11 @@ export class WorldMap {
     const halfLength = airport.runwayLength / 2;
     const a = this.worldToScreen(airport.x - s * halfLength, airport.z + c * halfLength);
     const b = this.worldToScreen(airport.x + s * halfLength, airport.z - c * halfLength);
-    context.strokeStyle = visualLanguage.airport.color;
+    context.strokeStyle = worldMapIdentity.airport.color;
     context.lineWidth = Math.max(2, airport.runwayWidth * this.scale);
     context.beginPath(); context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); context.stroke();
     const center = this.worldToScreen(airport.x, airport.z);
-    context.fillStyle = visualLanguage.airport.color; context.font = '700 10px ui-monospace, monospace'; context.textAlign = 'center';
+    context.fillStyle = worldMapIdentity.airport.color; context.font = '700 10px ui-monospace, monospace'; context.textAlign = 'center';
     context.fillStyle = '#dff9ff';
     context.fillRect(center.x - 2, center.y - 2, 4, 4);
   }
@@ -491,8 +583,9 @@ export class WorldMap {
     }
     const rect = this.labels[this.labelCount] ?? (this.labels[this.labelCount] = { x: 0, y: 0, w: 0, h: 17 });
     rect.x = x; rect.y = y; rect.w = width; rect.h = 17; this.labelCount++;
-    context.fillStyle = 'rgba(7,18,28,0.85)'; context.fillRect(x - width / 2, y - 12, width, 17);
-    context.textAlign = 'center'; context.fillStyle = color; context.fillText(text, x, y);
+    context.fillStyle = 'rgba(255,255,255,0.96)'; context.strokeStyle = color; context.lineWidth = 1;
+    context.beginPath();context.roundRect(x-width/2,y-12,width,17,4);context.fill();context.stroke();
+    context.textAlign = 'center'; context.fillStyle = '#14334f'; context.fillText(text, x, y);
   }
 
   private draw(): void {
@@ -505,62 +598,80 @@ export class WorldMap {
     reserved.x = point.x; reserved.y = point.y + 12; reserved.w = 58; reserved.h = 60;
     this.labelCount = 1;
     for (const territory of this.state.territories ?? []) this.drawTerritory(territory);
+    for(const objective of this.state.objectives??[])this.drawObjective(objective);
     // Legacy contracts are not a second player-facing journey beside Missions.
-    if (this.state.waypoint) this.drawTarget(this.state.waypoint, visualLanguage.waypoint.color, 'WAYPOINT');
+    if (this.state.waypoint) this.drawTarget(this.state.waypoint, worldMapIdentity.waypoint.color, 'WAYPOINT');
     for (const challenge of this.state.challenges ?? []) this.drawChallenge(challenge);
     for (const event of this.state.events ?? []) this.drawEvent(event);
     for (const airport of this.airports) {
       const p = this.worldToScreen(airport.x, airport.z);
-      this.label(`${visualLanguage.airport.icon} ${airport.name}`, p.x, p.y - 12, visualLanguage.airport.color, 12);
+      this.label(`${worldMapIdentity.airport.icon} ${airport.name}`, p.x, p.y - 12, worldMapIdentity.airport.color, 12);
     }
     for (const landmark of this.layer.landmarks ?? []) {
       const p = this.worldToScreen(landmark.x, landmark.z);
-      this.label(landmark.label, p.x, p.y - 7, '#c7d8df', 12);
+      this.label(landmark.label, p.x, p.y - 7, '#84a6bb', 12);
     }
     for (const repair of this.state.repairs ?? []) this.drawRepair(repair);
     if (this.scale >= 0.035) for (const discovery of this.state.discoveries ?? []) this.drawDiscovery(discovery);
     for (const player of this.state.players) {
       const point = this.worldToScreen(player.x, player.z);
-      this.context.fillStyle = visualLanguage[player.isBot ? 'ai' : 'player'].color;
-      this.context.beginPath();
-      if (player.isBot) {
-        this.context.moveTo(point.x, point.y - 5); this.context.lineTo(point.x + 5, point.y); this.context.lineTo(point.x, point.y + 5); this.context.lineTo(point.x - 5, point.y);
-      } else {
-        this.context.arc(point.x, point.y, 5.5, 0, Math.PI * 2);
+      const color=player.missionTarget?worldMapIdentity.mission.color:worldMapIdentity[player.isBot?'ai':'player'].color;
+      this.drawAircraft(point.x,point.y,-(player.heading??0),color);
+      if(player.missionTarget){
+        this.context.strokeStyle=worldMapIdentity.mission.color;this.context.lineWidth=1.5;
+        this.context.beginPath();this.context.arc(point.x,point.y,13,0,Math.PI*2);this.context.stroke();
       }
-      this.context.fill();
-      this.context.strokeStyle = '#0b1823'; this.context.lineWidth = 1.5; this.context.stroke();
-      if (player.missionTarget) {
-        this.context.strokeStyle = visualLanguage.mission.color;
-        this.context.lineWidth = 2.5;
-        this.context.beginPath(); this.context.arc(point.x, point.y, 11, 0, Math.PI * 2); this.context.stroke();
-        this.label(`${visualLanguage.mission.icon} TARGET: HUNTER`, point.x, point.y - 14, visualLanguage.mission.color);
-      }
+      if(player.label)this.label(player.label,point.x,point.y-18,color);
       if (player.ownershipAccent) {
         this.context.strokeStyle = '#081722'; this.context.lineWidth = 5;
         this.context.beginPath(); this.context.arc(point.x, point.y, 10.5, 0, Math.PI * 2); this.context.stroke();
         this.context.strokeStyle = player.ownershipAccent; this.context.lineWidth = 3; this.context.stroke();
       }
       if ((player.heatLevel ?? 0) >= 4) {
-        this.context.fillStyle = visualLanguage.heat.color; this.context.font = '11px sans-serif'; this.context.fillText(visualLanguage.heat.icon, point.x + 7, point.y);
+        this.context.fillStyle = worldMapIdentity.heat.color; this.context.font = '11px sans-serif'; this.context.fillText(worldMapIdentity.heat.icon, point.x + 7, point.y);
       }
       if (player.king) { this.context.fillStyle = '#ffd96d'; this.context.font = '700 11px ui-monospace, monospace'; this.context.textAlign = 'center'; this.context.fillText('♛', point.x, point.y - 7); }
     }
     const rotation = Math.atan2(this.state.forward.x, -this.state.forward.z);
     const pulse = 0.42 + Math.sin(performance.now() * 0.006) * 0.18;
     this.context.save();
-    this.context.strokeStyle = visualLanguage.you.color; this.context.globalAlpha = pulse; this.context.lineWidth = 2;
+    this.context.strokeStyle = worldMapIdentity.you.color; this.context.globalAlpha = pulse; this.context.lineWidth = 2;
     this.context.beginPath(); this.context.arc(point.x, point.y, 17, 0, Math.PI * 2); this.context.stroke();
     this.context.translate(point.x, point.y); this.context.rotate(rotation);
     this.context.globalAlpha = 1;
     this.context.fillStyle = 'rgba(236, 251, 255, 0.2)'; this.context.beginPath(); this.context.moveTo(0, -31); this.context.lineTo(-11, -4); this.context.lineTo(11, -4); this.context.closePath(); this.context.fill();
-    this.context.fillStyle = visualLanguage.you.color; this.context.strokeStyle = '#17697d'; this.context.lineWidth = 1.5;
-    this.context.beginPath(); this.context.moveTo(0, -13); this.context.lineTo(-8, 9); this.context.lineTo(0, 5); this.context.lineTo(8, 9); this.context.closePath(); this.context.fill(); this.context.stroke();
+    this.drawAircraft(0,0,0,worldMapIdentity.you.color,13);
     this.context.restore();
     this.context.fillStyle = '#07121c'; this.context.fillRect(point.x - 20, point.y + 18, 40, 17);
-    this.context.fillStyle = visualLanguage.you.color; this.context.font = '900 12px ui-sans-serif, system-ui, sans-serif'; this.context.textAlign = 'center'; this.context.fillText('YOU', point.x, point.y + 31);
+    this.context.fillStyle = '#ffffff'; this.context.font = '900 12px ui-sans-serif, system-ui, sans-serif'; this.context.textAlign = 'center'; this.context.fillText('YOU', point.x, point.y + 31);
     if (this.state.king) { this.context.fillStyle = '#ffd96d'; this.context.font = '700 11px ui-monospace, monospace'; this.context.textAlign = 'center'; this.context.fillText('♛', point.x, point.y - 21); }
     if (this.state.discoveryProgress) this.drawDiscoveryProgress(this.state.discoveryProgress);
+  }
+
+  private drawAircraft(x:number,y:number,rotation:number,color:string,size=10,giant=false):void {
+    const c=this.context;c.save();c.translate(x,y);c.rotate(rotation);
+    c.fillStyle='#ffffff';c.strokeStyle=color;c.lineWidth=2;c.beginPath();
+    c.moveTo(0,-size);
+    if(giant){
+      for(const [dx,dy]of giantMapOutline)c.lineTo(dx*size,dy*size);
+    }else{c.lineTo(-size*8/13,size*9/13);c.lineTo(0,size*5/13);c.lineTo(size*8/13,size*9/13);}
+    c.closePath();c.fill();c.stroke();c.restore();
+  }
+
+  private drawObjective(objective:MapObjective):void {
+    const point=this.worldToScreen(objective.x,objective.z),c=this.context;
+    const key=objective.kind==='health'?'repairHeart':objective.kind,color=worldMapIdentity[key].color;
+    c.save();c.strokeStyle=color;c.fillStyle='#fff';c.lineWidth=2;
+    if(objective.kind==='giant')this.drawAircraft(point.x,point.y,-(objective.heading??0),color,16,true);
+    else if(objective.kind==='monster'||objective.kind==='health'||objective.kind==='coins'){
+      c.fillStyle=color;c.font='22px sans-serif';c.textAlign='center';c.fillText(worldMapIdentity[key].icon,point.x,point.y+7);
+    }else if(objective.kind==='target'){
+      for(const radius of [9,6,2]){c.beginPath();c.arc(point.x,point.y,radius,0,Math.PI*2);c.fillStyle=radius===6?'#fff':color;c.fill();}
+    }else{
+      c.beginPath();c.arc(point.x,point.y,9,0,Math.PI*2);c.fill();c.stroke();
+      if(objective.kind==='airport'){c.fillStyle=color;c.font='bold 13px sans-serif';c.textAlign='center';c.fillText('✈',point.x,point.y+4);}
+    }
+    c.restore();this.label(objective.label,point.x,point.y-(objective.kind==='giant'?24:18),color,11);
   }
 
   private drawTerritory(territory: MapTerritory): void {
@@ -568,7 +679,7 @@ export class WorldMap {
     const b = this.worldToScreen(territory.bounds.maxX, territory.bounds.maxZ);
     const width = b.x - a.x;
     const height = b.y - a.y;
-    const color = territory.color ?? territoryOwnershipColors.neutral;
+    const color = !territory.color || territory.color===territoryOwnershipColors.neutral ? worldMapIdentity.territory.color : territory.color;
     this.context.save();
     this.context.fillStyle = `${color}${territory.missionTarget ? '24' : '14'}`;
     this.context.fillRect(a.x, a.y, width, height);
@@ -578,14 +689,14 @@ export class WorldMap {
     const centerX = a.x + width / 2;
     const centerY = a.y + height / 2;
     if (territory.missionTarget) {
-      this.context.strokeStyle = visualLanguage.mission.color;
+      this.context.strokeStyle = worldMapIdentity.mission.color;
       this.context.lineWidth = 2;
       this.context.strokeRect(a.x - 4, a.y - 4, width + 8, height + 8);
     }
-    this.context.fillStyle = territory.contested ? territoryOwnershipColors.contested : '#c5e4eb';
+    this.context.fillStyle = territory.contested ? territoryOwnershipColors.contested : '#254c68';
     this.context.font = '700 9px ui-monospace, monospace';
     this.context.textAlign = 'center';
-    this.label(`${territory.missionTarget ? visualLanguage.mission.icon + ' ' : ''}${territory.label}`, centerX, centerY - 12, territory.missionTarget ? visualLanguage.mission.color : color);
+    this.label(`${territory.missionTarget ? worldMapIdentity.mission.icon + ' ' : ''}${territory.label}`, centerX, centerY - 12, territory.missionTarget ? worldMapIdentity.mission.color : color);
     if (territory.contested) {
       this.context.setLineDash([6, 4]);
       this.context.strokeStyle = territoryOwnershipColors.contested;
@@ -595,7 +706,7 @@ export class WorldMap {
       if (this.scale > 0.035) this.label('CONTESTED', centerX, centerY + 12, territoryOwnershipColors.contested);
     } else if (territory.controllerName) {
       this.context.font = '600 8px ui-monospace, monospace';
-      if (this.scale > 0.035) this.label(`Owned by ${territory.controllerName}`, centerX, centerY + 12, '#c5e4eb');
+      if (this.scale > 0.035) this.label(`Owned by ${territory.controllerName}`, centerX, centerY + 12, '#577d96');
     } else if (territory.captureProgress > 0) {
       this.context.font = '600 8px ui-monospace, monospace';
       this.context.fillText(`CAPTURE ${Math.round(territory.captureProgress)}%`, centerX, centerY + 12);
@@ -605,66 +716,11 @@ export class WorldMap {
     this.context.restore();
   }
 
-  private renderIntelligence(): void {
-    if (!this.state) return;
-    const mission = this.state.mission;
-    const signature = JSON.stringify([
-      mission,
-      this.state.roster.map(({ id, name, status, isLocal }) => [id, name, status, isLocal]),
-      (this.state.territories ?? []).map(({ id, label, color, status }) => [id, label, color, status]),
-    ]);
-    if (signature === this.intelligenceSignature) return;
-    this.intelligenceSignature = signature;
-
-    this.missionSummary.replaceChildren();
-    if (!mission) {
-      this.missionSummary.textContent = 'No active mission';
-    } else {
-      const name = document.createElement('b');
-      const detail = document.createElement('span');
-      const compactDetail = document.createElement('span');
-      name.textContent = mission.name;
-      detail.className = 'map-mission-desktop-detail';
-      detail.textContent = `${mission.progress.replace(/\s*\n\s*/g, ' · ')} · +${mission.credits.toLocaleString()} Credits · +${mission.score.toLocaleString()} Score`;
-      compactDetail.className = 'map-mission-mobile-detail';
-      compactDetail.textContent = `${mission.objective} · ${mission.compactProgress}`;
-      this.missionSummary.append(name, detail, compactDetail);
-    }
-
-    this.playerCount.textContent = String(this.state.roster.length);
-    this.playerList.replaceChildren(...this.state.roster.map((player) => {
-      const row = document.createElement('div');
-      const name = document.createElement('span');
-      const status = document.createElement('strong');
-      name.textContent = `${player.name}${player.isLocal ? ' (You)' : ''}`;
-      status.textContent = player.status;
-      row.append(name, status);
-      return row;
-    }));
-
-    const territories = this.state.territories ?? [];
-    this.territoryCount.textContent = String(territories.length);
-    this.territoryList.replaceChildren(...territories.map((territory) => {
-      const row = document.createElement('div');
-      const identity = document.createElement('span');
-      const dot = document.createElement('i');
-      const name = document.createElement('span');
-      const status = document.createElement('strong');
-      dot.className = 'territory-color-dot';
-      dot.style.backgroundColor = territory.color ?? territoryOwnershipColors.neutral;
-      name.textContent = territory.label;
-      status.textContent = territory.status;
-      identity.append(dot, name);
-      row.append(identity, status);
-      return row;
-    }));
-  }
-
   private drawDiscoveryProgress(progress: MapDiscoveryProgress): void {
     const label = `${progress.cityName.toUpperCase()} DISCOVERY: ${progress.discovered} / ${progress.total} — ${progress.percent}%`;
-    this.context.fillStyle = 'rgba(4, 14, 21, 0.76)';
+    this.context.fillStyle = 'rgba(255, 255, 255, 0.92)';
     this.context.fillRect(10, this.canvas.height - 28, Math.min(this.canvas.width - 20, 250), 18);
-    this.context.fillStyle = '#b9e5df';
+    this.context.fillStyle = '#315571';
     this.context.font = '700 10px ui-monospace, monospace';
     this.context.textAlign = 'left';
     this.context.fillText(label, 16, this.canvas.height - 15);
@@ -678,10 +734,6 @@ export class WorldMap {
       this.context.beginPath();
       this.context.arc(point.x, point.y, 6, 0, Math.PI * 2);
       this.context.stroke();
-      this.context.fillStyle = '#d3e2e7';
-      this.context.font = '700 10px ui-monospace, monospace';
-      this.context.textAlign = 'center';
-      this.context.fillText('?', point.x, point.y + 3.5);
       return;
     }
     this.context.save();
@@ -693,7 +745,7 @@ export class WorldMap {
     this.context.fillStyle = discovery.secret ? '#ebcfff' : '#a9f1e9';
     this.context.font = '700 9px ui-monospace, monospace';
     this.context.textAlign = 'center';
-    this.label(discovery.label, point.x, point.y - 8, visualLanguage.discovery.color);
+    this.label(discovery.label, point.x, point.y - 8, worldMapIdentity.discovery.color);
   }
 
   private drawTarget(target: MapTarget, color: string, label: string): void {
@@ -701,12 +753,12 @@ export class WorldMap {
     this.context.strokeStyle = color; this.context.lineWidth = 2;
     this.context.beginPath(); this.context.arc(point.x, point.y, 8, 0, Math.PI * 2); this.context.stroke();
     this.context.fillStyle = color; this.context.font = '700 10px ui-monospace, monospace'; this.context.textAlign = 'center';
-    this.label(`${label === 'WAYPOINT' ? visualLanguage.waypoint.icon + ' ' : ''}${target.label ?? label}`, point.x, point.y - 14, color, 12);
+    this.label(`${label === 'WAYPOINT' ? worldMapIdentity.waypoint.icon + ' ' : ''}${target.label ?? label}`, point.x, point.y - 14, color, 12);
   }
 
   private drawChallenge(challenge: MapChallenge): void {
     const point = this.worldToScreen(challenge.x, challenge.z);
-    const color = visualLanguage.challenge.color;
+    const color = worldMapIdentity.challenge.color;
     this.context.strokeStyle = color;
     this.context.lineWidth = challenge.active ? 2.5 : 1.5;
     this.context.beginPath();
@@ -721,14 +773,14 @@ export class WorldMap {
   private drawEvent(event: MapEvent): void {
     if (event.lifecycle !== 'available' && event.lifecycle !== 'active') return;
     const point = this.worldToScreen(event.x, event.z);
-    const color = event.missionTarget ? visualLanguage.mission.color : visualLanguage[event.mostWanted ? 'wanted' : 'event'].color;
+    const color = event.missionTarget ? worldMapIdentity.mission.color : worldMapIdentity[event.mostWanted ? 'wanted' : 'event'].color;
     this.context.strokeStyle = color;
     this.context.lineWidth = 2;
     this.context.beginPath(); this.context.arc(point.x, point.y, 8, 0, Math.PI * 2); this.context.stroke();
     this.context.fillStyle = color;
     this.context.font = '700 9px ui-monospace, monospace';
     this.context.textAlign = 'center';
-    this.label(`${event.missionTarget ? visualLanguage.mission.icon : visualLanguage[event.mostWanted ? 'wanted' : 'event'].icon} ${event.label}`, point.x, point.y - 12, color);
+    this.label(`${event.missionTarget ? worldMapIdentity.mission.icon : worldMapIdentity[event.mostWanted ? 'wanted' : 'event'].icon} ${event.label}`, point.x, point.y - 12, color);
   }
 
   private drawRepair(repair: MapRepair): void {
@@ -737,7 +789,7 @@ export class WorldMap {
       const remaining = Math.max(0, (repair.cooldownUntil ?? 0) - Date.now());
       const waypointed = this.state?.waypoint?.x === repair.x && this.state?.waypoint?.z === repair.z;
       if (remaining > 0 && !waypointed) return;
-      const color = remaining > 0 ? '#a88b92' : visualLanguage.repairHeart.color;
+      const color = remaining > 0 ? '#a88b92' : worldMapIdentity.repairHeart.color;
       this.context.fillStyle = color;
       this.context.font = 'bold 19px sans-serif';
       this.context.textAlign = 'center';
@@ -749,13 +801,13 @@ export class WorldMap {
     this.context.save();
     this.context.translate(point.x, point.y);
     this.context.rotate(Math.PI / 4);
-    this.context.strokeStyle = visualLanguage.repair.color;
+    this.context.strokeStyle = worldMapIdentity.repair.color;
     this.context.lineWidth = 2;
     this.context.strokeRect(-4, -4, 8, 8);
     this.context.restore();
-    this.context.fillStyle = visualLanguage.repair.color;
+    this.context.fillStyle = worldMapIdentity.repair.color;
     this.context.font = '700 8px ui-monospace, monospace';
     this.context.textAlign = 'center';
-    if (this.scale > 0.04) this.label(identityText('repair'), point.x, point.y - 8, visualLanguage.repair.color);
+    if (this.scale > 0.04) this.label(identityText('repair'), point.x, point.y - 8, worldMapIdentity.repair.color);
   }
 }

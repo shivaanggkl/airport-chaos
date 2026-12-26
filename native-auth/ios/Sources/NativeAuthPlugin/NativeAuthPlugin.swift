@@ -40,7 +40,7 @@ public final class NativeAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizatio
             return
         }
         if provider == "google" {
-            authenticateGoogle(call, nonce: nonce)
+            Task { @MainActor in self.authenticateGoogle(call, nonce: nonce) }
         } else if provider == "apple" {
             authenticateApple(call, nonce: nonce, state: state)
         } else {
@@ -48,17 +48,28 @@ public final class NativeAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizatio
         }
     }
 
-    private func authenticateGoogle(_ call: CAPPluginCall, nonce: String) {
+    @MainActor private func authenticateGoogle(_ call: CAPPluginCall, nonce: String) {
         guard let iosClientId = call.getString("iosClientId"), !iosClientId.isEmpty,
               let serverClientId = call.getString("serverClientId"), !serverClientId.isEmpty,
               let presenter = bridge?.viewController else {
             call.reject("Google sign-in is not configured.")
             return
         }
-        let expectedScheme = iosClientId.split(separator: ".").reversed().joined(separator: ".")
-        let registeredSchemes = (Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? [])
-            .flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        guard registeredSchemes.contains(expectedScheme) else {
+        let expectedScheme = iosClientId.components(separatedBy: ".").reversed().joined(separator: ".")
+        var callbacks = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+#if AIRPORT_CHAOS_COMMERCIAL && !AIRPORT_CHAOS_AD_TEST
+        // Both callbacks ship together. Only StoreKit's verified route can select one.
+        guard let review = NativePurchasePlugin.reviewSandbox else {
+            call.reject("App access is not verified.")
+            return
+        }
+        let name = "com.vadensoftware.airportchaos.google." + (review ? "staging" : "production")
+        callbacks = callbacks.filter { $0["CFBundleURLName"] as? String == name }
+#endif
+        guard callbacks.count == 1, callbacks[0]["CFBundleURLSchemes"] as? [String] == [expectedScheme],
+              let project = iosClientId.split(separator: "-").first,
+              serverClientId.hasPrefix(String(project) + "-"), serverClientId != iosClientId,
+              serverClientId.hasSuffix(".apps.googleusercontent.com") else {
             call.reject("Google sign-in is not configured for this iOS build.")
             return
         }

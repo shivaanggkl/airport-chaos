@@ -1,23 +1,48 @@
+export const bluejayRoyalSkyId = 'bluejay-royal-sky';
+export const bluejayRoyalBlueGoldId = 'bluejay-royal-blue-gold';
+export const bluejayCrimsonRedGoldId = 'bluejay-crimson-red-gold';
+export const nightowlChampagneLuxuryId = 'nightowl-champagne-luxury';
+
+export const defaultFirehawkAppearanceId = 'firehawk-stealth-gray';
+
+export function isWithdrawnAppearance(id) {
+  return id === 'firehawk-inferno' || id === 'firehawk-midnight-black';
+}
+
 export const cosmeticCatalog = [
-  ['bluejay-classic', 'livery', 'LEGACY WHITE', 'trainer', 'free', 0, 0, { base: 0xf4f7fb, primary: 0x3d7be0, accent: 0x7fd8f6 }],
-  ['bluejay-skybolt', 'livery', 'SKYWAVE BLUE', 'trainer', 'free', 0, 0, { base: 0x5aa9f4, primary: 0x77d8f2, accent: 0xc8d2dc }],
-  ['bluejay-aurora', 'livery', 'AURORA ROSE', 'trainer', 'free', 0, 0, { base: 0x9b7bea, primary: 0xf07cb4, accent: 0x67d6c7 }],
-  ['mammoth-sand', 'livery', 'LEGACY GOLD', 'cargo', 'credits', 1_500, 100, { base: 0xd8b76a, primary: 0xc7ccd2, accent: 0xa9783e }],
-  ['mammoth-arctic-rescue', 'livery', 'ARCTIC RESCUE', 'cargo', 'credits', 4_000, 300, { base: 0xd9e1e8, primary: 0xf39a5a, accent: 0x5b7fa3 }],
-  ['mammoth-desert-sand', 'livery', 'FOREST TITAN', 'cargo', 'credits', 2_500, 200, { base: 0x8fae73, primary: 0xc7b88c, accent: 0x626b73 }],
-  ['nightowl-forest', 'livery', 'LEGACY GREEN', 'privateJet', 'credits', 2_000, 100, { base: 0x4f9b71, primary: 0x8fd8b5, accent: 0xc6cfd5 }],
-  ['nightowl-midnight-executive', 'livery', 'AZURE EXECUTIVE', 'privateJet', 'credits', 3_500, 200, { base: 0x5b9fe3, primary: 0x9edcf6, accent: 0xc5cdd6 }],
-  ['nightowl-royal-violet', 'livery', 'ROYAL VIOLET', 'privateJet', 'credits', 5_000, 300, { base: 0x8f73d9, primary: 0xa8b0ba, accent: 0xd6b86a }],
-  ['firehawk-inferno', 'livery', 'FIREHAWK INFERNO', 'fighter', 'included', 0, 0, { base: 0xd73a46, primary: 0x4a5158, accent: 0xd4af37 }],
+  [bluejayRoyalSkyId, 'livery', 'ROYAL SKY', 'trainer', 'free', 0, 0, { base: 0xf1f3f5, primary: 0x112d58, accent: 0xffd028 }],
+  [bluejayRoyalBlueGoldId, 'livery', 'ROYAL BLUE & GOLD', 'trainer', 'credits', 1_500, 125, { base: 0x0052d9, primary: 0xf4f7fb, accent: 0xffc125 }],
+  [bluejayCrimsonRedGoldId, 'livery', 'CRIMSON RED & GOLD', 'trainer', 'credits', 1_500, 125, { base: 0xe50920, primary: 0xf4f7fb, accent: 0xffc125 }],
+  ['mammoth-sand', 'livery', 'LEGACY GOLD', 'cargo', 'credits', 15_000, 600, { base: 0xd8b76a, primary: 0xc7ccd2, accent: 0xa9783e }],
+  ['mammoth-arctic-rescue', 'livery', 'ARCTIC RESCUE', 'cargo', 'credits', 15_000, 600, { base: 0xd9e1e8, primary: 0xf39a5a, accent: 0x5b7fa3 }],
+  ['mammoth-desert-sand', 'livery', 'FOREST TITAN', 'cargo', 'credits', 15_000, 600, { base: 0x8fae73, primary: 0xc7b88c, accent: 0x626b73 }],
+  ['nightowl-sunset-red', 'livery', 'SUNSET RED', 'privateJet', 'credits', 15_000, 600, { base: 0xe8f2fa, primary: 0xb92832, accent: 0x5c2027 }],
+  [nightowlChampagneLuxuryId, 'livery', 'CHAMPAGNE LUXURY', 'privateJet', 'credits', 15_000, 600, { base: 0xf0d9ad, primary: 0x286b70, accent: 0xc6a477 }],
+  ['firehawk-inferno', 'livery', 'FIREHAWK INFERNO', 'fighter', 'tokens', 0, 2_400, { base: 0x929da7, primary: 0xd52030, accent: 0x84919d }],
+  ['firehawk-midnight-black', 'livery', 'MIDNIGHT BLACK', 'fighter', 'tokens', 0, 2_400, { base: 0x35404c, primary: 0xf0c764, accent: 0x87929c }],
+  ['firehawk-stealth-gray', 'livery', 'STEALTH GRAY', 'fighter', 'tokens', 0, 2_400, { base: 0x81878a, primary: 0x7d8386, accent: 0x969a99 }],
 ].map(([id, category, displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, visualConfig]) => ({
-  id, category, displayName, description: displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, requiredLevel: 0, visualConfig,
+  id, category, displayName, description: displayName, aircraftRestriction, unlockType, creditPrice, skyTokenPrice, requiredLevel: 0, visualConfig, retired: isWithdrawnAppearance(id),
 }));
 
-export const defaultCosmeticIds = ['bluejay-classic', 'bluejay-skybolt', 'bluejay-aurora'];
+export function isBluejaySkyDuelPaint(cosmeticId) {
+  return cosmeticId === bluejayRoyalBlueGoldId || cosmeticId === bluejayCrimsonRedGoldId;
+}
+
+export function isStandaloneBluejayPaint(cosmeticId) {
+  return cosmeticId === bluejayRoyalSkyId || isBluejaySkyDuelPaint(cosmeticId);
+}
+
 export const fallbackLiveryIds = Object.freeze({
-  trainer: 'bluejay-skybolt',
+  trainer: bluejayRoyalSkyId,
   cargo: undefined,
   privateJet: undefined,
-  fighter: 'firehawk-inferno',
+  fighter: defaultFirehawkAppearanceId,
 });
-export const includedCosmeticIds = Object.freeze({ fighter: 'firehawk-inferno' });
+
+export function cosmeticUnlockPrice(item, currency = 'CREDITS') {
+  if (item.retired) return undefined;
+  if (item.unlockType !== 'credits' && item.unlockType !== 'tokens') return undefined;
+  if (currency === 'CREDITS' && item.unlockType === 'tokens') return undefined;
+  return currency === 'SKY_TOKENS' ? item.skyTokenPrice : item.creditPrice;
+}

@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { applyAircraftCosmetics } from '../../client/src/aircraft-cosmetics.js';
-import { aircraftFlightEnvelope, FLIGHT_UNITS_PER_METER } from '../../shared/aircraft-flight-envelope.mjs';
+import { aircraftFlightEnvelope, FLIGHT_UNITS_PER_METER, KNOTS_PER_METER_PER_SECOND } from '../../shared/aircraft-flight-envelope.mjs';
 import { cosmeticCatalog } from '../../shared/cosmetics.mjs';
 import { generateDallasSkyline, dallasFacadePalette, dallasFacadePatterns, skylineAirportExcluded } from '../../shared/dallas-skyline.mjs';
 import { cityAirports } from '../../shared/city-airports.mjs';
 
 test('every aircraft has a fast finite envelope, with independent safe ground handling',()=>{
   for(const envelope of Object.values(aircraftFlightEnvelope)){
-    assert.ok(envelope.topSpeed>=5000);
     assert.equal(envelope.maxSpeed*FLIGHT_UNITS_PER_METER,envelope.topSpeed);
     assert.ok(Object.values(envelope).every(value=>Number.isFinite(value)&&value>0));
     assert.ok(envelope.groundMaxSpeed<envelope.maxSpeed/5);
@@ -18,21 +17,30 @@ test('every aircraft has a fast finite envelope, with independent safe ground ha
   assert.ok(aircraftFlightEnvelope.fighter.maxSpeed>aircraftFlightEnvelope.privateJet.maxSpeed);
   assert.ok(aircraftFlightEnvelope.cargo.acceleration/aircraftFlightEnvelope.cargo.inertia<aircraftFlightEnvelope.trainer.acceleration/aircraftFlightEnvelope.trainer.inertia);
 });
+test('aircraft normal and Boost caps match the tuned HUD speeds in mph',()=>{
+  const mphPerMeterPerSecond=KNOTS_PER_METER_PER_SECOND*1.150779448;
+  const expected={trainer:[3600,4608],cargo:[4200,5250],privateJet:[5400,7020],fighter:[6000,8100]};
+  for(const [type,[normalMph,boostMph]] of Object.entries(expected)){
+    const envelope=aircraftFlightEnvelope[type];
+    assert.equal(Math.round(envelope.maxSpeed*mphPerMeterPerSecond),normalMph,type);
+    assert.equal(Math.round(envelope.maxSpeed*envelope.boostMaxSpeed*mphPerMeterPerSecond),boostMph,type);
+  }
+});
 test('cosmetic path isolates instances, preserves glass and repaints late loaded paint slots',()=>{
   const shared = new THREE.MeshStandardMaterial({color:0xffffff}); shared.name='AC_LIVERY_PRIMARY';
   const glass = new THREE.MeshStandardMaterial({color:0x123456}); glass.name='AC_GLASS';
   const root=new THREE.Group(),other=new THREE.Mesh(new THREE.BoxGeometry(),shared);
   const paint=new THREE.Mesh(new THREE.BoxGeometry(),shared);root.add(paint,new THREE.Mesh(new THREE.BoxGeometry(),glass));
-  const equipped={'livery:trainer':'bluejay-aurora'};
+  const equipped={'livery:trainer':'bluejay-crimson-red-gold'};
   applyAircraftCosmetics(root,'trainer',equipped);
-  assert.equal(paint.material.color.getHex(),0xf07cb4);assert.equal(other.material.color.getHex(),0xffffff);assert.equal(glass.color.getHex(),0x123456);
+  assert.equal(paint.material.color.getHex(),0xe50920);assert.equal(other.material.color.getHex(),0xffffff);assert.equal(glass.color.getHex(),0x123456);
   const late=new THREE.Mesh(new THREE.BoxGeometry(),shared);root.add(late);
   applyAircraftCosmetics(root,'trainer',root.userData.equippedCosmetics);
-  assert.equal(late.material.color.getHex(),0xf07cb4);
+  assert.equal(late.material.color.getHex(),0xe50920);
   applyAircraftCosmetics(root,'trainer',{'livery:trainer':'unknown'});
-  assert.equal(paint.material.color.getHex(),0x77d8f2);
-  assert.equal(cosmeticCatalog.length,10);
-  assert.deepEqual(Object.fromEntries(['trainer','cargo','privateJet','fighter'].map(type=>[type,cosmeticCatalog.filter(item=>item.aircraftRestriction===type).length])),{trainer:3,cargo:3,privateJet:3,fighter:1});
+  assert.equal(paint.material.color.getHex(),0x626b73);
+  assert.equal(cosmeticCatalog.filter(item=>!item.retired).length,9);
+  assert.deepEqual(Object.fromEntries(['trainer','cargo','privateJet','fighter'].map(type=>[type,cosmeticCatalog.filter(item=>item.aircraftRestriction===type&&!item.retired).length])),{trainer:3,cargo:3,privateJet:2,fighter:1});
 });
 test('Dallas core is deterministic, at least 80% high-rise, with 15 facades and safe airport approaches',()=>{
   const buildings=generateDallasSkyline(cityAirports.dallas);
@@ -48,7 +56,6 @@ test('equipped paint survives aircraft changes, a city arrival, and a reopened p
   const {PlayerProfileStore}=await import('./player-profiles.js');
   const path=join(mkdtempSync(join(tmpdir(),'airport-paint-')),'profiles.sqlite');
   const db=new PlayerProfileStore(path);db.getOrCreate('paint-pilot','Pilot');db.awardServerReward('paint-pilot',50000);
-  assert.equal(db.purchaseAircraft('paint-pilot','cargo').ok,true);
   assert.equal(db.purchaseCosmetic('paint-pilot','mammoth-arctic-rescue').ok,true);
   assert.equal(db.equipCosmetic('paint-pilot','mammoth-arctic-rescue').ok,true);
   assert.equal(db.equipAircraft('paint-pilot','cargo')?.selectedAircraft,'cargo');

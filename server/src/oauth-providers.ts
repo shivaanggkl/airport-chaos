@@ -1,3 +1,4 @@
+import { releaseEnvironment } from './release-config.js';
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type JsonWebKey } from 'node:crypto';
 
 export type OAuthProvider = 'google' | 'apple';
@@ -6,6 +7,7 @@ export type NativeAuthPlatform = 'ios' | 'android';
 export type OAuthProviderConfig = {
   provider: OAuthProvider;
   clientId: string;
+  dedicatedGoogleProject?: boolean;
   clientSecret?: string;
   redirectUri: string;
   teamId?: string;
@@ -58,19 +60,62 @@ function privateKeyEnv(value: string | undefined): string | undefined {
   return stringEnv(value)?.replace(/\\n/g, '\n');
 }
 
+// SHA-256 fingerprints of the approved public client IDs. A valid callback
+// alone cannot detect a credential copied from the wrong Render environment.
+const googleAudiences = {
+  staging: {
+    ios: '7c8c456de3ca61fb66a463014481aa7f6635c7975c35106feeaf47778a32e9c4',
+    legacy: 'dd912afa9be4c2d7667ca34a198f9e310e4cb97d860b351fd75b11f94887e04e',
+    web: '8d9b1215a516471f0a2a523fad85f14dcabc41de0e90f3b6612dd137fd6a3de5',
+  },
+  production: {
+    ios: '9c9ee4a67694297885cec00d8e3fd30b68f4ce0c1ced5c0bf422b563248a23ce',
+    legacy: 'd4fe72f51cb06a22bcc34a68cdd54fb70690f9fd2d88e8ebe35c0580990ee066',
+    web: '385ac3427e318bd7b2e8d9b5e3e5843865018925952289fcc290f2371d2df86d',
+  },
+};
+
+function fingerprint(id: string) {
+  return createHash('sha256').update(id).digest('hex');
+}
+
+export function checkGoogleDeployment(env: NodeJS.ProcessEnv = process.env): void {
+  const release = releaseEnvironment(env);
+  if (release !== 'staging' && release !== 'production') return;
+  const expected = googleAudiences[release];
+  const web = stringEnv(env.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
+  const android = stringEnv(env.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ?? web);
+  const ios = stringEnv(env.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
+  if ((web && ![expected.legacy, expected.web].includes(fingerprint(web))) ||
+      (android && fingerprint(android) !== expected.legacy) ||
+      (ios && !nativeProviderConfig('google', 'ios', env)) ||
+      (web && !providerConfig('google', env))) {
+    throw new Error('[config] Check Google web credentials, callback, iOS client and Android audience for this environment.');
+  }
+}
+
 export function providerConfig(provider: OAuthProvider, environment: NodeJS.ProcessEnv = process.env): OAuthProviderConfig | undefined {
+  if (releaseEnvironment(environment) === 'unknown' || !environment.AIRPORT_CHAOS_WEB_ORIGIN) return undefined;
+  const callback = environment.AIRPORT_CHAOS_WEB_ORIGIN + '/api/auth/oauth/' + provider + '/callback';
   if (provider === 'google') {
     const clientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
     const redirectUri = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_REDIRECT_URI);
-    if (!clientId || !redirectUri) return undefined;
-    return { provider, clientId, redirectUri, clientSecret: stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET) };
+    const clientSecret = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_SECRET);
+    if (!clientId || !clientSecret || redirectUri !== callback) return undefined;
+    const release = releaseEnvironment(environment);
+    const dedicatedGoogleProject = (release === 'production' || release === 'staging') &&
+      fingerprint(clientId) === googleAudiences[release].web;
+    return { provider, clientId, redirectUri, clientSecret, dedicatedGoogleProject };
   }
   const clientId = stringEnv(environment.AIRPORT_CHAOS_APPLE_CLIENT_ID);
   const redirectUri = stringEnv(environment.AIRPORT_CHAOS_APPLE_REDIRECT_URI);
   const teamId = stringEnv(environment.AIRPORT_CHAOS_APPLE_TEAM_ID);
   const keyId = stringEnv(environment.AIRPORT_CHAOS_APPLE_KEY_ID);
   const privateKey = privateKeyEnv(environment.AIRPORT_CHAOS_APPLE_PRIVATE_KEY);
-  if (!clientId || !redirectUri || !teamId || !keyId || !privateKey) return undefined;
+  if (!clientId || redirectUri !== callback || !teamId || !keyId || !privateKey) return undefined;
+  try {
+    if (createPrivateKey(privateKey).asymmetricKeyDetails?.namedCurve !== 'prime256v1') return undefined;
+  } catch { return undefined; }
   return { provider, clientId, redirectUri, teamId, keyId, privateKey };
 }
 
@@ -83,13 +128,22 @@ export function nativeProviderConfig(
     if (platform !== 'ios') return undefined;
     return { provider, platform, audience: 'com.vadensoftware.airportchaos' };
   }
-  const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
-  if (!serverClientId) return undefined;
+  const release = releaseEnvironment(environment);
+  if (release === 'unknown') return undefined;
   if (platform === 'ios') {
+    // The same dedicated project issues the iOS client and its backend audience.
+    // Never send the legacy Android audience to an iOS login or deletion request.
+    const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
     const iosClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_IOS_CLIENT_ID);
-    if (!iosClientId) return undefined;
+    if (!serverClientId || !iosClientId || serverClientId === iosClientId) return undefined;
+    if (release !== 'local' && (fingerprint(serverClientId) !== googleAudiences[release].web ||
+        fingerprint(iosClientId) !== googleAudiences[release].ios)) return undefined;
     return { provider, platform, audience: serverClientId, iosClientId, serverClientId };
   }
+  // Preserve Android's existing audience and explicit empty disable switch.
+  const serverClientId = stringEnv(environment.AIRPORT_CHAOS_GOOGLE_NATIVE_SERVER_CLIENT_ID ??
+    environment.AIRPORT_CHAOS_GOOGLE_CLIENT_ID);
+  if (!serverClientId) return undefined;
   return { provider, platform, audience: serverClientId, serverClientId };
 }
 
@@ -102,10 +156,11 @@ function parseJwtPart<T>(value: string): T {
   catch { throw new Error('Provider authentication failed.'); }
 }
 
-function exactAudience(claims: JwtClaims, expected: string): boolean {
+function exactAudience(provider: OAuthProvider, claims: JwtClaims, expected: string): boolean {
   if (claims.aud === expected) return true;
   if (!Array.isArray(claims.aud) || !claims.aud.every((entry) => typeof entry === 'string') || !claims.aud.includes(expected)) return false;
-  return claims.aud.length === 1 || claims.azp === expected;
+  // A Google flow trusts only its own audience, never a web/native or environment mix.
+  return claims.aud.length === 1 || (provider === 'apple' && claims.azp === expected);
 }
 
 function verifiedEmail(claims: JwtClaims): string | undefined {
@@ -128,7 +183,7 @@ function verifiedGoogleAvatar(value: unknown): string | undefined {
 export function verifyProviderIdToken(
   provider: OAuthProvider,
   token: string,
-  expected: { clientId: string; nonce: string; now?: number },
+  expected: { clientId: string; nonce: string; now?: number; platform?: NativeAuthPlatform; iosClientId?: string },
   jwks: Jwks,
 ): VerifiedProviderIdentity {
   const parts = token.split('.');
@@ -145,9 +200,18 @@ export function verifyProviderIdToken(
   if (!signatureValid) throw new Error('Provider authentication failed.');
 
   const nowSeconds = Math.floor((expected.now ?? Date.now()) / 1_000);
-  const issuerValid = provider === 'google' ? googleIssuer.has(String(claims.iss)) : claims.iss === 'https://appleid.apple.com';
-  if (!issuerValid || !exactAudience(claims, expected.clientId)) throw new Error('Provider authentication failed.');
-  if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds || typeof claims.iat !== 'number' || claims.iat > nowSeconds + 60) throw new Error('Provider authentication failed.');
+  const issuerValid = provider === 'google' ? typeof claims.iss === 'string' && googleIssuer.has(claims.iss) : claims.iss === 'https://appleid.apple.com';
+  if (!issuerValid || !exactAudience(provider, claims, expected.clientId)) throw new Error('Provider authentication failed.');
+  // Google iOS tokens target the web audience but identify the presenting app
+  // separately. A web code exchange may omit azp or name only the web client.
+  if (provider === 'google') {
+    if (expected.platform === 'ios' && (!expected.iosClientId || claims.azp !== expected.iosClientId))
+      throw new Error('Provider authentication failed.');
+    if (!expected.platform && claims.azp !== undefined && claims.azp !== expected.clientId)
+      throw new Error('Provider authentication failed.');
+  }
+  if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
+      typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 || claims.iat >= claims.exp) throw new Error('Provider authentication failed.');
   if (claims.nonce !== expected.nonce) throw new Error('Provider authentication failed.');
   if (typeof claims.sub !== 'string' || claims.sub.length < 1 || claims.sub.length > 255) throw new Error('Provider authentication failed.');
 
@@ -218,7 +282,7 @@ export async function verifyNativeProviderToken(
     throw new Error('Provider authentication failed.');
   }
   const jwksUri = providerMetadata[config.provider].jwksUri;
-  const expected = { clientId: config.audience, nonce };
+  const expected = { clientId: config.audience, platform: config.platform, iosClientId: config.iosClientId, nonce };
   try {
     return verifyProviderIdToken(config.provider, token, expected, await fetchJwks(jwksUri, fetcher));
   } catch {
@@ -226,11 +290,11 @@ export async function verifyNativeProviderToken(
   }
 }
 
-export async function exchangeAndVerifyProviderCode(
+async function verifiedGrant(
   config: OAuthProviderConfig,
   values: { code: string; nonce: string; codeVerifier?: string },
   fetcher: typeof fetch = fetch,
-): Promise<VerifiedProviderIdentity> {
+) {
   const form = new URLSearchParams({
     grant_type: 'authorization_code', code: values.code, client_id: config.clientId,
     redirect_uri: config.redirectUri,
@@ -247,16 +311,55 @@ export async function exchangeAndVerifyProviderCode(
     body: form, signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error('Provider authentication failed.');
-  const payload = await response.json() as { id_token?: unknown };
+  const payload = await response.json() as { id_token?: unknown; access_token?: unknown; refresh_token?: unknown };
   if (typeof payload.id_token !== 'string') throw new Error('Provider authentication failed.');
   const jwksUri = providerMetadata[config.provider].jwksUri;
   const expected = { clientId: config.clientId, nonce: values.nonce };
+  let identity: VerifiedProviderIdentity;
   try {
-    return verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher));
+    identity = verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher));
   } catch {
     // Refresh once for normal provider key rotation; the caller still receives only a generic failure.
-    return verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher, true));
+    identity = verifyProviderIdToken(config.provider, payload.id_token, expected, await fetchJwks(jwksUri, fetcher, true));
   }
+  return { identity, payload };
+}
+
+export async function exchangeAndVerifyProviderCode(
+  config: OAuthProviderConfig,
+  values: { code: string; nonce: string; codeVerifier?: string },
+  fetcher: typeof fetch = fetch,
+): Promise<VerifiedProviderIdentity> {
+  return (await verifiedGrant(config, values, fetcher)).identity;
+}
+
+// Only a fresh, signed provider response for the exact requesting account may
+// authorize revocation. Never store or expose the grant, even when delivery fails.
+export async function verifyAndRevokeForDeletion(
+  config: OAuthProviderConfig,
+  values: { code: string; nonce: string; codeVerifier?: string },
+  accept: (identity: VerifiedProviderIdentity) => boolean,
+  fetcher: typeof fetch = fetch,
+): Promise<'mismatch' | 'pending' | 'revoked'> {
+  const { identity, payload } = await verifiedGrant(config, values, fetcher);
+  if (!accept(identity)) return 'mismatch';
+  // Google revokes access across the entire project. A legacy client shares
+  // its project with other applications, including during a rollback.
+  if (config.provider === 'google' && !config.dedicatedGoogleProject) return 'pending';
+  const refresh = typeof payload.refresh_token === 'string' && !!payload.refresh_token;
+  const token = refresh ? payload.refresh_token : payload.access_token;
+  if (typeof token !== 'string' || !token) return 'pending';
+  try {
+    const body = new URLSearchParams({ token });
+    if (config.provider === 'apple') {
+      body.set('client_id', config.clientId);
+      body.set('client_secret', appleClientSecret(config));
+      body.set('token_type_hint', refresh ? 'refresh_token' : 'access_token');
+    }
+    const endpoint = config.provider === 'apple' ? 'https://appleid.apple.com/auth/revoke' : 'https://oauth2.googleapis.com/revoke';
+    const response = await fetcher(endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    return response.status === 200 ? 'revoked' : 'pending';
+  } catch { return 'pending'; }
 }
 
 export function pkceChallenge(verifier: string): string {

@@ -1,3 +1,4 @@
+import { apiUrl } from './transport';
 import { Capacitor } from '@capacitor/core';
 import { legalConfig } from '../../shared/legal-config.mjs';
 
@@ -17,7 +18,7 @@ export const gameBrand = {
 } as const;
 
 export function legalPolicyHref(path: string): string {
-  return Capacitor.isNativePlatform() ? new URL(path, gameBrand.gameUrl).href : path;
+  return Capacitor.isNativePlatform() ? apiUrl(path).href : path;
 }
 
 let logoPromise: Promise<HTMLImageElement | null> | undefined;
@@ -36,8 +37,15 @@ export function loadAirportChaosLogo(): Promise<HTMLImageElement | null> {
   return logoPromise;
 }
 
-export async function mountAirportChaosLogo(container: HTMLElement, className: string): Promise<void> {
-  const source = await loadAirportChaosLogo();
+export async function mountAirportChaosLogo(container: HTMLElement, className: string, preferredUrl?: string): Promise<void> {
+  const preferred = preferredUrl ? await new Promise<HTMLImageElement | null>(resolve => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = preferredUrl;
+  }) : null;
+  const source = preferred ?? await loadAirportChaosLogo();
   if (!source || !container.isConnected) return;
   const image = document.createElement('img');
   image.src = source.src;
@@ -46,22 +54,4 @@ export async function mountAirportChaosLogo(container: HTMLElement, className: s
   image.decoding = 'async';
   container.replaceChildren(image);
   container.classList.add('has-brand-logo');
-}
-
-export function mountCompactBrandFooter(container: HTMLElement): void {
-  const footer = document.createElement('div');
-  footer.className = 'intro-brand-footer';
-  const identity = document.createElement('span');
-  identity.textContent = `${gameBrand.gameName} • Built by ${gameBrand.studioName}`;
-  const links = document.createElement('nav');
-  links.setAttribute('aria-label', 'Legal and support');
-  for (const [label, href] of [['Terms', legalConfig.policyRoutes.terms], ['Privacy', legalConfig.policyRoutes.privacy], ['Refund', legalConfig.policyRoutes.refund], ['Support', legalConfig.policyRoutes.support]] as const) {
-    const link = document.createElement('a');
-    link.href = legalPolicyHref(href);
-    link.textContent = label;
-    link.target = '_blank'; link.rel = 'noopener noreferrer';
-    links.append(link);
-  }
-  footer.append(identity, links);
-  container.replaceChildren(footer);
 }

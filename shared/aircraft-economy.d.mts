@@ -14,6 +14,7 @@ export const firehawkProduct: Readonly<{
   entitlement: 'REDSPEAR_FIGHTER_PREMIUM';
 }>;
 export const REDSPEAR_TRIAL_DURATION_MS: number;
+export const aircraftCatalogOrder: readonly StableAircraftType[];
 export const aircraftDisplayOrder: readonly StableAircraftType[];
 export const aircraftEconomy: Readonly<Record<StableAircraftType, AircraftEconomyEntry>>;
 export function aircraftCreditPrice(type: StableAircraftType): number | undefined;

@@ -1,6 +1,10 @@
+import { disposeAircraftRig, updateAircraftControlSurfaces } from './aircraft-control-surfaces';
 import * as THREE from 'three';
 import { attachAircraftAsset, type AircraftAssetType } from './assets';
+import { aircraftPresentationDimensions } from './aircraft';
+import { remoteAircraftVisualScale } from '../../shared/remote-aircraft-visual-rules.mjs';
 import type { EntityType, EventCombatMode } from './entity-types';
+import type { CityTimeOfDay } from './city-visuals';
 
 export type AmbientTrafficKind = 'civilian' | 'privateJet' | 'cargo' | 'helicopter' | 'highAltitude';
 export type AmbientTrafficWaypoint = { x: number; z: number; altitude: number };
@@ -30,6 +34,8 @@ export type AtmosphereZone = {
 export type AmbientTrafficConfig = {
   routes: ReadonlyArray<AmbientTrafficRoute>;
   clouds?: ReadonlyArray<AmbientCloud>;
+  maxVisibleCloudClusters?: number;
+  prioritizeVisibleClouds?: boolean;
   atmosphereZones?: ReadonlyArray<AtmosphereZone>;
 };
 export type EventTrafficVisualState = {
@@ -40,7 +46,7 @@ export type EventTrafficVisualState = {
   eventCombatMode?: EventCombatMode;
 };
 
-type CloudCluster = { group: THREE.Group; cloud: AmbientCloud; distance: number };
+type CloudCluster = { group: THREE.Group; cloud: AmbientCloud; distance: number; priority: number };
 type StormCell = { zone: AtmosphereZone; group: THREE.Group; lightning: THREE.Line; distance: number };
 
 type Actor = {
@@ -55,6 +61,7 @@ type Actor = {
   rotor?: THREE.Object3D;
   contrail?: THREE.Group;
   eventMarker?: THREE.Sprite;
+  visualSpan: number;
   segment: number;
   segmentProgress: number;
   previousPosition: THREE.Vector3;
@@ -101,6 +108,8 @@ const farImpostorStart = 7_500;
 const farImpostorBlendEnd = 9_000;
 const forward = new THREE.Vector3(0, 0, -1);
 const direction = new THREE.Vector3();
+const cloudViewDirection = new THREE.Vector3();
+const cloudOffset = new THREE.Vector3();
 const trafficBodyGeometry = new THREE.CapsuleGeometry(0.45, 2.8, 4, 8);
 const trafficWingGeometry = new THREE.BoxGeometry(1, 1, 1);
 const rotorGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -212,10 +221,7 @@ const ambientImpostorMaterial = new THREE.SpriteMaterial({ map: impostorTexture,
 const eventImpostorMaterial = new THREE.SpriteMaterial({ map: impostorTexture, color: 0xffc25d, transparent: true, opacity: 0, depthWrite: false });
 
 function aircraftDimensions(type: AircraftAssetType | undefined): { length: number; span: number } {
-  if (type === 'cargo') return { length: 8.9, span: 11.5 };
-  if (type === 'privateJet') return { length: 9, span: 7.2 };
-  if (type === 'fighter') return { length: 8.5, span: 6.8 };
-  return { length: 6.6, span: 8.4 };
+  return aircraftPresentationDimensions[type ?? 'trainer'];
 }
 
 function createAirframe(type: AircraftAssetType | undefined): { detail: THREE.Group; silhouette: THREE.Mesh } {
@@ -230,7 +236,7 @@ function createAirframe(type: AircraftAssetType | undefined): { detail: THREE.Gr
   wing.scale.set(dimensions.span, 0.12, Math.max(0.8, dimensions.length * 0.16));
   fallback.add(wing);
   detail.add(fallback);
-  if (type) attachAircraftAsset(detail, fallback, type, dimensions.length, dimensions.span);
+  if (type) attachAircraftAsset(detail, fallback, type, dimensions.length, dimensions.span, undefined, detail, true);
 
   const silhouette = new THREE.Mesh(silhouetteGeometry, silhouetteMaterial);
   silhouette.scale.set(dimensions.span * 1.7, 1, dimensions.length * 1.7);
@@ -269,8 +275,12 @@ export class AmbientTrafficSystem {
   private simulationAccumulator = 0;
   private elapsed = 0;
   private readonly ambientEnabled: boolean;
+  private readonly maxVisibleCloudClusters: number;
+  private readonly prioritizeVisibleClouds: boolean;
   private tutorialMode = false;
+  private missionFocus = false;
   setTutorialMode(active: boolean): void { this.tutorialMode = active; }
+  setMissionFocus(active: boolean): void { this.missionFocus = active; }
   private nearestAmbientRoute = Number.POSITIVE_INFINITY;
 
   constructor(
@@ -284,14 +294,16 @@ export class AmbientTrafficSystem {
     // the same deterministic traffic without a second AI implementation.
     this.eventRoutes = config.routes;
     this.ambientEnabled = ambientEnabled;
+    this.maxVisibleCloudClusters = config.maxVisibleCloudClusters ?? maxCloudClusters;
+    this.prioritizeVisibleClouds = config.prioritizeVisibleClouds ?? false;
     this.atmosphereZones = config.atmosphereZones ?? [];
     if (config.clouds?.length) this.addClouds(config.clouds);
     if (this.atmosphereZones.length) this.addAtmosphereZones(this.atmosphereZones);
   }
 
-  setTimeOfDay(preset: 'day' | 'dusk'): void {
+  setTimeOfDay(preset: CityTimeOfDay): void {
     const dusk = preset === 'dusk';
-    cloudMaterial.color.setHex(dusk ? 0xbac4dc : 0xf4fbff);
+    cloudMaterial.color.setHex(dusk ? 0xbac4dc : preset === 'evening' ? 0xf5e9df : 0xf4fbff);
     cloudMaterial.opacity = dusk ? 0.64 : 0.7;
     stormCloudMaterial.color.setHex(dusk ? 0x8995b2 : 0xd4dbe0);
     stormCloudMaterial.opacity = dusk ? 0.62 : 0.68;
@@ -305,15 +317,17 @@ export class AmbientTrafficSystem {
       this.syncAmbientRoutes(playerPosition);
       for (const actor of this.actors) if (!actor.serverControlled) this.advance(actor, tickSeconds);
       this.updateLod(playerPosition, camera);
-      this.updateClouds(playerPosition);
+      this.updateClouds(playerPosition, camera);
       this.updateAtmosphere(playerPosition);
     }
     const blend = this.simulationAccumulator / tickSeconds;
     for (const actor of this.actors) {
       actor.root.position.lerpVectors(actor.previousPosition, actor.targetPosition, blend);
       actor.root.quaternion.slerpQuaternions(actor.previousQuaternion, actor.targetQuaternion, blend);
-      actor.root.visible = !this.tutorialMode && (actor.detailVisible || actor.silhouetteVisible || actor.impostorVisible);
+      actor.root.visible = !this.tutorialMode && !this.missionFocus && (actor.detailVisible || actor.silhouetteVisible || actor.impostorVisible);
       actor.detail.visible = actor.detailVisible;
+      updateAircraftControlSurfaces(actor.detail, delta, actor.root.visible && actor.detailVisible, 0,
+        actor.root.quaternion, actor.root.position);
       actor.silhouette.visible = actor.silhouetteVisible;
       actor.impostor.visible = actor.impostorVisible;
       if (actor.eventMarker) actor.eventMarker.visible = actor.root.visible;
@@ -480,6 +494,8 @@ export class AmbientTrafficSystem {
     const root = new THREE.Group();
     root.name = `ambient-traffic-${route.id}`;
     if (route.kind === 'helicopter') root.scale.setScalar(1.55);
+    const visualScale = route.kind === 'helicopter' ? 0.5 : 1;
+    visual.detail.scale.setScalar(visualScale);
     const silhouetteMaterial = (visual.silhouette.material as THREE.MeshBasicMaterial).clone();
     silhouetteMaterial.opacity = 0;
     visual.silhouette.material = silhouetteMaterial;
@@ -488,7 +504,10 @@ export class AmbientTrafficSystem {
     impostor.visible = false;
     root.add(visual.detail, visual.silhouette, impostor);
     const eventMarker = route.entityType === 'event' ? createEventMarker() : undefined;
-    if (eventMarker) root.add(eventMarker);
+    if (eventMarker) {
+      eventMarker.position.y = (route.kind === 'helicopter' ? 4.6 : aircraftDimensions(route.aircraftType).span) * visualScale * 0.3;
+      root.add(eventMarker);
+    }
     let contrail: THREE.Group | undefined;
     if (route.kind === 'highAltitude') {
       contrail = this.createContrail();
@@ -506,6 +525,7 @@ export class AmbientTrafficSystem {
       rotor: visual.rotor,
       contrail,
       eventMarker,
+      visualSpan: (route.kind === 'helicopter' ? 4.6 : aircraftDimensions(route.aircraftType).span) * visualScale,
       segment: 0,
       segmentProgress: 0,
       previousPosition: new THREE.Vector3(),
@@ -546,6 +566,10 @@ export class AmbientTrafficSystem {
     let detailed = 0;
     let silhouettes = 0;
     for (const { actor, distance } of candidates) {
+      const visualScale = remoteAircraftVisualScale(distance) * (actor.route.kind === 'helicopter' ? 0.5 : 1);
+      actor.detail.scale.setScalar(visualScale);
+      actor.visualSpan = (actor.route.kind === 'helicopter' ? 4.6 : aircraftDimensions(actor.route.aircraftType).span) * visualScale;
+      if (actor.eventMarker) actor.eventMarker.position.y = actor.visualSpan * 0.3;
       const isHighAltitude = actor.route.kind === 'highAltitude';
       const maxDistance = isHighAltitude ? highAltitudeDistance : silhouetteDistance;
       const rootLimit = maxDistance + (actor.detailVisible || actor.silhouetteVisible ? visibilityHysteresis : -visibilityHysteresis);
@@ -580,7 +604,7 @@ export class AmbientTrafficSystem {
     const worldPerPixel = distance * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) / viewportHeight;
     const boost = actor.entityType === 'event' ? 1.2 : actor.route.kind === 'helicopter' ? 1.12 : 1;
     const targetPixels = (distance <= 8_000 ? 10 : 7.5) * boost;
-    const targetWidth = THREE.MathUtils.clamp(worldPerPixel * targetPixels, 12, 150);
+    const targetWidth = THREE.MathUtils.clamp(Math.max(worldPerPixel * targetPixels, actor.visualSpan), 12, 220);
     const baseWidth = Math.max(1, actor.silhouetteBaseScale.x * 2);
     const silhouetteScale = THREE.MathUtils.clamp(targetWidth / baseWidth, 1, 9);
     actor.silhouette.scale.copy(actor.silhouetteBaseScale).multiplyScalar(silhouetteScale);
@@ -630,6 +654,7 @@ export class AmbientTrafficSystem {
   }
 
   private disposeActor(actor: Actor): void {
+    disposeAircraftRig(actor.detail);
     this.scene.remove(actor.root);
     actor.silhouetteMaterial.dispose();
     actor.impostorMaterial.dispose();
@@ -656,10 +681,12 @@ export class AmbientTrafficSystem {
         const puff = new THREE.Sprite(cloudMaterial);
         puff.position.set(offsetX * cloud.width, offsetY * cloud.depth, offsetZ * cloud.depth);
         puff.scale.set(cloud.width * scale, cloud.depth * scale, 1);
+        puff.updateMatrix();
+        puff.matrixAutoUpdate = false;
         cluster.add(puff);
       }
       this.cloudGroup.add(cluster);
-      this.cloudClusters.push({ group: cluster, cloud, distance: Number.POSITIVE_INFINITY });
+      this.cloudClusters.push({ group: cluster, cloud, distance: Number.POSITIVE_INFINITY, priority: Number.POSITIVE_INFINITY });
     }
     this.scene.add(this.cloudGroup);
   }
@@ -710,18 +737,33 @@ export class AmbientTrafficSystem {
     }
   }
 
-  private updateClouds(playerPosition: THREE.Vector3): void {
+  private updateClouds(playerPosition: THREE.Vector3, camera: THREE.PerspectiveCamera): void {
     const wrap = (value: number, center: number): number =>
       center + THREE.MathUtils.euclideanModulo(value - center + cloudPatternSpan * 0.5, cloudPatternSpan) - cloudPatternSpan * 0.5;
+    camera.getWorldDirection(cloudViewDirection);
     for (const cluster of this.cloudClusters) {
       const x = wrap(cluster.cloud.x, playerPosition.x);
       const z = wrap(cluster.cloud.z, playerPosition.z);
       cluster.group.position.set(x, this.heightAt(x, z) + cluster.cloud.altitude, z);
-      cluster.distance = Math.hypot(x - playerPosition.x, z - playerPosition.z);
+      // Select nearby clouds in three dimensions. Horizontal-only ranking
+      // filled the low sky while leaving a climbing pilot with no cloud layer.
+      cluster.distance = cluster.group.position.distanceTo(playerPosition);
+      cloudOffset.copy(cluster.group.position).sub(camera.position);
+      const alignment = cloudOffset.dot(cloudViewDirection) / Math.max(cloudOffset.length(), 1);
+      // Spend the small visible-cloud budget on the pilot's view, rather than
+      // hiding most of it behind the aircraft or outside the camera frustum.
+      cluster.priority = cluster.distance + (this.prioritizeVisibleClouds && alignment < 0.7 ? 24_000 : 0);
     }
-    this.cloudClusters.sort((left, right) => left.distance - right.distance);
+    this.cloudClusters.sort((left, right) => left.priority - right.priority);
     for (let index = 0; index < this.cloudClusters.length; index += 1) {
-      this.cloudClusters[index].group.visible = index < maxCloudClusters && this.cloudClusters[index].distance <= 22_000;
+      const { group, distance } = this.cloudClusters[index];
+      const visible = index < this.maxVisibleCloudClusters && distance <= 22_000;
+      if (group.visible === visible) continue;
+      // Three updates matrices even for hidden children. Keep inactive clusters
+      // in the pool, outside the scene until the same visibility test selects them.
+      group.visible = visible;
+      if (visible) this.cloudGroup.add(group);
+      else this.cloudGroup.remove(group);
     }
   }
 

@@ -1,27 +1,24 @@
 import { aircraftDefinitions, type AircraftType } from './aircraft';
-import { aircraftCreditPrice, aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
-import { aircraftSkyTokenPrice } from '../../shared/sky-token-economy.mjs';
-import { cosmeticCatalog, defaultCosmeticIds } from '../../shared/cosmetics.mjs';
+import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
+import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, fallbackLiveryIds, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
 import type { GarageProfile } from './garage';
 
-export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'PAINTS' | 'EFFECTS' | 'CITIES';
+export type StoreCategory = 'FEATURED' | 'AIRCRAFT' | 'EFFECTS' | 'CITIES';
 export type StoreItem = {
   id: string;
   kind: 'aircraft' | 'paint';
   aircraftType: AircraftType;
   name: string;
   subtitle: string;
-  creditPrice?: number;
-  tokenPrice?: number;
   colors: readonly number[];
   included?: boolean;
 };
 
+// Store visibility only: all cosmetics and existing entitlements remain registered.
 const paintOrder = [
-  'bluejay-classic', 'bluejay-skybolt', 'bluejay-aurora',
-  'mammoth-sand', 'mammoth-desert-sand', 'mammoth-arctic-rescue',
-  'nightowl-forest', 'nightowl-midnight-executive', 'nightowl-royal-violet',
-  'firehawk-inferno',
+  bluejayRoyalSkyId, bluejayRoyalBlueGoldId, bluejayCrimsonRedGoldId,
+  'nightowl-sunset-red', nightowlChampagneLuxuryId,
+  'mammoth-sand',
 ];
 
 export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
@@ -30,27 +27,43 @@ export const storeAircraft = aircraftDisplayOrder.map((type): StoreItem => {
   return {
     id: aircraftType, kind: 'aircraft', aircraftType,
     name: definition.callsign, subtitle: definition.name,
-    creditPrice: aircraftCreditPrice(aircraftType), tokenPrice: aircraftSkyTokenPrice(aircraftType),
     colors: [definition.bodyColor, definition.accentColor, definition.livery.accentColor],
   };
 });
 
-export const storePaints = paintOrder.map((id): StoreItem => {
-  const paint = cosmeticCatalog.find(item => item.id === id)!;
-  const aircraftType = paint.aircraftRestriction as AircraftType;
-  return {
-    id, kind: 'paint', aircraftType, name: paint.displayName,
-    subtitle: `${aircraftDefinitions[aircraftType].callsign} PAINT`,
-    creditPrice: paint.unlockType === 'credits' ? paint.creditPrice : undefined,
-    tokenPrice: paint.unlockType === 'credits' ? paint.skyTokenPrice : undefined,
-    colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
-    included: paint.unlockType === 'included',
-  };
-});
+export const storePaints = paintOrder
+  .map(id => cosmeticCatalog.find(item => item.id === id)!)
+  .filter(paint => !paint.retired && aircraftDisplayOrder.includes(paint.aircraftRestriction as AircraftType))
+  .map((paint): StoreItem => {
+    const aircraftType = paint.aircraftRestriction as AircraftType;
+    return {
+      id: paint.id, kind: 'paint', aircraftType, name: paint.displayName,
+      subtitle: aircraftType === 'trainer' ? 'BLUEJAY PAINT'
+        : `${aircraftDefinitions[aircraftType].callsign} + APPEARANCE`,
+      colors: [paint.visualConfig.base, paint.visualConfig.primary, paint.visualConfig.accent],
+      included: paint.unlockType === 'included',
+    };
+  });
 
-const featuredIds = ['fighter', 'privateJet', 'cargo', 'mammoth-arctic-rescue', 'nightowl-royal-violet'];
-export const storeFeatured = featuredIds.map(id => [...storeAircraft, ...storePaints].find(item => item.id === id)!);
+const featuredIds = ['fighter'];
 export const storeItems = [...storeAircraft, ...storePaints];
+export const storeFeatured = featuredIds.map(id => storeItems.find(item => item.id === id)!);
+
+// These aircraft are sold with a livery. The server unlocks the aircraft when
+// the matching cosmetic is purchased; the Store card shows that exact offer.
+export function storePurchaseTarget(item: StoreItem): StoreItem {
+  if (item.kind !== 'aircraft') return item;
+  const includedPaintId = item.aircraftType === 'cargo' ? 'mammoth-sand'
+    : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : undefined;
+  return storePaints.find(paint => paint.id === includedPaintId) ?? item;
+}
+
+// The aircraft card already sells its bundled paint as part of the same offer.
+const bundledPaintIds = new Set(storeAircraft.map(storePurchaseTarget).filter(item => item.kind === 'paint').map(item => item.id));
+export const storeAircraftTab = aircraftDisplayOrder.flatMap(type =>
+  storeItems.filter(item => item.aircraftType === type && item.id !== 'trainer' &&
+    (!bundledPaintIds.has(item.id) || storeFeatured.includes(item))),
+);
 
 export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): boolean {
   return type === 'fighter'
@@ -58,18 +71,32 @@ export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): b
     : type === 'trainer' || profile.unlockedAircraft.includes(type);
 }
 
-export function storeItemState(item: StoreItem, profile: GarageProfile): 'FREE' | 'OWNED' | 'EQUIPPED' | 'INCLUDED' | 'LOCKED' | 'REQUIRES AIRCRAFT' {
+/** An aircraft bundle equips the same paint that its card previews and sells. */
+export function storeEquipAppearanceId(item: StoreItem): string | undefined {
+  const target = storePurchaseTarget(item);
+  return target.kind === 'paint' ? target.id : target.aircraftType === 'fighter' ? defaultFirehawkAppearanceId : undefined;
+}
+
+export function isStoreItemEquipped(item: StoreItem, profile: GarageProfile): boolean {
+  if (profile.selectedAircraft !== item.aircraftType) return false;
+  const appearance = storeEquipAppearanceId(item);
+  const equipped = profile.cosmetics?.equipped?.[`livery:${item.aircraftType}`]
+    ?? (item.aircraftType === 'trainer' ? fallbackLiveryIds.trainer : undefined);
+  return !appearance || equipped === appearance;
+}
+
+export function storeItemState(listing: StoreItem, profile: GarageProfile): 'FREE' | 'OWNED' | 'EQUIPPED' | 'INCLUDED' | 'LOCKED' | 'REQUIRES AIRCRAFT' {
+  const item = storePurchaseTarget(listing);
   if (item.kind === 'aircraft') {
-    if (item.aircraftType === 'trainer') return profile.selectedAircraft === 'trainer' ? 'EQUIPPED' : 'FREE';
+    if (item.aircraftType === 'trainer') return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'FREE';
     if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';
-    return profile.selectedAircraft === item.aircraftType ? 'EQUIPPED' : 'OWNED';
+    return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';
   }
   if (item.included) return ownsStoreAircraft(profile, item.aircraftType) ? 'INCLUDED' : 'REQUIRES AIRCRAFT';
-  if (!ownsStoreAircraft(profile, item.aircraftType)) return 'REQUIRES AIRCRAFT';
-  const owned = item.aircraftType === 'trainer' && defaultCosmeticIds.includes(item.id)
-    || profile.cosmetics?.ownedIds.includes(item.id) === true;
+  const owned = item.id === fallbackLiveryIds.trainer || profile.cosmetics?.ownedIds.includes(item.id) === true;
+  if (!ownsStoreAircraft(profile, item.aircraftType)) return 'LOCKED';
   if (!owned) return 'LOCKED';
-  return profile.cosmetics?.equipped[`livery:${item.aircraftType}`] === item.id ? 'EQUIPPED' : 'OWNED';
+  return isStoreItemEquipped(item, profile) ? 'EQUIPPED' : 'OWNED';
 }
 
 export function storeItemById(id: string): StoreItem | undefined { return storeItems.find(item => item.id === id); }

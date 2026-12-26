@@ -1,6 +1,9 @@
 export const DESTRUCTION_EFFECT_DURATION_SECONDS = 0.9;
 export const DESTRUCTION_FRAGMENT_COUNT = 6;
 export const MAX_DESTRUCTION_EFFECTS = 6;
+// Highest painted runway surface is 0.2495 above terrain (Milwaukee).
+// Leave a small gap so tires do not intersect either city's runway markings.
+export const runwayVisualSurfaceOffset = 0.26;
 
 export const aircraftVisualConfig = Object.freeze({
   trainer: Object.freeze({
@@ -9,20 +12,22 @@ export const aircraftVisualConfig = Object.freeze({
       Object.freeze({ x: 0, y: -0.35, z: 3.25, radius: 0.575, boostLength: 3.2 }),
     ]),
     groundContacts: Object.freeze([
-      Object.freeze({ x: -1.02, y: -1.235, z: 0.64 }),
-      Object.freeze({ x: 1.02, y: -1.235, z: 0.64 }),
-      Object.freeze({ x: 0, y: -1.235, z: -1.46 }),
+      Object.freeze({ x: -0.96, y: -1.21, z: 0.70 }),
+      Object.freeze({ x: 0.96, y: -1.21, z: 0.70 }),
+      Object.freeze({ x: 0, y: -1.21, z: -2.19 }),
     ]),
   }),
   privateJet: Object.freeze({
     effectAnchors: Object.freeze([
-      Object.freeze({ x: -2.02, y: -0.75, z: 0.98, radius: 0.31 }),
-      Object.freeze({ x: 2.02, y: -0.75, z: 0.98, radius: 0.31 }),
+      Object.freeze({ x: -2.026, y: -1.536, z: -0.132, radius: 0.47 }),
+      Object.freeze({ x: 2.026, y: -1.536, z: -0.132, radius: 0.47 }),
+      Object.freeze({ x: -3.468, y: -1.389, z: 0.635, radius: 0.47 }),
+      Object.freeze({ x: 3.468, y: -1.389, z: 0.635, radius: 0.47 }),
     ]),
     groundContacts: Object.freeze([
-      Object.freeze({ x: -1.18, y: -1.121, z: 0.89 }),
-      Object.freeze({ x: 1.18, y: -1.121, z: 0.89 }),
-      Object.freeze({ x: 0, y: -1.121, z: -2.45 }),
+      Object.freeze({ x: -0.936, y: -1.923, z: 0.700 }),
+      Object.freeze({ x: 0.936, y: -1.923, z: 0.700 }),
+      Object.freeze({ x: 0, y: -1.926, z: -4.576 }),
     ]),
   }),
   cargo: Object.freeze({
@@ -41,12 +46,12 @@ export const aircraftVisualConfig = Object.freeze({
   fighter: Object.freeze({
     // Primitive fallback only; the loaded REDSPEAR uses ExhaustSocket_Main.
     effectAnchors: Object.freeze([
-      Object.freeze({ x: 0, y: -0.18, z: 2.9, radius: 0.46 }),
+      Object.freeze({ x: 0, y: -0.333, z: 4.259, radius: 0.38 }),
     ]),
     groundContacts: Object.freeze([
-      Object.freeze({ x: -0.89, y: -1.15, z: 0.72 }),
-      Object.freeze({ x: 0.89, y: -1.15, z: 0.72 }),
-      Object.freeze({ x: 0, y: -1.15, z: -2.32 }),
+      Object.freeze({ x: -0.795, y: -1.471, z: 1.142 }),
+      Object.freeze({ x: 0.795, y: -1.471, z: 1.142 }),
+      Object.freeze({ x: 0, y: -1.471, z: -2.086 }),
     ]),
   }),
 });
@@ -66,4 +71,10 @@ export function groundContactVisualOffset(contacts, quaternion, rootClearance) {
       worldYFromX * contact.x + worldYFromY * contact.y + worldYFromZ * contact.z);
   }
   return Math.max(0, (-rootClearance - lowestWorldY) / worldYFromY);
+}
+
+// Release the runway wheel offset gradually after liftoff. Never go below the
+// clearance required by the contacts, so the model cannot sink into the ground.
+export function smoothAirborneGroundContactOffset(currentOffset, requiredOffset, delta) {
+  return requiredOffset + Math.max(0, currentOffset - requiredOffset) * Math.exp(-3 * Math.max(0, delta));
 }

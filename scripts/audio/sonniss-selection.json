@@ -1,0 +1,19 @@
+{
+ "click":["Interface Pop High Short.wav",0.3,"ui"],
+ "confirm":["Interface Accept Glassy Snap.wav",0.5,"ui"],
+ "minorError":["Deny Muted.wav",0.4,"ui"],
+ "victory":["Game Entry Happy Short.wav",1.8,"ui"],
+ "checkpoint":["UIMisc_Kalimba 3 Up_CB Sounddesign_APPlicable Sounds.wav",0.8,"ui"],
+ "select":["MECHLtch_Click Deep Mechanism Latch Button Nearfield Thunk 02_ESM_HDLM.wav",0.45,"ui"],
+ "wind":["WINDInt_Loop Weather Wind Whipping Constricted Flow Turbulent 01_ESM_SNLS.wav",6,"engine"],
+ "heavyHit":["METLImpt_METAL SWING HIT Weapon Swing To Metallic Body Impact And Resonant Tail 01_DDUMAIS_MWP2.wav",0.55,"impacts"],
+ "lock":["EffectiveTrailer_Alarms_Vol2_QuarterNotes_013.wav",0.65,"weapons"],
+ "incoming":["UIAlert_Alert Designed Transition Swell Creature Strange Alien Layered 01_ESM_HALG.wav",1,"weapons"],
+ "attack":["CREAHmn_Designed Orc Male Attack Long Heavy Hit Charged Up 03_ESM_HC4.wav",0.8,"impacts"],
+ "portalHum":["DSGNSynth_Scifi Loop Ship Reactor Synth Layer Layered Saw Buzz_ESM_SGA3.wav",6,"engine"],
+ "portalEntry":["magic, energy flow, astonishment-001.wav",1.2,"impacts"],
+ "activation":["MAGAngl_Magic Light Spell Enchantment Potion Effect Tonal Bright 03_ESM_FG2.wav",1.3,"impacts"],
+ "thunder":["STORM_Texas Rain Thunder Initial Crash Boom Storm 01 Clap Lightning_ESM_CPS.wav",3,"impacts"],
+ "outdoor":["AMBPark_Berlin City Humboldthain Park Strong Wind On Trees Foliage Traffic Wash 03_ESM_CPS.wav",8,"engine"],
+ "lake":["WATRLap_Summer Tennessee Lake Dock Water Ripples Wake Wave Gentle 05 Distant_ESM_CPS.wav",8,"engine"]
+}

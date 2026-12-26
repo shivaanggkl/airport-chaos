@@ -5,9 +5,12 @@ import { weatherZoneAt, weatherZonesForCity } from '../../shared/weather-zones.m
 
 test('weather zone enter and exit is deterministic and altitude bounded', () => {
   const zones = weatherZonesForCity('dallas');
-  assert.equal(weatherZoneAt(zones, { x:-5_140, y:100, z:-7_780 })?.type, 'storm');
+  const love = { x: -15_420, z: -23_340 }; // Dallas world coordinates (3x authoring scale)
+  assert.equal(weatherZoneAt(zones, { ...love, y:100 })?.type, 'storm');
   assert.equal(weatherZoneAt(zones, { x:40_000, y:100, z:40_000 }), undefined);
-  assert.equal(weatherZoneAt(zones.filter(zone=>zone.type==='fog'), { x:-5_140, y:1_000, z:-7_780 }), undefined);
+  const fog = zones.filter(zone => zone.type === 'fog');
+  assert.equal(weatherZoneAt(fog, { ...love, y: 2_550 })?.type, 'fog');
+  assert.equal(weatherZoneAt(fog, { ...love, y: 2_551 }), undefined);
 });
 
 test('landing events require the active target and Cargo Rush pickup', () => {
