@@ -22,9 +22,9 @@ import { HubInfoDialog } from './hub-info-dialog';
 import { closeFlightDialog } from './flight-dialog';
 import { GameStore } from './game-store';
 import { localQaPaintParameter, selectedFirehawkQaPaint } from './firehawk-qa-paints';
-import { creditAircraftOffers, publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
+import { publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { MissionJourney, missionJourneyStages } from './mission-journey';
-import { ownsStoreAircraft, storeAircraftTab, storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
+import { affordableAircraftListings, storeAircraftTab, storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
 import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotMenuSection, type PilotProfileSummary } from './pilot-menu';
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
@@ -2037,12 +2037,9 @@ async function guideToAircraft(ids: string[], pilotId: string, signal: AbortSign
   try {
     const [catalog, profile] = await Promise.all([matchingPricingCatalog(), loadGarageProfile()]);
     if (signal.aborted || !pilot.current() || entryState !== 'MISSION_JOURNEY' || !missionJourney.isOpen) return;
-    const aircraft = creditAircraftOffers(catalog).filter(({ id, price }) =>
-      ids.includes(id) && profile.credits >= price && !ownsStoreAircraft(profile, id) &&
-      storeAircraftTab.some(item => item.kind === 'aircraft' && item.id === id)).map(offer => offer.id);
-    if (!aircraft.length) return;
+    if (!affordableAircraftListings(ids, catalog, profile).length) return;
     window.history.replaceState({ airportChaosEntryView: 'MISSION_JOURNEY' }, '', window.location.href);
-    await openGameStore(true, { aircraft, catalog, profile });
+    await openGameStore(true, { aircraft: ids, catalog, profile });
   } catch { /* Leave the player in Journey if eligibility cannot be confirmed. */ }
 }
 

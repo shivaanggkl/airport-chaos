@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
 import {bluejayCrimsonRedGoldId,bluejayRoyalBlueGoldId,bluejayRoyalSkyId,cosmeticCatalog,nightowlChampagneLuxuryId} from '../../shared/cosmetics.mjs';
-import {storeAircraftTab,storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
+import {affordableAircraftListings,storeAircraftTab,storePaints,storeFeatured,storePurchaseTarget,storeItemState} from '../../client/src/store-catalog.ts';
 import {firehawkProduct} from '../../shared/aircraft-economy.mjs';
 import {publicStoreCatalog} from '../../shared/store-catalog.mjs';
 import {PlayerProfileStore} from './player-profiles.js';
@@ -29,6 +29,22 @@ test('Aircraft groups Bluejays first, then Nightowls, then the featured Firehawk
   assert.equal(storePurchaseTarget(visible.find(item => item.id === 'privateJet')).id, 'nightowl-sunset-red');
   const store = readFileSync(new URL('../../client/src/game-store.ts', import.meta.url), 'utf8');
   assert.match(store, /this\.category === 'FEATURED' \? storeFeatured : storeAircraftTab/);
+});
+
+test('guided Store groups both affordable Nightowl unlocks and drops the badges after ownership or spending', () => {
+  const catalog = publicStoreCatalog();
+  const profile = { credits: 15000, unlockedAircraft: ['trainer'], cosmetics: { ownedIds: [] } };
+  const ids = ['privateJet'];
+  assert.deepEqual(affordableAircraftListings(ids, catalog, profile), ['privateJet', nightowlChampagneLuxuryId]);
+  assert.deepEqual(affordableAircraftListings([], catalog, profile), []);
+  assert.deepEqual(affordableAircraftListings(ids, catalog, { ...profile, credits: 14999 }), []);
+  assert.deepEqual(affordableAircraftListings(ids, catalog, { ...profile, unlockedAircraft: ['trainer', 'privateJet'] }), []);
+  const unavailable = catalog.filter(item => item.id !== nightowlChampagneLuxuryId);
+  assert.deepEqual(affordableAircraftListings(ids, unavailable, profile), ['privateJet']);
+  for (const credits of [undefined, 0, 15001]) {
+    const changed = catalog.map(item => item.id === nightowlChampagneLuxuryId ? { ...item, credits } : item);
+    assert.deepEqual(affordableAircraftListings(ids, changed, profile), ['privateJet']);
+  }
 });
 
 test('Store hides only the requested paints; featured offers retain a visible, valid purchase target',()=>{

@@ -1,4 +1,4 @@
-import { aircraftBundleId } from '../../shared/store-catalog.mjs';
+import { aircraftBundleId, creditAircraftOffers, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, fallbackLiveryIds, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
@@ -69,6 +69,22 @@ export function ownsStoreAircraft(profile: GarageProfile, type: AircraftType): b
   return type === 'fighter'
     ? profile.aircraftEntitlements?.includes(firehawkProduct.entitlement) === true
     : type === 'trainer' || profile.unlockedAircraft.includes(type);
+}
+
+// Several cards can grant the same aircraft. Only guide to actual, affordable
+// unlocks while the pilot lacks the aircraft, never to standalone paint upgrades.
+export function affordableAircraftListings(ids: readonly string[], catalog: PublicStoreCatalogItem[], profile: GarageProfile): string[] {
+  const offers = creditAircraftOffers(catalog);
+  return offers.flatMap(({ id, price }) => {
+    if (!ids.includes(id) || profile.credits < price || ownsStoreAircraft(profile, id)) return [];
+    return storeAircraftTab.filter(item => {
+      if (item.aircraftType !== id || storeItemState(item, profile) !== 'LOCKED') return false;
+      const target = storePurchaseTarget(item);
+      const offer = catalog.find(entry => entry.id === target.id && entry.kind === target.kind);
+      return offer && !offer.free && !offer.included && offer.credits !== undefined &&
+        offer.credits > 0 && offer.credits <= profile.credits;
+    }).map(item => item.id);
+  });
 }
 
 /** An aircraft bundle equips the same paint that its card previews and sells. */
