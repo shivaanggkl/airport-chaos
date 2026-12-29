@@ -22,9 +22,9 @@ import { HubInfoDialog } from './hub-info-dialog';
 import { closeFlightDialog } from './flight-dialog';
 import { GameStore } from './game-store';
 import { localQaPaintParameter, selectedFirehawkQaPaint } from './firehawk-qa-paints';
-import { publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
+import { creditAircraftOffers, publicStoreCatalog, type PublicStoreCatalogItem } from '../../shared/store-catalog.mjs';
 import { MissionJourney, missionJourneyStages } from './mission-journey';
-import { storeAircraftTab, storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
+import { ownsStoreAircraft, storeAircraftTab, storeFeatured, storeItemState, storeEquipAppearanceId, isStoreItemEquipped, type StoreItem, type StoreCategory } from './store-catalog';
 import { PilotMenu, type PilotMenuAccountResult, type PilotMenuData, type PilotMenuSection, type PilotProfileSummary } from './pilot-menu';
 import { BrandLoadingScreen } from './startup-loading';
 import { loadAirportChaosLogo } from './brand';
@@ -2029,37 +2029,55 @@ async function pricingBackendReady(): Promise<boolean> {
   catch { garage.showActionResult('STORE UPDATE REQUIRED — NO PURCHASE MADE'); return false; }
 }
 
+type StoreGuide = { aircraft: string[]; catalog: PublicStoreCatalogItem[]; profile: GarageProfile };
+
+async function guideToAircraft(ids: string[], pilotId: string, signal: AbortSignal): Promise<void> {
+  if (internalTestFlight || garageIdentity.pilotId !== pilotId || entryState !== 'MISSION_JOURNEY') return;
+  const pilot = homePilotGuard();
+  try {
+    const [catalog, profile] = await Promise.all([matchingPricingCatalog(), loadGarageProfile()]);
+    if (signal.aborted || !pilot.current() || entryState !== 'MISSION_JOURNEY' || !missionJourney.isOpen) return;
+    const aircraft = creditAircraftOffers(catalog).filter(({ id, price }) =>
+      ids.includes(id) && profile.credits >= price && !ownsStoreAircraft(profile, id) &&
+      storeAircraftTab.some(item => item.kind === 'aircraft' && item.id === id)).map(offer => offer.id);
+    if (!aircraft.length) return;
+    window.history.replaceState({ airportChaosEntryView: 'MISSION_JOURNEY' }, '', window.location.href);
+    await openGameStore(true, { aircraft, catalog, profile });
+  } catch { /* Leave the player in Journey if eligibility cannot be confirmed. */ }
+}
+
 function closeGameStore(): void {
+  if (window.history.state?.guidedJourney) { window.history.back(); return; }
   if (window.history.state?.airportChaosStoreView) window.history.replaceState(null, '', window.location.href);
   gameStore.close(); void showHome();
 }
 
-async function openGameStore(recordOpen = true): Promise<void> {
+async function openGameStore(recordOpen = true, guide?: StoreGuide): Promise<void> {
   if (entryState === 'FLIGHT' || entryState === 'TUTORIAL') return;
   if (recordOpen && entryState === 'STORE' && gameStore.isOpen()) return;
   const fromState = entryState;
   entryState = 'STORE';
   if (recordOpen && fromState !== 'STORE') {
     if (window.history.state?.airportChaosStoreView || (missionJourneyReturnPending && fromState !== 'MISSION_JOURNEY' && window.history.state?.airportChaosEntryView)) window.history.replaceState({ airportChaosStoreView: 'STORE' }, '', window.location.href);
-    else window.history.pushState({ airportChaosStoreView: 'STORE' }, '', window.location.href);
+    else window.history.pushState({ airportChaosStoreView: 'STORE', guidedJourney: !!guide }, '', window.location.href);
   }
   if (hubPilotMenu.isOpen()) hubPilotMenu.close(false);
   if (garage.isOpen()) garage.close();
   homeHangar.hide(); citySelector.hidden = true; missionJourney.hide();
   showAppHeader('STORE');
-  gameStore.setBackLabel('BACK TO HUB');
+  gameStore.setBackLabel(window.history.state?.guidedJourney ? 'BACK TO JOURNEY' : 'BACK TO HUB');
   gameStore.open(authoritativeHomeProfile ? garageProfile : undefined, hubAccount.state === 'account', true);
   gameStore.setTokenAvailability(skyTokenSpendingEnabled, skyTokenCheckoutEnabled);
   playMenuEntrance(gameStoreElement);
   try {
-    const [catalog, profile] = await Promise.all([
+    const [catalog, profile] = guide ? [guide.catalog, guide.profile] as const : await Promise.all([
       matchingPricingCatalog(),
       loadGarageProfile(),
     ]);
     if (entryState === 'STORE') {
       gameStore.setCatalog(catalog);
       gameStore.setPurchaseAvailable(!internalTestFlight);
-      gameStore.update(profile, hubAccount.state === 'account');
+      gameStore.update(profile, hubAccount.state === 'account', guide?.aircraft);
     }
   } catch (error) {
     if (entryState !== 'STORE') return;
@@ -2138,7 +2156,8 @@ window.addEventListener('popstate', () => {
     if (garage.isOpen()) garage.close();
     else void openGameStore(false);
   } else if (entryState === 'STORE' && !window.history.state?.airportChaosStoreView) {
-    gameStore.close(); void showHome();
+    if (missionJourneyReturnPending && window.history.state?.airportChaosEntryView === 'MISSION_JOURNEY') showMissionJourney(false);
+    else { gameStore.close(); void showHome(); }
   }
 });
 
@@ -2940,7 +2959,7 @@ async function start(): Promise<void> {
   if (pendingDallasUnlock) cityJourneyMode = 'missions';
   const directJourneyEntry = url.searchParams.get('entry') === 'journey';
   const journeyReceipt = url.searchParams.get('journeyReceipt');
-  let pendingJourneyCelebration: { mission: number; credits: number } | undefined;
+  let pendingJourneyCelebration: { mission: number; credits: number; aircraft?: string[]; pilotId: string } | undefined;
   if (flightBack) for (const key of ['mode', 'fromCity', 'mission']) url.searchParams.delete(key);
   if (flightBack || authResult || directCityEntry || directMultiplayerEntry || directJourneyEntry || url.searchParams.has('dallasUnlock')) {
     url.searchParams.delete('auth');
@@ -2992,8 +3011,11 @@ async function start(): Promise<void> {
         ?? (completionReceipt?.missionId === journeyCategorySlots.at(-1)?.id
           ? missionJourneyStages.find(slot => slot.id === completionReceipt?.missionId && missionProgress(progress, slot.id)?.completed)
           : undefined);
-      if (completed) pendingJourneyCelebration = { mission: completed.number,
-        credits: missionProgress(progress,completed.id)?.firstAttemptId===journeyReceipt ? completionReceipt?.credits ?? 0 : 0 };
+      if (completed) {
+        const first = missionProgress(progress, completed.id)?.firstAttemptId === journeyReceipt;
+        pendingJourneyCelebration = { mission: completed.number, pilotId: garageIdentity.pilotId,
+          credits: first ? completionReceipt?.credits ?? 0 : 0, aircraft: first ? completionReceipt?.aircraft : undefined };
+      }
     }
   } else if (directMultiplayerEntry) {
     // Returning from Sky Duel must stop at the mode cards. Opening its city
@@ -3048,11 +3070,13 @@ async function start(): Promise<void> {
   menuEntrancesEnabled = true;
   revealMenuEntrance();
   if (pendingJourneyCelebration) {
-    const { mission, credits } = pendingJourneyCelebration;
+    const { mission, credits, aircraft, pilotId } = pendingJourneyCelebration;
     const balance = garageProfile.credits;
     missionJourney.celebrateCompletion(mission, credits > 0 && balance >= credits
-      ? source => appHeader.animateCreditsEarned(source, balance - credits, balance)
-      : undefined);
+      ? source => {
+        audioManager.playCue('24B', { eventKey: 'journey:' + journeyReceipt, scope: 'ui' }, 'reward');
+        return appHeader.animateCreditsEarned(source, balance - credits, balance);
+      } : undefined, aircraft?.length ? signal => guideToAircraft(aircraft, pilotId, signal) : undefined);
   }
   if (entryState === 'CITY_SELECTION') celebrateDallasUnlock();
   if (Capacitor.getPlatform() === 'ios' && entryState !== 'FLIGHT' && entryState !== 'TUTORIAL') {

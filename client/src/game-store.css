@@ -241,3 +241,12 @@ body:has(.app-shell-header.is-page:not([hidden])) .store-heading {
 @media (orientation: portrait) and (max-width: 620px) {
   .store-card-footer { grid-template-columns: minmax(0, 1fr); }
 }
+
+.store-item-card.is-affordable { border-color: var(--ui-bright-gold); }
+.store-art-subtitle.store-affordable {
+  top: 0; max-width: 100%; padding: 5px 8px; font-size: clamp(10px, 1.35vw, 14px); pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .store-item-card.is-affordable { animation: store-affordable-glow 1s ease-in-out 2; }
+  @keyframes store-affordable-glow { 50% { box-shadow: inset 0 0 16px #ffcf4266; } }
+}

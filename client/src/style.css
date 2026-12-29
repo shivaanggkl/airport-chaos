@@ -538,7 +538,7 @@ body.launch-cinematic-active #tutorial-help {
 .app-shell-currency-icon { display: grid; width: 46px; height: 46px; flex: 0 0 46px; place-items: center; }
 .app-shell-currency-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .app-shell-credit-flight { position: fixed; z-index: 250; top: 0; left: 0; width: 30px; height: 30px; object-fit: contain; pointer-events: none; will-change: transform, opacity; filter: drop-shadow(0 0 7px rgb(var(--ui-bright-gold-rgb) / 80%)); }
-.app-shell-currency-icon.is-credit-landing { animation: app-shell-credit-landing 430ms ease-out both; }
+.app-shell-currency-icon.is-credit-landing, .journey-result-credits-icon.is-credit-landing { animation: app-shell-credit-landing 430ms ease-out both; }
 @keyframes app-shell-credit-landing { 0%, 100% { transform: scale(1); filter: none; } 48% { transform: scale(1.3); filter: drop-shadow(0 0 12px var(--ui-bright-gold)); } }
 .app-shell-action:not(.app-shell-avatar) > img { display: block; width: 34px; height: 34px; object-fit: contain; }
 .app-shell-currency-icon svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 2px 3px rgb(5 24 38 / 40%)); }
@@ -7523,6 +7523,7 @@ body:has(.garage-overlay.is-equipped-page:not([hidden])) .garage-overlay.is-equi
 #game-root.airport-hop-intro .airport-hop-instructions > [role="listitem"]::before { counter-increment: airport-step; content: counter(airport-step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--ui-bright-gold); border-radius: 50%; background: linear-gradient(#fff4ba, var(--ui-bright-gold)); color: #09233e; font-weight: 900; }
 .airport-hop-stop > span, .airport-hop-route-step > span { background: linear-gradient(var(--ui-bright-gold), var(--ui-bright-gold)); color: #09233e; font-style: italic; font-weight: 900; text-shadow: none; }
 .airport-hop-route-summary, .flight-launch-title.is-ring-mission-info, .mission-preview-banner { border: 2px solid var(--ui-bright-gold); border-radius: 20px; background: linear-gradient(#174766, #07273f); box-shadow: inset 0 1px 2px #def4ff66, 0 4px 12px #00172288; }
+.mission-preview-banner { border-radius: var(--entry-panel-radius); }
 .airport-hop-route-summary { position: absolute; left: 12%; right: 12%; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-around; gap: 8px; box-sizing: border-box; padding: 17px 14px 10px; font: 850 clamp(10px, 1.3vw, 16px)/1.1 var(--font-body); color: #fff; }
 .airport-hop-route-heading { position: absolute; top: 0; left: 50%; transform: translate(-50%, -65%); padding: 5px 23px; border: 2px solid var(--ui-bright-gold); border-radius: 15px; background: linear-gradient(#164d70, #082940); color: var(--ui-bright-gold); letter-spacing: .12em; white-space: nowrap; font-style: italic; }
 .airport-hop-route-step { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 4px; max-width: 29%; }

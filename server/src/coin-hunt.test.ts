@@ -94,6 +94,9 @@ test('server settlement: exact partial/zero/full awards, persistence, ownership 
    if(desired<1000)assert.equal(f.db.prepare("SELECT count(*) AS n FROM wallet_transactions WHERE reason='MISSION_REWARD'").get()!.n,0);
    const result=reopened.settleCoinHunt('pilot',id,a.deadlineAt!)!;
    assert.equal(result.status,'COMPLETED');assert.equal(result.firstClearCredits,desired);
+   // A full trail already settled on pickup, before this second settlement call.
+   assert.equal(!!result.settlement, desired > 0 && desired < 1000);
+   assert.equal(reopened.get('pilot',id)!.settlement, undefined);
    assert.equal(reopened.progress('pilot',mission.id).coinsCollected,desired);
    assert.equal(reopened.progress('other',mission.id).coinsCollected,undefined);
    reopened.abandon('pilot',id,a.deadlineAt!+1);reopened.settleExpiredCoinHunts(a.deadlineAt!+2);reopened.settleCoinHunt('pilot',id);

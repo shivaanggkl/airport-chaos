@@ -159,16 +159,18 @@ export class GameStore {
     this.element.hidden = false; this.render();
     if (wasClosed) recordProductIntent('store_opened');
   }
-  close(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); this.category = categories[0]!; }
+  close(): void { this.clearGuidance(); this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); this.category = categories[0]!; }
   hide(): void { this.closeDetail(false); this.element.hidden = true; this.previews?.stop(); }
   releasePreviewsForFlight(): void {
     if (this.isOpen()) return;
     this.previews?.dispose();
     this.previews = undefined;
   }
-  update(profile: GarageProfile | undefined, authenticated: boolean): void {
+  update(profile: GarageProfile | undefined, authenticated: boolean, guide?: string[]): void {
     this.profile = profile; this.authenticated = authenticated; this.profilePending = false;
-    this.loading = !this.catalog; this.error = ''; this.render();
+    this.loading = !this.catalog; this.error = '';
+    if (guide?.length) this.guideAircraft(guide);
+    else this.render();
   }
   setCatalog(items: PublicStoreCatalogItem[]): void {
     const valid = items.filter(item => {
@@ -271,7 +273,13 @@ export class GameStore {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault(); this.openDetail(item, art);
     });
-    if (firehawkBundle) {
+    if (!owned && this.category === 'AIRCRAFT' && this.highlighted.includes(item.id)) {
+      card.classList.add('is-affordable');
+      const badge = document.createElement('span');
+      badge.className = 'store-art-subtitle store-affordable';
+      badge.textContent = 'YOU CAN AFFORD THIS';
+      art.append(badge);
+    } else if (firehawkBundle) {
       const subtitle = document.createElement('small'); subtitle.className = 'store-art-subtitle'; subtitle.textContent = 'FEATURED';
       art.append(subtitle);
     }
@@ -389,6 +397,31 @@ export class GameStore {
       : `Buy ${item.name}${purchaseItem !== item ? ` with ${purchaseItem.name}` : ''} for ${price.toLocaleString()} ${currency === 'CREDITS' ? 'Credits' : 'Sky Tokens'}`);
     buy.disabled = !this.purchaseAvailable || this.busy || (currency === 'CREDITS' && !!missing);
     row.append(cost, buy); return row;
+  }
+
+  private guidanceTimer?: number;
+  private highlighted: string[] = [];
+
+  private clearGuidance(): void {
+    if (!this.highlighted.length) return;
+    window.clearTimeout(this.guidanceTimer);
+    this.highlighted = [];
+    this.grid.querySelectorAll('.is-affordable').forEach(card => card.classList.remove('is-affordable'));
+    this.grid.querySelectorAll('.store-affordable').forEach(label => label.remove());
+  }
+
+  private guideAircraft(ids: string[]): void {
+    this.clearGuidance();
+    this.highlighted = ids;
+    this.category = 'AIRCRAFT';
+    this.render();
+    const target = [...this.grid.querySelectorAll<HTMLElement>('.is-affordable')]
+      .find(element => element.dataset.storeItemId === ids[0]);
+    if (target) {
+      this.productRail.reveal(target);
+      target.querySelector<HTMLElement>('.store-art')?.focus({ preventScroll: true });
+    }
+    this.guidanceTimer = window.setTimeout(() => this.clearGuidance(), 3000);
   }
 
   showAircraftCard(itemId: string): void {

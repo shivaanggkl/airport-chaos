@@ -55,7 +55,8 @@ import { selectedFirehawkQaPaint } from './firehawk-qa-paints';
 import { PLAYER_STORAGE_KEY, pendingImport, setPendingImport } from './player-storage';
 import { pilotGuard } from './profile-sync';
 import { queueVerifiedRankHelmetUnlock } from './rank-helmet-unlock';
-import { storeJourneyRewardReceipt } from './journey-reward-receipt';
+import { CreditCollection } from './credit-collection';
+import { JourneyReward, storeJourneyRewardReceipt } from './journey-reward-receipt';
 import { flightLaunchAircraft } from './flight-launch-aircraft';
 import * as THREE from 'three';
 import { actionKeyLabel, cameraControlLabels, keyboardActionBindings, menuBindings, type FlightAction } from './flight-input';
@@ -205,6 +206,7 @@ const skyDuelMode = launchMode === 'sky-duel' && cityId === 'dallas';
 const airAssaultMode = launchMode === 'air-assault' && cityId === 'dallas';
 const journeyMode = launchMode === 'missions' && cityId === 'dallas' && /^[0-9a-f-]{36}$/i.test(journeyAttemptId);
 type JourneyAttemptState = {
+  settlement?: { balance: number; aircraft: string[] };
   canContinueAfterAd?: boolean;
   crossfireKills?:number; rearGuardKills?:number; rearGuardThirdId?:string|null; rearGuardFourthId?:string|null; enemyHealths?:number[];
   attemptId: string; missionId: string; bonusSlotId?: string; targetId: string | null; secondaryTargetId?: string | null; crossfireHuntersAlive?: number; targetHealth: number; targetEngaged?: boolean; firstContactSupported?: boolean; surpriseAttackSupported?: boolean; ambushWarningAt?: number; ambushRearWarning?: boolean;
@@ -1501,10 +1503,16 @@ missionClearElement.setAttribute('aria-label', 'Mission cleared');
 const missionFireworkSparks = Array.from({ length: 12 }, (_, index) => `<i style="--angle:${index * 30}deg"></i>`).join('');
 missionClearElement.innerHTML = '<div class="mission-clear-content"><div class="mission-clear-fireworks" aria-hidden="true">' + `<div class="mission-clear-firework">${missionFireworkSparks}</div>`.repeat(3) + '</div><div class="mission-clear-stars" aria-hidden="true">' + '<i></i>'.repeat(10) + '</div><div class="mission-clear-sparkles" aria-hidden="true">' + '<i></i>'.repeat(12) + '</div><div class="mission-clear-icon" aria-hidden="true"><span></span></div><strong>MISSION CLEARED</strong><span class="mission-clear-name">ROOKIE RUSH</span></div>';
 flightGameRoot.append(missionClearElement);
+const missionReward = new JourneyReward();
+const missionCollection = new CreditCollection(
+  journeyResultElement.querySelector<HTMLElement>('.journey-result-credits-icon')!,
+  amount => { journeyResultElement.querySelector<HTMLElement>('[data-journey-reward-copy]')!.textContent = `+${amount.toLocaleString()} CREDITS`; },
+);
+document.addEventListener('visibilitychange', () => { if (document.hidden) missionCollection.stop(); });
 journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-primary]')!.addEventListener('click', () => {
   if (trainingResultActive) { navigateToDallasUnlock(); return; }
   if (flightEndResultActive) { if (syntheticAnalytics && connectionReady()) socket.send(JSON.stringify({ type: 'analyticsEvent', event: 'fly_again_clicked' })); restartGame(); return; }
-  if (journeyAttempt?.status === 'COMPLETED') void exitFlightToHub(false, true);
+  if (journeyAttempt?.status === 'COMPLETED') void exitFlightToHub(false, true, true);
   else void retryJourneyMission();
 });
 journeyResultElement.querySelector<HTMLButtonElement>('[data-journey-exit]')!.addEventListener('click', () => void exitFlightToHub(false, !flightEndResultActive));
@@ -3967,6 +3975,11 @@ function showJourneyResult(attempt: JourneyAttemptState): void {
   if (success && attempt.missionId === journeyDallas19.id)
     audioManager.playCue('25', { eventKey: attempt.attemptId, scope: 'result' }, 'victory');
   else if (attempt.status !== 'ABANDONED') audioManager.playResult(success, attempt.attemptId);
+  if (success && !flightExitPending) missionReward.present(attempt.attemptId, credits => {
+    const source = journeyResultElement.querySelector<HTMLElement>('[data-journey-result-title]')!;
+    missionCollection.animateCreditsEarned(source.getBoundingClientRect(), 0, credits);
+    audioManager.playCue('24B', { eventKey: 'journey:' + attempt.attemptId, scope: 'ui' }, 'reward');
+  });
   if (success && legendaryMission) legendaryPilotUnlocked = true;
 }
 
@@ -13378,9 +13391,10 @@ function requestFlightExit(openFirehawkGarage = false): void {
     { label: 'EXIT TO HUB', destructive: true, run: () => { void exitFlightToHub(openFirehawkGarage); } },
   ]);
 }
-async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = false): Promise<void> {
+async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = false, continued = false): Promise<void> {
   if (flightExitPending) return;
   flightExitPending = true;
+  if (continued) await missionCollection.finished;
   cancelAdmission();
   if (drBossStoryLaunch) abortFlightLaunchCinematic();
   resetCrashPresentation();
@@ -13398,6 +13412,7 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
       if(journeyAttempt.missionId===journeyDallasCoinHunt01.id){
         const result=await exitResponse.json() as {attempt?:JourneyAttemptState};
         if(result.attempt?.attemptId!==journeyAttemptId||result.attempt.status!=='COMPLETED')throw new Error('Cash-out incomplete');
+        missionReward.accept(result.attempt);
         journeyAttempt=result.attempt;completedJourneyExit=true;
       }
     } catch {
@@ -13474,7 +13489,9 @@ async function exitFlightToHub(openFirehawkGarage = false, returnToJourney = fal
     url.searchParams.set('entry', 'journey');
     if (journeyAttempt?.status === 'COMPLETED') {
       url.searchParams.set('journeyReceipt', journeyAttemptId);
-      storeJourneyRewardReceipt(journeyAttemptId, persistedPlayer.pilotId, journeyAttempt.firstClearCredits, journeyAttempt.missionId===journeyDallas19.id?journeyAttempt.missionId:undefined);
+      const reward = missionReward.returning(journeyAttemptId, continued);
+      storeJourneyRewardReceipt(journeyAttemptId, persistedPlayer.pilotId, reward.credits,
+        journeyAttempt.missionId === journeyDallas19.id ? journeyAttempt.missionId : undefined, reward.aircraft);
     }
   } else if (skyDuelMode) url.searchParams.set('entry', 'multiplayer');
   missionObjectiveGuidance?.dispose();
@@ -13883,6 +13900,7 @@ async function handleServerMessage(message: ServerMessage): Promise<void> {
       transportView?.dispose(); transportView = undefined; transportViewAttemptId = '';
       if (!journeyAdRecoveryPending(message.attempt)) journeyResultElement.classList.add('hidden');
     }
+    if (message.attempt.status === 'COMPLETED') missionReward.accept(message.attempt);
     journeyAttempt = message.attempt;
     flightGameRoot.classList.toggle('coin-hunt-active',message.attempt.missionId===journeyDallasCoinHunt01.id);
     if(message.attempt.missionId===journeyDallasCoinHunt01.id && message.attempt.coinHunt && !['FAILED','ABANDONED'].includes(message.attempt.status)){

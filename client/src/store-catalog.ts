@@ -1,3 +1,4 @@
+import { aircraftBundleId } from '../../shared/store-catalog.mjs';
 import { aircraftDefinitions, type AircraftType } from './aircraft';
 import { aircraftDisplayOrder, firehawkProduct } from '../../shared/aircraft-economy.mjs';
 import { bluejayCrimsonRedGoldId, bluejayRoyalBlueGoldId, bluejayRoyalSkyId, cosmeticCatalog, defaultFirehawkAppearanceId, fallbackLiveryIds, nightowlChampagneLuxuryId } from '../../shared/cosmetics.mjs';
@@ -53,8 +54,7 @@ export const storeFeatured = featuredIds.map(id => storeItems.find(item => item.
 // the matching cosmetic is purchased; the Store card shows that exact offer.
 export function storePurchaseTarget(item: StoreItem): StoreItem {
   if (item.kind !== 'aircraft') return item;
-  const includedPaintId = item.aircraftType === 'cargo' ? 'mammoth-sand'
-    : item.aircraftType === 'privateJet' ? 'nightowl-sunset-red' : undefined;
+  const includedPaintId = aircraftBundleId(item.aircraftType);
   return storePaints.find(paint => paint.id === includedPaintId) ?? item;
 }
 

@@ -72,6 +72,7 @@ export class MissionJourney {
   } | null = null;
   private suppressTap = false;
   private celebrationTimer = 0;
+  private guidance?: AbortController;
   private stopDallasCelebration:(()=>void)|undefined;
   constructor(private readonly element: HTMLElement, onPlayMission: () => void, _onPanelOpen: () => void, _onPanelClose: () => void) {
     element.classList.add('mission-journey');
@@ -297,6 +298,7 @@ export class MissionJourney {
     this.revealMission(this.selectedStage, false);
   }
   hide(): void {
+    this.guidance?.abort();
     this.stopDallasCelebration?.();this.stopDallasCelebration=undefined;
     this.element.hidden = true;
     if (this.celebrationTimer) window.clearTimeout(this.celebrationTimer);
@@ -304,7 +306,7 @@ export class MissionJourney {
     for (const button of this.stageButtons.values()) button.classList.remove('is-newly-completed');
   }
   closePanel(): void { }
-  celebrateCompletion(number: number, collectCredits?: (source: DOMRect) => number): void {
+  celebrateCompletion(number: number, collectCredits?: (source: DOMRect) => number, guide?: (signal: AbortSignal) => Promise<void>): void {
     const stage = missionJourneyStages[number - 1];
     if (!stage || !this.progress[stage.id]?.completed || !this.isOpen)
       return;
@@ -317,11 +319,22 @@ export class MissionJourney {
     button.classList.add('is-newly-completed');
     if (this.celebrationTimer)
       window.clearTimeout(this.celebrationTimer);
+    this.guidance?.abort();
+    let afterCelebration: (() => void) | undefined;
+    if (guide) {
+      const controller = this.guidance = new AbortController();
+      const { signal } = controller;
+      const cancel = () => controller.abort();
+      for (const event of ['pointerdown', 'keydown', 'popstate', 'pagehide'])
+        window.addEventListener(event, cancel, { capture: true, signal });
+      afterCelebration = () => { if (!signal.aborted) void guide(signal).finally(cancel); };
+    }
     this.celebrationTimer = window.setTimeout(() => {
       button.classList.remove('is-newly-completed');
       if (stage.id === journeyCategorySlots.at(-1)?.id && journeyCategorySlots.every(step => this.progress[step.id]?.completed)) {
         this.stopDallasCelebration?.();
-        this.stopDallasCelebration=showDallasJourneyCelebration();
+        this.stopDallasCelebration = showDallasJourneyCelebration(afterCelebration);
+        afterCelebration = undefined;
       }
       const next = missionJourneyStages[this.currentMission - 1];
       if (next && this.selectedStage === number) {
@@ -329,6 +342,7 @@ export class MissionJourney {
         this.revealMission(next.number, true);
       }
       this.celebrationTimer = 0;
+      afterCelebration?.();
     }, Math.max(650, creditFlightMs));
   }
 

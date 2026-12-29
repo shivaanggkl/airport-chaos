@@ -27,3 +27,24 @@ export function publicStoreCatalog() {
   }));
   return [...aircraft, ...paints];
 }
+
+// The listing sells this bundle, not the unpainted aircraft.
+export function aircraftBundleId(type) {
+  return type === 'cargo' ? 'mammoth-sand' : type === 'privateJet' ? 'nightowl-sunset-red' : undefined;
+}
+
+export function creditAircraftOffers(catalog = publicStoreCatalog()) {
+  return aircraftDisplayOrder.flatMap(id => {
+    const aircraft = catalog.find(item => item.kind === 'aircraft' && item.id === id);
+    if (!aircraft || aircraft.free || aircraft.included || !aircraft.credits || !aircraftCreditPrice(id)) return [];
+    const bundle = aircraftBundleId(id);
+    const offer = bundle ? catalog.find(item => item.kind === 'paint' && item.id === bundle) : aircraft;
+    return offer && !offer.free && !offer.included && Number.isSafeInteger(offer.credits) && offer.credits > 0
+      ? [{ id, price: offer.credits }] : [];
+  }).sort((a, b) => b.price - a.price);
+}
+
+export function newlyAffordableAircraft(offers, before, after, owned) {
+  if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(after)) return [];
+  return offers.filter(({ id, price }) => before < price && price <= after && !owned.includes(id));
+}

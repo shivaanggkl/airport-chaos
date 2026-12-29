@@ -2,7 +2,7 @@ import { cityDisplayNames } from '../../shared/city-display-names.mjs';
 import './dallas-journey-celebration.css';
 
 /** Presentation only: credits have already been committed and their flight has finished. */
-export function showDallasJourneyCelebration():()=>void {
+export function showDallasJourneyCelebration(onFinished?: () => void):()=>void {
   const element=document.createElement('section');
   element.className='dallas-journey-celebration';
   element.setAttribute('role','status');element.setAttribute('aria-live','polite');
@@ -23,6 +23,6 @@ export function showDallasJourneyCelebration():()=>void {
   element.append(rain,message);document.body.append(element);
   let stopped=false;
   const stop=()=>{if(stopped)return;stopped=true;window.clearTimeout(timer);element.remove();};
-  const timer=window.setTimeout(stop,5500);
+  const timer=window.setTimeout(() => { stop(); onFinished?.(); },5500);
   return stop;
 }

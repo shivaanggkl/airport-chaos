@@ -48,8 +48,11 @@ const flameGeometry = new THREE.LatheGeometry([
 const coreMaterial = new THREE.MeshBasicMaterial({color:0xffdf69,toneMapped:false});
 const forward = new THREE.Vector3(0,0,1);
 
-type Particle = { x:number;y:number;z:number;vx:number;vy:number;vz:number;life:number;total:number;radius:number;dust:boolean };
+type Particle = { x:number;y:number;z:number;vx:number;vy:number;vz:number;life:number;total:number;radius:number;dust:boolean;opacity:number };
 /** One bounded draw for footfall dust, impact sparks and restrained smoke. */
+const dustOpacity = .62;
+const bulletSmokeOpacity = dustOpacity * .995;
+
 class MonsterParticles {
   readonly points: THREE.Points;
   private readonly particles: Particle[];
@@ -59,7 +62,7 @@ class MonsterParticles {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
   constructor(capacity=96) {
-    this.particles=Array.from({length:capacity},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,life:0,total:1,radius:0,dust:true}));
+    this.particles=Array.from({length:capacity},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,life:0,total:1,radius:0,dust:true,opacity:0}));
     this.positions=new Float32Array(capacity*3);this.colors=new Float32Array(capacity*4);this.sizes=new Float32Array(capacity);
     this.geometry=new THREE.BufferGeometry();
     this.geometry.setAttribute('position',new THREE.BufferAttribute(this.positions,3).setUsage(THREE.DynamicDrawUsage));
@@ -77,14 +80,14 @@ class MonsterParticles {
     this.points=new THREE.Points(this.geometry,this.material);this.points.name='monster-pooled-dust-and-smoke';
     this.points.frustumCulled=false; // Bounds move across a finite 96-slot pool.
   }
-  emit(x:number,y:number,z:number,dust:boolean,count:number,radius:number,spreadFactor=.45): void {
+  emit(x:number,y:number,z:number,dust:boolean,count:number,radius:number,spreadFactor=.45,opacity = dust ? dustOpacity : .8): void {
     let made=0;
     for (let i=0;i<this.particles.length && made<count;i++) {
       const p=this.particles[i]!;if(p.life>0)continue;
       const angle=made*2.399,spread=dust?radius*spreadFactor:3;
       p.x=x+Math.sin(angle)*spread;p.y=y+(dust?5:0);p.z=z+Math.cos(angle)*spread;
       p.vx=Math.sin(angle)*(dust?radius*.35:4);p.vz=Math.cos(angle)*(dust?radius*.35:4);p.vy=dust?radius*.16:3;
-      p.total=p.life=dust?1.8:.45;p.radius=radius;p.dust=dust;made++;
+      p.total=p.life=dust?1.8:.45;p.radius=radius;p.dust=dust;p.opacity=opacity;made++;
     }
   }
   update(delta:number,camera?:THREE.Camera,pixelHeight=720): void {
@@ -96,7 +99,7 @@ class MonsterParticles {
       this.positions[n]=p.x;this.positions[n+1]=p.y;this.positions[n+2]=p.z;
       this.sizes[i]=p.life>0?p.radius*(p.dust?1+t*1.6:1+t):0;
       this.colors[c]=p.dust?.37:1;this.colors[c+1]=p.dust?.32:.56;this.colors[c+2]=p.dust?.27:.12;
-      this.colors[c+3]=p.life>0?(p.dust?.62:.8)*(1-Math.exp(-t*10))*(1-t)*(1-t):0;
+      this.colors[c+3]=p.life>0?p.opacity*(1-Math.exp(-t*10))*(1-t)*(1-t):0;
     }
     for(const name of ['position','tint','size'])this.geometry.getAttribute(name).needsUpdate=true;
   }
@@ -532,7 +535,7 @@ export class MonsterArrivalView {
     const p = hit.position;
     const scale=this.pursuit?pursuitWarlord.hitSmokeScale*this.ashenHeight/ashenWarlordModel.height:1;
     this.particles.emit(p.x,p.y,p.z,false,8,28*scale);
-    this.particles.emit(p.x,p.y,p.z,true,8,100*scale,.18);
+    this.particles.emit(p.x,p.y,p.z,true,8,100*scale,.18,bulletSmokeOpacity);
   }
   private introOrigin?: {position: THREE.Vector3; yaw: number};
   private introTime: number | null = null;
